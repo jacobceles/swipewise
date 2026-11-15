@@ -75,7 +75,16 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
                 for (gid in triggeredGeofenceIds) {
                     DwellAlarms.cancel(context, gid)
                 }
-                VisitLock.markLeft(context, triggeredGeofenceIds)
+                // Indoor geofence drift must cancel the fence attempt, but a
+                // coarse EXIT must not shorten a confirmed venue's linger.
+                if (triggeringLocation != null && triggeringLocation.hasAccuracy() &&
+                    triggeringLocation.accuracy.isFinite() && triggeringLocation.accuracy > 0f &&
+                    triggeringLocation.accuracy <= ArrivalPolicy.MAX_ACCURACY_M &&
+                    android.os.SystemClock.elapsedRealtimeNanos() - triggeringLocation.elapsedRealtimeNanos in
+                        0..ArrivalPolicy.MAX_FIX_AGE_NANOS
+                ) {
+                    VisitLock.markLeft(context, triggeredGeofenceIds)
+                }
             }
         }
     }

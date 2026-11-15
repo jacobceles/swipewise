@@ -122,6 +122,36 @@ class GeofenceRegistrationRecoveryTest {
         assertEquals(generation, PendingReregister.generation(context))
     }
 
+    @Test fun `unknown discovery preserves dense context wait and live attempt`() {
+        val denseZone = zone + mapOf("dense" to true, "dwell_seconds" to 150)
+        register(zones = listOf(denseZone))
+        ShadowLooper.idleMainLooper()
+        client.completeAdds()
+        ShadowLooper.idleMainLooper()
+        val store = GeofenceMetadataStore(context)
+        assertTrue(store.read(gid)!!.dense)
+        val attempt = DwellAlarms.arm(context, gid, 150)!!
+        client.clearCalls()
+
+        // A degraded result omits density and carries a short base wait.
+        val result = register(zones = listOf(zone + ("dwell_seconds" to 30)))
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, result.value)
+        assertTrue(client.adds.isEmpty())
+        assertTrue(store.read(gid)!!.dense)
+        assertEquals(150, store.read(gid)!!.dwellSeconds)
+        assertEquals(attempt, DwellAlarms.getAttempt(context, gid))
+
+        // Only positively known sparse coverage can downgrade it.
+        register(zones = listOf(zone + mapOf("dense" to false, "dwell_seconds" to 30)))
+        ShadowLooper.idleMainLooper()
+        client.completeAdds()
+        ShadowLooper.idleMainLooper()
+        assertFalse(store.read(gid)!!.dense)
+        assertEquals(30, store.read(gid)!!.dwellSeconds)
+        assertNull(DwellAlarms.getAttempt(context, gid))
+    }
+
     @Test fun `boundary change after reboot cannot keep nonexistent merchant fences`() {
         registerInitialSet()
         simulateBoot()

@@ -32,6 +32,52 @@ NearbyMerchant _m(String id, double lat, double lng, double distanceMi) =>
     );
 
 void main() {
+  test(
+    'density proxy distinguishes known dense, sparse and unknown coverage',
+    () {
+      for (final m in [16.0, 59.0, 133.0, 149.0]) {
+        expect(isDenseWalkinArea(m, partial: false), isTrue);
+      }
+      for (final m in [0.0, -1.0, 150.0, 171.0, 527.0, double.nan]) {
+        expect(isDenseWalkinArea(m, partial: false), isFalse);
+      }
+      expect(isDenseWalkinArea(50, partial: true), isFalse);
+    },
+  );
+  test('automatic payload keeps sparse defaults and lengthens dense waits', () {
+    const dining = NearbyMerchant(
+      id: 'dining',
+      name: 'Cafe',
+      placeType: 'restaurant',
+      lat: 40,
+      lng: -74,
+      distanceMi: 0,
+    );
+    const gas = NearbyMerchant(
+      id: 'gas',
+      name: 'Fuel',
+      placeType: 'gas_station',
+      lat: 40,
+      lng: -74,
+      distanceMi: 0,
+    );
+    applyCategoriesJson(
+      File('assets/vocab/categories.json').readAsStringSync(),
+    );
+    List<Map<String, dynamic>> payload(bool? dense) => buildPayloadForTest(
+      merchants: const [dining, gas],
+      lookup: const BestCardLookup(byCategory: {}, byBrand: {}),
+      dwellByCategory: const {'Dining': 900, 'Gas': 900},
+      dense: dense,
+    );
+    final sparse = payload(false);
+    expect(sparse.map((m) => m['dwell_seconds']), [30, 10]);
+    expect(sparse.every((m) => m['dense'] == false), isTrue);
+    final dense = payload(true);
+    expect(dense.map((m) => m['dwell_seconds']), [150, 150]);
+    expect(dense.every((m) => m['dense'] == true), isTrue);
+    expect(payload(null).every((m) => !m.containsKey('dense')), isTrue);
+  });
   test('transit pins stay searchable but are not walk-in candidates', () {
     for (final type in [
       'atm',
@@ -223,7 +269,8 @@ void main() {
       expect(payload.length, 3);
       for (final fence in payload) {
         expect(fence['radius_m'], 180);
-        expect(fence['dwell_seconds'], 90);
+        // Legacy per-category UI values no longer override automatic defaults.
+        expect(fence['dwell_seconds'], 30);
         final options = (fence['options'] as List).cast<Map>();
         expect(options.single['footprint_m'], 80);
         expect(options.single['category_enum'], 'departmentStores');

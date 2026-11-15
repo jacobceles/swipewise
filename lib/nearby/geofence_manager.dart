@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../api/brand_resolver.dart';
 import '../api/data_repository.dart';
 import '../api/reward_category_mapper.dart';
+import '../api/settings_repository.dart';
 import '../api/types.dart';
 import '../models/insights.dart';
 import '../models/reward_category.dart';
@@ -274,6 +275,9 @@ class GeofenceManager {
         dwellByCategory,
         brandResolver,
         mutedIds: mutedIds,
+        dense: area.partial || !area.coveredM.isFinite || area.coveredM <= 0
+            ? null
+            : isDenseWalkinArea(area.coveredM, partial: false),
       );
       final bLat = double.parse(fix.lat.toStringAsFixed(3));
       final bLng = double.parse(fix.lng.toStringAsFixed(3));
@@ -571,6 +575,7 @@ class GeofenceManager {
     Map<String, int> dwellByCategory,
     BrandResolver brandResolver, {
     Set<String> mutedIds = const {},
+    bool? dense = false,
   }) {
     final out = <Map<String, dynamic>>[];
     for (final c in clusters) {
@@ -610,7 +615,12 @@ class GeofenceManager {
         final effectiveLabel = bigBoxCategories.contains(category)
             ? category.label
             : label;
-        final wait = dwellSecondsFor(effectiveLabel, dwellByCategory);
+        // Automatic timing uses the proven category defaults, not legacy UI
+        // preferences. Keep those preferences stored for backwards compatibility.
+        final wait = dwellSecondsFor(
+          effectiveLabel,
+          SettingsRepository.defaultDwellSeconds,
+        );
         if (dwell == 0 || wait < dwell) dwell = wait;
         final storeFootprint =
             (bigBoxPlaceTypes.contains(m.placeType) ||
@@ -675,7 +685,9 @@ class GeofenceManager {
         'lat': primary.lat,
         'lng': primary.lng,
         'radius_m': defaultMerchantRadiusM + footprint,
-        'dwell_seconds': dwell,
+        'dwell_seconds': dense == true ? math.max(dwell, 150) : dwell,
+        // Unknown coverage must not downgrade a previously dense native fence.
+        'dense': ?dense,
         'options': options,
       });
     }
@@ -683,8 +695,12 @@ class GeofenceManager {
   }
 }
 
-/// The wait before a walk-in alert for a store with display [label]: its kind
-/// of visit's setting, else [GeofenceManager.fallbackDwellSeconds].
+/// Search coverage is a density proxy only for a successful, finite result.
+@visibleForTesting
+bool isDenseWalkinArea(double coveredM, {required bool partial}) =>
+    !partial && coveredM.isFinite && coveredM > 0 && coveredM < 150;
+
+/// Category base wait, else [GeofenceManager.fallbackDwellSeconds].
 @visibleForTesting
 int dwellSecondsFor(String? label, Map<String, int> dwellByCategory) {
   final kind = GeofenceManager.bigBoxLabels.contains(label) ? 'Big-box' : label;
@@ -723,6 +739,7 @@ List<Map<String, dynamic>> buildPayloadForTest({
   CardPick? catchAll,
   Map<String, int> dwellByCategory = const {},
   BrandResolver? brandResolver,
+  bool? dense = false,
 }) {
   final clusters = [
     for (final m in merchants) _MerchantCluster(primary: m, others: []),
@@ -738,6 +755,7 @@ List<Map<String, dynamic>> buildPayloadForTest({
     catchAll,
     dwellByCategory,
     brandResolver ?? BrandResolver.fromDefaultRegistry(),
+    dense: dense,
   );
 }
 

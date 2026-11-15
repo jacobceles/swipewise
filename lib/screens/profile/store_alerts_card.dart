@@ -171,7 +171,7 @@ class _StoreAlertsCardState extends ConsumerState<StoreAlertsCard>
           ),
         SettingsRow(
           icon: LucideIcons.timer,
-          title: 'Alert timing & muted stores',
+          title: 'Store alerts & muted stores',
           chevron: true,
           onTap: () => pushSettingsPage(context, const AlertTimingPage()),
         ),

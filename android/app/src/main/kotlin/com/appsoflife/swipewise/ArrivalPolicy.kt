@@ -86,6 +86,7 @@ object ArrivalPolicy {
         isRecheck: Boolean,
         isNextDoor: Boolean = false,
         nowElapsedNanos: Long,
+        dense: Boolean = false,
     ): ArrivalDecision {
         if (fence == null || isInvalidFence(fence)) {
             return decision(ArrivalVerdict.REJECT, DwellOutcome.NO_META, "missing_or_invalid_fence_geometry")
@@ -111,11 +112,11 @@ object ArrivalPolicy {
                 val driving = activity != null && activity.type == DetectedActivity.IN_VEHICLE &&
                     activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
                     nowElapsedNanos - activity.elapsedRealtimeNanos in 0 until AR_DRIVE_LONG_WINDOW_NANOS
-                return if (driving || isNextDoor) {
+                return if (driving || isNextDoor || dense) {
                     decision(
                         ArrivalVerdict.REJECT,
                         if (driving) DwellOutcome.MOVING_RECHECK else DwellOutcome.STALE_FIX,
-                        if (driving) "stale_fix_while_driving" else "stale_fix_next_door",
+                        if (driving) "stale_fix_while_driving" else if (dense) "stale_fix_dense" else "stale_fix_next_door",
                         distance,
                         maxReach,
                     )
@@ -173,6 +174,33 @@ object ArrivalPolicy {
         }
 
         val hasDefiniteMotion = hasDefiniteHighSpeed || (!isRecheck && isFreshWalking) || isFreshDriving || hasDisplacementMotion
+
+        if (dense) {
+            // Dense streets take minutes to cross. Neither a surviving timer nor
+            // the same cached entry fix proves the user stopped at a business.
+            // Vehicle EXIT is deliberately not an exemption (trains do that too).
+            val still = activity != null && activity.type == DetectedActivity.STILL &&
+                activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
+                nowElapsedNanos - activity.elapsedRealtimeNanos in 0..AR_WALK_WINDOW_NANOS
+            val freshStop = ageNanos <= MAX_FIX_AGE_NANOS &&
+                currentFix.accuracyM <= MAX_ACCURACY_M && still &&
+                currentFix.speedMps != null && currentFix.speedMps <= STATIONARY_SPEED_CEILING_MPS
+            // Independent samples can supersede an older walking transition,
+            // but not one that began during or after their stability interval.
+            val walkingAfterBaseline = isFreshWalking &&
+                (priorFix == null || activity!!.elapsedRealtimeNanos >= priorFix.elapsedRealtimeNanos)
+            val stopped = ageNanos <= MAX_FIX_AGE_NANOS &&
+                !walkingAfterBaseline && !hasDefiniteHighSpeed && !hasDisplacementMotion && !isFreshDriving &&
+                (isIndependentlyStable || freshStop)
+            if (stopped) {
+                return decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED,
+                    "verified_dense_stop", distance, allowed)
+            }
+            return decision(
+                if (isRecheck) ArrivalVerdict.REJECT else ArrivalVerdict.RECHECK,
+                DwellOutcome.MOVING_RECHECK, "dense_stop_unconfirmed", distance, allowed,
+            )
+        }
 
         if (hasDefiniteMotion) {
             val (verdict, reason) = if (!isRecheck) ArrivalVerdict.RECHECK to "definite_motion_initial"

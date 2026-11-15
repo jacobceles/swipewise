@@ -58,7 +58,7 @@ void main() {
       expect(find.text('Allow'), findsNothing);
       // The four requirements only appear when one is missing.
       expect(find.text('Battery'), findsNothing);
-      expect(find.text('Alert timing & muted stores'), findsOneWidget);
+      expect(find.text('Store alerts & muted stores'), findsOneWidget);
     });
 
     testWidgets('paused: notifications or location missing, one fix row each', (

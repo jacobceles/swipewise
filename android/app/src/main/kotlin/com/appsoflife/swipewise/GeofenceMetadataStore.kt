@@ -78,6 +78,7 @@ data class MerchantMeta(
     val usualFirst: Boolean = false,
     // Not persisted: the live fence survived dwell, but no precise current fix did.
     val approximate: Boolean = false,
+    val dense: Boolean = false,
 ) {
     val primary: MerchantOption get() = options.first()
     val isCluster: Boolean get() = options.size > 1
@@ -109,6 +110,7 @@ class GeofenceMetadataStore(private val context: Context) {
                     "dwell_seconds",
                     MerchantMeta.DEFAULT_DWELL_SECONDS,
                 ),
+                dense = o.optBoolean("dense", false),
             )
         } catch (e: Exception) {
             null
@@ -121,7 +123,8 @@ class GeofenceMetadataStore(private val context: Context) {
             existing.lat == meta.lat &&
             existing.lng == meta.lng &&
             existing.radiusM == meta.radiusM &&
-            existing.dwellSeconds == meta.dwellSeconds
+            existing.dwellSeconds == meta.dwellSeconds &&
+            existing.dense == meta.dense
 
         val currentFenceGen = prefs.getLong(genKey(meta.geofenceId), 0L)
         val newFenceGen = if (unchanged) currentFenceGen else currentFenceGen + 1L
@@ -139,6 +142,7 @@ class GeofenceMetadataStore(private val context: Context) {
         if (meta.lng != null) o.put("lng", meta.lng)
         if (meta.radiusM != null) o.put("radius_m", meta.radiusM.toDouble())
         o.put("dwell_seconds", meta.dwellSeconds)
+        o.put("dense", meta.dense)
         prefs.edit()
             .putString(meta.geofenceId, o.toString())
             .putLong(genKey(meta.geofenceId), newFenceGen)

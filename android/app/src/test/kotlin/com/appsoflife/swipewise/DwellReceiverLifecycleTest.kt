@@ -84,6 +84,52 @@ class FakeNotificationPoster : NotificationPoster {
 @Config(sdk = [34])
 class DwellReceiverLifecycleTest {
 
+    @Test fun `coarse venue exit and uncertain neighbour do not restart a confirmed visit`() {
+        val anchor = VisitLock.Visit(testLat, testLng, System.currentTimeMillis(),
+            fenceId = testGid, merchantIds = listOf("venue"))
+        VisitLock.write(context, anchor)
+        SystemClock.sleep(30 * 60_000L)
+        MerchantGeofenceReceiver().handleTransition(context, Geofence.GEOFENCE_TRANSITION_EXIT,
+            listOf(testGid), mockLocation(accuracy = 135f))
+        assertFalse(VisitLock.read(context)!!.left)
+
+        // A no-fix observation of a different business must not replace the venue.
+        val attempt = DwellAlarms.arm(context, testGid, 30)!!
+        SystemClock.sleep(30_000L)
+        fakeLocationProvider.nextFix = null
+        DwellCheckReceiver().onReceive(context, dwellIntent(attempt.token))
+        assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
+        assertEquals(listOf("venue"), VisitLock.read(context)!!.merchantIds)
+
+        // After more than an hour, seeing the original venue remains the same visit.
+        SystemClock.sleep(50 * 60_000L)
+        val store = GeofenceMetadataStore(context)
+        store.write(store.read(testGid)!!.copy(options = listOf(
+            MerchantOption("venue", "Venue", "Dining", "Gold Card", 4.0,
+                lat = testLat, lng = testLng),
+        )))
+        val reentry = DwellAlarms.arm(context, testGid, 30)!!
+        SystemClock.sleep(30_000L)
+        fakeLocationProvider.nextFix = mockLocation()
+        DwellCheckReceiver().onReceive(context, dwellIntent(reentry.token))
+        assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
+
+        VisitLock.observeDeparture(context, mockLocation(lat = testLat + 0.01))
+        assertTrue(VisitLock.read(context)!!.departed)
+    }
+
+    @Test fun `approximate neighbour cannot replace recently confirmed visit after precise exit`() {
+        VisitLock.write(context, VisitLock.Visit(testLat, testLng, System.currentTimeMillis(),
+            fenceId = testGid, merchantIds = listOf("venue"), left = true))
+        SystemClock.sleep(30 * 60_000L)
+        val attempt = DwellAlarms.arm(context, testGid, 30)!!
+        SystemClock.sleep(30_000L)
+        fakeLocationProvider.nextFix = null
+        DwellCheckReceiver().onReceive(context, dwellIntent(attempt.token))
+        assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
+        assertEquals(listOf("venue"), VisitLock.read(context)!!.merchantIds)
+    }
+
     private lateinit var context: Context
     private val fakeLocationProvider = FakeLocationProvider()
     private val fakeNotificationPoster = FakeNotificationPoster()

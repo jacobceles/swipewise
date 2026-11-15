@@ -148,7 +148,12 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             return
         }
         @Suppress("UNCHECKED_CAST")
-        val zones = (args["zones"] as List<Map<String, Any?>>?) ?: emptyList()
+        val zones = ((args["zones"] as List<Map<String, Any?>>?) ?: emptyList()).map { zone ->
+            // Missing context is a degraded discovery, not proof of sparse streets.
+            val dense = zone["dense"] as? Boolean ?: store.read(zone["geofence_id"] as String)?.dense ?: false
+            val dwell = (zone["dwell_seconds"] as Number).toInt()
+            zone + mapOf("dense" to dense, "dwell_seconds" to if (dense) maxOf(dwell, 150) else dwell)
+        }
         @Suppress("UNCHECKED_CAST")
         val boundary = args["boundary"] as Map<String, Any?>?
 
@@ -185,6 +190,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                     lng = lng,
                     radiusM = radius,
                     dwellSeconds = dwellSeconds,
+                    dense = z["dense"] == true,
                 ),
             )
 
@@ -475,7 +481,8 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 val lng = (z["lng"] as Number).toDouble()
                 val radius = (z["radius_m"] as Number).toFloat()
                 val dwell = (z["dwell_seconds"] as Number).toInt()
-                "$gid:$lat:$lng:$radius:$dwell"
+                val dense = z["dense"] == true
+                "$gid:$lat:$lng:$radius:$dwell:$dense"
             }.sorted().joinToString("|")
             val boundarySig = if (boundary == null) {
                 ""

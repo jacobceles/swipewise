@@ -242,12 +242,13 @@ class DwellCheckReceiver : BroadcastReceiver() {
             isRecheck = attempt.isRecheck,
             isNextDoor = attempt.isNextDoor,
             nowElapsedNanos = nowElapsedNanos,
+            dense = meta.dense,
         )
 
         val measured = DwellFix(decision.distanceM, fix.accuracy, decision.allowedM)
         WalkinLog.w(
             context,
-            "dwell decision $decision recheck=${attempt.isRecheck} " +
+            "dwell decision $decision dense=${meta.dense} recheck=${attempt.isRecheck} " +
                 "speed=${currentObs.speedMps} ${ActivityState.diagnostic(context, nowElapsedNanos)}",
         )
 
@@ -257,7 +258,9 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 val rearmed = DwellAlarms.armRecheck(
                     context = context,
                     geofenceId = meta.geofenceId,
-                    dwellSeconds = meta.dwellSeconds,
+                    // Give two ordinary 10–15m fixes enough independent time
+                    // to establish stability without waiting another full dwell.
+                    dwellSeconds = if (meta.dense) 60 else meta.dwellSeconds,
                     attempt = attempt,
                     priorObservation = currentObs,
                     nowElapsedNanos = nowElapsedNanos,
@@ -342,6 +345,11 @@ class DwellCheckReceiver : BroadcastReceiver() {
     private fun fallbackAdvice(context: Context, attempt: DwellAttempt, reason: DwellOutcome) {
         if (DwellAlarms.validateAttempt(context, attempt.geofenceId, attempt.token) == null) return
         val meta = GeofenceMetadataStore(context).read(attempt.geofenceId) ?: return
+        if (meta.dense) {
+            DwellAlarms.cancel(context, meta.geofenceId, attempt.token)
+            done(context, meta, reason)
+            return
+        }
         if (attempt.isNextDoor) {
             DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
             done(context, meta, reason)
@@ -424,6 +432,18 @@ class DwellCheckReceiver : BroadcastReceiver() {
         val lastVisit = VisitLock.read(context)
         val resolved = if (byFix) meta.options else null
 
+        // An uncertain neighbour isn't evidence of a new visit. Retain the
+        // confirmed anchor even if a raw EXIT shortened its normal lock.
+        if (meta.approximate && lastVisit != null && lastVisit.confirmed && !lastVisit.departed &&
+            now - lastVisit.atMillis in 0 until (VisitLock.WINDOW_MS + VisitLock.LINGER_MS) &&
+            visitLat != null && visitLng != null &&
+            distanceM(lastVisit.lat, lastVisit.lng, visitLat, visitLng) < VisitLock.RADIUS_M
+        ) {
+            DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
+            done(context, meta, DwellOutcome.SAME_VISIT, fix)
+            return
+        }
+
         if (visitLat != null && visitLng != null &&
             VisitLock.isSameVisit(lastVisit, visitLat, visitLng, now, resolved, sampleNanos)
         ) {
@@ -433,7 +453,10 @@ class DwellCheckReceiver : BroadcastReceiver() {
             if (refreshed.nextDoorCandidateId != null &&
                 !attempt.confirmation &&
                 !DwellAlarms.isArmed(context, meta.geofenceId)) {
-                DwellAlarms.arm(context, meta.geofenceId, maxOf(meta.dwellSeconds, 15), nextDoor = true, confirmation = true)
+                // The dense arrival wait has already elapsed. Confirmation and
+                // its possible recheck must fit VisitLock's 150s sample window.
+                val confirmationSeconds = if (meta.dense) 30 else maxOf(meta.dwellSeconds, 15)
+                DwellAlarms.arm(context, meta.geofenceId, confirmationSeconds, nextDoor = true, confirmation = true)
             }
             done(context, meta, DwellOutcome.SAME_VISIT, fix)
             return

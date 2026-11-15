@@ -2,21 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../api/settings_repository.dart';
 import '../../providers/data_providers.dart';
 import '../../providers/nearby_providers.dart';
-import '../../providers/settings_provider.dart';
 import '../../theme/app_theme.dart';
 import 'profile_ui.dart';
 import 'store_filter_sheet.dart';
 
-/// Wireframe `apHmo` — how store alerts behave: the wait before one, and the
-/// stores that never send one.
-///
-/// What the Stores list searches for (distance, kinds of places) lives in
-/// Advisor's filter sheet instead, so every setting has exactly one home; the
-/// last line here points there, because those kinds also decide which stores
-/// can alert.
+/// Automatic arrival timing and the stores that never send an alert.
 class AlertTimingPage extends ConsumerStatefulWidget {
   const AlertTimingPage({super.key});
 
@@ -25,19 +17,6 @@ class AlertTimingPage extends ConsumerStatefulWidget {
 }
 
 class _AlertTimingPageState extends ConsumerState<AlertTimingPage> {
-  static final _waits = [
-    for (var seconds = 10; seconds <= 900; seconds += 10) seconds,
-  ];
-
-  static const _kindIcons = {
-    'Dining': LucideIcons.utensils,
-    'Coffee': LucideIcons.coffee,
-    'Shopping': LucideIcons.shoppingBag,
-    'Big-box': LucideIcons.warehouse,
-    'Grocery': LucideIcons.shoppingCart,
-    'Gas': LucideIcons.fuel,
-  };
-
   Future<void> _unmute(String merchantId) async {
     await ref.read(dataRepositoryProvider).unmuteMerchant(merchantId);
     ref.invalidate(mutedMerchantsListProvider);
@@ -49,40 +28,15 @@ class _AlertTimingPageState extends ConsumerState<AlertTimingPage> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final dwell = ref.watch(nearbyDwellProvider);
-    final defaults = SettingsRepository.defaultDwellSeconds;
-    final notifier = ref.read(nearbyDwellProvider.notifier);
     final muted = ref.watch(mutedMerchantsListProvider);
 
     return SettingsPage(
-      title: 'Alert timing & muted stores',
+      title: 'Store alerts & muted stores',
       children: [
-        SectionHeader(
-          'Alert after',
-          action: 'Reset',
-          onAction: notifier.resetToDefault,
-        ),
-        const SizedBox(height: 12),
-        SettingsGroup(
-          children: [
-            for (final kind in defaults.keys)
-              SettingsRow(
-                icon: _kindIcons[kind],
-                title: kind,
-                trailing: WaitStepper(
-                  label: kind,
-                  seconds: dwell[kind] ?? defaults[kind]!,
-                  options: _waits,
-                  onChanged: (s) => notifier.setSeconds(kind, s),
-                ),
-              ),
-          ],
-        ),
         const GroupCaption(
-          'Wait after your phone detects arrival (10 s–15 min, in 10-second steps). Android may deliver alerts later.',
+          'Alert timing adjusts automatically to nearby store density and motion. Android may deliver alerts later.',
         ),
         const SizedBox(height: kGroupGap),
-
         const SectionHeader('Muted stores'),
         muted.when(
           loading: () => const SizedBox.shrink(),
@@ -110,8 +64,6 @@ class _AlertTimingPageState extends ConsumerState<AlertTimingPage> {
           'No alerts from these. Mute a store from the Stores list.',
         ),
         const SizedBox(height: kGroupGap),
-
-        // A pointer, not a second copy of the control.
         Material(
           color: Colors.transparent,
           shape: RoundedRectangleBorder(
@@ -132,75 +84,6 @@ class _AlertTimingPageState extends ConsumerState<AlertTimingPage> {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// − value + pill. Snaps an off-list stored value to its nearest option.
-class WaitStepper extends StatelessWidget {
-  const WaitStepper({
-    super.key,
-    required this.label,
-    required this.seconds,
-    required this.options,
-    required this.onChanged,
-  });
-
-  final String label;
-  final int seconds;
-  final List<int> options;
-  final ValueChanged<int> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    final i = options.indexWhere((o) => o >= seconds);
-    final idx = i == -1 ? options.length - 1 : i;
-    Widget step(IconData icon, int? to, String semantics) => Semantics(
-      label: semantics,
-      button: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: to == null ? null : () => onChanged(to),
-        child: SizedBox(
-          width: 34,
-          height: 32,
-          child: Icon(
-            icon,
-            size: 16,
-            color: to == null ? palette.muted.withValues(alpha: 0.4) : null,
-          ),
-        ),
-      ),
-    );
-    return Container(
-      decoration: BoxDecoration(
-        color: palette.secondary,
-        borderRadius: BorderRadius.circular(kRadiusPill),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          step(
-            LucideIcons.minus,
-            idx > 0 ? options[idx - 1] : null,
-            'Shorter wait for $label',
-          ),
-          SizedBox(
-            width: 72,
-            child: Text(
-              formatWait(seconds),
-              textAlign: TextAlign.center,
-              style: AppText.bodyMd().copyWith(fontWeight: FontWeight.w600),
-            ),
-          ),
-          step(
-            LucideIcons.plus,
-            idx < options.length - 1 ? options[idx + 1] : null,
-            'Longer wait for $label',
-          ),
-        ],
-      ),
     );
   }
 }
