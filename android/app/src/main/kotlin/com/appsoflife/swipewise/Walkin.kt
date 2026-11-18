@@ -16,8 +16,8 @@ import kotlin.math.sqrt
 /// release builds. Before this the receivers logged nothing, so a missed or
 /// doubled notification on a real phone could not be explained afterwards.
 ///
-/// Debug builds also append to `files/walkin.log`, because logcat's ring buffer
-/// holds only minutes and the phone is rarely plugged in when a walk-in happens.
+/// Debug builds mirror to the owner's selected document (no rotation), plus a
+/// small private `files/walkin.log` buffer for ADB and qualification tooling.
 /// Pull it after a day out:
 /// `adb exec-out run-as com.appsoflife.swipewise.dev cat files/walkin.log`
 ///
@@ -59,7 +59,9 @@ object WalkinLog {
                 while (start < bytes.size && bytes[start] != '\n'.code.toByte()) start++
                 file.writeBytes(bytes.copyOfRange(minOf(start + 1, bytes.size), bytes.size))
             }
-            file.appendText("${stamp.format(Date())} $message\n")
+            val line = "${stamp.format(Date())} $message\n"
+            file.appendText(line)
+            FieldLogFile.append(context, line)
         } catch (_: Exception) {
         }
     }
