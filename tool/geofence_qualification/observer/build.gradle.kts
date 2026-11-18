@@ -1,5 +1,5 @@
 plugins {
-    id("com.android.application") version "9.4.1"
+    id("com.android.application") version "9.5.1"
 }
 
 // Standalone test helper only. No Flutter, Firebase, shipping signing or flavors.
@@ -33,6 +33,6 @@ dependencies {
     // Match already-cached app dependencies, rather than downloading the old
     // AndroidX/Kotlin minima in GMS's transitive graph for this standalone app.
     implementation("androidx.core:core:1.19.1")
-    implementation("androidx.fragment:fragment:1.7.1")
+    implementation("androidx.fragment:fragment:1.9.1")
     implementation("org.jetbrains.kotlin:kotlin-stdlib:2.4.21")
 }
