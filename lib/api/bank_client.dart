@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -237,11 +238,18 @@ class BankClient {
   /// `InstitutionID`, `CustomerID`, `LastModified` — but **not** the
   /// institution display name/logo (use `getInstitutionByID` for that).
   Future<List<dynamic>> getMembersV2(String customerId) async {
-    final r = await _request('GET', 'v2/customers/$customerId/members');
-    if (r == null) return const [];
+    final path = 'v2/customers/$customerId/members';
+    return membersFromResponse(await _request('GET', path), path);
+  }
+
+  /// The Members list from a decoded `getMembersV2` body. Only a JSON list
+  /// is a listing: the sync's drop pass deletes every bank missing from it,
+  /// so an empty body must fail, never read as "no banks".
+  @visibleForTesting
+  static List<dynamic> membersFromResponse(Object? r, String path) {
     if (r is! List) {
       throw SophtronProtocolException(
-        path: 'v2/customers/$customerId/members',
+        path: path,
         reason: 'expected List, got ${r.runtimeType}',
       );
     }
