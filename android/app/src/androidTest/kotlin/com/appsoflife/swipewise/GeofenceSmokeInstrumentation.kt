@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlarmManager
 import android.app.Instrumentation
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import android.location.Location
 import android.os.Bundle
 import android.os.SystemClock
@@ -13,6 +14,8 @@ import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Observes/delegates real app paths; never manufactures ENTER, a fix or a verdict. */
 class GeofenceSmokeInstrumentation : Instrumentation() {
@@ -23,9 +26,9 @@ class GeofenceSmokeInstrumentation : Instrumentation() {
     private var sequence = 0
     @Volatile private var ready = false
     @Volatile private var stopped = false
-    private var diagnostics = ""
-    private var walkin = ""
     private var attempts = ""
+    private val observations = ArrayBlockingQueue<Pair<Long, QualificationObserver.Event>>(128)
+    private val dropped = AtomicBoolean(false)
 
     override fun onCreate(arguments: Bundle) {
         run = arguments.getString("run_id") ?: error("run nonce required")
@@ -56,14 +59,31 @@ class GeofenceSmokeInstrumentation : Instrumentation() {
         return JSONObject(prefs.all.mapValues { JSONObject(it.value as String) })
     }
 
+    private fun cooldown(): JSONObject {
+        SQLiteDatabase.openDatabase(targetContext.getDatabasePath("swipewise.db").path, null,
+            SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery("SELECT last_notified_at FROM merchant_notification_cooldown WHERE merchant_id = ?",
+                arrayOf("qualification-restaurant-v1")).use { cursor ->
+                return JSONObject().put("timestamp", if (cursor.moveToFirst()) cursor.getLong(0) else JSONObject.NULL)
+            }
+        }
+    }
+
     @Synchronized private fun observe() {
+        while (true) {
+            val (at, event) = observations.poll() ?: break
+            emit("qualification", JSONObject().put("observed_elapsed_ns", at)
+                .put("stage", event.stage.name).put("fence", event.fence)
+                .put("token", event.token ?: JSONObject.NULL)
+                .put("verdict", event.verdict?.name ?: JSONObject.NULL)
+                .put("outcome", event.outcome?.name ?: JSONObject.NULL))
+            if (event.stage == QualificationObserver.Stage.OUTCOME && event.outcome == DwellOutcome.MUTED) {
+                emit("muted_cooldown_after", cooldown())
+            }
+        }
+        if (dropped.getAndSet(false)) emit("native_error", JSONObject().put("code", "OBSERVER_OVERFLOW"))
         val current = attempt().toString()
         if (attempts != current) { attempts = current; emit("attempts", JSONObject(current)) }
-        val diag = ArrivalDiagnostics.read(targetContext)
-        if (diagnostics != diag) { diagnostics = diag; emit("diagnostics", JSONObject().put("text", diag)) }
-        val file = File(targetContext.filesDir, "walkin.log")
-        val log = if (file.exists()) file.readText() else ""
-        if (walkin != log) { walkin = log; emit("walkin", JSONObject().put("text", log)) }
     }
 
     override fun onStart() {
@@ -73,6 +93,9 @@ class GeofenceSmokeInstrumentation : Instrumentation() {
             .put("exact_alarm_capable", targetContext.getSystemService(AlarmManager::class.java).canScheduleExactAlarms())
             .put("firebase_initialized", (Class.forName("com.google.firebase.FirebaseApp")
                 .getMethod("getApps", Context::class.java).invoke(null, targetContext) as List<*>).isNotEmpty()))
+        QualificationObserver.listener = { event ->
+            if (!observations.offer(SystemClock.elapsedRealtimeNanos() to event)) dropped.set(true)
+        }
         runOnMainSync {
             DwellCheckReceiver.locationProvider = object : LocationProvider {
                 override fun getCurrentLocation(context: Context, priority: Int, durationMillis: Long,
@@ -84,11 +107,9 @@ class GeofenceSmokeInstrumentation : Instrumentation() {
                         cancellationToken, { location ->
                             emit("verification_sample", JSONObject().put("sample", fix(location)).put("attempts", attempt()))
                             onSuccess(location)
-                            observe()
                         }, { error ->
                             emit("verification_failure", JSONObject().put("class", error.javaClass.simpleName))
                             onFailure(error)
-                            observe()
                         })
                 }
             }
@@ -109,7 +130,7 @@ class GeofenceSmokeInstrumentation : Instrumentation() {
                 plugin.onMethodCall(call, object : MethodChannel.Result {
                     override fun success(result: Any?) {
                         if (call.method == "registerSet") {
-                            emit("register_result", JSONObject().put("count", result).put("diagnostics", ArrivalDiagnostics.read(targetContext)))
+                            emit("register_result", JSONObject().put("count", result))
                         }
                         reply.success(result)
                     }
@@ -124,7 +145,12 @@ class GeofenceSmokeInstrumentation : Instrumentation() {
             fixture.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "ready" -> { ready = true; emit("fixture_ready"); result.success(null) }
-                    "record" -> { emit("seed_readback", JSONObject(call.arguments as Map<*, *>)); result.success(null) }
+                    "record" -> {
+                        val data = JSONObject(call.arguments as Map<*, *>)
+                        emit("seed_readback", data)
+                        if (data.optBoolean("muted")) emit("muted_cooldown_before", cooldown())
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -165,6 +191,7 @@ class GeofenceSmokeInstrumentation : Instrumentation() {
             observe()
             emit(if (stopped) "instrumentation_finished" else "instrumentation_timeout")
         } finally {
+            QualificationObserver.listener = null
             runOnMainSync {
                 DwellCheckReceiver.locationProvider = DefaultLocationProvider
                 DwellCheckReceiver.notificationPoster = DefaultNotificationPoster

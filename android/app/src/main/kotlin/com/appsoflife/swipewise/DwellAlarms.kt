@@ -36,6 +36,18 @@ data class DwellAttempt(
     val initialLng: Double? = null,
     val initialAccuracyM: Float? = null,
     val initialElapsedNanos: Long? = null,
+    val entryObservation: FixObservation? = null,
+    val entryReceiptNanos: Long = 0L,
+    val supportingObservation: FixObservation? = null,
+    val quarantineNanos: Long = 0L,
+    val lastUncertainExitNanos: Long = 0L,
+    val motionBoundaryNanos: Long = 0L,
+    val stopProvenThroughNanos: Long = 0L,
+    val motionRecheck: Boolean = false,
+    val confirmationCandidateId: String? = null,
+    val confirmationCandidateSampleNanos: Long = 0L,
+    val confirmationAnchorCreatedAtMillis: Long = 0L,
+    val confirmationAnchorMerchantIds: List<String> = emptyList(),
 ) {
     val isRecheck: Boolean get() = phase == AttemptPhase.RECHECK_ARMED || phase == AttemptPhase.FETCHING_RECHECK
 
@@ -56,6 +68,18 @@ data class DwellAttempt(
         if (initialLng != null) put("initialLng", initialLng)
         if (initialAccuracyM != null) put("initialAccuracyM", initialAccuracyM.toDouble())
         if (initialElapsedNanos != null) put("initialElapsedNanos", initialElapsedNanos)
+        entryObservation?.let { put("entryObservation", it.json()) }
+        put("entryReceiptNanos", entryReceiptNanos)
+        supportingObservation?.let { put("supportingObservation", it.json()) }
+        put("quarantineNanos", quarantineNanos)
+        put("lastUncertainExitNanos", lastUncertainExitNanos)
+        put("motionBoundaryNanos", motionBoundaryNanos)
+        put("stopProvenThroughNanos", stopProvenThroughNanos)
+        put("motionRecheck", motionRecheck)
+        confirmationCandidateId?.let { put("confirmationCandidateId", it) }
+        put("confirmationCandidateSampleNanos", confirmationCandidateSampleNanos)
+        put("confirmationAnchorCreatedAtMillis", confirmationAnchorCreatedAtMillis)
+        put("confirmationAnchorMerchantIds", org.json.JSONArray(confirmationAnchorMerchantIds))
     }.toString()
 
     companion object {
@@ -80,6 +104,20 @@ data class DwellAttempt(
                 initialLng = if (o.has("initialLng") && !o.isNull("initialLng")) o.getDouble("initialLng") else null,
                 initialAccuracyM = if (o.has("initialAccuracyM") && !o.isNull("initialAccuracyM")) o.getDouble("initialAccuracyM").toFloat() else null,
                 initialElapsedNanos = if (o.has("initialElapsedNanos") && !o.isNull("initialElapsedNanos")) o.getLong("initialElapsedNanos") else null,
+                entryObservation = observationFromJson(o.optJSONObject("entryObservation")),
+                entryReceiptNanos = o.optLong("entryReceiptNanos", 0L),
+                supportingObservation = observationFromJson(o.optJSONObject("supportingObservation")),
+                quarantineNanos = o.optLong("quarantineNanos", 0L),
+                lastUncertainExitNanos = o.optLong("lastUncertainExitNanos", 0L),
+                motionBoundaryNanos = o.optLong("motionBoundaryNanos", 0L),
+                stopProvenThroughNanos = o.optLong("stopProvenThroughNanos", 0L),
+                motionRecheck = o.optBoolean("motionRecheck", false),
+                confirmationCandidateId = o.optString("confirmationCandidateId", "").ifEmpty { null },
+                confirmationCandidateSampleNanos = o.optLong("confirmationCandidateSampleNanos", 0L),
+                confirmationAnchorCreatedAtMillis = o.optLong("confirmationAnchorCreatedAtMillis", 0L),
+                confirmationAnchorMerchantIds = o.optJSONArray("confirmationAnchorMerchantIds")?.let { a ->
+                    (0 until a.length()).map { a.getString(it) }
+                } ?: emptyList(),
             )
         } catch (_: Exception) {
             null
@@ -98,7 +136,7 @@ object DwellAlarms {
     private const val EXTRA_NEXT_DOOR = "next_door"
     private const val PREFS = "swipewise_dwell_armed"
     private const val PREFS_ATTEMPTS = "swipewise_dwell_attempts"
-    private const val OVERDUE_GRACE_NANOS = 30_000_000_000L // 30s grace for alarm firing delay
+    internal const val OVERDUE_GRACE_NANOS = 30_000_000_000L // 30s grace for alarm firing delay
 
     private val rng = Random()
 
@@ -138,7 +176,7 @@ object DwellAlarms {
             isAbandonedFetching(attempt)
     }
 
-    private fun getAttemptRaw(context: Context, geofenceId: String): DwellAttempt? {
+    internal fun getAttemptRaw(context: Context, geofenceId: String): DwellAttempt? {
         val raw = prefsAttempts(context).getString(geofenceId, null) ?: return null
         return DwellAttempt.fromJson(raw)
     }
@@ -150,6 +188,7 @@ object DwellAlarms {
     ): DwellAttempt? {
         val attempt = getAttemptRaw(context, geofenceId) ?: return null
         if (isExpiredOrInvalid(context, geofenceId, attempt, nowElapsedNanos)) {
+            ArrivalObserver.invalidated(context, attempt, nowElapsedNanos)
             cancel(context, geofenceId, attempt.token)
             return null
         }
@@ -167,6 +206,7 @@ object DwellAlarms {
         if (attempt.token != token) return null // Never cancel a newer token on mismatch
         if (isExpiredOrInvalid(context, geofenceId, attempt, nowElapsedNanos)) {
             // Owned attempt failed validation: discard/cancel THAT token only
+            ArrivalObserver.invalidated(context, attempt, nowElapsedNanos)
             cancel(context, geofenceId, attempt.token)
             return null
         }
@@ -210,6 +250,7 @@ object DwellAlarms {
         val existing = getAttemptRaw(context, geofenceId)
         if (existing != null) {
             if (isExpiredOrInvalid(context, geofenceId, existing, nowElapsedNanos)) {
+                ArrivalObserver.invalidated(context, existing, nowElapsedNanos)
                 cancel(context, geofenceId, existing.token)
             } else if (!recheck && !nextDoor && isArmed(context, geofenceId, nowElapsedNanos)) {
                 WalkinLog.w(context, "dwell arm $geofenceId: already active with token ${existing.token}; keeping dwell countdown")
@@ -232,19 +273,23 @@ object DwellAlarms {
         var initLng: Double? = if (recheck) existing?.initialLng else null
         var initAcc: Float? = if (recheck) existing?.initialAccuracyM else null
         var initElapsed: Long? = if (recheck) existing?.initialElapsedNanos else null
+        val entry = triggeringLocation?.observation()?.takeUnless { ArrivalPolicy.isInvalidFix(it) }
 
-        if (!recheck && triggeringLocation != null && triggeringLocation.hasAccuracy() &&
-            triggeringLocation.accuracy <= StoreResolver.MAX_ACCURACY_M
+        if (!recheck && entry != null &&
+            entry.accuracyM <= StoreResolver.MAX_ACCURACY_M
         ) {
-            val ageNanos = nowElapsedNanos - triggeringLocation.elapsedRealtimeNanos
+            val ageNanos = nowElapsedNanos - entry.elapsedRealtimeNanos
             if (ageNanos in 0..(15_000L * 1_000_000L)) {
-                initLat = triggeringLocation.latitude
-                initLng = triggeringLocation.longitude
-                initAcc = triggeringLocation.accuracy
-                initElapsed = triggeringLocation.elapsedRealtimeNanos
+                initLat = entry.lat
+                initLng = entry.lng
+                initAcc = entry.accuracyM
+                initElapsed = entry.elapsedRealtimeNanos
             }
         }
 
+        val meta = GeofenceMetadataStore(context).read(geofenceId)
+        val support = if (meta != null) ArrivalEvidence.support(context, meta, entry, nowElapsedNanos) else null
+        val confirmationVisit = if (confirmation && !recheck) VisitLock.read(context) else null
         val attempt = DwellAttempt(
             token = token,
             geofenceId = geofenceId,
@@ -261,6 +306,21 @@ object DwellAlarms {
             initialLng = initLng,
             initialAccuracyM = initAcc,
             initialElapsedNanos = initElapsed,
+            entryObservation = if (recheck) existing?.entryObservation else entry,
+            entryReceiptNanos = if (recheck) existing?.entryReceiptNanos ?: 0L else nowElapsedNanos,
+            supportingObservation = if (recheck) existing?.supportingObservation else support,
+            quarantineNanos = if (recheck) existing?.quarantineNanos ?: 0L else 0L,
+            lastUncertainExitNanos = if (recheck) existing?.lastUncertainExitNanos ?: 0L else 0L,
+            motionBoundaryNanos = if (recheck) existing?.motionBoundaryNanos ?: 0L else 0L,
+            stopProvenThroughNanos = if (recheck) existing?.stopProvenThroughNanos ?: 0L else 0L,
+            motionRecheck = if (recheck) existing?.motionRecheck ?: false else false,
+            confirmationCandidateId = if (recheck) existing?.confirmationCandidateId else confirmationVisit?.nextDoorCandidateId,
+            confirmationCandidateSampleNanos = if (recheck) existing?.confirmationCandidateSampleNanos ?: 0L
+                else confirmationVisit?.candidateSampleNanos ?: 0L,
+            confirmationAnchorCreatedAtMillis = if (recheck) existing?.confirmationAnchorCreatedAtMillis ?: 0L
+                else confirmationVisit?.createdAtMillis ?: 0L,
+            confirmationAnchorMerchantIds = if (recheck) existing?.confirmationAnchorMerchantIds ?: emptyList()
+                else confirmationVisit?.merchantIds ?: emptyList(),
         )
 
         saveAttempt(context, attempt)
@@ -269,6 +329,7 @@ object DwellAlarms {
             .apply()
 
         scheduleAlarm(context, geofenceId, dwellSeconds, attempt)
+        if (!(recheck && existing != null)) ArrivalObserver.armed(context, attempt, meta, triggeringLocation, dwellSeconds)
         return attempt
     }
 
@@ -279,6 +340,7 @@ object DwellAlarms {
         attempt: DwellAttempt,
         priorObservation: FixObservation?,
         nowElapsedNanos: Long = SystemClock.elapsedRealtimeNanos(),
+        motionRecheck: Boolean = false,
     ): DwellAttempt? {
         val validated = validateAttempt(context, geofenceId, attempt.token, nowElapsedNanos) ?: return null
         if (validated.phase != AttemptPhase.FETCHING_INITIAL) return null
@@ -291,6 +353,9 @@ object DwellAlarms {
             initialLng = priorObservation?.lng ?: validated.initialLng,
             initialAccuracyM = priorObservation?.accuracyM ?: validated.initialAccuracyM,
             initialElapsedNanos = priorObservation?.elapsedRealtimeNanos ?: validated.initialElapsedNanos,
+            motionBoundaryNanos = maxOf(RecentMotionStore.boundary(context, validated),
+                if (motionRecheck) priorObservation?.elapsedRealtimeNanos ?: nowElapsedNanos else 0L),
+            motionRecheck = validated.motionRecheck || motionRecheck,
         )
         saveAttempt(context, updated)
         prefs(context).edit()
@@ -331,12 +396,15 @@ object DwellAlarms {
         }
     }
 
-    fun cancel(context: Context, geofenceId: String, token: Long? = null) {
+    fun cancel(context: Context, geofenceId: String, token: Long? = null, consumeConfirmation: Boolean = true) {
         val existing = getAttemptRaw(context, geofenceId)
         if (token != null && existing != null && existing.token != token) {
             // Token mismatch: does not own this attempt (e.g. replacement attempt exists)
             return
         }
+        if (token == null && existing != null) ArrivalObserver.cancelled(context, existing, DiagnosticsReport.Outcome.CANCELLED_INVALIDATED)
+        if (consumeConfirmation && existing != null) VisitLock.consumeConfirmation(context, existing)
+        if (existing != null) DwellCheckReceiver.cancelAcquisition(geofenceId, existing.token)
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         am.cancel(pendingIntent(context, geofenceId, existing?.token ?: 0L))
         markFired(context, geofenceId)
@@ -369,6 +437,13 @@ object DwellAlarms {
 
     private fun saveAttempt(context: Context, attempt: DwellAttempt) {
         prefsAttempts(context).edit().putString(attempt.geofenceId, attempt.toJson()).apply()
+    }
+
+    fun updateEvidence(context: Context, attempt: DwellAttempt, update: (DwellAttempt) -> DwellAttempt): DwellAttempt? {
+        val current = validateAttempt(context, attempt.geofenceId, attempt.token) ?: return null
+        val updated = update(current)
+        saveAttempt(context, updated)
+        return updated
     }
 
     private fun generateToken(): Long {

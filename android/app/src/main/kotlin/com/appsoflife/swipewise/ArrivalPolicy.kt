@@ -41,6 +41,10 @@ data class ArrivalDecision(
 
 object ArrivalPolicy {
     const val MAX_ACCURACY_M = 50.0f
+    /// Approximate ("location uncertain") advice only. Nov 2026 field logs: real
+    /// stops entered at 55–56 m; wrong-place coarse entries were 91–100 m. Pilot
+    /// value; every location-confirmed path keeps [MAX_ACCURACY_M].
+    const val MAX_APPROXIMATE_SUPPORT_ACCURACY_M = 75.0f
     const val MAX_STABLE_FIX_ACCURACY_M = 25.0f
     const val MAX_COMBINED_STABILITY_UNCERTAINTY_M = 40.0f
     const val MAX_STATIONARY_UNCERTAINTY_RATE_MPS = 0.6f // Heuristic (disp + acc1 + acc2)/dt <= 0.6 m/s
@@ -58,12 +62,35 @@ object ArrivalPolicy {
     const val AR_WALK_WINDOW_NANOS = 2L * 60L * 1_000_000_000L // 2 minutes
     const val AR_DRIVE_LONG_WINDOW_NANOS = 2L * 3600L * 1_000_000_000L // 2 hours
 
-    private fun isInvalidFix(fix: FixObservation): Boolean =
+    fun isInvalidFix(fix: FixObservation): Boolean =
         fix.lat.isNaN() || fix.lng.isNaN() || !fix.lat.isFinite() || !fix.lng.isFinite() ||
             fix.lat < -90.0 || fix.lat > 90.0 || fix.lng < -180.0 || fix.lng > 180.0 ||
             !fix.hasAccuracy || fix.accuracyM.isNaN() || fix.accuracyM <= 0f || !fix.accuracyM.isFinite() ||
             (fix.speedMps != null && (fix.speedMps.isNaN() || fix.speedMps < 0f || !fix.speedMps.isFinite())) ||
             fix.elapsedRealtimeNanos <= 0L
+
+    fun isFresh(fix: FixObservation, nowElapsedNanos: Long): Boolean =
+        !isInvalidFix(fix) && fix.accuracyM <= MAX_ACCURACY_M &&
+            nowElapsedNanos - fix.elapsedRealtimeNanos in 0..MAX_FIX_AGE_NANOS
+
+    fun independentlyStable(prior: FixObservation?, current: FixObservation): Boolean {
+        if (prior == null || isInvalidFix(prior) || isInvalidFix(current)) return false
+        val interval = current.elapsedRealtimeNanos - prior.elapsedRealtimeNanos
+        if (interval !in MIN_INDEPENDENT_INTERVAL_NANOS..MAX_BASELINE_INTERVAL_NANOS) return false
+        val seconds = interval / 1_000_000_000.0
+        val displacement = distanceM(prior.lat, prior.lng, current.lat, current.lng)
+        return prior.accuracyM <= MAX_STABLE_FIX_ACCURACY_M &&
+            current.accuracyM <= MAX_STABLE_FIX_ACCURACY_M &&
+            prior.accuracyM + current.accuracyM <= MAX_COMBINED_STABILITY_UNCERTAINTY_M &&
+            displacement <= MAX_STABLE_DISPLACEMENT_M &&
+            displacement / seconds <= MAX_STABLE_IMPLIED_SPEED_MPS &&
+            (displacement + prior.accuracyM + current.accuracyM) / seconds <= MAX_STATIONARY_UNCERTAINTY_RATE_MPS &&
+            (current.speedMps == null || current.speedMps <= STATIONARY_SPEED_CEILING_MPS)
+    }
+
+    fun reliableExit(fix: FixObservation?, fence: FenceGeometry, nowElapsedNanos: Long): Boolean =
+        fix != null && !isInvalidFence(fence) && isFresh(fix, nowElapsedNanos) &&
+            distanceM(fix.lat, fix.lng, fence.lat, fence.lng) - fix.accuracyM > fence.radiusM
 
     fun isInvalidFence(fence: FenceGeometry): Boolean =
         fence.lat.isNaN() || fence.lng.isNaN() || !fence.lat.isFinite() || !fence.lng.isFinite() ||
@@ -101,11 +128,17 @@ object ArrivalPolicy {
         val maxReach = if (isNextDoor) maxOf(allowed, VisitLock.RADIUS_M.toFloat() + currentFix.accuracyM) else allowed
 
         val ageNanos = nowElapsedNanos - currentFix.elapsedRealtimeNanos
-        if (ageNanos < -FUTURE_SLACK_NANOS) {
+        if (ageNanos < 0L) {
             return decision(ArrivalVerdict.REJECT, DwellOutcome.STALE_FIX, "future_fix")
         }
+        if (distance > maxReach) {
+            return decision(ArrivalVerdict.REJECT, DwellOutcome.OUTSIDE_FENCE, "outside_fence", distance, maxReach)
+        }
+        if (currentFix.speedMps != null && currentFix.speedMps > MOVING_SPEED_MPS && ageNanos > MAX_FIX_AGE_NANOS) {
+            return decision(ArrivalVerdict.REJECT, DwellOutcome.MOVING_RECHECK, "stale_moving_fix", distance, maxReach)
+        }
         if (ageNanos > MAX_FIX_AGE_NANOS) {
-            if (ageNanos <= MAX_IN_FENCE_FIX_AGE_NANOS && distance <= maxReach) {
+            if (!dense && ageNanos <= MAX_IN_FENCE_FIX_AGE_NANOS && distance <= maxReach) {
                 // FusedLocationProvider with BALANCED_POWER_ACCURACY returns the 30-60s old entry fix
                 // when stationary inside the store: proceed with normal evaluation using this in-fence fix!
             } else {
@@ -114,7 +147,7 @@ object ArrivalPolicy {
                     nowElapsedNanos - activity.elapsedRealtimeNanos in 0 until AR_DRIVE_LONG_WINDOW_NANOS
                 return if (driving || isNextDoor || dense) {
                     decision(
-                        ArrivalVerdict.REJECT,
+                        if (dense && !isRecheck && !driving) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT,
                         if (driving) DwellOutcome.MOVING_RECHECK else DwellOutcome.STALE_FIX,
                         if (driving) "stale_fix_while_driving" else if (dense) "stale_fix_dense" else "stale_fix_next_door",
                         distance,
@@ -132,10 +165,6 @@ object ArrivalPolicy {
             }
         }
 
-        if (distance > maxReach) {
-            return decision(ArrivalVerdict.REJECT, DwellOutcome.OUTSIDE_FENCE, "outside_fence", distance, maxReach)
-        }
-
         val hasDefiniteHighSpeed = currentFix.speedMps != null && currentFix.speedMps > MOVING_SPEED_MPS
         val isFreshWalking = activity != null &&
             activity.type == DetectedActivity.WALKING &&
@@ -147,7 +176,7 @@ object ArrivalPolicy {
             (nowElapsedNanos - activity.elapsedRealtimeNanos) < AR_MOTION_WINDOW_NANOS
 
         var hasDisplacementMotion = false
-        var isIndependentlyStable = false
+        val isIndependentlyStable = independentlyStable(priorFix, currentFix)
 
         if (priorFix != null && !isInvalidFix(priorFix) && priorFix.elapsedRealtimeNanos != currentFix.elapsedRealtimeNanos) {
             val dtNanos = currentFix.elapsedRealtimeNanos - priorFix.elapsedRealtimeNanos
@@ -155,25 +184,14 @@ object ArrivalPolicy {
                 val dtSec = dtNanos / 1_000_000_000.0
                 val disp = distanceM(priorFix.lat, priorFix.lng, currentFix.lat, currentFix.lng)
                 val impliedSpeed = disp / dtSec
-                val uncertaintyRate = (disp + priorFix.accuracyM + currentFix.accuracyM) / dtSec
 
                 if (impliedSpeed > MOVING_SPEED_MPS) {
                     hasDisplacementMotion = true
-                } else if (dtNanos <= MAX_BASELINE_INTERVAL_NANOS &&
-                    priorFix.accuracyM <= MAX_STABLE_FIX_ACCURACY_M &&
-                    currentFix.accuracyM <= MAX_STABLE_FIX_ACCURACY_M &&
-                    (priorFix.accuracyM + currentFix.accuracyM) <= MAX_COMBINED_STABILITY_UNCERTAINTY_M &&
-                    disp <= MAX_STABLE_DISPLACEMENT_M &&
-                    impliedSpeed <= MAX_STABLE_IMPLIED_SPEED_MPS &&
-                    uncertaintyRate <= MAX_STATIONARY_UNCERTAINTY_RATE_MPS &&
-                    (currentFix.speedMps == null || currentFix.speedMps <= STATIONARY_SPEED_CEILING_MPS)
-                ) {
-                    isIndependentlyStable = true
                 }
             }
         }
 
-        val hasDefiniteMotion = hasDefiniteHighSpeed || (!isRecheck && isFreshWalking) || isFreshDriving || hasDisplacementMotion
+        val hasDefiniteMotion = hasDefiniteHighSpeed || isFreshDriving || hasDisplacementMotion
 
         if (dense) {
             // Dense streets take minutes to cross. Neither a surviving timer nor

@@ -35,6 +35,7 @@ class NearbySearchResult {
     required this.centerLng,
     required this.coveredM,
     this.partial = false,
+    this.arrivalContext = const [],
   });
 
   final List<NearbyMerchant> merchants;
@@ -44,6 +45,96 @@ class NearbySearchResult {
 
   /// Failed batches/fallback data may name known places, not complete coverage.
   final bool partial;
+
+  /// Footprint evidence is independent of the merchant occurrence kept by dedup.
+  final List<ArrivalContextEvidence> arrivalContext;
+}
+
+class ArrivalContextEvidence {
+  const ArrivalContextEvidence({
+    required this.queryKey,
+    required this.centerLat,
+    required this.centerLng,
+    required this.coveredM,
+    required this.partial,
+    required this.fetchedAt,
+  });
+
+  final String queryKey;
+  final double centerLat;
+  final double centerLng;
+  final double coveredM;
+  final bool partial;
+  final DateTime fetchedAt;
+}
+
+/// The local coverage proxy does not claim discovery coverage outside its circle.
+/// Dense evidence may conservatively tag a known merchant within 150 m.
+Map<String, bool?> resolveArrivalContext({
+  required List<NearbyMerchant> merchants,
+  required List<ArrivalContextEvidence> evidence,
+  required String queryKey,
+  required DateTime now,
+}) {
+  final valid = evidence
+      .where(
+        (e) =>
+            e.queryKey == queryKey &&
+            !e.partial &&
+            e.centerLat.isFinite &&
+            e.centerLng.isFinite &&
+            e.centerLat >= -90 &&
+            e.centerLat <= 90 &&
+            e.centerLng >= -180 &&
+            e.centerLng <= 180 &&
+            e.coveredM.isFinite &&
+            e.coveredM > 0 &&
+            !e.fetchedAt.isAfter(now) &&
+            now.difference(e.fetchedAt) <= const Duration(days: 7),
+      )
+      .toList();
+  final result = <String, bool?>{};
+  for (final m in merchants) {
+    if (!m.lat.isFinite ||
+        !m.lng.isFinite ||
+        m.lat < -90 ||
+        m.lat > 90 ||
+        m.lng < -180 ||
+        m.lng > 180) {
+      result[m.id] = null;
+      continue;
+    }
+    DateTime? newest;
+    bool? dense;
+    for (final e in valid) {
+      final distance = distanceMeters(e.centerLat, e.centerLng, m.lat, m.lng);
+      final candidate = e.coveredM < 150;
+      if (!distance.isFinite ||
+          distance > 150 ||
+          (!candidate && distance > e.coveredM)) {
+        continue;
+      }
+      if (newest == null || e.fetchedAt.isAfter(newest)) {
+        newest = e.fetchedAt;
+        dense = candidate;
+      } else if (e.fetchedAt.isAtSameMomentAs(newest) && dense != candidate) {
+        dense = null;
+      }
+    }
+    result[m.id] = dense;
+  }
+  return result;
+}
+
+bool? clusterArrivalContext(Iterable<bool?> contexts) {
+  var allSparse = true;
+  var any = false;
+  for (final dense in contexts) {
+    any = true;
+    if (dense == true) return true;
+    if (dense == null) allSparse = false;
+  }
+  return any && allSparse ? false : null;
 }
 
 abstract class MerchantSearchProvider {

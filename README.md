@@ -75,9 +75,15 @@ What leaves your phone, and what doesn't:
 - **Backup is opt-in and off by default.** Unless your account already has an existing server
   backup, nothing is uploaded unless you turn it on. When you do, it carries your cards, your edits
   to them and your preferences, [documented field by field](docs/BACKUP_SCHEMA.md).
-- **No tracking, no ads.** Nothing records which cards you're shown, which notifications
-  fire, or what you tap. Crash and diagnostic reports via Firebase Crashlytics (anonymous
-  install ID, session starts); we don't attach wallet or location data.
+- **No tracking, no ads.** Nothing records which cards you're shown or what you tap. Crash
+  and diagnostic reports via Firebase Crashlytics (anonymous install ID, session starts); we
+  don't attach wallet or location data.
+- **Store-alert diagnostics are optional.** Setup asks; once on it works automatically, and
+  Settings turns it off. Reports carry alert
+  timing, coarse location-quality buckets, motion-derived outcomes and Android capability states,
+  with no coordinates, stores, routes, account IDs, cards or raw logs, and aren't linked to your
+  account. Pending data stays on your phone up to 48 h; sent reports expire after 90 days, and you
+  can request deletion. See [docs/nearby.md](docs/nearby.md#store-alert-diagnostics).
 - **Location.** Foreign-travel checks use offline US/Canada country polygons where confident;
   uncertain locations may send precise coordinates to the OS geocoder. Nearby-store searches
   send a location rounded to about 110 m through our service to Google Places.

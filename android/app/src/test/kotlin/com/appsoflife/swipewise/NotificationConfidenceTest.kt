@@ -1,0 +1,84 @@
+package com.appsoflife.swipewise
+
+import android.app.NotificationManager
+import android.content.Context
+import com.google.android.gms.location.LocationServices
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class NotificationConfidenceTest {
+    private val context: Context get() = RuntimeEnvironment.getApplication()
+
+    private fun meta(count: Int, approximate: Boolean) = MerchantMeta(
+        geofenceId = "confidence-fence",
+        options = (1..count).map {
+            MerchantOption("choice-$it", "Choice $it", "Dining", "Card", 3.0)
+        },
+        approximate = approximate,
+    )
+
+    private fun pendingPayload(): String {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val intent = shadowOf(manager.activeNotifications.single().notification.contentIntent).savedIntent
+        return intent.getStringExtra(NotificationHelper.EXTRA_OPTIONS_JSON)!!
+    }
+
+    @Test fun `approximate single and cluster taps retain uncertainty in a versioned envelope`() {
+        val helper = NotificationHelper(context)
+        for (count in listOf(1, 2)) {
+            assertTrue(helper.postDwell(meta(count, approximate = true)))
+            val payload = JSONObject(pendingPayload())
+            assertEquals(1, payload.getInt("version"))
+            assertEquals("approximate", payload.getString("confidence"))
+            assertEquals(count, payload.getJSONArray("options").length())
+            assertEquals("choice-1", payload.getJSONArray("options").getJSONObject(0).getString("merchant_id"))
+        }
+    }
+
+    @Test fun `location resolved advice carries explicit confidence rather than an implicit default`() {
+        assertTrue(NotificationHelper(context).postDwell(meta(1, approximate = false)))
+        val payload = JSONObject(pendingPayload())
+        assertEquals(1, payload.getInt("version"))
+        assertEquals("resolved", payload.getString("confidence"))
+    }
+
+    @Test fun `pending store carries the complete envelope once without rewriting legacy payloads`() {
+        PendingMerchantStore.consume()
+        assertTrue(NotificationHelper(context).postDwell(meta(2, approximate = true)))
+        val payload = pendingPayload()
+        PendingMerchantStore.set(payload)
+        assertEquals(payload, PendingMerchantStore.consume())
+        assertNull(PendingMerchantStore.consume())
+
+        val legacy = """[{"merchant_id":"old-choice","name":"Old choice"}]"""
+        PendingMerchantStore.set(legacy)
+        assertEquals(legacy, PendingMerchantStore.consume())
+        assertNull(PendingMerchantStore.consume())
+    }
+
+    @Test fun `debug notification bridge preserves explicitly requested approximate confidence`() {
+        val plugin = GeofencePlugin()
+        plugin.initialize(context, LocationServices.getGeofencingClient(context))
+        var completed = false
+        plugin.onMethodCall(
+            MethodCall("fireTestNotification", mapOf("approximate" to true)),
+            object : MethodChannel.Result {
+                override fun success(result: Any?) { completed = true }
+                override fun error(code: String, message: String?, details: Any?) { fail(code) }
+                override fun notImplemented() { fail("Bridge not implemented") }
+            },
+        )
+        assertTrue(completed)
+        assertEquals("approximate", JSONObject(pendingPayload()).getString("confidence"))
+    }
+}

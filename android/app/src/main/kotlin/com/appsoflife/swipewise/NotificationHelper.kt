@@ -9,6 +9,7 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 
 class NotificationHelper(private val context: Context) {
@@ -66,10 +67,8 @@ class NotificationHelper(private val context: Context) {
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            // Always carry the full options list as JSON so the Dart side can
-            // pick the right destination (single → reward sheet, cluster →
-            // disambiguation sheet).
-            putExtra(EXTRA_OPTIONS_JSON, optionsJson(meta.options))
+            // Keep uncertainty when either a single-store or cluster tap opens.
+            putExtra(EXTRA_OPTIONS_JSON, notificationPayload(meta))
         }
         val contentIntent = PendingIntent.getActivity(
             context,
@@ -119,10 +118,14 @@ class NotificationHelper(private val context: Context) {
         return "$front, or ${names.last()} — tap to pick"
     }
 
-    private fun optionsJson(options: List<MerchantOption>): String {
+    private fun notificationPayload(meta: MerchantMeta): String {
         val arr = JSONArray()
-        for (o in options) arr.put(o.toJson())
-        return arr.toString()
+        for (o in meta.options) arr.put(o.toJson())
+        return JSONObject()
+            .put("version", 1)
+            .put("confidence", if (meta.approximate) "approximate" else "resolved")
+            .put("options", arr)
+            .toString()
     }
 
     companion object {

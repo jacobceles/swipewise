@@ -25,6 +25,7 @@ import 'cards_screen.dart';
 import 'advisor_screen.dart';
 import 'disambiguation_sheet.dart';
 import 'profile_screen.dart';
+import 'profile/diagnostics_page.dart';
 import 'reward_ranking_sheet.dart';
 import 'widgets/reconciliation_sheet.dart';
 
@@ -68,12 +69,37 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         final restore = _maybeRestoreWallet().catchError((Object _) {});
         await restore.timeout(const Duration(seconds: 10), onTimeout: () {});
         if (!mounted) return;
-        _askPermissionsOnce();
+        await _askPermissionsOnce();
+        if (mounted) await _enableDiagnostics();
         restore.whenComplete(() {
           if (mounted) _syncBanksIfDue();
         });
       }();
     });
+  }
+
+  Future<void> _enableDiagnostics() async {
+    try {
+      // A new install that left setup before its diagnostics question (the
+      // app died, or identity never landed) is not switched on by default.
+      if (await diagnosticsChoicePending(
+        SettingsRepository(ref.read(dataRepositoryProvider)),
+        ref.read(authProvider).userId,
+      )) {
+        return;
+      }
+      await enableDiagnosticsIfOn();
+    } catch (_) {
+      // A missing/broken recorder must never block normal store alerts.
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Store-alert diagnostics unavailable. Check status in Settings.',
+          ),
+        ),
+      );
+    }
   }
 
   /// How stale bank data may get before opening the app syncs it.
@@ -202,9 +228,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       return;
     }
     if (pending) {
+      // Only new users are asked about diagnostics; a choice restored from
+      // their backup already stands.
       await _runSetup(
         userId,
         cards.isEmpty ? FlowStep.cards : FlowStep.cardsAdded,
+        askDiagnostics: await settings.getDiagnosticsSharing(userId) == null,
       );
       if (mounted) {
         await ref.read(setupPendingProvider.notifier).set(false);
@@ -219,14 +248,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
   bool _setupShowing = false;
 
-  Future<void> _runSetup(String userId, FlowStep start) async {
+  Future<void> _runSetup(
+    String userId,
+    FlowStep start, {
+    bool askDiagnostics = false,
+  }) async {
     if (_setupShowing) return;
     _setupShowing = true;
     ref.read(permissionGateCompleteProvider.notifier).hold();
     try {
       final offered = await Navigator.of(context).push<bool>(
         PageRouteBuilder(
-          pageBuilder: (_, _, _) => SetupFlow(start: start),
+          pageBuilder: (_, _, _) => SetupFlow(
+            start: start,
+            chooseDiagnostics: askDiagnostics
+                ? (on) => chooseDiagnostics(
+                    SettingsRepository(ref.read(dataRepositoryProvider)),
+                    userId,
+                    on,
+                  )
+                : null,
+          ),
           transitionsBuilder: (_, anim, _, child) =>
               FadeTransition(opacity: anim, child: child),
         ),
@@ -320,12 +362,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   Future<void> _consumePendingMerchant() async {
     try {
       final pending = await GeofenceChannel.consumePendingMerchant();
-      if (pending == null || pending.isEmpty || !mounted) return;
-      if (pending.length > 1) {
-        await showDisambiguationSheet(context, options: pending);
+      if (pending == null || pending.options.isEmpty || !mounted) return;
+      if (pending.options.length > 1) {
+        await showDisambiguationSheet(
+          context,
+          options: pending.options,
+          confidence: pending.confidence,
+        );
         return;
       }
-      final only = pending.single;
+      final only = pending.options.single;
       final cat = only.category;
       if (cat == null || cat.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -338,6 +384,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         label: cat,
         primary: RewardRankingPrimary.brand,
         merchantName: only.name,
+        locationUncertain: pending.isUncertain,
       );
     } catch (_) {
       // Channel call may fail before native side is wired; ignore.

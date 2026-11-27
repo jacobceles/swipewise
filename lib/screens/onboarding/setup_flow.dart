@@ -25,6 +25,7 @@ enum FlowStep {
   location, // 4
   locationBlocked, // 4-blocked
   always, // 5, Play's background-location disclosure
+  diagnostics, // new users only: share store-alert diagnostics?
   done, // 6
   alertsOff, // 6b
   noCards, // 6c
@@ -170,8 +171,14 @@ class SetupFlow extends ConsumerStatefulWidget {
     super.key,
     required this.start,
     this.readPerms = Perms.read,
+    this.chooseDiagnostics,
   });
   final FlowStep start;
+
+  /// Set for a new user only: they are asked once, before the closing summary
+  /// (or before leaving, if they never reach it), whether to share store-alert
+  /// diagnostics, and their answer is passed here.
+  final Future<void> Function(bool share)? chooseDiagnostics;
 
   /// Injectable so widget tests can run without Android's permission plugins.
   final Future<Perms> Function() readPerms;
@@ -186,6 +193,11 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
   Perms _perms = const Perms();
   bool _offered = false;
   bool _busy = false;
+
+  /// Still owed the diagnostics question, and where it leads on to (null:
+  /// out of setup).
+  late bool _askDiagnostics = widget.chooseDiagnostics != null;
+  FlowStep? _afterDiagnostics;
 
   /// Waiting on the user in Android Settings: re-decide on return.
   bool _inSettings = false;
@@ -229,6 +241,11 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
   }
 
   void _go(FlowStep step) {
+    if (_askDiagnostics &&
+        (step == FlowStep.done || step == FlowStep.alertsOff)) {
+      _afterDiagnostics = step;
+      step = FlowStep.diagnostics;
+    }
     if (_isAlertStep(step)) _offered = true;
     setState(() => _step = step);
   }
@@ -237,7 +254,27 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
   FlowStep _afterGrant(FlowStep next) =>
       next == FlowStep.done && !_perms.alertsOn ? FlowStep.alertsOff : next;
 
-  void _finish() => Navigator.of(context).pop(_offered);
+  void _finish() {
+    if (_askDiagnostics) {
+      if (_step != FlowStep.diagnostics) _afterDiagnostics = null;
+      setState(() => _step = FlowStep.diagnostics);
+      return;
+    }
+    Navigator.of(context).pop(_offered);
+  }
+
+  /// Either answer moves on; a failing native call never holds setup back.
+  Future<void> _answerDiagnostics(bool share) => _run(() async {
+    try {
+      await widget.chooseDiagnostics!(share).timeout(
+        const Duration(seconds: 5),
+      );
+    } catch (_) {}
+    if (!mounted) return;
+    _askDiagnostics = false;
+    final next = _afterDiagnostics;
+    next == null ? _finish() : _go(next);
+  });
 
   Future<void> _run(Future<void> Function() action) async {
     if (_busy) return;
@@ -628,6 +665,52 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
           onPrimary: _askAlways,
           secondary: 'Not now',
           onSecondary: () => _go(FlowStep.alertsOff),
+        );
+
+      case FlowStep.diagnostics:
+        return ObScreen(
+          tracker: tracker,
+          busy: _busy,
+          hero: const _DiagnosticsHero(),
+          equalButtons: true,
+          content: [
+            const ObHeading(
+              title: 'Help make store alerts more reliable',
+              body:
+                  'SwipeWise can send short reports about how its store alerts '
+                  'behaved: whether an alert arrived on time, was held back '
+                  'because you seemed to be driving, or was blocked by battery '
+                  'or notification settings.',
+            ),
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: 'Never included:',
+                    style: AppText.bodyMd(
+                      color: AppColors.foreground,
+                    ).copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const TextSpan(
+                    text:
+                        ' your location, store names, routes, your account, '
+                        'device or advertising IDs, your cards or rewards.',
+                  ),
+                ],
+              ),
+              style: AppText.bodyMd(color: Ob.muted),
+            ),
+            Text(
+              "Reports aren't linked to you and are only used to fix and "
+              'improve alerts. You can turn this off any time in Profile → '
+              'Share store-alert diagnostics.',
+              style: AppText.bodyMd(color: Ob.muted),
+            ),
+          ],
+          primary: 'Share diagnostics',
+          onPrimary: () => _answerDiagnostics(true),
+          secondary: 'Not now',
+          onSecondary: () => _answerDiagnostics(false),
         );
 
       case FlowStep.done:
@@ -1617,6 +1700,23 @@ class _NightHero extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// One medal over a quiet glow, for the diagnostics question.
+class _DiagnosticsHero extends StatelessWidget {
+  const _DiagnosticsHero();
+
+  @override
+  Widget build(BuildContext context) {
+    return const ObHero(
+      height: 120,
+      top: Ob.inkTeal,
+      glows: [Glow(Ob.teal, 60, -40, 240, 160, 0.3)],
+      child: Center(
+        child: Medal(icon: LucideIcons.activity, from: Ob.teal, to: Ob.sky),
       ),
     );
   }

@@ -125,6 +125,12 @@ def arms(events, since):
             FENCE in e['data'] and e['data'][FENCE]['phase'] == 'ARMED']
 
 
+def real_enter(events, since):
+    return [e for e in events if e['stage'] == 'qualification' and e['elapsed_ns'] > since and
+            e['data']['stage'] == 'ENTER' and e['data']['fence'] == FENCE and
+            since < e['data']['observed_elapsed_ns'] <= e['elapsed_ns']]
+
+
 def episode(native, listener, since, baseline_seq, end_seq, muted):
     """Raw, ordered, run-bound collector evidence; no missing-stage no-post pass."""
     require(native and listener, 'EMPTY_OBSERVATIONS')
@@ -133,7 +139,8 @@ def episode(native, listener, since, baseline_seq, end_seq, muted):
     require(len(seed) == 1, 'SEED_READBACK_MISSING_OR_DUPLICATED')
     data = seed[0]['data']
     require(data == {'action': 'seed-muted' if muted else 'unmute-register',
-                     'wallet_count': 2, 'dwell_seconds': DWELL_SECONDS, 'card_name': 'Qualification Dining',
+                     'wallet_count': 2, 'dwell_seconds': DWELL_SECONDS, 'gas_dwell_seconds': 10,
+                     'card_name': 'Qualification Dining',
                      'rate': 3.0, 'currency': 'USD', 'muted': muted,
                      'cache_current_complete': True, 'remote_search_calls': 0,
                      'remote_catalog_disabled': True}, 'NORMAL_RANKING_OR_SEED')
@@ -146,8 +153,7 @@ def episode(native, listener, since, baseline_seq, end_seq, muted):
             zone['options'][0]['best_rate'] == 3 and zone['options'][0]['best_currency'] == 'USD' and
             zone['options'][0].get('muted', False) is muted, 'NORMAL_MANAGER_PAYLOAD')
     results = [e for e in items if e['stage'] == 'register_result']
-    require(len(results) == 1 and results[0]['data']['count'] == 1 and
-            results[0]['data']['diagnostics'].count('REGISTRATION_OK value=1') == (1 if muted else 2),
+    require(len(results) == 1 and results[0]['data']['count'] == 1,
             'ACTUAL_GMS_TASK_COMPLETION')
     armed = arms(items, since)
     require(len(armed) == 1, 'NO_UNIQUE_REAL_ENTER_ARM')
@@ -165,9 +171,11 @@ def episode(native, listener, since, baseline_seq, end_seq, muted):
     require(len(requests) == len(samples) == 1, 'DEFAULT_VERIFICATION_MISSING_OR_RECHECK')
     req, verification = requests[0], samples[0]
     require(req['data']['delegate'] == 'DefaultLocationProvider' and req['data']['priority'] == 102 and
-            req['data']['duration_ms'] == 8000 and req['data']['max_age_ms'] == 15000 and
-            req['data']['attempts'][FENCE]['token'] == attempt['token'] and
-            verification['data']['attempts'][FENCE]['token'] == attempt['token'], 'DEFAULT_BALANCED_VERIFIER')
+             req['data']['duration_ms'] == 8000 and req['data']['max_age_ms'] == 15000 and
+             req['data']['attempts'][FENCE]['token'] == attempt['token'] and
+             verification['data']['attempts'][FENCE]['token'] == attempt['token'] and
+             req['data']['attempts'][FENCE]['phase'] == 'FETCHING_INITIAL' and
+             verification['data']['attempts'][FENCE]['phase'] == 'FETCHING_INITIAL', 'DEFAULT_BALANCED_VERIFIER')
     fix = verification['data']['sample']
     require(fix.get('available') is True and fix['provider'] == 'fused' and fix['is_mock'] is False and
             0 <= fix['observed_elapsed_ns'] - fix['elapsed_realtime_ns'] <= 15_000_000_000 and
@@ -177,17 +185,29 @@ def episode(native, listener, since, baseline_seq, end_seq, muted):
                           math.radians(fix['lon'] - LON) * 6371000 * math.cos(math.radians(LAT)))
     require(distance <= 100 and req['elapsed_ns'] >= attempt['scheduledDueElapsedNanos'] - 1_000_000_000,
             'PREMATURE_OR_OUTSIDE_VERIFICATION')
-    logs = [e['data']['text'] for e in items if e['stage'] == 'walkin']
-    require(logs, 'NATIVE_LOG_MISSING')
-    log = logs[-1]
-    require(f'fence ENTER {FENCE} acc=' in log and
-            'verdict=VERIFIED, outcome=POSTED' in log, 'REAL_ENTER_OR_PRECISE_DECISION_MISSING')
-    require(log.count(f'fence ENTER {FENCE} acc=') == (1 if muted else 2), 'REAL_ENTER_COUNT')
     outcome = 'MUTED' if muted else 'POSTED'
-    require(f'dwell {FENCE}: {outcome.lower()} Qualification Restaurant' in log, 'TERMINAL_OUTCOME_MISSING')
-    diagnostics = [e['data']['text'] for e in items if e['stage'] == 'diagnostics']
-    require(diagnostics and diagnostics[-1].splitlines()[-1].endswith(f'OUTCOME_{outcome}'),
-            'TERMINAL_DIAGNOSTIC_MISMATCH')
+    observations = [e for e in items if e['stage'] == 'qualification']
+    require(all(since < e['data']['observed_elapsed_ns'] <= e['elapsed_ns'] for e in observations
+                if e['data']['stage'] in ('REGISTERED', 'ENTER')), 'STALE_OR_FUTURE_SOURCE_EVENT')
+    observations = [e['data'] for e in observations]
+    registrations = [e for e in observations if e['stage'] == 'REGISTERED']
+    enters = [e for e in observations if e['stage'] == 'ENTER']
+    decisions = [e for e in observations if e['stage'] == 'DECISION']
+    outcomes = [e for e in observations if e['stage'] == 'OUTCOME']
+    require(len(registrations) == 1 and registrations[0]['fence'] == FENCE and
+            registrations[0]['token'] is None and
+            registrations[0]['observed_elapsed_ns'] <= results[0]['elapsed_ns'], 'ACTUAL_GMS_TASK_COMPLETION')
+    require(len(enters) == 1 and enters[0]['fence'] == FENCE and
+            enters[0]['token'] is None and
+            enters[0]['observed_elapsed_ns'] <= attempt['createdAtElapsedNanos'], 'REAL_ENTER_COUNT')
+    require(len(decisions) == 1 and decisions[0]['fence'] == FENCE and
+            decisions[0]['token'] == attempt['token'] and decisions[0]['verdict'] == 'VERIFIED' and
+            decisions[0]['outcome'] == 'POSTED' and
+            decisions[0]['observed_elapsed_ns'] >= verification['elapsed_ns'], 'VERIFIED_DECISION_MISSING')
+    require(len(outcomes) == 1 and outcomes[0]['fence'] == FENCE and
+            outcomes[0]['token'] == attempt['token'] and outcomes[0]['outcome'] == outcome and
+            decisions[0]['observed_elapsed_ns'] <= outcomes[0]['observed_elapsed_ns'],
+            'TERMINAL_OUTCOME_MISMATCH')
     poster = [e for e in items if e['stage'] == 'poster_call']
     returned = [e for e in items if e['stage'] == 'poster_result']
     require(len(poster) == len(returned) == (0 if muted else 1), 'NATIVE_POSTER_COUNT')
@@ -224,6 +244,10 @@ def episode(native, listener, since, baseline_seq, end_seq, muted):
                 end['data']['active'][0]['key'] == item['key'], 'CORRECT_ANDROID_NOTIFICATION')
     else:
         require(end['data']['active'] == [], 'NEGATIVE_ACTIVE_NOTIFICATION')
+        before = [e for e in items if e['stage'] == 'muted_cooldown_before']
+        after = [e for e in items if e['stage'] == 'muted_cooldown_after']
+        require(len(before) == len(after) == 1 and before[0]['data'] == after[0]['data'] == {'timestamp': None},
+                'MUTED_COOLDOWN_CHANGED')
     require(any(e['stage'] == 'attempts' and e['data'] == {} and
                 e['elapsed_ns'] > verification['elapsed_ns'] for e in items), 'ATTEMPT_NOT_CLEARED')
     return {'status': 'PASS', 'terminal': outcome, 'native_poster_calls': len(poster),
@@ -292,7 +316,7 @@ def run(owner, fixture_apk, instrumentation_apk, observer_apk, result):
         native = wait_native(owner, lambda es: sum(e['stage'] == 'command_done' for e in es) > index, 60)
         result['routes'].append(static(owner, f'{action}-unassisted', LAT, LON, 120))
         native = read_native(owner)
-        if not arms(native, since):
+        if not real_enter(native, since):
             capture_state(owner, f'{action}-no-enter-unassisted')
             if not result.get('companion_high_accuracy_demand'):
                 probe.start_activity(owner, 'supply')
@@ -300,9 +324,10 @@ def run(owner, fixture_apk, instrumentation_apk, observer_apk, result):
             result['routes'].append(static(owner, f'{action}-companion-demand', LAT, LON, 120))
             native = read_native(owner)
         armed = arms(native, since)
-        if not armed:
+        if not real_enter(native, since):
             capture_state(owner, f'{action}-no-enter-with-demand')
             raise InfrastructureError('REAL_GMS_ADD_SUCCEEDED_BUT_NO_ENTER_WITHIN_BOUNDED_STIMULI')
+        require(armed, 'REAL_ENTER_DID_NOT_ARM')
         arm = armed[0]['data'][FENCE]
         now = native[-1]['elapsed_ns']
         remaining = (arm['createdAtElapsedNanos'] + WINDOW_NS - now) / 1e9 + 5

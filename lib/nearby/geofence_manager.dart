@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import '../api/brand_resolver.dart';
@@ -11,6 +10,7 @@ import '../models/insights.dart';
 import '../models/reward_category.dart';
 import '../util/logger.dart';
 import 'category_label_resolver.dart';
+import 'diagnostics_state.dart';
 import 'geofence_channel.dart';
 import 'google_places_provider.dart'
     show PlacesNetworkTransient, PlacesUpstreamError;
@@ -71,20 +71,9 @@ class GeofenceManager {
   /// before this mapping that setting changed nothing.
   static const Set<String> bigBoxLabels = {'Department Stores', 'Wholesale'};
 
-  // RC2 coverage-gap beacon. On a failed re-register we deliberately keep the
-  // last-good fence set (see the empty/catch paths below) — correct, but a
-  // *silent* miss window if the user has since driven far. Fire a distinct
-  // diagnostic non-fatal only when that kept set is BOTH this old AND this far
-  // from the current best-known fix, so it flags real travel gaps (a new city,
-  // a dead travel cell) rather than the transient Places blips the worker's
-  // backoff already recovers from.
-  static const Duration coverageGapMinAge = Duration(minutes: 30);
-  static const double coverageGapMinDistanceKm = 10; // ≈ boundaryMaxM
-  static const String _kLastRegister = 'geofence_last_register';
   // Native GeofencePlugin.registerSet raises this PlatformException code when
   // Google Play services is missing/disabled — geofences can never register,
-  // so it routes to the geofence_degraded beacon rather than the generic
-  // register-failed path.
+  // so it is logged as degraded rather than as a generic register failure.
   static const String _kGmsUnavailable = 'GMS_UNAVAILABLE';
 
   /// Idempotent. On app open this fetches a location fix, refreshes the merchant
@@ -179,6 +168,8 @@ class GeofenceManager {
       await _trace('trigger=$trigger no cards -> unregistered all');
       return true;
     }
+    // Where the merchants came from; null until a cache read has run.
+    String? source;
     try {
       final fix = await location.getOneShot(ask: false);
       final queryKey = nearbyQueryKey(categoryIds, radiusMi);
@@ -188,7 +179,7 @@ class GeofenceManager {
         queryKey: queryKey,
         allowDegraded: true,
       );
-      var source = 'cache';
+      source = 'cache';
       Object? searchError;
       if (area == null) {
         source = 'search';
@@ -212,7 +203,10 @@ class GeofenceManager {
             lng: fix.lng,
             queryKey: queryKey,
           );
-          if (fallback == null) rethrow;
+          if (fallback == null) {
+            source = 'search_failed';
+            rethrow;
+          }
           area = fallback;
           source = 'stale_cache';
           searchError = e;
@@ -231,11 +225,7 @@ class GeofenceManager {
         await _trace(
           'trigger=$trigger source=$source found nothing -> kept last fences',
         );
-        await _beacon(
-          trigger,
-          await GeofenceChannel.getRegisteredCount(),
-          countMeaningful: false,
-        );
+        await _observeHealth(source, keptLastFences: true);
         await GeofenceChannel.requestRefresh(
           userId: userId,
           accountEpoch: accountEpoch,
@@ -275,9 +265,12 @@ class GeofenceManager {
         dwellByCategory,
         brandResolver,
         mutedIds: mutedIds,
-        dense: area.partial || !area.coveredM.isFinite || area.coveredM <= 0
-            ? null
-            : isDenseWalkinArea(area.coveredM, partial: false),
+        merchantContext: resolveArrivalContext(
+          merchants: merchants,
+          evidence: area.arrivalContext,
+          queryKey: queryKey,
+          now: DateTime.now(),
+        ),
       );
       final bLat = double.parse(fix.lat.toStringAsFixed(3));
       final bLng = double.parse(fix.lng.toStringAsFixed(3));
@@ -330,8 +323,11 @@ class GeofenceManager {
         'overlapping=${_overlappingPairs(cappedClusters)} '
         'boundary=${boundary['radius_m']}m needs_refresh=$needsRefresh',
       );
-      await _beacon(trigger, count, countMeaningful: merchants.isNotEmpty);
-      await _recordSuccessfulRegistration(userId, fix.lat, fix.lng);
+      await _observeHealth(
+        source,
+        count: count,
+        countMeaningful: merchants.isNotEmpty,
+      );
       return true; // Failures are retried; degraded coverage has its own deadline.
     } catch (e, st) {
       if (e is PlatformException && e.code == 'STALE_ACCOUNT') return true;
@@ -349,16 +345,16 @@ class GeofenceManager {
       }
       if (e is PlatformException && e.code == _kGmsUnavailable) {
         // Play services missing/disabled: not a transient register failure —
-        // the GeofencingClient can never register. Fire the existing degraded
-        // beacon (not geofence_register_failed) and let the worker retry in
-        // case Play services is later updated/re-enabled.
+        // the GeofencingClient can never register. Report it as unavailable
+        // and let the worker retry in case Play services is later
+        // updated/re-enabled.
         Log.e(
           'geofence',
           'Google Play services unavailable; geofencing degraded',
           e,
           st,
         );
-        await _beacon(trigger, 0, countMeaningful: false, gmsUnavailable: true);
+        await _observeHealth(source);
         await _trace('trigger=$trigger FAILED: Play services unavailable');
         return false;
       }
@@ -366,124 +362,71 @@ class GeofenceManager {
       await GeofenceChannel.walkinLog(
         'geofence: trigger=$trigger FAILED: ${e.runtimeType}: $e',
       );
-      // `trigger` (app/sync/background) names which re-registration path
-      // failed in the field — the A2-F1 blind spot we couldn't see before.
-      FirebaseCrashlytics.instance.setCustomKey('geofence_trigger', trigger);
-      // A network blip is not a fault: the worker retries once it's back.
-      if (e is! PlacesNetworkTransient) {
-        // ignore: unawaited_futures
-        FirebaseCrashlytics.instance.recordError(
-          e,
-          st,
-          reason: 'geofence_register_failed',
-          fatal: false,
-        );
-      }
-      // RC2: this failure leaves the last-good fence set in place. If that set
-      // is now stale + far, flag the silent-miss window (diagnosis only).
-      await _maybeCoverageGapBeacon(userId, trigger);
+      // This failure leaves the last-good fence set in place.
+      await _observeHealth(source);
       return false;
     }
   }
 
-  /// Pushes geofence health to Crashlytics on each enabled register attempt.
-  /// Records a non-fatal for the *silent* degradation that never throws —
-  /// chiefly permission != always, where background geofences quietly never
-  /// fire (the A2-F1 class). Best-effort: telemetry must never break
-  /// re-registration, so the whole body is guarded.
-  Future<void> _beacon(
-    String trigger,
-    int count, {
-    required bool countMeaningful,
-    bool gmsUnavailable = false,
+  /// Hands arrival health to the native diagnostics recorder, which alone
+  /// decides (by the user's consent) whether to keep it. [source] is where
+  /// merchants came from (null before discovery ran). With no [count] and no
+  /// [keptLastFences] the registration failed. Best-effort: telemetry must
+  /// never affect registration, and native may be absent (tests, isolates).
+  Future<void> _observeHealth(
+    String? source, {
+    int? count,
+    bool countMeaningful = true,
+    bool keptLastFences = false,
   }) async {
     try {
-      final perm = await location.currentPermission();
-      final label = isAlwaysAllowed(perm)
-          ? 'always'
-          : isAtLeastWhileInUse(perm)
-          ? 'whileInUse'
-          : 'denied';
-      final c = FirebaseCrashlytics.instance;
-      c.setCustomKey('geofence_trigger', trigger);
-      c.setCustomKey('geofence_permission', label);
-      c.setCustomKey('geofence_fence_count', count);
-      c.setCustomKey('geofence_gms_available', !gmsUnavailable);
-      if (label != 'always' ||
-          (countMeaningful && count == 0) ||
-          gmsUnavailable) {
-        await c.recordError(
-          StateError(
-            'geofence_degraded permission=$label count=$count '
-            'gms=${!gmsUnavailable}',
-          ),
-          StackTrace.current,
-          reason: 'geofence_degraded',
-          fatal: false,
-        );
+      if (keptLastFences) {
+        count = await GeofenceChannel.getRegisteredCount();
+        countMeaningful = false;
       }
+      final DiagnosticsRegistration registration;
+      if (count == null) {
+        registration = DiagnosticsRegistration.unavailable;
+      } else if (count > 0) {
+        registration = await _registrationWithFences();
+      } else {
+        registration = countMeaningful
+            ? DiagnosticsRegistration.unavailable
+            : DiagnosticsRegistration.unknown;
+      }
+      final (discovery, cacheState) = switch (source) {
+        'search' => (DiagnosticsDiscovery.available, DiagnosticsCache.miss),
+        'cache' => (DiagnosticsDiscovery.cacheOnly, DiagnosticsCache.hit),
+        'stale_cache' => (
+          DiagnosticsDiscovery.unavailable,
+          DiagnosticsCache.expired,
+        ),
+        'search_failed' => (
+          DiagnosticsDiscovery.unavailable,
+          DiagnosticsCache.miss,
+        ),
+        _ => (DiagnosticsDiscovery.unknown, DiagnosticsCache.unknown),
+      };
+      await GeofenceChannel.diagnosticsObserveHealth(
+        discovery: discovery,
+        registration: registration,
+        cache: cacheState,
+        incomplete: keptLastFences,
+      );
     } catch (e) {
-      Log.w('geofence', 'beacon failed (non-fatal): $e');
+      Log.w('geofence', 'health observe failed (non-fatal): ${e.runtimeType}');
     }
   }
 
-  /// Persists the center + time of the last *successful* registration so the
-  /// coverage-gap beacon can later measure how stale/far the kept fence set
-  /// has become across process restarts. Center is coarsened to ~110 m (3 dp)
-  /// to match the boundary privacy convention — km-scale distance math is
-  /// unaffected. Best-effort: never breaks a successful register.
-  Future<void> _recordSuccessfulRegistration(
-    String userId,
-    double lat,
-    double lng,
-  ) async {
+  /// Fences are in place; without "always" location they can't fire in the
+  /// background, so that is only partial coverage.
+  Future<DiagnosticsRegistration> _registrationWithFences() async {
     try {
-      await repo.setSetting(
-        userId,
-        _kLastRegister,
-        '${lat.toStringAsFixed(3)},${lng.toStringAsFixed(3)},'
-        '${DateTime.now().toUtc().toIso8601String()}',
-      );
-    } catch (e) {
-      Log.w('geofence', 'record last-register failed (non-fatal): $e');
-    }
-  }
-
-  /// RC2: on a failed re-register, flag the silent-miss window when the kept
-  /// (last-good) fence set is BOTH older than [coverageGapMinAge] AND farther
-  /// than [coverageGapMinDistanceKm] from the current best-known fix — the
-  /// "running on stale far fences" signature that was previously invisible.
-  /// Diagnosis only; the keep-old-fences behavior is unchanged. Best-effort.
-  Future<void> _maybeCoverageGapBeacon(String userId, String trigger) async {
-    try {
-      final raw = await repo.getSetting(userId, _kLastRegister);
-      if (raw == null || raw.isEmpty) return;
-      final parts = raw.split(',');
-      if (parts.length != 3) return;
-      final lat = double.tryParse(parts[0]);
-      final lng = double.tryParse(parts[1]);
-      final at = DateTime.tryParse(parts[2]);
-      if (lat == null || lng == null || at == null) return;
-      final best = await location.lastKnown();
-      if (best == null) return; // no position estimate → can't measure a gap
-      final age = DateTime.now().difference(at);
-      final distKm = _haversineMeters(lat, lng, best.lat, best.lng) / 1000;
-      if (age < coverageGapMinAge || distKm < coverageGapMinDistanceKm) return;
-      final ageMin = age.inMinutes;
-      final distStr = distKm.toStringAsFixed(1);
-      Log.w('geofence', 'coverage_gap age=${ageMin}m dist=${distStr}km');
-      final c = FirebaseCrashlytics.instance;
-      c.setCustomKey('geofence_trigger', trigger);
-      c.setCustomKey('geofence_gap_age_min', ageMin);
-      // ignore: unawaited_futures
-      c.recordError(
-        StateError('coverage_gap age=${ageMin}m'),
-        StackTrace.current,
-        reason: 'geofence_coverage_gap',
-        fatal: false,
-      );
-    } catch (e) {
-      Log.w('geofence', 'coverage_gap beacon failed (non-fatal): $e');
+      return isAlwaysAllowed(await location.currentPermission())
+          ? DiagnosticsRegistration.registered
+          : DiagnosticsRegistration.partial;
+    } catch (_) {
+      return DiagnosticsRegistration.unknown;
     }
   }
 
@@ -576,11 +519,15 @@ class GeofenceManager {
     BrandResolver brandResolver, {
     Set<String> mutedIds = const {},
     bool? dense = false,
+    Map<String, bool?>? merchantContext,
   }) {
     final out = <Map<String, dynamic>>[];
     for (final c in clusters) {
       final primary = c.primary;
       final all = [primary, ...c.others];
+      final clusterDense = merchantContext == null
+          ? dense
+          : clusterArrivalContext(all.map((m) => merchantContext[m.id]));
       // Dwell is the shortest wait among the cluster's stores: the anchor is
       // just the lowest place id, so its kind says nothing about which store
       // the user walks into, and a longer wait would hold back that store's
@@ -685,9 +632,9 @@ class GeofenceManager {
         'lat': primary.lat,
         'lng': primary.lng,
         'radius_m': defaultMerchantRadiusM + footprint,
-        'dwell_seconds': dense == true ? math.max(dwell, 150) : dwell,
+        'dwell_seconds': clusterDense == true ? math.max(dwell, 150) : dwell,
         // Unknown coverage must not downgrade a previously dense native fence.
-        'dense': ?dense,
+        'dense': ?clusterDense,
         'options': options,
       });
     }

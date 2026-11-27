@@ -43,6 +43,10 @@ class SettingsRepository {
   static const _kBackupFingerprint = 'backup_fingerprint';
   static const _kBackupHeldCards = 'backup_held_cards';
 
+  /// The user's explicit store-alert diagnostics choice, 'on' or 'off'.
+  /// Absent until they make one. Backed up; the native state itself is not.
+  static const diagnosticsSharingKey = 'diagnostics_sharing';
+
   /// Settings keys that belong to the *user* and travel with a wallet backup.
   ///
   /// An allowlist, deliberately — not a denylist. Everything else in
@@ -81,6 +85,7 @@ class SettingsRepository {
     _kPaymentRemindersEnabled,
     _kPaymentReminderLeadDays,
     _kActivationRemindersEnabled,
+    diagnosticsSharingKey,
   };
 
   // Default screen on launch.
@@ -376,6 +381,17 @@ class SettingsRepository {
 
   Future<void> setSetupPending(String userId, bool pending) =>
       _repo.setSetting(userId, _kSetupPending, pending.toString());
+
+  /// The explicit diagnostics choice, or null if the user never made one.
+  Future<bool?> getDiagnosticsSharing(String userId) async =>
+      switch (await _repo.getSetting(userId, diagnosticsSharingKey)) {
+        'on' => true,
+        'off' => false,
+        _ => null,
+      };
+
+  Future<void> setDiagnosticsSharing(String userId, bool on) =>
+      _repo.setSetting(userId, diagnosticsSharingKey, on ? 'on' : 'off');
 
   /// Whether this device backs the wallet up to the sync service.
   ///

@@ -1,0 +1,232 @@
+package com.appsoflife.swipewise
+
+import android.app.NotificationManager
+import android.content.Context
+import android.location.Location
+import android.os.Build
+import android.os.SystemClock
+import androidx.core.app.NotificationManagerCompat
+import com.appsoflife.swipewise.DiagnosticsReport.AcquisitionCompletion
+import com.appsoflife.swipewise.DiagnosticsReport.Outcome
+
+/**
+ * Diagnostics observer for the arrival pipeline. It only reads attempt state and
+ * enqueues categorical observations; every call swallows failures so it can never
+ * change an arrival decision, timing or ordering. No IDs, names or coordinates leave here.
+ */
+internal object ArrivalObserver {
+    private const val NANOS_PER_MS = 1_000_000L
+    private const val MAX_MS = 3_600_000L
+    private const val DEADLINE_GRACE_MS = 2 * 60_000L
+
+    /** Test seam only. */
+    @Volatile internal var recorder: (Context) -> DiagnosticsController = { DiagnosticsController.get(it) }
+    @Volatile internal var captureCapabilities: (Context) -> DiagnosticsReport.Capabilities =
+        { DiagnosticsEnvironment.capture(it).capabilities }
+
+    /** The one DwellOutcome → wire outcome mapping. Exhaustive by construction. */
+    fun outcomeOf(outcome: DwellOutcome): Outcome = when (outcome) {
+        DwellOutcome.POSTED -> Outcome.VERIFIED
+        DwellOutcome.POSTED_APPROXIMATE -> Outcome.APPROXIMATE
+        DwellOutcome.NO_META -> Outcome.CANCELLED_INVALIDATED
+        DwellOutcome.OUTSIDE_FENCE -> Outcome.REJECTED_OUTSIDE
+        DwellOutcome.NO_FIX_TIMEOUT -> Outcome.REJECTED_NO_FIX
+        DwellOutcome.NO_FIX_NULL -> Outcome.REJECTED_NO_FIX
+        DwellOutcome.NO_FIX_ERROR -> Outcome.REJECTED_NO_FIX
+        DwellOutcome.NO_FIX_SECURITY -> Outcome.REJECTED_SECURITY
+        DwellOutcome.INVALID_FIX -> Outcome.REJECTED_INVALID
+        DwellOutcome.STALE_FIX -> Outcome.REJECTED_STALE
+        DwellOutcome.MUTED -> Outcome.SUPPRESSED_MUTED
+        DwellOutcome.MERCHANT_COOLDOWN -> Outcome.SUPPRESSED_COOLDOWN
+        DwellOutcome.MOVING_RECHECK -> Outcome.REJECTED_MOTION
+        DwellOutcome.COARSE_RECHECK -> Outcome.REJECTED_COARSE
+        DwellOutcome.NOT_AT_STORE -> Outcome.REJECTED_OUTSIDE
+        DwellOutcome.NOTIFICATIONS_OFF -> Outcome.NOTIFICATIONS_DISABLED
+        DwellOutcome.SAME_VISIT -> Outcome.SUPPRESSED_SAME_VISIT
+    }
+
+    /** Only exact completion reasons; anything else (e.g. updates exhausted) stays absent. */
+    fun completionOf(result: AcquisitionResult): AcquisitionCompletion? = when (result.end) {
+        AcquisitionEnd.SAMPLE -> when (result.source) {
+            AcquisitionSource.CURRENT -> AcquisitionCompletion.CURRENT
+            AcquisitionSource.ACTIVE_UPDATE -> AcquisitionCompletion.ACTIVE_UPDATE
+            null -> null
+        }
+        AcquisitionEnd.TIMEOUT -> AcquisitionCompletion.TIMEOUT
+        AcquisitionEnd.SECURITY -> AcquisitionCompletion.SECURITY
+        AcquisitionEnd.ERROR -> AcquisitionCompletion.API_ERROR
+        AcquisitionEnd.UPDATES_EXHAUSTED -> null
+    }
+
+    /** New attempt armed: begin, then ENTER (or NEXT_DOOR) and ARM. */
+    fun armed(context: Context, attempt: DwellAttempt, meta: MerchantMeta?, entry: Location?, dwellSeconds: Int) = guard {
+        // Capturing capabilities costs ~10 binder calls; skip it when nothing would be recorded.
+        if (!recorder(context).mayRecord()) return@guard
+        val freshAtInitial = DwellCheckReceiver.locationProvider === DefaultLocationProvider &&
+            (attempt.isNextDoor || meta?.dense == true)
+        val start = DiagnosticsController.AttemptStart(
+            context = when {
+                meta == null -> DiagnosticsReport.Context.UNKNOWN
+                meta.dense -> DiagnosticsReport.Context.DENSE
+                meta.options.any { it.category == "Gas" } -> DiagnosticsReport.Context.GAS
+                else -> DiagnosticsReport.Context.BASELINE
+            },
+            effectiveDwellSeconds = dwellSeconds.coerceIn(1, 3600),
+            verificationMode = when {
+                freshAtInitial -> DiagnosticsReport.VerificationMode.FRESH_REQUIRED
+                meta == null -> DiagnosticsReport.VerificationMode.UNKNOWN
+                else -> DiagnosticsReport.VerificationMode.BALANCED
+            },
+            entryQuality = entryQuality(entry, attempt.entryReceiptNanos),
+            capabilities = capabilities(context),
+            deadlineElapsedMillis = (attempt.deadlineElapsedNanos + NANOS_PER_MS - 1) / NANOS_PER_MS + DEADLINE_GRACE_MS,
+        )
+        val controller = recorder(context)
+        controller.beginAttempt(attempt.token, start)
+        val first = if (attempt.isNextDoor) DiagnosticsReport.Stage.NEXT_DOOR else DiagnosticsReport.Stage.ENTER
+        controller.observeAttemptEvent(attempt.token, DiagnosticsReport.Event(first, ms(attempt, attempt.entryReceiptNanos)))
+        controller.observeAttemptEvent(attempt.token, DiagnosticsReport.Event(DiagnosticsReport.Stage.ARM,
+            ms(attempt, attempt.entryReceiptNanos), scheduledDelayMs = ms(attempt, attempt.scheduledDueElapsedNanos)))
+    }
+
+    fun alarm(context: Context, attempt: DwellAttempt, nowNanos: Long) = guard {
+        event(context, attempt, DiagnosticsReport.Event(DiagnosticsReport.Stage.ALARM, ms(attempt, nowNanos), check(attempt),
+            scheduledDelayMs = ms(attempt, attempt.scheduledDueElapsedNanos)))
+    }
+
+    fun acquired(context: Context, attempt: DwellAttempt, startNanos: Long, fix: Location?, completion: AcquisitionCompletion?) = guard {
+        val now = SystemClock.elapsedRealtimeNanos()
+        val waited = (now - startNanos) / NANOS_PER_MS
+        event(context, attempt, DiagnosticsReport.Event(DiagnosticsReport.Stage.ACQUISITION_RESULT, ms(attempt, now),
+            check(attempt), acquisitionMs = waited.takeIf { it in 0L..8_000L }?.toInt(),
+            fixAge = ageBucket(fix, now), fixAccuracy = accuracyBucket(fix), acquisitionCompletion = completion))
+    }
+
+    fun fallback(context: Context, attempt: DwellAttempt) = guard {
+        event(context, attempt, DiagnosticsReport.Event(DiagnosticsReport.Stage.FALLBACK,
+            ms(attempt, SystemClock.elapsedRealtimeNanos()), check(attempt)))
+    }
+
+    fun submitted(context: Context, attempt: DwellAttempt, posted: Boolean) = guard {
+        val outcome = when (notification(context, posted)) {
+            DiagnosticsReport.Notification.SUBMITTED -> Outcome.NOTIFICATION_SUBMITTED
+            DiagnosticsReport.Notification.DISABLED -> Outcome.NOTIFICATIONS_DISABLED
+            else -> Outcome.NOTIFICATION_FAILED
+        }
+        event(context, attempt, DiagnosticsReport.Event(DiagnosticsReport.Stage.NOTIFICATION_SUBMISSION,
+            ms(attempt, SystemClock.elapsedRealtimeNanos()), check(attempt), outcome = outcome))
+    }
+
+    /** A dwell-check decision; terminal unless the same attempt was re-armed for a recheck. */
+    fun decided(context: Context, attempt: DwellAttempt, outcome: DwellOutcome) = guard {
+        val stored = DwellAlarms.getAttemptRaw(context, attempt.geofenceId)
+        val live = stored?.token == attempt.token && stored.phase == AttemptPhase.RECHECK_ARMED
+        val notification = when (outcome) {
+            DwellOutcome.POSTED, DwellOutcome.POSTED_APPROXIMATE -> DiagnosticsReport.Notification.SUBMITTED
+            DwellOutcome.NOTIFICATIONS_OFF -> notification(context, false)
+            else -> DiagnosticsReport.Notification.NOT_ATTEMPTED
+        }
+        val final = if (notification == DiagnosticsReport.Notification.FAILED) Outcome.NOTIFICATION_FAILED else outcomeOf(outcome)
+        event(context, attempt, DiagnosticsReport.Event(DiagnosticsReport.Stage.DECISION,
+            ms(attempt, SystemClock.elapsedRealtimeNanos()), check(attempt),
+            outcome = if (live) Outcome.RECHECK_SCHEDULED else final))
+        if (!live) recorder(context).finishAttempt(attempt.token, final, notification)
+    }
+
+    /** EXIT, invalidation or expiry ended the attempt outside a dwell-check decision. */
+    fun cancelled(context: Context, attempt: DwellAttempt, outcome: Outcome) = guard {
+        event(context, attempt, DiagnosticsReport.Event(DiagnosticsReport.Stage.CANCELLATION,
+            ms(attempt, SystemClock.elapsedRealtimeNanos()), outcome = outcome))
+        recorder(context).finishAttempt(attempt.token, outcome, DiagnosticsReport.Notification.NOT_ATTEMPTED)
+    }
+
+    /** EXPIRED only when the attempt truly outlived its deadline on this boot; any other cause is an invalidation. */
+    fun invalidated(context: Context, attempt: DwellAttempt, nowNanos: Long) = guard {
+        cancelled(context, attempt, invalidationOutcome(attempt, nowNanos, BootIdentity.getBootCount(context)))
+    }
+
+    internal fun invalidationOutcome(attempt: DwellAttempt, nowNanos: Long, currentBoot: Int): Outcome {
+        val sameBoot = attempt.bootCount != BootIdentity.UNKNOWN_BOOT_COUNT && attempt.bootCount == currentBoot
+        return if (sameBoot && nowNanos > attempt.deadlineElapsedNanos + DwellAlarms.OVERDUE_GRACE_NANOS)
+            Outcome.EXPIRED else Outcome.CANCELLED_INVALIDATED
+    }
+
+    /** An uncertain EXIT quarantined, but did not end, the attempt. */
+    fun quarantined(context: Context, attempt: DwellAttempt) = guard {
+        event(context, attempt, DiagnosticsReport.Event(DiagnosticsReport.Stage.CANCELLATION,
+            ms(attempt, SystemClock.elapsedRealtimeNanos()), outcome = Outcome.EXIT_QUARANTINED))
+    }
+
+    private fun event(context: Context, attempt: DwellAttempt, event: DiagnosticsReport.Event) = guard {
+        recorder(context).observeAttemptEvent(attempt.token, event)
+    }
+
+    private inline fun guard(block: () -> Unit) {
+        try {
+            block()
+        } catch (_: Throwable) {
+            // Diagnostics never affect arrivals.
+        }
+    }
+
+    private fun ms(attempt: DwellAttempt, atNanos: Long): Int =
+        ((atNanos - attempt.createdAtElapsedNanos) / NANOS_PER_MS).coerceIn(0, MAX_MS).toInt()
+
+    private fun check(attempt: DwellAttempt) = when {
+        attempt.isRecheck -> DiagnosticsReport.Check.RECHECK
+        attempt.isNextDoor -> DiagnosticsReport.Check.NEXT_DOOR
+        else -> DiagnosticsReport.Check.INITIAL
+    }
+
+    internal fun entryQuality(entry: Location?, receiptNanos: Long): DiagnosticsReport.EntryQuality {
+        val fix = entry?.observation() ?: return DiagnosticsReport.EntryQuality.MISSING
+        return when {
+            ArrivalPolicy.isInvalidFix(fix) -> DiagnosticsReport.EntryQuality.INVALID
+            fix.elapsedRealtimeNanos > receiptNanos -> DiagnosticsReport.EntryQuality.FUTURE
+            receiptNanos - fix.elapsedRealtimeNanos > ArrivalPolicy.MAX_FIX_AGE_NANOS -> DiagnosticsReport.EntryQuality.STALE
+            fix.accuracyM > ArrivalPolicy.MAX_ACCURACY_M -> DiagnosticsReport.EntryQuality.COARSE
+            else -> DiagnosticsReport.EntryQuality.COMPATIBLE
+        }
+    }
+
+    internal fun ageBucket(fix: Location?, nowNanos: Long): DiagnosticsReport.FixAge {
+        if (fix == null) return DiagnosticsReport.FixAge.MISSING
+        val sample = fix.elapsedRealtimeNanos
+        val age = nowNanos - sample
+        return when {
+            sample <= 0L -> DiagnosticsReport.FixAge.INVALID
+            age < 0L -> DiagnosticsReport.FixAge.FUTURE
+            age <= 15_000L * NANOS_PER_MS -> DiagnosticsReport.FixAge.S0_15
+            age <= 60_000L * NANOS_PER_MS -> DiagnosticsReport.FixAge.S15_60
+            age <= 120_000L * NANOS_PER_MS -> DiagnosticsReport.FixAge.S60_120
+            else -> DiagnosticsReport.FixAge.OVER120
+        }
+    }
+
+    internal fun accuracyBucket(fix: Location?): DiagnosticsReport.FixAccuracy {
+        if (fix == null || !fix.hasAccuracy()) return DiagnosticsReport.FixAccuracy.MISSING
+        val accuracy = fix.accuracy
+        return when {
+            !accuracy.isFinite() || accuracy <= 0f -> DiagnosticsReport.FixAccuracy.INVALID
+            accuracy <= 25f -> DiagnosticsReport.FixAccuracy.M0_25
+            accuracy <= 50f -> DiagnosticsReport.FixAccuracy.M25_50
+            else -> DiagnosticsReport.FixAccuracy.OVER50
+        }
+    }
+
+    private fun notification(context: Context, posted: Boolean): DiagnosticsReport.Notification {
+        if (posted) return DiagnosticsReport.Notification.SUBMITTED
+        val manager = NotificationManagerCompat.from(context)
+        val blocked = !manager.areNotificationsEnabled() || Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            manager.getNotificationChannel(NotificationHelper.CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
+        return if (blocked) DiagnosticsReport.Notification.DISABLED else DiagnosticsReport.Notification.FAILED
+    }
+
+    private fun capabilities(context: Context): DiagnosticsReport.Capabilities = try {
+        captureCapabilities(context)
+    } catch (_: Exception) {
+        val unknown = DiagnosticsReport.Availability.UNKNOWN
+        DiagnosticsReport.Capabilities(unknown, unknown, DiagnosticsReport.LocationPermission.UNKNOWN,
+            unknown, unknown, unknown, unknown, unknown)
+    }
+}

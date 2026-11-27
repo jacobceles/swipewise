@@ -358,6 +358,10 @@ class AuthNotifier extends Notifier<AuthState> {
       return reauthFailure;
     }
 
+    // As on sign-out: let in-flight backup, bank sync and reminder work finish
+    // first, so none of it writes after the account is gone.
+    await _drainAccountWork();
+
     final serverFailure = await client.deleteServerSide();
     if (serverFailure != null) {
       state = state.copyWith(isLoading: false);
@@ -379,11 +383,9 @@ class AuthNotifier extends Notifier<AuthState> {
       // Cosmetic — only decides whether the next sign-in shows the picker.
     }
 
-    final db = await _dbHelper.database;
-    await db.delete('users');
-
-    state = AuthState();
-    await checkStatus();
+    // Same device cleanup as sign-out: the wallet, native fences/visit state,
+    // diagnostics consent and pending content, and scheduled notifications.
+    await _clearDeviceAccount();
     return null;
   }
 
@@ -433,13 +435,7 @@ class AuthNotifier extends Notifier<AuthState> {
     // Stop new account work immediately. Existing backup requests finish under
     // the old Firebase identity, never the next account's credentials.
     state = AuthState(isLoading: true);
-    await ref.read(walletBackupControllerProvider).waitUntilIdle();
-    // BankSyncEngine runs only through this notifier. Drain it before deleting
-    // its owner, including same-account re-login (a Firebase UID is reusable).
-    await ref.read(bankSyncProvider.notifier).clearForLogout();
-    ref.read(syncProvider.notifier).clearForLogout();
-    await ref.read(paymentReminderControllerProvider).waitUntilIdle();
-    await ref.read(activationReminderControllerProvider).waitUntilIdle();
+    await _drainAccountWork();
     await FirebaseAuth.instance.signOut();
     try {
       await _ensureGoogleInitialized();
@@ -451,6 +447,25 @@ class AuthNotifier extends Notifier<AuthState> {
       // in a half-signed-out state they can't leave.
     }
 
+    await _clearDeviceAccount();
+  }
+
+  /// Waits for in-flight account work (backup uploads, bank sync, reminder
+  /// scheduling) so none of it runs against an owner that is about to go.
+  /// Existing backup requests finish under the current Firebase identity.
+  Future<void> _drainAccountWork() async {
+    await ref.read(walletBackupControllerProvider).waitUntilIdle();
+    // BankSyncEngine runs only through this notifier. Drain it before deleting
+    // its owner, including same-account re-login (a Firebase UID is reusable).
+    await ref.read(bankSyncProvider.notifier).clearForLogout();
+    ref.read(syncProvider.notifier).clearForLogout();
+    await ref.read(paymentReminderControllerProvider).waitUntilIdle();
+    await ref.read(activationReminderControllerProvider).waitUntilIdle();
+  }
+
+  /// Clears this device's wallet/account state and creates a new empty guest.
+  /// Shared by sign-out and account deletion.
+  Future<void> _clearDeviceAccount() async {
     final db = await _dbHelper.database;
     await db.transaction((txn) async {
       // Foreign-key cascades also fence out late bank-sync writes: the old

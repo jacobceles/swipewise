@@ -69,15 +69,28 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
   option asserts it about the whole path, and Places' retention is not ours to promise.
 - **Crash data is Analytics**, not App functionality — Google's definition is "diagnose and fix bugs
   or crashes". Location stays App functionality; there the data *is* the feature.
-- **Crash data is Required, everything else Optional.** Crashlytics has no in-app toggle. Location
+- **Crash data is Required, everything else Optional.** Crashlytics has no in-app toggle (the
+  store-alert diagnostics do, but they sit under the same Required category). Location
   has a permission the user can decline. The Personal info rows need sign-in; the Financial info
   rows need sign-in **and** backup switched on.
 - **Financial info is declared** because a backup carries last-four digits and the manual credit
   limit ([`docs/BACKUP_SCHEMA.md`](../docs/BACKUP_SCHEMA.md)), both reachable without a bank via
   `manual_card_flow_screen.dart`.
-- **Health and fitness is not declared.** The app holds `ACTIVITY_RECOGNITION`, but the reading
-  never leaves the device, so nothing is collected. That answer and the permission declaration
-  below are consistent: one describes a permission, the other describes transmission.
+- **Store-alert diagnostics are inside the Diagnostics row.** Optional: setup asks new users (*Share
+  diagnostics* / *Not now*), installs from before that question default on, and Settings turns
+  it off. Reports hold alert timing, coarse location-quality buckets, motion-derived outcomes,
+  Android capability states, app build, manufacturer category and Android version, plus optional
+  fixed-choice feedback — no coordinates, store names/IDs, routes, account/install/advertising IDs,
+  cards, free text or raw logs. Not linked to the user (App Check attestation, not identity);
+  encrypted in transit; pending data kept ≤48 h on device, sent reports expire 90 days after
+  receipt (+≤1 h cleanup, provider recovery history separate); deletable in-app via *Delete sent
+  diagnostics*. Because Crashlytics is required in every distributed version, the Diagnostics row
+  stays **Required** — the opt-out does not change the form.
+- **Health and fitness is not declared.** The app holds `ACTIVITY_RECOGNITION`; the raw reading
+  stays on the device, but the diagnostics above can carry motion-derived *outcomes* (for example
+  "rejected as moving"). Those are coarse alert outcomes, not activity history or fitness data, so
+  nothing is declared as health data. Never write that activity information "never leaves the
+  device" — only the raw reading does.
 
 ### Security
 
@@ -86,7 +99,7 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
 | Allows account creation? | **Yes — OAuth.** Signing in with Google mints a Firebase Auth user |
 | Log in with accounts made outside the app? | Yes |
 | Encrypted in transit / at rest | Yes / Yes |
-| Data deletion request? | **Yes** — https://jacobcelestine.com/swipewise/delete_account.html |
+| Data deletion request? | **Yes** — https://jacobcelestine.com/swipewise/delete_account.html; sent diagnostics are separately deletable in-app (*Delete sent diagnostics*), no account needed |
 | Deletion *without* deleting the account? | No — turning backup off keeps the stored copy |
 
 Account creation gates the deletion question: answering "no" makes that answer unreachable.
@@ -115,10 +128,13 @@ non-health use gets explained.
 > visiting. The same signal is used to defer re-registering geofences until the user has
 > stopped driving, which avoids doing location work mid-journey.
 >
-> SwipeWise does not provide health or fitness features. No activity history is collected,
-> stored beyond the single most recent reading, aggregated, or transmitted off the device — the
-> value is written to local app storage and read back by the notification logic. The permission
-> is optional; declining it only makes arrival notifications less accurate.
+> SwipeWise does not provide health or fitness features. No activity history is collected or
+> stored beyond the single most recent reading, and the raw reading is never transmitted — it is
+> written to local app storage and read back by the notification logic. If the user opts in to
+> store-alert diagnostics, reports may include coarse motion-derived alert outcomes (for example
+> that an alert was deferred because the user appeared to be driving), never the activity
+> readings or a history of them. The permission is optional; declining it only makes arrival
+> notifications less accurate.
 
 Accurate against `ActivityState.kt` and `ActivityTransitionReceiver.kt` — the 30-minute
 `isLikelyDriving` window and SharedPreferences-only storage. **If that logic changes, change this.**

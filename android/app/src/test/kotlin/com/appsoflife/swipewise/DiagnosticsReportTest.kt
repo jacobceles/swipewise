@@ -1,0 +1,115 @@
+package com.appsoflife.swipewise
+
+import com.appsoflife.swipewise.DiagnosticsReport.Availability as A
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class DiagnosticsReportTest {
+    private fun fixture(name: String) = requireNotNull(
+        javaClass.getResourceAsStream("/diagnostics_protocol/v1/$name"),
+    ).bufferedReader().use { JSONObject(it.readText()) }
+
+    private fun canonical(value: Any): String = when (value) {
+        is JSONObject -> value.keys().asSequence().toList().sorted().joinToString(",", "{", "}") {
+            JSONObject.quote(it) + ":" + canonical(value.get(it))
+        }
+        is JSONArray -> (0 until value.length()).joinToString(",", "[", "]") { canonical(value.get(it)) }
+        is String -> JSONObject.quote(value)
+        else -> value.toString()
+    }
+
+    @Test fun `typed feedback projection matches frozen fixture`() {
+        val cap = DiagnosticsReport.Capabilities(
+            A.UNKNOWN, A.UNKNOWN, DiagnosticsReport.LocationPermission.FOREGROUND_COARSE, A.UNKNOWN,
+            A.DISABLED, A.UNKNOWN, A.UNKNOWN, A.UNKNOWN,
+        )
+        val health = DiagnosticsReport.Health(
+            DiagnosticsController.Discovery.UNKNOWN, DiagnosticsController.Registration.UNKNOWN,
+            DiagnosticsController.Cache.UNKNOWN, 0, 0, 0, false,
+        )
+        val content = DiagnosticsReport.Content(
+            2, 39, 3, DiagnosticsReport.Manufacturer.ONEPLUS, 35, cap, health, emptyList(),
+            DiagnosticsReport.Feedback(DiagnosticsReport.FeedbackLabel.MISSED, arrivalOffset = DiagnosticsReport.Offset.M5_15),
+        )
+        val bytes = DiagnosticsReport.serialize(
+            "00000000-0000-4000-8000-000000000003",
+            "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA", content,
+        )
+        assertEquals(canonical(fixture("valid-feedback-only.json")), canonical(JSONObject(String(bytes, Charsets.UTF_8))))
+    }
+
+    @Test fun `typed attempt projects only allowlisted fields and validates semantics`() {
+        val cap = DiagnosticsReport.Capabilities(
+            A.ENABLED, A.ENABLED, DiagnosticsReport.LocationPermission.BACKGROUND_PRECISE,
+            A.ENABLED, A.ENABLED, A.DISABLED, A.DISABLED, A.UNKNOWN,
+        )
+        val attempt = DiagnosticsReport.Attempt(
+            "00000000-0000-4000-8000-000000000002", DiagnosticsReport.Context.BASELINE, 30,
+            DiagnosticsReport.VerificationMode.BALANCED, DiagnosticsReport.EntryQuality.COMPATIBLE,
+            cap, DiagnosticsReport.Outcome.NOTIFICATION_SUBMITTED, DiagnosticsReport.Notification.SUBMITTED,
+            false, listOf(DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0)),
+        )
+        val json = attempt.json()
+        assertEquals(10, json.length())
+        assertFalse(json.has("operationalToken"))
+        assertThrows(IllegalArgumentException::class.java) {
+            attempt.copy(events = listOf(
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.ALARM, 2),
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 1),
+            ))
+        }
+        assertThrows(IllegalArgumentException::class.java) { attempt.copy(events = List(21) { attempt.events[0] }) }
+        val health = DiagnosticsReport.Health(DiagnosticsController.Discovery.UNKNOWN,
+            DiagnosticsController.Registration.UNKNOWN, DiagnosticsController.Cache.UNKNOWN, 1, 0, 0, false)
+        assertThrows(IllegalArgumentException::class.java) {
+            DiagnosticsReport.Content(1, 1, 1, DiagnosticsReport.Manufacturer.UNKNOWN, 34, cap,
+                health, listOf(attempt.copy(incomplete = true)))
+        }
+        DiagnosticsReport.Content(1, 1, 1, DiagnosticsReport.Manufacturer.UNKNOWN, 34, cap,
+            health.copy(incomplete = true), listOf(attempt.copy(incomplete = true)))
+    }
+
+    @Test fun `typed attempt report matches frozen fixture`() {
+        val header = DiagnosticsReport.Capabilities(
+            A.ENABLED, A.ENABLED, DiagnosticsReport.LocationPermission.BACKGROUND_PRECISE, A.ENABLED,
+            A.ENABLED, A.DISABLED, A.DISABLED, A.UNKNOWN,
+        )
+        val attemptCap = header.copy(activityPermission = A.UNKNOWN, exactAlarm = A.DISABLED,
+            batterySaver = A.ENABLED, backgroundRestricted = A.UNKNOWN, ignoresBatteryOptimizations = A.DISABLED)
+        val attemptId = "00000000-0000-4000-8000-000000000002"
+        val events = listOf(
+            DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0, fixAge = DiagnosticsReport.FixAge.S15_60, fixAccuracy = DiagnosticsReport.FixAccuracy.M0_25),
+            DiagnosticsReport.Event(DiagnosticsReport.Stage.ARM, 0, scheduledDelayMs = 30000, outcome = DiagnosticsReport.Outcome.ARMED),
+            DiagnosticsReport.Event(DiagnosticsReport.Stage.ALARM, 31000, scheduledDelayMs = 30000),
+            DiagnosticsReport.Event(DiagnosticsReport.Stage.ACQUISITION_START, 31000),
+            DiagnosticsReport.Event(DiagnosticsReport.Stage.ACQUISITION_RESULT, 32000, acquisitionMs = 1000,
+                fixAge = DiagnosticsReport.FixAge.MISSING, fixAccuracy = DiagnosticsReport.FixAccuracy.MISSING,
+                acquisitionCompletion = DiagnosticsReport.AcquisitionCompletion.NULL),
+            DiagnosticsReport.Event(DiagnosticsReport.Stage.FALLBACK, 32000, outcome = DiagnosticsReport.Outcome.APPROXIMATE),
+            DiagnosticsReport.Event(DiagnosticsReport.Stage.NOTIFICATION_SUBMISSION, 32000, outcome = DiagnosticsReport.Outcome.NOTIFICATION_SUBMITTED),
+        )
+        val attempt = DiagnosticsReport.Attempt(
+            attemptId, DiagnosticsReport.Context.BASELINE, 30, DiagnosticsReport.VerificationMode.BALANCED,
+            DiagnosticsReport.EntryQuality.COMPATIBLE, attemptCap, DiagnosticsReport.Outcome.NOTIFICATION_SUBMITTED,
+            DiagnosticsReport.Notification.SUBMITTED, false, events,
+        )
+        val health = DiagnosticsReport.Health(DiagnosticsController.Discovery.CACHE_ONLY,
+            DiagnosticsController.Registration.REGISTERED, DiagnosticsController.Cache.HIT, 1, 0, 0, false)
+        val content = DiagnosticsReport.Content(
+            1, 39, 1, DiagnosticsReport.Manufacturer.GOOGLE, 34, header, health, listOf(attempt),
+            DiagnosticsReport.Feedback(DiagnosticsReport.FeedbackLabel.HELPFUL_CORRECT, attemptId, DiagnosticsReport.Offset.M1_5),
+        )
+        val bytes = DiagnosticsReport.serialize("00000000-0000-4000-8000-000000000001",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", content)
+        assertEquals(canonical(fixture("valid-report.json")), canonical(JSONObject(String(bytes, Charsets.UTF_8))))
+    }
+}

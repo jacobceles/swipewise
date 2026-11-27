@@ -1,9 +1,79 @@
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import '../util/logger.dart';
+import 'diagnostics_state.dart';
 
 class GeofenceChannel {
   static const _channel = MethodChannel('com.appsoflife/geofence');
+
+  static Future<DiagnosticsState> _diagnosticsState(
+    String method, [
+    Map<String, Object?>? arguments,
+  ]) async {
+    final map = await _channel.invokeMapMethod<Object?, Object?>(
+      method,
+      arguments,
+    );
+    if (map == null) throw const FormatException('Missing diagnostics state');
+    return DiagnosticsState.fromMap(map);
+  }
+
+  static Future<DiagnosticsState> diagnosticsGetState() =>
+      _diagnosticsState('diagnostics.getState');
+
+  static Future<DiagnosticsState> diagnosticsConfigure({
+    required int disclosureVersion,
+    required String trustedR2Origin,
+    DiagnosticsDisclosureAction disclosureAction =
+        DiagnosticsDisclosureAction.none,
+    bool? sharingPreference,
+  }) {
+    if (disclosureVersion < 1 || disclosureVersion > 65535) {
+      throw ArgumentError.value(disclosureVersion, 'disclosureVersion');
+    }
+    return _diagnosticsState('diagnostics.configure', {
+      'disclosureVersion': disclosureVersion,
+      'trustedR2Origin': trustedR2Origin,
+      'disclosureAction': switch (disclosureAction) {
+        DiagnosticsDisclosureAction.none => 'none',
+        DiagnosticsDisclosureAction.continueWith => 'continue_with',
+        DiagnosticsDisclosureAction.continueWithout => 'continue_without',
+      },
+      'sharingPreference': ?sharingPreference,
+    });
+  }
+
+  static Future<DiagnosticsState> diagnosticsSetSharing(bool enabled) =>
+      _diagnosticsState('diagnostics.setSharing', {'enabled': enabled});
+
+  static Future<DiagnosticsState> diagnosticsReportIssue({
+    required DiagnosticsFeedback label,
+    DiagnosticsArrivalOffset? arrivalOffsetBucket,
+    required bool authorizeOneShot,
+  }) => _diagnosticsState('diagnostics.reportIssue', {
+    'label': label.wireValue,
+    if (arrivalOffsetBucket != null)
+      'arrivalOffsetBucket': arrivalOffsetBucket.wireValue,
+    'authorizeOneShot': authorizeOneShot,
+  });
+
+  static Future<DiagnosticsState> diagnosticsDeleteSent() =>
+      _diagnosticsState('diagnostics.deleteSent');
+
+  static Future<DiagnosticsState> diagnosticsSendNow() =>
+      _diagnosticsState('diagnostics.sendNow');
+
+  static Future<void> diagnosticsObserveHealth({
+    required DiagnosticsDiscovery discovery,
+    required DiagnosticsRegistration registration,
+    required DiagnosticsCache cache,
+    required bool incomplete,
+  }) => _channel.invokeMethod<void>('diagnostics.observeHealth', {
+    'discovery': discovery.wireValue,
+    'registration': registration.name,
+    'cache': cache.name,
+    'incomplete': incomplete,
+  });
 
   /// Each `zone` describes one registered geofence. The `options` list is the
   /// merchants we want to surface for that zone - usually one entry, but
@@ -25,9 +95,9 @@ class GeofenceChannel {
     return count ?? 0;
   }
 
-  /// Appends [message] to the native walk-in log (`files/walkin.log`, see
+  /// Sends [message] to the native walk-in logcat line (`SW.walkin`, see
   /// `WalkinLog`), so registration lines sit beside the fence and dwell lines
-  /// they explain. Best-effort: logging never fails a registration.
+  /// they explain. No file is written. Best-effort: never fails a registration.
   static Future<void> walkinLog(String message) async {
     try {
       await _channel.invokeMethod('walkinLog', message);
@@ -74,15 +144,13 @@ class GeofenceChannel {
     return c ?? 0;
   }
 
-  /// Returns the option list parsed from the notification the user tapped,
-  /// or null if none pending. One entry → single merchant; multiple entries
-  /// → cluster (open the disambiguation sheet).
-  static Future<List<PendingMerchantOption>?> consumePendingMerchant() async {
+  /// Retains notification confidence for both single-store and cluster taps.
+  /// Older option-only payloads remain usable with unknown confidence.
+  static Future<PendingMerchantNotification?> consumePendingMerchant() async {
     final raw = await _channel.invokeMethod<String>('consumePendingMerchant');
     if (raw == null || raw.isEmpty) return null;
     try {
-      final list = (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
-      return list.map(PendingMerchantOption.fromJson).toList(growable: false);
+      return PendingMerchantNotification.fromJson(jsonDecode(raw));
     } catch (_) {
       return null;
     }
@@ -92,11 +160,54 @@ class GeofenceChannel {
   /// link end-to-end without driving to a real merchant.
   static Future<void> fireTestNotification({
     List<PendingMerchantOption>? options,
+    bool approximate = false,
   }) {
     return _channel.invokeMethod('fireTestNotification', {
+      'approximate': approximate,
       if (options != null)
         'options': options.map((o) => o.toJson()).toList(growable: false),
     });
+  }
+}
+
+enum PendingMerchantConfidence { resolved, approximate, unknown }
+
+class PendingMerchantNotification {
+  const PendingMerchantNotification({
+    required this.options,
+    required this.confidence,
+  });
+
+  final List<PendingMerchantOption> options;
+  final PendingMerchantConfidence confidence;
+
+  bool get isUncertain => confidence != PendingMerchantConfidence.resolved;
+
+  factory PendingMerchantNotification.fromJson(dynamic json) {
+    final List<dynamic> options;
+    var confidence = PendingMerchantConfidence.unknown;
+    if (json is List) {
+      options = json;
+    } else if (json is Map<String, dynamic> &&
+        json['version'] == 1 &&
+        json['options'] is List) {
+      options = json['options'] as List;
+      confidence = PendingMerchantConfidence.values.firstWhere(
+        (value) => value.name == json['confidence'],
+        orElse: () => PendingMerchantConfidence.unknown,
+      );
+    } else {
+      throw const FormatException('Unsupported merchant notification');
+    }
+    return PendingMerchantNotification(
+      options: options
+          .map(
+            (option) =>
+                PendingMerchantOption.fromJson(option as Map<String, dynamic>),
+          )
+          .toList(growable: false),
+      confidence: confidence,
+    );
   }
 }
 

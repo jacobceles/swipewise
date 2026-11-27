@@ -146,6 +146,7 @@ Future<void> main() async {
       'action': action,
       'wallet_count': (await repo.queryAllCards(_user)).length,
       'dwell_seconds': dwell['Dining'],
+      'gas_dwell_seconds': dwell['Gas'],
       'card_name': pick?.name,
       'rate': pick?.rate,
       'currency': pick?.currency,

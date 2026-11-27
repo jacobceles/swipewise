@@ -299,9 +299,8 @@ void geofenceReregisterEntrypoint() {
 }
 
 Future<bool> _runGeofenceReregister() async {
-  // Headless isolate: init Firebase so `ensureRegistered`'s Crashlytics
-  // beacon/failure non-fatals actually record (without this the background
-  // path's `FirebaseCrashlytics.instance` throws — no reporting).
+  // Headless isolate: init Firebase so App Check (below) can attest this
+  // isolate's Places calls.
   if (Firebase.apps.isEmpty) {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,

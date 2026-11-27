@@ -1,0 +1,74 @@
+package com.appsoflife.swipewise
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.security.MessageDigest
+
+/** Pins the reviewed contract independently of whatever happens to be in the app checkout. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class DiagnosticsFixtureTest {
+    private fun fixture(name: String): ByteArray =
+        requireNotNull(javaClass.getResourceAsStream("/diagnostics_protocol/v1/$name")).use { it.readBytes() }
+
+    private fun digest(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun canonical(value: Any): String = when (value) {
+        is JSONObject -> value.keys().asSequence().toList().sorted().joinToString(",", "{", "}") {
+            "${JSONObject.quote(it)}:${canonical(value.get(it))}"
+        }
+        is JSONArray -> (0 until value.length()).joinToString(",", "[", "]") { canonical(value.get(it)) }
+        is String -> JSONObject.quote(value)
+        is Boolean -> value.toString()
+        is Number -> {
+            val decimal = value.toString().toBigDecimal()
+            decimal.toBigIntegerExact().toString()
+        }
+        else -> error("Unsupported canonical value")
+    }
+
+    private fun reportHash(report: JSONObject): String {
+        val input = JSONObject()
+            .put("schemaVersion", report.get("schemaVersion"))
+            .put("reportId", report.get("reportId"))
+            .put("content", report.get("content"))
+        return digest(canonical(input).toByteArray(Charsets.UTF_8))
+    }
+
+    @Test fun `manifest and every frozen fixture match the approved hashes`() {
+        val manifestBytes = fixture("manifest.json")
+        assertEquals("9790c7fc1fea70d85546c907b15dabf2d6721bfa3e172eb06a07016e892cddc5", digest(manifestBytes))
+        val files = JSONObject(String(manifestBytes, Charsets.UTF_8)).getJSONObject("files")
+        for (name in files.keys()) assertEquals(name, files.getString(name), digest(fixture(name)))
+    }
+
+    @Test fun `canonical hashes match both report fixtures`() {
+        val manifest = JSONObject(String(fixture("manifest.json"), Charsets.UTF_8))
+        val hashes = manifest.getJSONObject("canonicalReportHashes")
+        for (name in hashes.keys()) {
+            val report = JSONObject(String(fixture(name), Charsets.UTF_8))
+            assertEquals(name, hashes.getString(name), reportHash(report))
+        }
+    }
+
+    @Test fun `capability is excluded but content remains covered`() {
+        val report = JSONObject(String(fixture("valid-report.json"), Charsets.UTF_8))
+        val original = reportHash(report)
+        report.put("deletionCapability", "ignored for report hash")
+        assertEquals(original, reportHash(report))
+        report.getJSONObject("content").put("appBuild", 40)
+        assertNotEquals(original, reportHash(report))
+    }
+
+    @Test fun `canonical form sorts nested keys and normalizes integral numbers`() {
+        val value = JSONObject("""{"z":[1.0,{"b":true,"a":2}],"a":"text"}""")
+        assertEquals("""{"a":"text","z":[1,{"a":2,"b":true}]}""", canonical(value))
+    }
+}

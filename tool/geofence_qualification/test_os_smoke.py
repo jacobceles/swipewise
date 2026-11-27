@@ -20,8 +20,9 @@ def example(muted):
     arm = {'token': -42, 'phase': 'ARMED', 'accountEpoch': 1, 'metadataGeneration': 1,
            'bootCount': 1, 'createdAtElapsedNanos': created, 'scheduledDueElapsedNanos': due,
            'deadlineElapsedNanos': created + (dwell * 2 + 120) * 1_000_000_000}
+    fetching = dict(arm, phase='FETCHING_INITIAL')
     seed = {'action': 'seed-muted' if muted else 'unmute-register', 'wallet_count': 2,
-            'dwell_seconds': dwell, 'card_name': 'Qualification Dining', 'rate': 3.0,
+            'dwell_seconds': dwell, 'gas_dwell_seconds': 10, 'card_name': 'Qualification Dining', 'rate': 3.0,
             'currency': 'USD', 'muted': muted, 'cache_current_complete': True,
             'remote_search_calls': 0, 'remote_catalog_disabled': True}
     zone = {'geofence_id': smoke.FENCE, 'dwell_seconds': dwell, 'lat': smoke.LAT,
@@ -33,12 +34,16 @@ def example(muted):
     pairs = [
         ('seed_readback', seed, 2_000_000_000),
         ('ranking_payload', {'account_epoch': 1, 'zones': [zone]}, 3_000_000_000),
-        ('register_result', {'count': 1, 'diagnostics': 'REGISTRATION_OK value=1\n' * (1 if muted else 2)}, 4_000_000_000),
+        ('register_result', {'count': 1}, 4_000_000_000),
+        ('qualification', {'stage': 'REGISTERED', 'fence': smoke.FENCE, 'token': None,
+                           'verdict': None, 'outcome': None, 'observed_elapsed_ns': 3_500_000_000}, 4_100_000_000),
+        ('qualification', {'stage': 'ENTER', 'fence': smoke.FENCE, 'token': None,
+                           'verdict': None, 'outcome': None, 'observed_elapsed_ns': created - 1}, created - 1),
         ('attempts', {smoke.FENCE: arm}, created),
         ('verification_request', {'delegate': 'DefaultLocationProvider', 'priority': 102,
                                  'duration_ms': 8000, 'max_age_ms': 15000,
-                                 'attempts': {smoke.FENCE: arm}}, due),
-        ('verification_sample', {'sample': fix, 'attempts': {smoke.FENCE: arm}}, due + 1),
+                                 'attempts': {smoke.FENCE: fetching}}, due),
+        ('verification_sample', {'sample': fix, 'attempts': {smoke.FENCE: fetching}}, due + 1),
     ]
     if not muted:
         pairs += [('poster_call', {'approximate': False, 'fence': smoke.FENCE,
@@ -46,11 +51,16 @@ def example(muted):
                   ('poster_result', {'submitted': True}, due + 3)]
     outcome = 'MUTED' if muted else 'POSTED'
     end = created + smoke.WINDOW_NS + 5_000_000_000
-    pairs += [('walkin', {'text': f'fence ENTER {smoke.FENCE} acc=5\n' * (1 if muted else 2) +
-                         f'verdict=VERIFIED, outcome=POSTED\ndwell {smoke.FENCE}: '
-                         f'{outcome.lower()} Qualification Restaurant'}, due + 4),
-              ('diagnostics', {'text': 'OUTCOME_' + outcome}, due + 5),
+    pairs += [('qualification', {'stage': 'DECISION', 'fence': smoke.FENCE, 'token': -42,
+                                  'verdict': 'VERIFIED', 'outcome': 'POSTED',
+                                  'observed_elapsed_ns': due + 1}, due + 4),
+              ('qualification', {'stage': 'OUTCOME', 'fence': smoke.FENCE, 'token': -42,
+                                  'verdict': None, 'outcome': outcome,
+                                  'observed_elapsed_ns': due + 2}, due + 5),
               ('attempts', {}, due + 6), ('heartbeat', {}, end - 1)]
+    if muted:
+        pairs += [('muted_cooldown_before', {'timestamp': None}, 2_500_000_000),
+                  ('muted_cooldown_after', {'timestamp': None}, due + 6)]
     native = [{'seq': i, 'stage': stage, 'data': data, 'elapsed_ns': at}
               for i, (stage, data, at) in enumerate(pairs)]
     item = {'package': smoke.PACKAGE, 'channel': 'swipewise_dwell', 'tag': 'swipewise.arrival',
@@ -81,7 +91,8 @@ class EpisodeTests(unittest.TestCase):
 
     def test_empty_or_unexercised_negative_never_passes(self):
         for stage in ('seed_readback', 'ranking_payload', 'register_result', 'attempts',
-                      'verification_request', 'verification_sample', 'walkin', 'diagnostics', 'heartbeat'):
+                      'verification_request', 'verification_sample', 'qualification', 'heartbeat',
+                      'muted_cooldown_before', 'muted_cooldown_after'):
             native, listener = example(True)
             with self.subTest(stage=stage), self.assertRaises(smoke.SmokeFailure):
                 self.check([e for e in native if e['stage'] != stage], listener, True)
@@ -107,9 +118,59 @@ class EpisodeTests(unittest.TestCase):
 
     def test_intermediate_verified_posted_then_muted_is_not_positive(self):
         native, listener = example(False)
-        next(e for e in native if e['stage'] == 'diagnostics')['data']['text'] = 'OUTCOME_MUTED'
-        with self.assertRaisesRegex(smoke.SmokeFailure, 'TERMINAL_DIAGNOSTIC'):
+        next(e for e in native if e['stage'] == 'qualification' and e['data']['stage'] == 'OUTCOME')['data']['outcome'] = 'MUTED'
+        with self.assertRaisesRegex(smoke.SmokeFailure, 'TERMINAL_OUTCOME'):
             self.check(native, listener, False)
+
+    def test_typed_stages_are_unique_and_correlated(self):
+        for stage in ('REGISTERED', 'ENTER', 'DECISION', 'OUTCOME'):
+            for change in ('missing', 'duplicate', 'fence', 'token', 'value'):
+                if stage in ('REGISTERED', 'ENTER') and change == 'value':
+                    continue
+                native, listener = example(True)
+                event = next(e for e in native if e['stage'] == 'qualification' and e['data']['stage'] == stage)
+                if change == 'missing':
+                    native.remove(event)
+                elif change == 'duplicate':
+                    native.append(copy.deepcopy(event))
+                elif change == 'fence':
+                    event['data']['fence'] = 'other'
+                elif change == 'token':
+                    event['data']['token'] = 99
+                elif stage == 'DECISION':
+                    event['data']['verdict'] = 'REJECT'
+                else:
+                    event['data']['outcome'] = 'POSTED'
+                with self.subTest(stage=stage, change=change), self.assertRaises(smoke.SmokeFailure):
+                    self.check(native, listener, True)
+
+    def test_muted_cooldown_write_is_rejected(self):
+        native, listener = example(True)
+        next(e for e in native if e['stage'] == 'muted_cooldown_after')['data']['timestamp'] = 7
+        with self.assertRaisesRegex(smoke.SmokeFailure, 'MUTED_COOLDOWN_CHANGED'):
+            self.check(native, listener, True)
+
+    def test_queued_registration_and_enter_must_originate_in_episode(self):
+        for stage in ('REGISTERED', 'ENTER'):
+            for timing in ('old', 'future'):
+                native, listener = example(True)
+                event = next(e for e in native if e['stage'] == 'qualification' and e['data']['stage'] == stage)
+                since = 1_000_000_000
+                event['data']['observed_elapsed_ns'] = since if timing == 'old' else event['elapsed_ns'] + 1
+                with self.subTest(stage=stage, timing=timing), self.assertRaisesRegex(
+                        smoke.SmokeFailure, 'STALE_OR_FUTURE_SOURCE_EVENT'):
+                    smoke.episode(native, listener, since, 1, len(listener) - 1, True)
+
+    def test_real_enter_uses_source_time_not_drain_time(self):
+        for timing in ('old', 'future'):
+            native, _ = example(True)
+            event = next(e for e in native if e['stage'] == 'qualification' and e['data']['stage'] == 'ENTER')
+            since = 1_000_000_000
+            event['data']['observed_elapsed_ns'] = since if timing == 'old' else event['elapsed_ns'] + 1
+            with self.subTest(timing=timing):
+                self.assertEqual(smoke.real_enter(native, since), [])
+        native, _ = example(True)
+        self.assertEqual(len(smoke.real_enter(native, 1_000_000_000)), 1)
 
     def test_wrong_android_content_removal_update_duplicate_and_listener_gap_fail(self):
         for change in ('content', 'remove', 'update', 'duplicate', 'gap', 'late-baseline'):
@@ -130,7 +191,7 @@ class EpisodeTests(unittest.TestCase):
                 self.check(native, listener, False)
 
     def test_default_verifier_token_geometry_freshness_and_mock_are_not_overridden(self):
-        for change in ('priority', 'token', 'geometry', 'stale', 'mock', 'moving', 'dwell', 'gms', 'enter'):
+        for change in ('priority', 'token', 'phase', 'geometry', 'stale', 'mock', 'moving', 'dwell', 'gms', 'enter'):
             native, listener = example(False)
             request = next(e for e in native if e['stage'] == 'verification_request')
             fix = next(e for e in native if e['stage'] == 'verification_sample')['data']['sample']
@@ -138,6 +199,8 @@ class EpisodeTests(unittest.TestCase):
                 request['data']['priority'] = 100
             elif change == 'token':
                 request['data']['attempts'] = {smoke.FENCE: {'token': 99}}
+            elif change == 'phase':
+                request['data']['attempts'][smoke.FENCE]['phase'] = 'FETCHING_RECHECK'
             elif change == 'geometry':
                 fix['lat'] = 0
             elif change == 'stale':
@@ -149,16 +212,22 @@ class EpisodeTests(unittest.TestCase):
             elif change == 'dwell':
                 native[0]['data']['dwell_seconds'] += 1
             elif change == 'gms':
-                native[2]['data']['diagnostics'] = ''
+                native[2]['data']['count'] = 0
             else:
-                next(e for e in native if e['stage'] == 'walkin')['data']['text'] = 'verdict=VERIFIED, outcome=POSTED'
+                next(e for e in native if e['stage'] == 'qualification' and e['data']['stage'] == 'ENTER')['data']['fence'] = 'wrong'
             with self.subTest(change=change), self.assertRaises(smoke.SmokeFailure):
                 self.check(native, listener, False)
 
     def test_signed_long_limits_are_valid_zero_bool_and_overflow_are_not(self):
         for token in (-(1 << 63), -42, (1 << 63) - 1, 0, True, 1 << 63):
             native, listener = example(True)
-            native[3]['data'][smoke.FENCE]['token'] = token
+            next(e for e in native if e['stage'] == 'attempts' and e['data'])['data'][smoke.FENCE]['token'] = token
+            for event in native:
+                if event['stage'] in ('verification_request', 'verification_sample', 'poster_call'):
+                    event['data']['attempts'][smoke.FENCE]['token'] = token
+            for event in native:
+                if event['stage'] == 'qualification' and event['data']['stage'] in ('DECISION', 'OUTCOME'):
+                    event['data']['token'] = token
             if type(token) is int and token != 0 and -(1 << 63) <= token < (1 << 63):
                 self.assertEqual(self.check(native, listener, True)['status'], 'PASS')
             else:
@@ -186,14 +255,26 @@ def oracle_mutations():
          'test_both_cases_require_complete_window'),
         ('negative-no-callback', "len(observed) == (0 if muted else 1)", '(muted or len(observed) == 1)',
          'test_negative_requires_zero_callbacks_and_poster_calls'),
-        ('terminal-not-intermediate', "diagnostics[-1].splitlines()[-1].endswith(f'OUTCOME_{outcome}')", 'True',
+        ('terminal-not-intermediate', "outcomes[0]['outcome'] == outcome", 'True',
          'test_intermediate_verified_posted_then_muted_is_not_positive'),
-        ('actual-add-not-metadata', "results[0]['data']['diagnostics'].count('REGISTRATION_OK value=1') == (1 if muted else 2)",
+        ('actual-add-not-metadata', "results[0]['data']['count'] == 1",
          'True', 'test_default_verifier_token_geometry_freshness_and_mock_are_not_overridden'),
         ('default-balanced', "req['data']['priority'] == 102", 'True',
          'test_default_verifier_token_geometry_freshness_and_mock_are_not_overridden'),
         ('listener-no-gap', "not any(e['stage'] == 'listener_disconnected' for e in listener)", 'True',
          'test_wrong_android_content_removal_update_duplicate_and_listener_gap_fail'),
+        ('real-enter-unique', 'len(enters) == 1', 'len(enters) >= 1',
+         'test_typed_stages_are_unique_and_correlated'),
+        ('decision-verdict', "decisions[0]['verdict'] == 'VERIFIED'", 'True',
+         'test_typed_stages_are_unique_and_correlated'),
+        ('outcome-token', "outcomes[0]['token'] == attempt['token']", 'True',
+         'test_typed_stages_are_unique_and_correlated'),
+        ('muted-cooldown', "before[0]['data'] == after[0]['data'] == {'timestamp': None}", 'True',
+         'test_muted_cooldown_write_is_rejected'),
+        ('episode-source-time', "if e['data']['stage'] in ('REGISTERED', 'ENTER')", 'if False',
+         'test_queued_registration_and_enter_must_originate_in_episode'),
+        ('enter-source-time', "            since < e['data']['observed_elapsed_ns'] <= e['elapsed_ns']]",
+         '            True]', 'test_real_enter_uses_source_time_not_drain_time'),
     ]
     results = []
     module = sys.modules[__name__]

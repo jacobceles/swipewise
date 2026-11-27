@@ -1,5 +1,7 @@
 import java.util.Properties
 import java.io.FileInputStream
+import java.net.URI
+import groovy.json.JsonSlurper
 
 plugins {
     id("com.android.application")
@@ -20,6 +22,21 @@ val keystorePropertiesFile = rootProject.file("key.properties")
 val hasReleaseKeystore = keystorePropertiesFile.exists()
 if (hasReleaseKeystore) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+}
+
+// The native worker must not trust an origin supplied solely by a Dart caller.
+// This is the same committed public configuration used for the Flutter build.
+val diagnosticsOrigin = try {
+    val config = JsonSlurper().parse(rootProject.file("../keys.free.json")) as Map<*, *>
+    val raw = config["R2_BASE_URL"] as String
+    val uri = URI(raw)
+    if (uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
+        uri.rawQuery == null && uri.rawFragment == null &&
+        (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") &&
+        raw.matches(Regex("https://[a-z0-9.-]+(?::[0-9]+)?/?"))
+    ) raw.removeSuffix("/") else ""
+} catch (_: Exception) {
+    ""
 }
 
 android {
@@ -55,6 +72,7 @@ android {
     }
 
     defaultConfig {
+        resValue("string", "diagnostics_expected_origin", diagnosticsOrigin)
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.appsoflife.swipewise"
         // You can update the following values to match your application needs.
@@ -144,6 +162,11 @@ kotlin {
 }
 
 dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation("com.google.firebase:firebase-common")
+    implementation("com.google.firebase:firebase-appcheck")
+    implementation("com.google.firebase:firebase-appcheck-playintegrity")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("com.google.android.gms:play-services-location:21.4.0")
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
@@ -153,4 +176,5 @@ dependencies {
     // JVM unit tests for the pure walk-in decisions (Walkin.kt): ./gradlew :app:testDebugUnitTest
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("com.squareup.okhttp3:mockwebserver3:5.5.1")
 }

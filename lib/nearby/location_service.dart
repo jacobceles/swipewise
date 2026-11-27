@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../util/logger.dart';
@@ -107,11 +106,8 @@ class LocationService {
     );
   }
 
-  /// Fresh-vs-stale telemetry for the last-known fallback (RC1) so a frozen
-  /// fix reappearing across re-registrations becomes countable in Crashlytics
-  /// (repeated `location_fallback_stale` non-fatals = the exact bug
-  /// signature). Best-effort: guarded so a Firebase-less isolate/test never
-  /// breaks the location fetch.
+  /// Logs whether the last-known fallback (RC1) was fresh or stale, so a
+  /// frozen fix reappearing across re-registrations shows in the logs.
   void _reportFallback({required bool fresh, Duration? age}) {
     final ageMin = age == null
         ? 'none'
@@ -122,30 +118,5 @@ class LocationService {
         ? 'fix fresh age=${ageMin}m'
         : 'fix stale age=${ageMin}m';
     Log.w('location', 'getOneShot timeout; $label');
-    try {
-      final c = FirebaseCrashlytics.instance;
-      c.setCustomKey(
-        'location_fix_source',
-        age == null
-            ? 'last_known_absent'
-            : fresh
-            ? 'last_known_fresh'
-            : 'last_known_stale',
-      );
-      c.setCustomKey('location_fix_age_min', ageMin);
-      // A fresh fallback is the designed recovery, not a fault: recording it
-      // drowned the stale signature in hundreds of healthy events.
-      if (fresh) return;
-      // ignore: unawaited_futures
-      c.recordError(
-        StateError('location_$label'),
-        StackTrace.current,
-        reason: 'location_fallback_stale',
-        fatal: false,
-      );
-    } catch (_) {
-      // No Firebase (background isolate w/o init, or a unit test) — telemetry
-      // is strictly optional and must never break location fetch.
-    }
   }
 }

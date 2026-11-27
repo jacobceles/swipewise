@@ -37,6 +37,7 @@ void main() {
   final repo = DataRepository();
   final crashlytics = _CrashlyticsHost();
   final registrations = <Map<Object?, Object?>>[];
+  final health = <Map<Object?, Object?>>[];
   final traces = <String>[];
   late Database db;
   late GeolocatorPlatform originalLocation;
@@ -74,7 +75,9 @@ void main() {
     fixes = _Fixes();
     GeolocatorPlatform.instance = fixes;
     crashlytics.errors.clear();
+    crashlytics.customKeys.clear();
     registrations.clear();
+    health.clear();
     traces.clear();
     registrationCalled = Completer<void>();
     nativeResult = null;
@@ -99,6 +102,9 @@ void main() {
                   : await nativeResult!.future;
             case 'requestRefresh':
               refreshRequests++;
+              return null;
+            case 'diagnostics.observeHealth':
+              health.add(call.arguments as Map<Object?, Object?>);
               return null;
             case 'unregisterAll':
               unregisterCalls++;
@@ -142,9 +148,23 @@ void main() {
     categoryIds: categories,
     trigger: 'background',
   );
-  Future<String?> successStamp() =>
-      repo.getSetting(userId, 'geofence_last_register');
-  Future<void> expectCurrentRegistration(DateTime started) async {
+  Map<String, Object> healthOf(
+    String discovery,
+    String registration,
+    String cache,
+  ) => {
+    'discovery': discovery,
+    'registration': registration,
+    'cache': cache,
+    'incomplete': false,
+  };
+  // Arrival health goes only to the consent-gated native recorder.
+  void expectNoCrashlytics() {
+    expect(crashlytics.errors, isEmpty);
+    expect(crashlytics.customKeys, isEmpty);
+  }
+
+  void expectCurrentRegistration() {
     final payload = registrations.single;
     expect(payload['user_id'], userId);
     expect(payload['account_epoch'], 7);
@@ -163,17 +183,13 @@ void main() {
     expect(boundary['lng'], -100);
     expect(boundary['radius_m'], greaterThan(1000));
     expect(refreshRequests, 0);
-    final stamp = (await successStamp())!.split(',');
-    expect(stamp.take(2), ['40.000', '-100.000']);
-    final at = DateTime.parse(stamp[2]);
-    expect(at.isBefore(started), isFalse);
-    expect(at.isAfter(DateTime.now().toUtc()), isFalse);
+    expect(health.last['registration'], 'registered');
+    expect(health.last['incomplete'], false);
   }
 
   test(
     'parallel proxy 401s share refresh, parse merchants and await native success',
     () async {
-      final started = DateTime.now().toUtc();
       final batches =
           (includedTypesForRoots(defaultEnabledPlaceRootIds).length / 50)
               .ceil();
@@ -208,17 +224,14 @@ void main() {
       nativeResult = Completer<int>();
       final result = run(manager(client), categories: null);
       await refreshStarted.future.timeout(const Duration(seconds: 10));
-      // This DB read also lets every parallel 401 reach the held SDK operation.
-      expect(await successStamp(), isNull);
+      // Lets every parallel 401 reach the held SDK operation.
+      await pumpEventQueue();
+      expect(health, isEmpty);
       expect(tokens, List.filled(batches, 'rejected'));
       expect(registrations, isEmpty);
       refresh.complete('accepted');
       await registrationCalled.future.timeout(const Duration(seconds: 10));
-      expect(
-        await successStamp(),
-        isNull,
-        reason: 'Native has not acknowledged add',
-      );
+      expect(health, isEmpty, reason: 'Native has not acknowledged add');
       nativeResult!.complete(1);
 
       expect(await result, isTrue);
@@ -234,15 +247,15 @@ void main() {
         queryKey: nearbyQueryKey(null, 1),
       );
       expect(cached!.merchants.single.id, 'synthetic-dining');
-      await expectCurrentRegistration(started);
-      expect(crashlytics.errors, isEmpty);
+      expectCurrentRegistration();
+      expect(health.single, healthOf('available', 'registered', 'miss'));
+      expectNoCrashlytics();
     },
   );
 
   test(
     'native add failure leaves success unstamped and cached retry recovers',
     () async {
-      final started = DateTime.now().toUtc();
       var requests = 0;
       final subject = manager(
         MockClient((request) async {
@@ -269,22 +282,22 @@ void main() {
       );
       expect(cached!.merchants.single.id, 'synthetic-dining');
       expect(requests, 1);
-      expect(await successStamp(), isNull);
+      expect(health, isEmpty);
       expect(unregisterCalls, 0);
 
       nativeResult!.completeError(PlatformException(code: 'ADD_FAILED'));
       expect(await rejected.timeout(const Duration(seconds: 10)), isFalse);
-      expect(await successStamp(), isNull);
+      expect(health.single, healthOf('available', 'unavailable', 'miss'));
       expect(unregisterCalls, 0);
-      expect(crashlytics.errors.single.reason, 'geofence_register_failed');
-      expect(crashlytics.errors.single.exception, contains('ADD_FAILED'));
+      expectNoCrashlytics();
 
       registrations.clear();
+      health.clear();
       registrationCalled = Completer<void>();
       nativeResult = Completer<int>();
       final recovered = run(subject);
       await registrationCalled.future.timeout(const Duration(seconds: 10));
-      expect(await successStamp(), isNull);
+      expect(health, isEmpty);
       expect(registrations.single, attemptedPayload);
       nativeResult!.complete(1);
       expect(await recovered.timeout(const Duration(seconds: 10)), isTrue);
@@ -294,7 +307,9 @@ void main() {
         reason: 'Retry reuses the successfully fetched cache',
       );
       expect(unregisterCalls, 0);
-      await expectCurrentRegistration(started);
+      expectCurrentRegistration();
+      expect(health.single, healthOf('cache_only', 'registered', 'hit'));
+      expectNoCrashlytics();
     },
   );
 
@@ -302,7 +317,6 @@ void main() {
     test(
       '$failure is bounded, cannot stamp success and can later recover',
       () async {
-        final started = DateTime.now().toUtc();
         var recovered = false;
         var normalCalls = 0;
         var refreshCalls = 0;
@@ -346,10 +360,11 @@ void main() {
         expect(normalCalls, 1);
         expect(refreshCalls, 1);
         expect(registrations, isEmpty);
-        expect(await successStamp(), isNull);
+        expect(health.single, healthOf('unavailable', 'unavailable', 'miss'));
         expect((await repo.getCircuitBreaker('google_places')).failureCount, 1);
-        expect(crashlytics.errors.single.reason, 'geofence_register_failed');
+        expectNoCrashlytics();
 
+        health.clear();
         recovered = true;
         expect(await run(subject), isTrue);
         expect(tokens, hasLength(3));
@@ -359,7 +374,9 @@ void main() {
           failureCount: 0,
           openedUntil: null,
         ));
-        await expectCurrentRegistration(started);
+        expectCurrentRegistration();
+        expect(health.single, healthOf('available', 'registered', 'miss'));
+        expectNoCrashlytics();
       },
     );
   }
@@ -415,7 +432,7 @@ void main() {
       nativeResult = Completer<int>();
       final degraded = run(subject);
       await registrationCalled.future.timeout(const Duration(seconds: 10));
-      expect(await successStamp(), isNull);
+      expect(health, isEmpty);
       expect(refreshRequests, 0);
       expect(traces.where((s) => s.contains('discovery_failure=')), [
         'geofence: discovery_failure=network_transient',
@@ -427,10 +444,11 @@ void main() {
       expect(traces, contains(contains('source=stale_cache')));
       expect(traces, contains(contains('covered=0m')));
       expect(traces, contains(contains('needs_refresh=true')));
-      expect(await successStamp(), isNotNull);
+      expect(health.single, healthOf('unavailable', 'registered', 'expired'));
 
       online = true;
       registrations.clear();
+      health.clear();
       registrationCalled = Completer<void>();
       nativeResult = Completer<int>();
       final recovered = run(subject);
@@ -445,13 +463,14 @@ void main() {
         traces.where((s) => s.contains('discovery_failure=')),
         hasLength(1),
       );
+      expect(health.single, healthOf('available', 'registered', 'miss'));
+      expectNoCrashlytics();
     },
   );
 
   test(
     'offline registration retries after network recovery without opening breaker',
     () async {
-      final started = DateTime.now().toUtc();
       var online = false;
       var requests = 0;
       final subject = manager(
@@ -466,20 +485,18 @@ void main() {
         'geofence: discovery_failure=network_transient',
       ]);
       expect(registrations, isEmpty);
-      expect(await successStamp(), isNull);
+      expect(health.single, healthOf('unavailable', 'unavailable', 'miss'));
       expect(await repo.getCircuitBreaker('google_places'), (
         failureCount: 0,
         openedUntil: null,
       ));
-      expect(
-        crashlytics.errors,
-        isEmpty,
-        reason: 'Transient network is not a fault',
-      );
+      expectNoCrashlytics();
+      health.clear();
       online = true;
       expect(await run(subject), isTrue);
       expect(requests, 2);
-      await expectCurrentRegistration(started);
+      expectCurrentRegistration();
+      expect(health.single, healthOf('available', 'registered', 'miss'));
     },
   );
 
@@ -488,7 +505,6 @@ void main() {
       test(
         '${stale ? 'stale' : 'absent'} fix retry success=$retrySucceeds correlates with registration',
         () async {
-          final started = DateTime.now().toUtc();
           fixes.failMedium = true;
           fixes.failHigh = !retrySucceeds;
           // Relative to now: this must stay stale as the test suite ages.
@@ -521,27 +537,22 @@ void main() {
             const Duration(seconds: 30),
           ]);
           expect(requests, retrySucceeds ? 1 : 0);
-          expect(
-            crashlytics.errors.where(
-              (e) => e.reason == 'location_fallback_stale',
-            ),
-            hasLength(1),
-          );
+          expectNoCrashlytics();
           if (!retrySucceeds) {
             expect(registrations, isEmpty);
-            expect(await successStamp(), isNull);
             expect(
-              crashlytics.errors.where(
-                (e) => e.reason == 'geofence_register_failed',
-              ),
-              hasLength(1),
+              health.single,
+              healthOf('unknown', 'unavailable', 'unknown'),
             );
+            health.clear();
             fixes.failHigh = false;
             expect(await run(subject), isTrue);
             expect(fixes.requested, hasLength(4));
             expect(requests, 1);
           }
-          await expectCurrentRegistration(started);
+          expectCurrentRegistration();
+          expect(health.single, healthOf('available', 'registered', 'miss'));
+          expectNoCrashlytics();
         },
       );
     }
@@ -655,11 +666,13 @@ class _CoreHost extends MockFirebaseApp {
 
 class _CrashlyticsHost implements TestFirebaseCrashlyticsHostApi {
   final errors = <RecordErrorRequest>[];
+  final customKeys = <String, String>{};
   @override
   Future<void> recordError(RecordErrorRequest request) async =>
       errors.add(request);
   @override
-  Future<void> setCustomKey(String key, String value) async {}
+  Future<void> setCustomKey(String key, String value) async =>
+      customKeys[key] = value;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

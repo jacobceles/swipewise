@@ -66,6 +66,10 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (DiagnosticsChannel.handles(call.method)) {
+            DiagnosticsChannel.handle(context, call, result)
+            return
+        }
         when (call.method) {
             "registerSet" -> registerSet(call, result)
             "unregisterAll" -> unregisterAll(result, call.arguments as? Map<*, *>)
@@ -76,6 +80,9 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 PendingMerchantStore.consume()
                 WalkinLog.clear(context)
                 ArrivalDiagnostics.clear(context)
+                // Sign-out stops collection and clears pending content; privacy receipts and an
+                // explicit off choice survive. Disk I/O, so off the main thread.
+                DiagnosticsChannel.revokeForSignOut(context)
                 for (name in listOf("swipewise_visit_lock", "swipewise_resident", "swipewise_reregister")) {
                     context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().apply()
                 }
@@ -312,6 +319,10 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             Tasks.whenAllComplete(adds).addOnCompleteListener { completed ->
                 val failed = completed.result.firstOrNull { !it.isSuccessful }
                 if (failed == null) {
+                    if (!keepMerchants) merchantGeofences.forEach {
+                        QualificationObserver.emit(QualificationObserver.Event(
+                            QualificationObserver.Stage.REGISTERED, it.requestId, null))
+                    }
                     ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.REGISTRATION_OK, merchantGeofences.size.toLong())
                     lastRegisteredHash = hash
                     lastMerchantHash = merchantHash
@@ -403,7 +414,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             rawOptions.map(MerchantOption::fromChannelMap)
         }
         NotificationHelper(context).postDwell(
-            MerchantMeta(geofenceId = "test", options = options),
+            MerchantMeta(geofenceId = "test", options = options, approximate = args["approximate"] == true),
         )
         result.success(null)
     }

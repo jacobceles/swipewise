@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "reportId": "00000000-0000-4000-8000-000000000001",
+  "deletionCapability": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "content": {
+    "disclosureVersion": 1,
+    "appBuild": 39,
+    "arrivalPolicyVersion": 1,
+    "manufacturer": "google",
+    "androidApi": 34,
+    "capabilities": {
+      "notifications": "enabled",
+      "notificationChannel": "enabled",
+      "locationPermission": "background_precise",
+      "activityPermission": "enabled",
+      "exactAlarm": "enabled",
+      "batterySaver": "disabled",
+      "backgroundRestricted": "disabled",
+      "ignoresBatteryOptimizations": "unknown"
+    },
+    "health": {
+      "discovery": "cache_only",
+      "registration": "registered",
+      "cache": "hit",
+      "observedAttempts": 1,
+      "droppedAttempts": 0,
+      "droppedEvents": 0,
+      "incomplete": false
+    },
+    "attempts": [{
+      "attemptId": "00000000-0000-4000-8000-000000000002",
+      "context": "baseline",
+      "effectiveDwellSeconds": 30,
+      "verificationMode": "balanced",
+      "entryQuality": "compatible",
+      "capabilities": {
+        "notifications": "enabled",
+        "notificationChannel": "enabled",
+        "locationPermission": "background_precise",
+        "activityPermission": "unknown",
+        "exactAlarm": "disabled",
+        "batterySaver": "enabled",
+        "backgroundRestricted": "unknown",
+        "ignoresBatteryOptimizations": "disabled"
+      },
+      "outcome": "notification_submitted",
+      "notification": "submitted",
+      "incomplete": false,
+      "events": [
+        {"seq": 0, "stage": "enter", "elapsedMs": 0, "fixAgeBucket": "s15_60", "fixAccuracyBucket": "m0_25"},
+        {"seq": 1, "stage": "arm", "elapsedMs": 0, "scheduledDelayMs": 30000, "outcome": "armed"},
+        {"seq": 2, "stage": "alarm", "elapsedMs": 31000, "scheduledDelayMs": 30000},
+        {"seq": 3, "stage": "acquisition_start", "elapsedMs": 31000},
+        {"seq": 4, "stage": "acquisition_result", "elapsedMs": 32000, "acquisitionMs": 1000, "acquisitionCompletion": "null", "fixAgeBucket": "missing", "fixAccuracyBucket": "missing"},
+        {"seq": 5, "stage": "fallback", "elapsedMs": 32000, "outcome": "approximate"},
+        {"seq": 6, "stage": "notification_submission", "elapsedMs": 32000, "outcome": "notification_submitted"}
+      ]
+    }],
+    "feedback": {
+      "label": "helpful_correct",
+      "attemptId": "00000000-0000-4000-8000-000000000002",
+      "arrivalOffsetBucket": "m1_5"
+    }
+  }
+}

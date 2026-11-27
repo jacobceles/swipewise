@@ -343,6 +343,16 @@ class GooglePlacesProvider extends MerchantSearchProvider {
       // A failed batch covered nothing for its types.
       coveredM: coverage.isEmpty ? 0 : coverage.reduce(math.min),
       partial: partial,
+      arrivalContext: [
+        ArrivalContextEvidence(
+          queryKey: nearbyQueryKey(rootIds, radiusMi),
+          centerLat: coarseLat,
+          centerLng: coarseLng,
+          coveredM: coverage.isEmpty ? 0 : coverage.reduce(math.min),
+          partial: partial,
+          fetchedAt: DateTime.now(),
+        ),
+      ],
     );
   }
 

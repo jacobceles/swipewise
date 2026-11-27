@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -363,6 +364,81 @@ void main() {
       expect(client.pushes, 0);
     });
   }
+
+  group('restore applies the backed-up diagnostics choice natively', () {
+    const channel = MethodChannel('com.appsoflife/geofence');
+    final calls = <MethodCall>[];
+    setUp(() {
+      calls.clear();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            calls.add(call);
+            return {
+              'sharingPreference':
+                  call.method != 'diagnostics.setSharing' ||
+                  call.arguments['enabled'] == true,
+              'disclosureRequired': call.method == 'diagnostics.setSharing',
+              'effectiveCollection': false,
+              'blockedReason': 'off',
+              'pendingReports': 0,
+              'deletionReceipts': 0,
+              'uploadStatus': 'idle',
+              'deletionStatus': 'idle',
+            };
+          });
+    });
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    Future<void> restore(Map<String, String> backed) async {
+      final base = _snapshot(['x']);
+      client.stored = WalletSnapshot(
+        schemaVersion: base.schemaVersion,
+        capturedAt: base.capturedAt,
+        cards: base.cards,
+        cardOverrides: base.cardOverrides,
+        cardLinks: base.cardLinks,
+        settings: backed,
+      );
+      expect(
+        await container().read(walletBackupControllerProvider).restoreNow(),
+        RestoreOutcome.restored,
+      );
+    }
+
+    test('off is an explicit off', () async {
+      await restore({'diagnostics_sharing': 'off'});
+      expect(calls.single.method, 'diagnostics.setSharing');
+      expect(calls.single.arguments, {'enabled': false});
+      expect(await settings.getDiagnosticsSharing(userId), isFalse);
+    });
+
+    test('on is switched on and confirmed', () async {
+      await restore({'diagnostics_sharing': 'on'});
+      expect(calls.map((c) => c.method), [
+        'diagnostics.setSharing',
+        'diagnostics.configure',
+      ]);
+      expect(calls.first.arguments, {'enabled': true});
+      expect(calls.last.arguments['disclosureAction'], 'continue_with');
+    });
+
+    test('no choice in the backup leaves the native default alone', () async {
+      await restore({});
+      expect(calls, isEmpty);
+    });
+
+    test('a native failure does not fail the restore', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            channel,
+            (_) async => throw PlatformException(code: 'unavailable'),
+          );
+      await restore({'diagnostics_sharing': 'off'});
+    });
+  });
 }
 
 WalletSnapshot _snapshot(List<String> ids) => WalletSnapshot(

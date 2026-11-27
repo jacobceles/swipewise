@@ -167,7 +167,10 @@ void main() {
     List<CardSummary>? wallet,
     double textScale = 1,
     Size size = const Size(360, 740),
+    Future<void> Function(bool share)? chooseDiagnostics,
+    bool launched = false,
   }) async {
+    final navigator = GlobalKey<NavigatorState>();
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     tester.platformDispatcher.textScaleFactorTestValue = textScale;
@@ -181,12 +184,32 @@ void main() {
         ],
         child: MaterialApp(
           theme: darkTheme(),
-          home: SetupFlow(start: start, readPerms: () async => perms),
+          navigatorKey: navigator,
+          home: launched
+              ? const Text('Home')
+              : SetupFlow(
+                  start: start,
+                  readPerms: () async => perms,
+                  chooseDiagnostics: chooseDiagnostics,
+                ),
         ),
       ),
     );
     // Not pumpAndSettle: the map's pulse repeats for as long as it shows.
     await tester.pump(const Duration(seconds: 1));
+    if (launched) {
+      navigator.currentState!.push(
+        MaterialPageRoute<bool>(
+          builder: (_) => SetupFlow(
+            start: start,
+            readPerms: () async => perms,
+            chooseDiagnostics: chooseDiagnostics,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
   }
 
   const headings = {
@@ -197,6 +220,7 @@ void main() {
     FlowStep.location: 'Allow location',
     FlowStep.locationBlocked: 'Turn on location in Settings',
     FlowStep.always: 'Allow location all the time',
+    FlowStep.diagnostics: 'Help make store alerts more reliable',
     FlowStep.done: "You're set up",
     FlowStep.alertsOff: 'Store alerts are off',
     FlowStep.noCards: 'Add a card to get started',
@@ -298,6 +322,105 @@ void main() {
     expect(find.text('PAUSED'), findsOneWidget);
   });
 
+  group('diagnostics question (new users)', () {
+    const question = 'Help make store alerts more reliable';
+
+    // A screen or route swap finishes a frame after its animation does.
+    Future<void> settle(WidgetTester tester) async {
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    for (final (button, share) in [
+      ('Share diagnostics', true),
+      ('Not now', false),
+    ]) {
+      testWidgets('$button answers ${share ? 'on' : 'off'} and moves on', (
+        tester,
+      ) async {
+        final answers = <bool>[];
+        await pump(
+          tester,
+          FlowStep.notifications,
+          chooseDiagnostics: (on) async => answers.add(on),
+        );
+        await tester.tap(find.text('Not now'));
+        await settle(tester);
+        expect(find.text(question), findsOneWidget);
+        expect(find.textContaining('Never included:'), findsOneWidget);
+        expect(find.text('Share diagnostics'), findsOneWidget);
+        expect(answers, isEmpty);
+        await tester.tap(find.text(button));
+        await settle(tester);
+        expect(answers, [share]);
+        expect(find.text('Store alerts are off'), findsOneWidget);
+        // Asked once: back to the summary without asking again.
+        await tester.tap(find.text('Turn on store alerts'));
+        await settle(tester);
+        await tester.tap(find.text('Not now'));
+        await settle(tester);
+        expect(find.text(question), findsNothing);
+        expect(answers, [share]);
+      });
+    }
+
+    testWidgets('a failing native call never blocks setup', (tester) async {
+      await pump(
+        tester,
+        FlowStep.notifications,
+        chooseDiagnostics: (_) async => throw Exception('no recorder'),
+      );
+      await tester.tap(find.text('Not now'));
+      await settle(tester);
+      await tester.tap(find.text('Share diagnostics'));
+      await settle(tester);
+      expect(find.text('Store alerts are off'), findsOneWidget);
+    });
+
+    testWidgets('leaving setup without alerts still asks first', (
+      tester,
+    ) async {
+      final answers = <bool>[];
+      await pump(
+        tester,
+        FlowStep.noCards,
+        wallet: [],
+        launched: true,
+        chooseDiagnostics: (on) async => answers.add(on),
+      );
+      await tester.tap(find.text('Look around first'));
+      await settle(tester);
+      expect(find.text(question), findsOneWidget);
+      await tester.tap(find.text('Not now'));
+      await settle(tester);
+      expect(answers, [false]);
+      expect(find.byType(SetupFlow), findsNothing);
+    });
+
+    testWidgets('an existing user is never asked', (tester) async {
+      await pump(tester, FlowStep.notifications);
+      await tester.tap(find.text('Not now'));
+      await settle(tester);
+      expect(find.text(question), findsNothing);
+      expect(find.text('Store alerts are off'), findsOneWidget);
+    });
+
+    testWidgets('an existing user leaves setup without being asked', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        FlowStep.done,
+        perms: const Perms(notifications: true, location: true, always: true),
+        launched: true,
+      );
+      await tester.tap(find.text('Go to SwipeWise'));
+      await settle(tester);
+      expect(find.text(question), findsNothing);
+      expect(find.byType(SetupFlow), findsNothing);
+    });
+  });
+
   testWidgets('intro at 2x text: no picture, nothing overflows', (
     tester,
   ) async {
@@ -360,13 +483,8 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [
-          authProvider.overrideWith(_FixedAuth.new),
-        ],
-        child: MaterialApp(
-          theme: darkTheme(),
-          home: const WelcomeScreen(),
-        ),
+        overrides: [authProvider.overrideWith(_FixedAuth.new)],
+        child: MaterialApp(theme: darkTheme(), home: const WelcomeScreen()),
       ),
     );
     await tester.pump();

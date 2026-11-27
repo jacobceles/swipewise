@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:swipewise/api/data_repository.dart';
 import 'package:swipewise/api/database_helper.dart';
 import 'package:swipewise/api/settings_repository.dart';
 import 'package:swipewise/sync/wallet_snapshot.dart';
@@ -150,6 +151,7 @@ void main() {
     final db = await DatabaseHelper().database;
     for (final entry in {
       'default_screen': 'cards', // syncable — a real preference
+      'diagnostics_sharing': 'off', // syncable — the explicit choice
       'permissions_asked': 'true', // device-local
       'onboarding_seen': 'true', // device-local
       'backup_enabled': 'true', // must never travel
@@ -164,7 +166,10 @@ void main() {
 
     final snapshot = await WalletBackupRepository().capture(userId);
 
-    expect(snapshot.settings, {'default_screen': 'cards'});
+    expect(snapshot.settings, {
+      'default_screen': 'cards',
+      'diagnostics_sharing': 'off',
+    });
     expect(
       snapshot.settings.keys,
       everyElement(isIn(SettingsRepository.syncableSettingsKeys)),
@@ -213,6 +218,26 @@ void main() {
       'chase-sapphire',
     );
   });
+
+  test(
+    'the explicit diagnostics choice round-trips through a backup',
+    () async {
+      final repo = WalletBackupRepository();
+      final settings = SettingsRepository(DataRepository());
+      await settings.setDiagnosticsSharing(userId, false);
+      final snapshot = WalletSnapshot.fromJson(
+        jsonDecode(jsonEncode((await repo.capture(userId)).toJson()))
+            as Map<String, Object?>,
+      );
+      final db = await DatabaseHelper().database;
+      await db.delete('settings');
+      expect(await settings.getDiagnosticsSharing(userId), isNull);
+
+      await repo.apply(snapshot, userId: userId);
+
+      expect(await settings.getDiagnosticsSharing(userId), isFalse);
+    },
+  );
 
   test('apply refuses settings a backup has no business asserting', () async {
     final repo = WalletBackupRepository();
@@ -437,41 +462,38 @@ void main() {
 
     final snapshot = await WalletBackupRepository().capture(userId);
 
-    expect(
-      snapshot.cards.single.keys.toSet(),
-      {
-        'id',
-        'source',
-        'provider',
-        'name',
-        'last_four',
-        'network',
-        'image_url',
-        'institution_id',
-        'institution_logo',
-        'account_type',
-      },
-    );
-    expect(
-      snapshot.cardOverrides.single.keys.toSet(),
-      {
-        'card_id',
-        'manual_credit_limit',
-        'custom_name',
-        'product_identification',
-        'identification_source',
-        'due_day',
-        'reminder_enabled',
-        'reminder_lead_days',
-      },
-    );
-    expect(
-      snapshot.cardLinks.single.keys.toSet(),
-      {'card_id', 'card_product_id', 'source', 'confidence'},
-    );
-    expect(
-      snapshot.mutedMerchants.single.keys.toSet(),
-      {'merchant_id', 'name', 'muted_at'},
-    );
+    expect(snapshot.cards.single.keys.toSet(), {
+      'id',
+      'source',
+      'provider',
+      'name',
+      'last_four',
+      'network',
+      'image_url',
+      'institution_id',
+      'institution_logo',
+      'account_type',
+    });
+    expect(snapshot.cardOverrides.single.keys.toSet(), {
+      'card_id',
+      'manual_credit_limit',
+      'custom_name',
+      'product_identification',
+      'identification_source',
+      'due_day',
+      'reminder_enabled',
+      'reminder_lead_days',
+    });
+    expect(snapshot.cardLinks.single.keys.toSet(), {
+      'card_id',
+      'card_product_id',
+      'source',
+      'confidence',
+    });
+    expect(snapshot.mutedMerchants.single.keys.toSet(), {
+      'merchant_id',
+      'name',
+      'muted_at',
+    });
   });
 }

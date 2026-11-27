@@ -64,26 +64,34 @@ guarantee. EV charging is distinct from gas.
 
 ## Location & permissions
 
-### Field-test diagnostics
+### Store-alert diagnostics
 
-Release and debug builds retain up to 500 arrival diagnostic events in app-private,
-non-backed-up storage. Only timestamps, fixed event/outcome codes and numeric retry ages,
-registration counts or SDK status codes are stored: no coordinates, store/place IDs,
-merchant names, wallet data or account identifiers. Entries older than 48 hours are
-discarded on the next read/write. Signing out clears this file. Nothing is uploaded.
+Profile → **Share store-alert diagnostics** controls minimized, optional diagnostics, used
+only to fix and improve store alerts. Setup asks new users (**Share diagnostics** / **Not
+now**); installations set up before that question default on with no prompt. While on, it
+records and uploads automatically; switching it off stops new recording and uploads. The
+explicit on/off choice travels in the wallet backup. Signing out clears pending content; an off
+choice survives. Store alerts work with diagnostics on or off.
 
-After an outing, connect authorized ADB, open the app, then collect:
+- **Collected:** alert timing, coarse location-quality buckets, motion-derived outcomes,
+  Android capability states (notifications, permissions, battery/background restrictions),
+  app build, manufacturer category, Android version and optional fixed-choice feedback.
+- **Excluded:** coordinates, store/place names or IDs, routes, account/install/advertising IDs,
+  cards/rewards, free text and raw logs.
+- **Retention:** pending content stays on the device up to 48 hours. Sent reports expire 90
+  days after server receipt; normal cleanup can take up to one more hour. Cloud-provider
+  recovery history may retain deleted data separately and is never restored into normal service.
+- **Transport:** uploads are authorized by App Check attestation, not identity; reports are
+  not linked to the account. **Delete sent diagnostics** works while sharing is off or signed
+  out; bytes already transmitted cannot be unsent, and deletion is processed by the server.
+- **Report an issue** can send one fixed-choice feedback report while automatic sharing is off.
+  It includes no earlier history and does not turn sharing on.
 
-```bash
-adb shell dumpsys activity com.appsoflife.swipewise/.MainActivity --arrival-diagnostics
-```
-
-The header identifies the installed version; timestamps are UTC epoch milliseconds.
-`OUTCOME_POSTED` and `OUTCOME_POSTED_APPROXIMATE` mean submitted to Android, not proof of
-sound, display or watch delivery. Approximate posts use live fence advice, not stale fix
-coordinates; `FALLBACK_STALE`, `FALLBACK_COARSE` and `FALLBACK_NO_FIX` identify why.
-Debug builds separately retain their existing, more detailed `files/walkin.log`; do not
-publish that file because it includes merchant information.
+Wire format, limits and deletion semantics:
+[`tool/diagnostics_protocol/v1/README.md`](../tool/diagnostics_protocol/v1/README.md). General
+Crashlytics crash reporting is separate and unchanged; arrival-specific Crashlytics beacons
+were removed. Arrival text log files (`walkin.txt`, `walkin.log`, `arrival-diagnostics.log`)
+are no longer written and there is no log-folder picker; old captures are left untouched.
 
 [`location_service.dart`](../lib/nearby/location_service.dart) obtains an area-level
 Geolocator fix (medium accuracy, ten-second timeout). Its registration-only timeout
@@ -173,7 +181,9 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    a confirmed merchant identity. Permission failure, invalid/future fixes, missing geometry,
    invalidated attempts and empty precise resolution still fail closed. Sharp, independently
    timed observations remain useful for next-door confirmation and superseding old driving
-   evidence, but are not a universal precondition for an ordinary alert.
+   evidence, but are not a universal precondition for an ordinary alert. Uncertain
+   ("location uncertain") alerts require a credible arrival location within **75 m**
+   accuracy (at most 60 s old at ENTER); precise alerts and all other paths still need 50 m.
 6. Precise resolution considers all registered eligible merchants, preserving muted candidates so a
    muted shop cannot be replaced by an unmuted neighbour. The nearest non-plaza footprint
    must be within 60 m plus accuracy. Options within 35 m of the nearest are ambiguous,
@@ -243,10 +253,11 @@ fix/activity ages, attempts and notification channel/submission state. Activity 
 use event monotonic time and ignore old/future-invalid batches; a saved old STILL is not
 an all-clear. Silence alone does not prove a transition subscription failed.
 
-**Debug only:** `files/walkin.log`, capped at 512 KB and trimmed to its newest half.
-Extract with `adb exec-out run-as com.appsoflife.swipewise.dev cat files/walkin.log`.
-Store builds never persist this history and remove legacy copies; release logcat is not
-a reliable retrospective archive. Never commit phone dumps or tokens as fixtures.
+Nothing is written to text log files; logcat is not a reliable retrospective archive. For
+development, `adb shell dumpsys activity com.appsoflife.swipewise/.MainActivity
+--arrival-diagnostics` prints a sanitized view of the on-device diagnostic store, which is
+empty while diagnostics are off. `OUTCOME_POSTED*` means submitted to Android, not proof
+of sound or display. Never commit phone dumps or tokens as fixtures.
 
 Run `./.claude/quality-check.sh`, native `./gradlew :app:testDebugUnitTest` from `android`,
 and the clean release/credential gates. CI runs Flutter, native/Robolectric and Python

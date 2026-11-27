@@ -108,6 +108,7 @@ class TileCache {
       centerLat: (selected['center_lat'] as num).toDouble(),
       centerLng: (selected['center_lng'] as num).toDouble(),
       coveredM: (selected['covered_m'] as num).toDouble(),
+      arrivalContext: _context(rows),
     );
   }
 
@@ -117,8 +118,9 @@ class TileCache {
     String queryKey = '',
     double maxDistanceM = 1000,
   }) async {
+    final rows = await _rows(lat, lng, queryKey, stale: true);
     final merchants = _merchants(
-      await _rows(lat, lng, queryKey, stale: true),
+      rows,
       lat,
       lng,
     ).where((m) => m.distanceMi * 1609.34 <= maxDistanceM).toList();
@@ -129,8 +131,21 @@ class TileCache {
       centerLng: lng,
       coveredM: 0,
       partial: true,
+      arrivalContext: _context(rows),
     );
   }
+
+  List<ArrivalContextEvidence> _context(List<Map<String, Object?>> rows) => [
+    for (final r in rows)
+      ArrivalContextEvidence(
+        queryKey: r['query_key'] as String,
+        centerLat: (r['center_lat'] as num).toDouble(),
+        centerLng: (r['center_lng'] as num).toDouble(),
+        coveredM: (r['covered_m'] as num).toDouble(),
+        partial: r['partial'] != 0,
+        fetchedAt: DateTime.fromMillisecondsSinceEpoch(r['fetched_at'] as int),
+      ),
+  ];
 
   List<NearbyMerchant> _merchants(
     List<Map<String, Object?>> rows,
@@ -170,6 +185,19 @@ class TileCache {
   }) async {
     final db = await DatabaseHelper().database;
     final now = DateTime.now().millisecondsSinceEpoch;
+    // A fresh provider footprint has one matching provenance row. Do not turn
+    // re-persisting that result into a newer density observation.
+    final matching = result.arrivalContext.where(
+      (e) =>
+          e.queryKey == queryKey &&
+          e.centerLat == result.centerLat &&
+          e.centerLng == result.centerLng &&
+          e.coveredM == result.coveredM &&
+          e.partial == result.partial,
+    );
+    final fetchedAt = matching.isEmpty
+        ? now
+        : matching.first.fetchedAt.millisecondsSinceEpoch;
     final cell = cellIdFor(lat, lng);
     await db.transaction((txn) async {
       await txn.rawInsert(
@@ -193,7 +221,7 @@ class TileCache {
                 'lng': m.lng,
               },
           ]),
-          now,
+          fetchedAt,
           now,
         ],
       );

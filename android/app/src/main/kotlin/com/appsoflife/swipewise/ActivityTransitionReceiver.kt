@@ -25,7 +25,7 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
         if (rawEvents.isEmpty()) return
 
         // Filter future-invalid events BEFORE updating lastEvent
-        val validTimeEvents = rawEvents.filter { it.elapsedRealTimeNanos in 1..(nowElapsedNanos + 1_000_000_000L) }
+        val validTimeEvents = rawEvents.filter { it.elapsedRealTimeNanos in 1..nowElapsedNanos }
         if (validTimeEvents.isEmpty()) return
 
         val ordered = validTimeEvents.sortedBy { it.elapsedRealTimeNanos }
@@ -104,7 +104,8 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
 
     private fun armNextDoorCheck(context: Context) {
         val visit = VisitLock.read(context)
-        if (!VisitLock.isActive(visit, System.currentTimeMillis())) return
+        if (!VisitLock.isActive(visit, System.currentTimeMillis()) &&
+            (visit == null || visit.departed || visit.consumedCandidates.isEmpty())) return
         val fenceId = visit!!.fenceId ?: return
         val meta = GeofenceMetadataStore(context).read(fenceId) ?: return
         if (DwellAlarms.isArmed(context, fenceId)) return

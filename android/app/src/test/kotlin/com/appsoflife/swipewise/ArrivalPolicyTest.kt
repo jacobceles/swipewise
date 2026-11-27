@@ -106,7 +106,7 @@ class ArrivalPolicyTest {
     }
 
     @Test
-    fun `out-of-fence fix older than 15s falls back to fence advice`() {
+    fun `out-of-fence fix older than 15s cannot be masked by fallback`() {
         val ageNanos = 20_000L * 1_000_000L
         val outsideLat = 40.5050
         val decision = ArrivalPolicy.evaluate(
@@ -117,8 +117,8 @@ class ArrivalPolicyTest {
             isRecheck = false,
             nowElapsedNanos = baseNanos,
         )
-        assertEquals(ArrivalVerdict.FALLBACK, decision.verdict)
-        assertEquals(DwellOutcome.STALE_FIX, decision.outcome)
+        assertEquals(ArrivalVerdict.REJECT, decision.verdict)
+        assertEquals(DwellOutcome.OUTSIDE_FENCE, decision.outcome)
     }
 
     @Test
@@ -322,7 +322,7 @@ class ArrivalPolicyTest {
     }
 
     @Test
-    fun `walking transition defers once but does not veto a stopped second look`() {
+    fun `walking alone does not globally veto sparse arrivals`() {
         val walkingAR = activity(type = DetectedActivity.WALKING, elapsedNanos = baseNanos - 10_000_000_000L)
         val initial = ArrivalPolicy.evaluate(
             currentFix = fix(),
@@ -332,8 +332,8 @@ class ArrivalPolicyTest {
             isRecheck = false,
             nowElapsedNanos = baseNanos,
         )
-        assertEquals(ArrivalVerdict.RECHECK, initial.verdict)
-        assertEquals(DwellOutcome.MOVING_RECHECK, initial.outcome)
+        assertEquals(ArrivalVerdict.VERIFIED, initial.verdict)
+        assertEquals(DwellOutcome.POSTED, initial.outcome)
 
         val recheck = ArrivalPolicy.evaluate(
             currentFix = fix(),

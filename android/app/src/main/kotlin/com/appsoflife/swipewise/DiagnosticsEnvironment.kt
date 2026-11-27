@@ -1,0 +1,84 @@
+package com.appsoflife.swipewise
+
+import android.Manifest
+import android.app.ActivityManager
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import java.util.Locale
+
+/** Capture standard capabilities only; never requests permission or collects device model. */
+internal object DiagnosticsEnvironment {
+    private const val ARRIVAL_POLICY_VERSION = 1
+
+    private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
+        if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED
+    } catch (_: Exception) {
+        DiagnosticsReport.Availability.UNKNOWN
+    }
+
+    fun capture(context: Context): DiagnosticsController.ReportHeader {
+        val app = context.applicationContext
+        val api = Build.VERSION.SDK_INT
+        val packageInfo = app.packageManager.getPackageInfo(app.packageName, 0)
+        @Suppress("DEPRECATION")
+        val build = if (Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode else packageInfo.versionCode.toLong()
+        require(build in 1..Int.MAX_VALUE.toLong() && api in 23..99)
+        val manufacturer = try {
+            val raw = Build.MANUFACTURER?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            if (raw.isEmpty()) DiagnosticsReport.Manufacturer.UNKNOWN
+            else DiagnosticsReport.Manufacturer.entries.firstOrNull { it.name.lowercase(Locale.ROOT) == raw }
+                ?: DiagnosticsReport.Manufacturer.OTHER
+        } catch (_: Exception) {
+            DiagnosticsReport.Manufacturer.UNKNOWN
+        }
+        val notifications = availability { NotificationManagerCompat.from(app).areNotificationsEnabled() }
+        val channel = if (Build.VERSION.SDK_INT < 26) DiagnosticsReport.Availability.UNKNOWN else try {
+            val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val current = manager?.getNotificationChannel(NotificationHelper.CHANNEL_ID)
+            if (current == null) DiagnosticsReport.Availability.UNKNOWN
+            else if (current.importance == NotificationManager.IMPORTANCE_NONE) DiagnosticsReport.Availability.DISABLED
+            else DiagnosticsReport.Availability.ENABLED
+        } catch (_: Exception) {
+            DiagnosticsReport.Availability.UNKNOWN
+        }
+        val location = try {
+            val precise = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val coarse = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val background = api < 29 || ContextCompat.checkSelfPermission(
+                app, Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+            ) == PackageManager.PERMISSION_GRANTED
+            when {
+                precise && background -> DiagnosticsReport.LocationPermission.BACKGROUND_PRECISE
+                precise -> DiagnosticsReport.LocationPermission.FOREGROUND_PRECISE
+                coarse && background -> DiagnosticsReport.LocationPermission.BACKGROUND_COARSE
+                coarse -> DiagnosticsReport.LocationPermission.FOREGROUND_COARSE
+                else -> DiagnosticsReport.LocationPermission.NONE
+            }
+        } catch (_: Exception) {
+            DiagnosticsReport.LocationPermission.UNKNOWN
+        }
+        val activity = availability {
+            api < 29 || ContextCompat.checkSelfPermission(app, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
+        }
+        val exact = if (Build.VERSION.SDK_INT < 31) DiagnosticsReport.Availability.ENABLED else availability {
+            (app.getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
+        }
+        val battery = availability { (app.getSystemService(Context.POWER_SERVICE) as PowerManager).isPowerSaveMode }
+        val restricted = if (Build.VERSION.SDK_INT < 28) DiagnosticsReport.Availability.UNKNOWN else availability {
+            (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isBackgroundRestricted
+        }
+        val ignored = availability {
+            (app.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(app.packageName)
+        }
+        return DiagnosticsController.ReportHeader(
+            build.toInt(), ARRIVAL_POLICY_VERSION, manufacturer, api,
+            DiagnosticsReport.Capabilities(notifications, channel, location, activity, exact, battery, restricted, ignored),
+        )
+    }
+}

@@ -2,8 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/data_repository.dart';
 import '../api/settings_repository.dart';
+import '../screens/profile/diagnostics_page.dart';
 import '../sync/wallet_backup_client.dart';
 import '../sync/wallet_snapshot.dart';
+import '../util/logger.dart';
 import 'activation_reminder_provider.dart';
 import 'auth_provider.dart';
 import 'data_providers.dart';
@@ -299,6 +301,17 @@ class WalletBackupController {
         .read(walletBackupRepositoryProvider)
         .apply(snapshot, userId: userId);
     await _recordSynced(userId, snapshot, uploaded: false);
+    // The backed-up diagnostics choice reaches native too; none leaves this
+    // device's default alone, and a native failure never fails the restore.
+    final diagnostics =
+        snapshot.settings[SettingsRepository.diagnosticsSharingKey];
+    if (diagnostics == 'on' || diagnostics == 'off') {
+      try {
+        await applyDiagnosticsSharing(diagnostics == 'on');
+      } catch (e) {
+        Log.w('backup', 'diagnostics choice not applied', e);
+      }
+    }
     // Restore also replaces preferences; bank-sync invalidation alone leaves
     // their already-loaded defaults visible until the next app launch.
     for (final p in [

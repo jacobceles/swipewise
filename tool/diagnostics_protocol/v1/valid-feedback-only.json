@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "reportId": "00000000-0000-4000-8000-000000000003",
+  "deletionCapability": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
+  "content": {
+    "disclosureVersion": 2,
+    "appBuild": 39,
+    "arrivalPolicyVersion": 3,
+    "manufacturer": "oneplus",
+    "androidApi": 35,
+    "capabilities": {
+      "notifications": "unknown",
+      "notificationChannel": "unknown",
+      "locationPermission": "foreground_coarse",
+      "activityPermission": "unknown",
+      "exactAlarm": "disabled",
+      "batterySaver": "unknown",
+      "backgroundRestricted": "unknown",
+      "ignoresBatteryOptimizations": "unknown"
+    },
+    "health": {
+      "discovery": "unknown",
+      "registration": "unknown",
+      "cache": "unknown",
+      "observedAttempts": 0,
+      "droppedAttempts": 0,
+      "droppedEvents": 0,
+      "incomplete": false
+    },
+    "attempts": [],
+    "feedback": {"label": "missed", "arrivalOffsetBucket": "m5_15"}
+  }
+}

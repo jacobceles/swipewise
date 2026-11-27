@@ -72,10 +72,14 @@ void main() {
           );
         }
         Map<Object?, Object?>? payload;
+        final health = <Object?>[];
         const channel = MethodChannel('com.appsoflife/geofence');
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(channel, (call) async {
               if (call.method == 'accountEpoch') return 7;
+              if (call.method == 'diagnostics.observeHealth') {
+                health.add(call.arguments);
+              }
               if (call.method == 'registerSet') {
                 payload = call.arguments as Map<Object?, Object?>;
                 if (stale) throw PlatformException(code: 'STALE_ACCOUNT');
@@ -107,13 +111,16 @@ void main() {
         expect(search.calls, cached ? 0 : 1);
         expect(payload!['user_id'], 'local:guest');
         expect(payload!['account_epoch'], 7);
-        expect(
-          await DataRepository().getSetting(
-            'local:guest',
-            'geofence_last_register',
-          ),
-          stale ? isNull : isNotNull,
-        );
+        // A stale account's run is dropped, so it reports no health.
+        expect(health, [
+          if (!stale)
+            {
+              'discovery': cached ? 'cache_only' : 'available',
+              'registration': 'registered',
+              'cache': cached ? 'hit' : 'miss',
+              'incomplete': false,
+            },
+        ]);
         final options = (payload!['zones'] as List).expand(
           (z) => (z as Map)['options'] as List,
         );

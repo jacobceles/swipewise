@@ -1,0 +1,6 @@
+{
+  "discovery": "cache_only",
+  "registration": "registered",
+  "cache": "hit",
+  "incomplete": false
+}

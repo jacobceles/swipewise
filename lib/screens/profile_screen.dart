@@ -16,6 +16,7 @@ import 'profile/about_page.dart';
 import 'profile/account_page.dart';
 import 'profile/card_preference_page.dart';
 import 'profile/default_tabs_page.dart';
+import 'profile/diagnostics_page.dart';
 import 'profile/profile_ui.dart';
 import 'profile/reminders_page.dart';
 import 'profile/store_alerts_card.dart';
@@ -47,6 +48,13 @@ class ProfileScreen extends ConsumerWidget {
             const SizedBox(height: 16),
             SettingsGroup(
               children: [
+                SettingsRow(
+                  icon: LucideIcons.shield,
+                  title: 'Store-alert diagnostics',
+                  chevron: true,
+                  onTap: () =>
+                      pushSettingsPage(context, const DiagnosticsPage()),
+                ),
                 SettingsRow(
                   icon: LucideIcons.listOrdered,
                   title: 'Card preference',

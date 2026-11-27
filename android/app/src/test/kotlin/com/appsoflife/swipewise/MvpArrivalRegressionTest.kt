@@ -24,11 +24,13 @@ class MvpArrivalRegressionTest {
     private val store get() = GeofenceMetadataStore(context)
     private val location = FakeLocationProvider()
     private val notifications = FakeNotificationPoster()
+    private lateinit var diagnostics: AuthorizedDiagnosticsFixture
     private val meta = MerchantMeta("mvp", listOf(
         MerchantOption("shop", "Shop", "Dining", "Card A", 3.0, lat = 40.0, lng = -74.0),
     ), lat = 40.0, lng = -74.0, radiusM = 100f, dwellSeconds = 60)
 
     @Before fun setUp() {
+        diagnostics = AuthorizedDiagnosticsFixture(context)
         SystemClock.sleep(1_000_000L)
         BootIdentity.testBootCount = 1
         org.robolectric.Shadows.shadowOf(context as android.app.Application)
@@ -49,6 +51,7 @@ class MvpArrivalRegressionTest {
     }
 
     @After fun tearDown() {
+        diagnostics.close()
         DwellAlarms.clearAll(context)
         BootIdentity.testBootCount = null
         DwellCheckReceiver.locationProvider = DefaultLocationProvider
@@ -67,16 +70,14 @@ class MvpArrivalRegressionTest {
         putExtra("token", token)
     }
 
-    private fun arm(): DwellAttempt = DwellAlarms.arm(context, "mvp", 60)!!.also { SystemClock.sleep(60_000L) }
+    private fun arm(supported: Boolean = false): DwellAttempt =
+        DwellAlarms.arm(context, "mvp", 60, triggeringLocation = if (supported) fix() else null)!!.also { SystemClock.sleep(60_000L) }
 
-    @Test fun `minute-old SDK fix uses live fence advice not stale coordinates`() {
+    @Test fun `minute-old outside SDK fix without supported entry cannot invent advice`() {
         val attempt = arm()
         location.nextFix = fix(60_000L, lat = 41.0)
         DwellCheckReceiver().onReceive(context, intent(attempt.token))
-        assertEquals("shop", notifications.postedMetas.single().primary.merchantId)
-        assertTrue(notifications.postedMetas.single().approximate)
-        assertTrue(VisitLock.read(context)!!.confirmed)
-        assertTrue(ArrivalDiagnostics.read(context).contains("OUTCOME_POSTED_APPROXIMATE"))
+        assertTrue(notifications.postedMetas.isEmpty())
     }
 
     @Test fun `internal department five minutes later is suppressed as same visit`() {
@@ -130,7 +131,7 @@ class MvpArrivalRegressionTest {
         val thai = meta.primary.copy(merchantId = "thai", name = "Thai Restaurant")
         val chicken = thai.copy(merchantId = "chicken", name = "Chicken Shop", lat = 40.00005)
         store.write(meta.copy(options = listOf(thai, chicken)))
-        val attempt = arm()
+        val attempt = arm(supported = true)
         location.nextFix = fix(130_000L)
         DwellCheckReceiver().onReceive(context, intent(attempt.token))
         val posted = notifications.postedMetas.single()
@@ -153,7 +154,7 @@ class MvpArrivalRegressionTest {
     }
 
     @Test fun `null location restores fence advice after live dwell`() {
-        val attempt = arm()
+        val attempt = arm(supported = true)
         location.nextFix = null
         DwellCheckReceiver().onReceive(context, intent(attempt.token))
         assertEquals(1, notifications.postedMetas.size)
@@ -178,7 +179,7 @@ class MvpArrivalRegressionTest {
     }
 
     @Test fun `non-permission SDK failure restores uncertain fence advice`() {
-        val attempt = arm()
+        val attempt = arm(supported = true)
         location.shouldFail = true
         DwellCheckReceiver().onReceive(context, intent(attempt.token))
         assertTrue(notifications.postedMetas.single().approximate)
@@ -196,7 +197,7 @@ class MvpArrivalRegressionTest {
     }
 
     @Test fun `advice-only update preserves countdown and posts latest card`() {
-        val attempt = DwellAlarms.arm(context, "mvp", 60)!!
+        val attempt = DwellAlarms.arm(context, "mvp", 60, triggeringLocation = fix())!!
         SystemClock.sleep(30_000L)
         store.write(meta.copy(options = meta.options.map { it.copy(bestCardName = "Card B") }))
         val preserved = DwellAlarms.validateAttempt(context, "mvp", attempt.token)
@@ -209,7 +210,7 @@ class MvpArrivalRegressionTest {
     }
 
     @Test fun `advice update during acquisition uses latest metadata`() {
-        val attempt = arm()
+        val attempt = arm(supported = true)
         location.holdCallback = true
         DwellCheckReceiver().onReceive(context, intent(attempt.token))
         store.write(meta.copy(options = meta.options.map { it.copy(bestCardName = "Card B") }))

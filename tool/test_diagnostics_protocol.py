@@ -1,0 +1,321 @@
+"""Dependency-free S0 fixture guard, NOT the production ingestion validator."""
+
+import copy
+from decimal import Decimal
+import hashlib
+import json
+from pathlib import Path
+import re
+import unittest
+
+
+PROTOCOL = Path(__file__).resolve().parent / "diagnostics_protocol" / "v1"
+SCHEMA = json.loads((PROTOCOL / "schema.json").read_text())
+SUPPORTED = {
+    "$schema", "$defs", "$ref", "title", "type", "enum", "const", "pattern",
+    "minimum", "maximum", "required", "properties", "additionalProperties",
+    "minItems", "maxItems", "items",
+}
+
+
+def load(name):
+    return json.loads((PROTOCOL / name).read_text())
+
+
+def canonical_report_hash(report):
+    content = {k: report[k] for k in ("schemaVersion", "reportId", "content")}
+    # JSON Schema integers are integer-valued numbers, not a lexical spelling.
+    def normalize(value):
+        if isinstance(value, dict):
+            return {key: normalize(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [normalize(item) for item in value]
+        if type(value) is float and value.is_integer():
+            return int(value)
+        return value
+    content = normalize(content)
+    raw = json.dumps(content, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(raw.encode("ascii")).hexdigest()
+
+
+def validate(value, schema, root=SCHEMA):
+    """Implement just the explicit schema vocabulary used by these fixtures."""
+    if set(schema) - SUPPORTED:
+        raise AssertionError("Unsupported schema keyword; reference guard must be updated")
+    if "$ref" in schema:
+        prefix = "#/$defs/"
+        assert schema["$ref"].startswith(prefix)
+        validate(value, root["$defs"][schema["$ref"][len(prefix):]], root)
+        return
+    if "const" in schema:
+        if type(value) is not type(schema["const"]) or value != schema["const"]:
+            raise ValueError("const")
+    if "enum" in schema:
+        if not any(type(value) is type(item) and value == item for item in schema["enum"]):
+            raise ValueError("enum")
+    kind = schema.get("type")
+    expected = {"object": dict, "array": list, "integer": int, "string": str, "boolean": bool}
+    if kind and type(value) is not expected[kind]:
+        raise ValueError("type")
+    if kind == "object":
+        if set(schema.get("required", [])) - set(value):
+            raise ValueError("required")
+        properties = schema["properties"]
+        if schema.get("additionalProperties") is False and set(value) - set(properties):
+            raise ValueError("unknown field")
+        for key in value.keys() & properties.keys():
+            validate(value[key], properties[key], root)
+    if kind == "array":
+        if not schema.get("minItems", 0) <= len(value) <= schema["maxItems"]:
+            raise ValueError("array bound")
+        for item in value:
+            validate(item, schema["items"], root)
+    if kind == "integer":
+        if not schema["minimum"] <= value <= schema["maximum"]:
+            raise ValueError("integer bound")
+    if "pattern" in schema and not re.fullmatch(schema["pattern"], value):
+        raise ValueError("pattern")
+
+
+def validate_body(body, definition):
+    cap = 8192 if definition == "deleteRequest" else 65536
+    if len(body) > cap:
+        raise ValueError("body too large")
+
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("duplicate key")
+            result[key] = value
+        return result
+
+    def invalid_constant(_):
+        raise ValueError("nonfinite")
+
+    def integer_number(raw):
+        number = Decimal(raw)
+        if not number.is_finite() or number != number.to_integral_value():
+            raise ValueError("fractional number")
+        # Bound before converting an enormous exponent to an enormous integer.
+        if abs(number) > 253402300799:
+            raise ValueError("number bound")
+        return int(number)
+
+    value = json.loads(body.decode("utf-8"), object_pairs_hook=pairs,
+                       parse_constant=invalid_constant, parse_float=integer_number)
+    validate(value, SCHEMA["$defs"][definition])
+    if definition == "reportRequest":
+        content = value["content"]
+        attempts = content["attempts"]
+        ids = [attempt["attemptId"] for attempt in attempts]
+        if len(set(ids)) != len(ids):
+            raise ValueError("duplicate attempt")
+        health = content["health"]
+        if health["observedAttempts"] < len(attempts) + health["droppedAttempts"]:
+            if health["observedAttempts"] != 65535 or not health["incomplete"]:
+                raise ValueError("unaccounted attempts")
+        if (health["droppedAttempts"] or health["droppedEvents"]) and not health["incomplete"]:
+            raise ValueError("unmarked drops")
+        if any(attempt["incomplete"] for attempt in attempts) and not health["incomplete"]:
+            raise ValueError("unmarked incomplete report")
+        for attempt in attempts:
+            events = attempt["events"]
+            if [event["seq"] for event in events] != list(range(len(events))):
+                raise ValueError("event sequence")
+            times = [event["elapsedMs"] for event in events]
+            if times != sorted(times):
+                raise ValueError("event order")
+        reference = content.get("feedback", {}).get("attemptId")
+        if reference is not None and reference not in ids:
+            raise ValueError("dangling feedback")
+    if definition == "deleteRequest":
+        ids = [pair["reportId"] for pair in value["reports"]]
+        if len(set(ids)) != len(ids):
+            raise ValueError("duplicate delete ID")
+    return value
+
+
+def encoded(value):
+    return json.dumps(value, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+class DiagnosticsProtocolTest(unittest.TestCase):
+    def test_manifest_pins_every_contract_file(self):
+        manifest = load("manifest.json")
+        names = {path.name for path in PROTOCOL.iterdir() if path.is_file()} - {"manifest.json"}
+        self.assertEqual(names, set(manifest["files"]))
+        for name, digest in manifest["files"].items():
+            with self.subTest(name=name):
+                self.assertEqual(digest, hashlib.sha256((PROTOCOL / name).read_bytes()).hexdigest())
+        for name, digest in manifest["canonicalReportHashes"].items():
+            self.assertEqual(digest, canonical_report_hash(load(name)))
+
+    def test_complete_valid_bodies(self):
+        for name, definition in (
+            ("valid-report.json", "reportRequest"),
+            ("valid-feedback-only.json", "reportRequest"),
+            ("valid-delete.json", "deleteRequest"),
+            ("valid-report-ack.json", "reportAck"),
+            ("valid-delete-ack.json", "deleteAck"),
+            ("valid-error.json", "error"),
+            ("valid-health-observation.json", "healthObservation"),
+        ):
+            with self.subTest(name=name):
+                validate_body((PROTOCOL / name).read_bytes(), definition)
+        for field in ("disclosureVersion", "arrivalPolicyVersion"):
+            for version in (1, 2, 65535):
+                with self.subTest(field=field, version=version):
+                    report = load("valid-report.json")
+                    report["content"][field] = version
+                    self.assertEqual(1, report["schemaVersion"])
+                    validate_body(encoded(report), "reportRequest")
+
+    def test_portable_negative_matrix(self):
+        for case in load("invalid-cases.json"):
+            with self.subTest(name=case["name"]):
+                value = load(case["base"])
+                parent = value
+                for key in case["path"][:-1]:
+                    parent = parent[key]
+                if case.get("remove"):
+                    del parent[case["path"][-1]]
+                else:
+                    parent[case["path"][-1]] = case["value"]
+                with self.assertRaises(ValueError):
+                    validate_body(encoded(value), case["definition"])
+
+    def test_complete_invalid_body(self):
+        with self.assertRaises(ValueError):
+            validate_body((PROTOCOL / "invalid-delete.json").read_bytes(), "deleteRequest")
+
+    def test_report_attempt_and_event_limits(self):
+        value = load("valid-report.json")
+        attempt = value["content"]["attempts"][0]
+        attempt["events"] = [
+            {"seq": i, "stage": "decision", "elapsedMs": i} for i in range(20)
+        ]
+        value["content"].pop("feedback")
+        value["content"]["attempts"] = []
+        for i in range(32):
+            item = copy.deepcopy(attempt)
+            item["attemptId"] = f"00000000-0000-4000-8000-{i:012x}"
+            value["content"]["attempts"].append(item)
+        value["content"]["health"]["observedAttempts"] = 32
+        validate_body(encoded(value), "reportRequest")
+        too_many = copy.deepcopy(value)
+        too_many["content"]["attempts"].append(copy.deepcopy(attempt))
+        with self.assertRaises(ValueError):
+            validate_body(encoded(too_many), "reportRequest")
+        attempt = value["content"]["attempts"][0]
+        attempt["events"].append({"seq": 20, "stage": "decision", "elapsedMs": 20})
+        with self.assertRaises(ValueError):
+            validate_body(encoded(value), "reportRequest")
+
+    def test_deletion_batch_limits(self):
+        value = load("valid-delete.json")
+        pair = value["reports"][0]
+        value["reports"] = [
+            {**pair, "reportId": f"00000000-0000-4000-8000-{i:012x}"} for i in range(32)
+        ]
+        validate_body(encoded(value), "deleteRequest")
+        value["reports"].append(pair)
+        with self.assertRaises(ValueError):
+            validate_body(encoded(value), "deleteRequest")
+
+    def test_actual_byte_limits_include_whitespace(self):
+        for name, definition, cap in (
+            ("valid-report.json", "reportRequest", 65536),
+            ("valid-delete.json", "deleteRequest", 8192),
+        ):
+            with self.subTest(name=name):
+                raw = (PROTOCOL / name).read_bytes()
+                boundary = raw + b" " * (cap - len(raw))
+                validate_body(boundary, definition)
+                with self.assertRaises(ValueError):
+                    validate_body(boundary + b" ", definition)
+
+    def test_strict_json_not_permissive_javascript(self):
+        raw = (PROTOCOL / "valid-delete.json").read_bytes()
+        for invalid in (
+            raw.replace(b'"schemaVersion": 1', b'"schemaVersion": 1, "schemaVersion": 1'),
+            raw.replace(b'"schemaVersion": 1', b'"schemaVersion": NaN'),
+            raw.replace(b'"schemaVersion": 1', b'"schemaVersion": Infinity'),
+            raw.replace(b'"schemaVersion": 1', b'"schemaVersion": 1.5'),
+            raw.replace(b'"schemaVersion": 1', b'"schemaVersion": 1e-1'),
+            raw.replace(b'"schemaVersion": 1', b'"schemaVersion": 1e999999'),
+            raw + b"\xff",
+        ):
+            with self.assertRaises((ValueError, UnicodeError)):
+                validate_body(invalid, "deleteRequest")
+        validate_body(raw.replace(b'"schemaVersion": 1', b'"schemaVersion": 1.0'), "deleteRequest")
+        validate_body(raw.replace(b'"schemaVersion": 1', b'"schemaVersion": 1e0'), "deleteRequest")
+
+    def test_semantic_order_reference_and_drop_rules(self):
+        for mutation in ("sequence", "time", "duplicate", "drops", "coverage", "incomplete"):
+            with self.subTest(mutation=mutation):
+                value = load("valid-report.json")
+                attempt = value["content"]["attempts"][0]
+                if mutation == "sequence":
+                    attempt["events"][0]["seq"] = 1
+                elif mutation == "time":
+                    attempt["events"][0]["elapsedMs"] = 100
+                elif mutation == "duplicate":
+                    value["content"]["attempts"].append(copy.deepcopy(attempt))
+                    value["content"]["health"]["observedAttempts"] = 2
+                elif mutation == "drops":
+                    value["content"]["health"]["droppedEvents"] = 1
+                elif mutation == "coverage":
+                    value["content"]["health"]["observedAttempts"] = 0
+                else:
+                    attempt["incomplete"] = True
+                with self.assertRaises(ValueError):
+                    validate_body(encoded(value), "reportRequest")
+        deletion = load("valid-delete.json")
+        deletion["reports"] *= 2
+        with self.assertRaises(ValueError):
+            validate_body(encoded(deletion), "deleteRequest")
+
+    def test_every_object_is_closed_and_schema_keywords_are_known(self):
+        def visit(node):
+            self.assertFalse(set(node) - SUPPORTED)
+            if node.get("type") == "object":
+                self.assertIs(node.get("additionalProperties"), False)
+            for child in node.get("properties", {}).values():
+                visit(child)
+            for child in node.get("$defs", {}).values():
+                visit(child)
+            if "items" in node:
+                visit(node["items"])
+        visit(SCHEMA)
+        bridge = SCHEMA["$defs"]["healthObservation"]
+        fields = {"discovery", "registration", "cache", "incomplete"}
+        self.assertEqual(fields, set(bridge["properties"]))
+        self.assertEqual(fields, set(bridge["required"]))
+        for field in fields:
+            self.assertEqual(SCHEMA["$defs"]["health"]["properties"][field],
+                             bridge["properties"][field])
+
+    def test_unknown_field_negative_is_non_vacuous(self):
+        # In-memory mutation of our own schema only: without the closure guard,
+        # the exact complete negative fixture becomes accepted.
+        value = load("invalid-delete.json")
+        mutant = copy.deepcopy(SCHEMA)
+        mutant["$defs"]["deletePair"]["additionalProperties"] = True
+        validate(value, mutant["$defs"]["deleteRequest"], mutant)
+        with self.assertRaises(ValueError):
+            validate(value, SCHEMA["$defs"]["deleteRequest"])
+
+    def test_capability_never_changes_analysis_hash(self):
+        report = load("valid-report.json")
+        digest = canonical_report_hash(report)
+        report["deletionCapability"] = load("valid-feedback-only.json")["deletionCapability"]
+        self.assertEqual(digest, canonical_report_hash(report))
+        report["schemaVersion"] = 1.0
+        self.assertEqual(digest, canonical_report_hash(report))
+        report["content"]["appBuild"] += 1
+        self.assertNotEqual(digest, canonical_report_hash(report))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,210 @@
+package com.appsoflife.swipewise
+
+import android.content.Context
+import android.location.Location
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import androidx.annotation.RequiresPermission
+import com.google.android.gms.location.CurrentLocationRequest
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationToken
+import com.google.android.gms.tasks.CancellationTokenSource
+import com.google.android.gms.tasks.Task
+
+internal enum class AcquisitionEnd { SAMPLE, TIMEOUT, UPDATES_EXHAUSTED, ERROR, SECURITY }
+internal enum class AcquisitionSource { CURRENT, ACTIVE_UPDATE }
+internal enum class CurrentLocationEnd { SAMPLE, NULL, ERROR, SECURITY }
+internal data class AcquisitionResult(
+    val fix: Location?,
+    val end: AcquisitionEnd,
+    val accepted: Boolean,
+    val source: AcquisitionSource?,
+    val currentEnd: CurrentLocationEnd?,
+    val retainedEvidence: List<Location>,
+)
+
+/**
+ * The receiver and all fused callbacks are serialized on the main looper.
+ * This is separate from LocationProvider's legacy callback contract.
+ */
+internal object FreshLocationAcquisition {
+    private const val BUDGET_MS = 8_000L
+    private val handler = Handler(Looper.getMainLooper())
+
+    @Volatile var requestCurrent: (Context, CurrentLocationRequest, CancellationToken) -> Task<Location> =
+        { context, request, token -> DefaultLocationProvider.requestLocation(context, request, token) }
+    @Volatile var requestUpdates: (Context, LocationRequest, LocationCallback) -> Task<Void> = ::updates
+    @Volatile var removeUpdates: (Context, LocationCallback) -> Unit = ::remove
+
+    @RequiresPermission(anyOf = ["android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION"])
+    private fun updates(context: Context, request: LocationRequest, callback: LocationCallback): Task<Void> =
+        LocationServices.getFusedLocationProviderClient(context).requestLocationUpdates(request, callback, Looper.getMainLooper())
+
+    private fun remove(context: Context, callback: LocationCallback) {
+        LocationServices.getFusedLocationProviderClient(context).removeLocationUpdates(callback)
+    }
+
+    private data class Consumer(
+        val minimumNanos: () -> Long,
+        val maxAgeNanos: () -> Long,
+        val token: CancellationToken,
+        val accepts: (Location) -> Boolean,
+        val complete: (AcquisitionResult) -> Unit,
+    )
+
+    private class Job(val context: Context, val startedMs: Long) {
+        val cts = CancellationTokenSource()
+        val consumers = mutableListOf<Consumer>()
+        var latest: Location? = null
+        var latestSource: AcquisitionSource? = null
+        var currentEnd: CurrentLocationEnd? = null
+        // One current result and at most two update deliveries. A coarse result
+        // must not erase an earlier precise contradiction for another consumer.
+        val retainedEvidence = mutableListOf<Location>()
+        var callback: LocationCallback? = null
+        var updatesStarted = false
+        var deliveries = 0
+        var closed = false
+        var started = false
+        lateinit var timeout: Runnable
+    }
+
+    private var active: Job? = null
+
+    fun acquire(context: Context, minimumNanos: () -> Long, maxAgeNanos: () -> Long,
+        token: CancellationToken, accepts: (Location) -> Boolean = { true },
+        complete: (AcquisitionResult) -> Unit) {
+        val nowMs = SystemClock.elapsedRealtime()
+        active?.takeIf { !it.closed && nowMs - it.startedMs >= BUDGET_MS }?.let { finish(it, AcquisitionEnd.TIMEOUT) }
+        val job = active?.takeIf { !it.closed && nowMs - it.startedMs < BUDGET_MS }
+            ?: Job(context.applicationContext, nowMs).also { active = it }
+        val consumer = Consumer(minimumNanos, maxAgeNanos, token, accepts, complete)
+        job.consumers.add(consumer)
+        token.onCanceledRequested { handler.post { cancel(job, consumer) } }
+        if (!job.started) start(job)
+        else job.latest?.let { deliverEligible(job, it) }
+    }
+
+    private fun start(job: Job) {
+        job.started = true
+        job.timeout = Runnable { finish(job, AcquisitionEnd.TIMEOUT) }
+        handler.postDelayed(job.timeout, BUDGET_MS)
+        val request = CurrentLocationRequest.Builder().setPriority(Priority.PRIORITY_HIGH_ACCURACY)
+            .setDurationMillis(BUDGET_MS).setMaxUpdateAgeMillis(0L).build()
+        try {
+            requestCurrent(job.context, request, job.cts.token)
+                .addOnSuccessListener { location ->
+                    if (!job.closed) {
+                        job.currentEnd = if (location == null) CurrentLocationEnd.NULL else CurrentLocationEnd.SAMPLE
+                        if (location != null) observe(job, location, AcquisitionSource.CURRENT)
+                        if (!job.closed && job.consumers.isNotEmpty()) startUpdates(job)
+                    }
+                }
+                .addOnFailureListener { error ->
+                    if (!job.closed) {
+                        job.currentEnd = if (error is SecurityException) CurrentLocationEnd.SECURITY else CurrentLocationEnd.ERROR
+                        if (error is SecurityException) finish(job, AcquisitionEnd.SECURITY)
+                        else startUpdates(job)
+                    }
+                }
+        } catch (_: SecurityException) {
+            job.currentEnd = CurrentLocationEnd.SECURITY
+            finish(job, AcquisitionEnd.SECURITY)
+        } catch (_: Exception) {
+            job.currentEnd = CurrentLocationEnd.ERROR
+            startUpdates(job)
+        }
+    }
+
+    private fun startUpdates(job: Job) {
+        if (job.closed || job.updatesStarted) return
+        val remaining = BUDGET_MS - (SystemClock.elapsedRealtime() - job.startedMs)
+        if (remaining <= 0L) { finish(job, AcquisitionEnd.TIMEOUT); return }
+        job.updatesStarted = true
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1_000L)
+            .setMinUpdateIntervalMillis(1_000L).setMaxUpdateAgeMillis(0L)
+            .setMaxUpdateDelayMillis(0L).setMaxUpdates(2).setDurationMillis(remaining).build()
+        val callback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                for (location in result.locations) {
+                    if (job.closed) return
+                    job.deliveries++
+                    observe(job, location, AcquisitionSource.ACTIVE_UPDATE)
+                    if (!job.closed && job.deliveries >= 2) finish(job, AcquisitionEnd.UPDATES_EXHAUSTED)
+                }
+            }
+        }
+        job.callback = callback
+        try {
+            requestUpdates(job.context, request, callback).addOnFailureListener {
+                finish(job, if (it is SecurityException) AcquisitionEnd.SECURITY else AcquisitionEnd.ERROR)
+            }
+        } catch (_: SecurityException) {
+            finish(job, AcquisitionEnd.SECURITY)
+        } catch (_: Exception) {
+            finish(job, AcquisitionEnd.ERROR)
+        }
+    }
+
+    private fun observe(job: Job, location: Location, source: AcquisitionSource) {
+        val fix = location.observation()
+        val now = SystemClock.elapsedRealtimeNanos()
+        if (ArrivalPolicy.isInvalidFix(fix) || fix.elapsedRealtimeNanos > now) return
+        if (fix.accuracyM <= ArrivalPolicy.MAX_ACCURACY_M && job.retainedEvidence.size < 3) {
+            job.retainedEvidence.add(Location(location))
+        }
+        if (fix.elapsedRealtimeNanos <= (job.latest?.elapsedRealtimeNanos ?: 0L)) return
+        job.latest = Location(location)
+        job.latestSource = source
+        deliverEligible(job, location)
+    }
+
+    private fun deliverEligible(job: Job, location: Location) {
+        val fix = location.observation()
+        val now = SystemClock.elapsedRealtimeNanos()
+        val eligible = job.consumers.filter {
+            !it.token.isCancellationRequested && fix.elapsedRealtimeNanos > it.minimumNanos() &&
+                now - fix.elapsedRealtimeNanos in 0..it.maxAgeNanos() &&
+                fix.accuracyM <= ArrivalPolicy.MAX_ACCURACY_M && it.accepts(location)
+        }
+        job.consumers.removeAll(eligible.toSet())
+        if (job.consumers.isEmpty()) close(job)
+        eligible.forEach { it.complete(AcquisitionResult(
+            location, AcquisitionEnd.SAMPLE, true, job.latestSource, job.currentEnd,
+            job.retainedEvidence.map(::Location),
+        )) }
+    }
+
+    private fun cancel(job: Job, consumer: Consumer) {
+        job.consumers.remove(consumer)
+        if (job.consumers.isEmpty()) close(job)
+    }
+
+    private fun finish(job: Job, end: AcquisitionEnd) {
+        if (job.closed) return
+        val consumers = job.consumers.toList()
+        job.consumers.clear()
+        val latest = job.latest
+        close(job)
+        consumers.filterNot { it.token.isCancellationRequested }.forEach {
+            it.complete(AcquisitionResult(latest, end, false, job.latestSource, job.currentEnd,
+                job.retainedEvidence.map(::Location)))
+        }
+    }
+
+    private fun close(job: Job) {
+        if (job.closed) return
+        job.closed = true
+        if (active === job) active = null
+        if (job.started) handler.removeCallbacks(job.timeout)
+        job.cts.cancel()
+        job.callback?.let {
+            try { removeUpdates(job.context, it) } catch (_: Exception) { }
+        }
+    }
+}

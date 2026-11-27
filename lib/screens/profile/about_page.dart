@@ -12,7 +12,7 @@ class AboutPage extends StatelessWidget {
 
   /// The hosted policy, deliberately not a bundled copy: one source, at the
   /// URL Google Play already points at, cannot drift.
-  static final _privacy = Uri.parse(
+  static final privacyPolicy = Uri.parse(
     'https://jacobcelestine.com/swipewise/privacy_policy.html',
   );
 
@@ -21,7 +21,11 @@ class AboutPage extends StatelessWidget {
     'https://play.google.com/store/apps/details?id=com.appsoflife.swipewise',
   );
 
-  Future<void> _open(BuildContext context, Uri uri, String what) async {
+  static Future<void> openLink(
+    BuildContext context,
+    Uri uri,
+    String what,
+  ) async {
     final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!ok && context.mounted) {
       ScaffoldMessenger.of(
@@ -83,13 +87,14 @@ class AboutPage extends StatelessWidget {
               title: 'Check for updates',
               subtitle: 'Opens Google Play',
               trailing: external,
-              onTap: () => _open(context, _store, 'the Play Store'),
+              onTap: () => openLink(context, _store, 'the Play Store'),
             ),
             SettingsRow(
               icon: LucideIcons.shieldCheck,
               title: 'Privacy policy',
               trailing: external,
-              onTap: () => _open(context, _privacy, 'the privacy policy'),
+              onTap: () =>
+                  openLink(context, privacyPolicy, 'the privacy policy'),
             ),
           ],
         ),

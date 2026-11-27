@@ -63,6 +63,8 @@ Travels (`syncableSettingsKeys`):
 - `payment_reminders_enabled` (payment reminders master toggle)
 - `payment_reminder_lead_days` (default reminder lead days)
 - `activation_reminders_enabled` (quarterly activation reminders toggle)
+- `diagnostics_sharing` (`on`/`off`: the explicit store-alert diagnostics choice; absent until
+  made. Restore applies it to the device; the native diagnostics state itself stays local)
 
 An old backup may still carry `catalog_country` (the Profile "Card Country" setting, removed
 for an on-screen filter in Add a Card); restore drops it because it is no longer listed.

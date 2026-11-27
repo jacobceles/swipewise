@@ -114,6 +114,7 @@ class DwellReceiverLifecycleTest {
         DwellCheckReceiver().onReceive(context, dwellIntent(reentry.token))
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
 
+        SystemClock.sleep(1L) // Departure must be sampled after the accepted anchor.
         VisitLock.observeDeparture(context, mockLocation(lat = testLat + 0.01))
         assertTrue(VisitLock.read(context)!!.departed)
     }
@@ -131,6 +132,7 @@ class DwellReceiverLifecycleTest {
     }
 
     private lateinit var context: Context
+    private lateinit var diagnostics: AuthorizedDiagnosticsFixture
     private val fakeLocationProvider = FakeLocationProvider()
     private val fakeNotificationPoster = FakeNotificationPoster()
     private var bootReregisterEnqueued = false
@@ -144,6 +146,7 @@ class DwellReceiverLifecycleTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
+        diagnostics = AuthorizedDiagnosticsFixture(context)
         org.robolectric.Shadows.shadowOf(context as android.app.Application)
             .grantPermissions("android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION")
         SystemClock.sleep(1_000_000L) // Advance monotonic clock past boot
@@ -196,6 +199,7 @@ class DwellReceiverLifecycleTest {
 
     @After
     fun tearDown() {
+        diagnostics.close()
         BootIdentity.testBootCount = null
         DwellAlarms.clearAll(context)
         DwellCheckReceiver.locationProvider = DefaultLocationProvider
@@ -314,7 +318,7 @@ class DwellReceiverLifecycleTest {
 
     @Test
     fun `null fix on live dwell restores uncertain advice and asserts request bounds`() {
-        val attempt = DwellAlarms.arm(context, testGid, 60)!!
+        val attempt = DwellAlarms.arm(context, testGid, 60, triggeringLocation = mockLocation())!!
         SystemClock.sleep(60_000L)
         fakeLocationProvider.nextFix = null
 
@@ -329,7 +333,7 @@ class DwellReceiverLifecycleTest {
 
     @Test
     fun `real looper timeout posts uncertain advice once and ignores late callback`() {
-        val attempt = DwellAlarms.arm(context, testGid, 60)!!
+        val attempt = DwellAlarms.arm(context, testGid, 60, triggeringLocation = mockLocation())!!
         SystemClock.sleep(60_000L)
         fakeLocationProvider.holdCallback = true
 
@@ -412,7 +416,7 @@ class DwellReceiverLifecycleTest {
         assertEquals(1, fakeLocationProvider.callCount)
         assertEquals(AttemptPhase.RECHECK_ARMED, DwellAlarms.getAttempt(context, testGid)!!.phase)
 
-        // Advance looper and clock by 60s recheck delay: real recheck intent verified!
+        // A single stopped fix after definite motion cannot prove a stop.
         SystemClock.sleep(60_000L)
         fakeLocationProvider.nextFix = mockLocation(
             lat = testLat + 0.00001,
@@ -423,7 +427,7 @@ class DwellReceiverLifecycleTest {
         receiver.onReceive(context, dwellIntent(recheckAttempt.token, recheck = true))
 
         assertEquals(2, fakeLocationProvider.callCount)
-        assertEquals(1, fakeNotificationPoster.postedMetas.size)
+        assertEquals(0, fakeNotificationPoster.postedMetas.size)
     }
 
     @Test
@@ -610,7 +614,7 @@ class DwellReceiverLifecycleTest {
 
     @Test
     fun `repeated coarse fix on recheck restores uncertain advice`() {
-        val attempt = DwellAlarms.arm(context, testGid, 60)!!
+        val attempt = DwellAlarms.arm(context, testGid, 60, triggeringLocation = mockLocation())!!
         DwellAlarms.updatePhase(context, testGid, attempt.token, AttemptPhase.RECHECK_ARMED)
         SystemClock.sleep(60_000L)
         fakeLocationProvider.nextFix = mockLocation(accuracy = 65f)

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:swipewise/api/reward_category_mapper.dart';
 import 'package:swipewise/models/insights.dart';
 import 'package:swipewise/models/reward_category.dart';
 import 'package:swipewise/providers/data_providers.dart';
@@ -11,7 +12,10 @@ import 'package:swipewise/theme/app_theme.dart';
 /// The ranking sheet's reward-kind filter: it narrows the rows in place, and a
 /// kind nobody earns shows an empty state that leads back to All.
 void main() {
-  setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
+  setUpAll(() async {
+    GoogleFonts.config.allowRuntimeFetching = false;
+    await initCategoryRegistry();
+  });
 
   CategoryRewardRanking row(
     String id,
@@ -44,7 +48,12 @@ void main() {
     brandBonuses: const [],
   );
 
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(
+    WidgetTester tester, {
+    String? merchantName,
+    bool locationUncertain = false,
+    bool useLabel = false,
+  }) async {
     // Phone-sized, so a row or the filter that overflows fails the test.
     tester.view.physicalSize = const Size(360, 740);
     tester.view.devicePixelRatio = 1;
@@ -54,7 +63,7 @@ void main() {
         overrides: [
           rewardRankingProvider((
             category: RewardCategory.dining,
-            merchantName: null,
+            merchantName: merchantName,
             brandId: null,
           )).overrideWith((ref) async => result),
         ],
@@ -62,10 +71,19 @@ void main() {
           theme: darkTheme(),
           home: Builder(
             builder: (context) => TextButton(
-              onPressed: () => showRewardRankingSheet(
-                context,
-                category: RewardCategory.dining,
-              ),
+              onPressed: () => useLabel
+                  ? showRewardRankingSheetForLabel(
+                      context,
+                      label: 'Dining',
+                      merchantName: merchantName,
+                      locationUncertain: locationUncertain,
+                    )
+                  : showRewardRankingSheet(
+                      context,
+                      category: RewardCategory.dining,
+                      merchantName: merchantName,
+                      locationUncertain: locationUncertain,
+                    ),
               child: const Text('open'),
             ),
           ),
@@ -149,4 +167,31 @@ void main() {
     expect(find.text('Amex Gold'), findsOneWidget);
     expect(find.text('United Explorer'), findsNothing);
   });
+
+  testWidgets(
+    'uncertain single-store notification opens advice without claiming presence',
+    (tester) async {
+      await open(
+        tester,
+        merchantName: 'Synthetic merchant',
+        locationUncertain: true,
+        useLabel: true,
+      );
+      expect(find.text('Nearby card advice'), findsOneWidget);
+      expect(find.textContaining('Location uncertain'), findsOneWidget);
+      expect(find.textContaining('Synthetic merchant'), findsOneWidget);
+      expect(find.text('Best cards at Synthetic merchant'), findsNothing);
+      expect(find.text('Amex Gold'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ordinary manual merchant advice retains its existing wording and ranking',
+    (tester) async {
+      await open(tester, merchantName: 'Synthetic merchant');
+      expect(find.text('Best cards at Synthetic merchant'), findsOneWidget);
+      expect(find.textContaining('Location uncertain'), findsNothing);
+      expect(find.text('Amex Gold'), findsOneWidget);
+    },
+  );
 }

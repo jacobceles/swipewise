@@ -1,69 +1,31 @@
 package com.appsoflife.swipewise
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import android.util.Log
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/// One line per decision in the walk-in pipeline, at WARN so it survives
-/// release builds. Before this the receivers logged nothing, so a missed or
-/// doubled notification on a real phone could not be explained afterwards.
+/// One line per decision in the walk-in pipeline, at WARN in logcat so a missed or
+/// doubled notification on a connected phone can still be explained.
 ///
-/// Debug builds mirror to the owner's selected document (no rotation), plus a
-/// small private `files/walkin.log` buffer for ADB and qualification tooling.
-/// Pull it after a day out:
-/// `adb exec-out run-as com.appsoflife.swipewise.dev cat files/walkin.log`
-///
-/// Never in a store build: the file is a list of stores visited, with times, and
-/// the background-location disclosure promises no history of where you've been.
-/// A store build deletes any copy an earlier version (1.0.4) left behind.
+/// No arrival text file is written any more: structured, consented diagnostics live in
+/// the private SQLite recorder. Captures written by earlier debug builds are left alone;
+/// [clear] removes the private debug buffer only on sign-out/account reset.
 object WalkinLog {
     private const val TAG = "SW.walkin"
     private const val FILE = "walkin.log"
-    private const val MAX_BYTES = 512 * 1024
-    private val stamp = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US)
-
-    private var staleFileDeleted = false
 
     @Synchronized
     fun clear(context: Context) {
         try { File(context.applicationContext.filesDir, FILE).delete() } catch (_: Exception) {}
     }
 
-    @Synchronized
+    @Suppress("UNUSED_PARAMETER")
     fun w(context: Context, message: String) {
         Log.w(TAG, message)
-        // Diagnostics must never cost a notification: every failure is swallowed.
-        try {
-            val file = File(context.applicationContext.filesDir, FILE)
-            val debuggable =
-                context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-            if (!debuggable) {
-                if (!staleFileDeleted) {
-                    file.delete()
-                    staleFileDeleted = true
-                }
-                return
-            }
-            if (file.length() > MAX_BYTES) {
-                // Keep the newest half, from the next line boundary.
-                val bytes = file.readBytes()
-                var start = bytes.size / 2
-                while (start < bytes.size && bytes[start] != '\n'.code.toByte()) start++
-                file.writeBytes(bytes.copyOfRange(minOf(start + 1, bytes.size), bytes.size))
-            }
-            val line = "${stamp.format(Date())} $message\n"
-            file.appendText(line)
-            FieldLogFile.append(context, line)
-        } catch (_: Exception) {
-        }
     }
 }
 
@@ -228,6 +190,11 @@ object VisitLock {
         val candidateSampleNanos: Long = 0L,
         val departed: Boolean = false,
         val brandIds: List<String> = emptyList(),
+        val candidateObservation: FixObservation? = null,
+        val consumedCandidates: Set<String> = emptySet(),
+        val consumedAtNanos: Map<String, Long> = emptyMap(),
+        val candidateExitNanos: Map<String, Long> = emptyMap(),
+        val anchorObservation: FixObservation? = null,
     )
 
     fun adviceOf(o: MerchantOption): String = "${o.bestCardName}|${o.bestRate}"
@@ -268,7 +235,7 @@ object VisitLock {
     ): Boolean {
         if (last == null || last.departed) return false
         if (distanceM(last.lat, last.lng, lat, lng) >= RADIUS_M) return false
-        if (!isActive(last, nowMillis)) return false
+        if (!isActive(last, nowMillis) && last.consumedCandidates.isEmpty()) return false
         if (!last.confirmed || last.merchantIds.isEmpty()) return true
         if (!resolved.isNullOrEmpty() &&
             (resolved.any { it.merchantId in last.merchantIds } || resolved.any { it.brandId != null && it.brandId in last.brandIds })
@@ -292,6 +259,8 @@ object VisitLock {
         sampleNanos: Long = 0L,
         lat: Double = last.lat,
         lng: Double = last.lng,
+        observation: FixObservation? = null,
+        motionBoundaryNanos: Long = 0L,
     ): Visit {
         if (resolved.isNullOrEmpty()) return last
         if (!last.confirmed || last.merchantIds.isEmpty()) {
@@ -305,12 +274,27 @@ object VisitLock {
         }
         val candidate = nextDoorCandidate(last, resolved)
         if (candidate != null) {
+            if (candidate in last.consumedCandidates || last.consumedCandidates.size >= 200) return last
+            if (last.nextDoorCandidateId != null && candidate != last.nextDoorCandidateId) return last
             if (candidate == last.nextDoorCandidateId && sampleNanos - last.candidateSampleNanos in 0..CONFIRMATION_WINDOW_NANOS) return last
-            return last.copy(nextDoorCandidateId = candidate, candidateSampleNanos = sampleNanos)
+            return last.copy(nextDoorCandidateId = candidate, candidateSampleNanos = sampleNanos,
+                candidateObservation = observation)
         }
+        val previousAnchor = last.anchorObservation
+        val stableReturn = observation != null && previousAnchor != null &&
+            resolved.any { it.merchantId in last.merchantIds } &&
+            motionBoundaryNanos < previousAnchor.elapsedRealtimeNanos &&
+            ArrivalPolicy.independentlyStable(previousAnchor, observation)
+        val reset = if (stableReturn) last.consumedAtNanos.filterValues { it < previousAnchor!!.elapsedRealtimeNanos }.keys else emptySet()
         return last.copy(
             atMillis = nowMillis, fenceId = fenceId ?: last.fenceId, left = false,
             nextDoorCandidateId = null, candidateSampleNanos = 0L,
+            candidateObservation = null,
+            consumedCandidates = last.consumedCandidates - reset,
+            consumedAtNanos = last.consumedAtNanos - reset,
+            candidateExitNanos = last.candidateExitNanos - reset,
+            anchorObservation = if (observation != null &&
+                observation.elapsedRealtimeNanos > (previousAnchor?.elapsedRealtimeNanos ?: 0L)) observation else previousAnchor,
         )
     }
 
@@ -321,6 +305,8 @@ object VisitLock {
         if (!p.contains("at")) return null
         val boot = BootIdentity.getBootCount(context)
         val sameBoot = boot != BootIdentity.UNKNOWN_BOOT_COUNT && p.getInt("sample_boot", -1) == boot
+        val sameEpoch = p.getLong("sample_epoch", Long.MIN_VALUE) == GeofencePlugin.currentAccountEpoch(context)
+        val validEpisode = sameBoot && sameEpoch
         return Visit(
             Double.fromBits(p.getLong("lat", 0L)),
             Double.fromBits(p.getLong("lng", 0L)),
@@ -329,13 +315,86 @@ object VisitLock {
             p.getString("ids", "")!!.split(',').filter { it.isNotEmpty() },
             p.getString("advice", "")!!.split('\n').filter { it.isNotEmpty() },
             p.getBoolean("left", false),
-            if (sameBoot) p.getString("candidate", null) else null,
+            if (validEpisode) p.getString("candidate", null) else null,
             p.getLong("created", p.getLong("at", 0L)),
             p.getInt("schema", 0) == 1 && p.getBoolean("confirmed", false),
-            if (sameBoot) p.getLong("candidate_sample", 0L) else 0L,
+            if (validEpisode) p.getLong("candidate_sample", 0L) else 0L,
             p.getBoolean("departed", false),
             p.getString("brands", "")!!.split(',').filter { it.isNotEmpty() },
+            if (validEpisode) try { observationFromJson(org.json.JSONObject(p.getString("candidate_observation", null) ?: "")) } catch (_: Exception) { null } else null,
+            if (validEpisode) try {
+                val json = org.json.JSONArray(p.getString("consumed_candidates", "[]"))
+                (0 until json.length()).map { json.getString(it) }.toSet()
+            } catch (_: Exception) { emptySet() } else emptySet(),
+            if (validEpisode) readLongMap(p.getString("consumed_at", null)) else emptyMap(),
+            if (validEpisode) readLongMap(p.getString("candidate_exits", null)) else emptyMap(),
+            if (validEpisode) try { observationFromJson(org.json.JSONObject(p.getString("anchor_observation", null) ?: "")) } catch (_: Exception) { null } else null,
         )
+    }
+
+    private fun readLongMap(raw: String?): Map<String, Long> = try {
+        val json = org.json.JSONObject(raw ?: "{}")
+        json.keys().asSequence().associateWith { json.getLong(it) }
+    } catch (_: Exception) { emptyMap() }
+
+    fun consumeConfirmation(context: Context, attempt: DwellAttempt) {
+        if (!attempt.confirmation || attempt.bootCount != BootIdentity.getBootCount(context) ||
+            attempt.accountEpoch != GeofencePlugin.currentAccountEpoch(context)) return
+        val candidate = attempt.confirmationCandidateId ?: return
+        if (attempt.confirmationCandidateSampleNanos <= 0L) return
+        val visit = read(context) ?: return
+        if (visit.departed || visit.createdAtMillis != attempt.confirmationAnchorCreatedAtMillis ||
+            visit.merchantIds != attempt.confirmationAnchorMerchantIds ||
+            candidate in visit.consumedCandidates || visit.consumedCandidates.size >= 200) return
+        val ownsCurrent = visit.nextDoorCandidateId == candidate &&
+            visit.candidateSampleNanos == attempt.confirmationCandidateSampleNanos
+        write(context, visit.copy(
+            consumedCandidates = visit.consumedCandidates + candidate,
+            consumedAtNanos = visit.consumedAtNanos + (candidate to android.os.SystemClock.elapsedRealtimeNanos()),
+            candidateExitNanos = visit.candidateExitNanos - candidate,
+            nextDoorCandidateId = if (ownsCurrent) null else visit.nextDoorCandidateId,
+            candidateSampleNanos = if (ownsCurrent) 0L else visit.candidateSampleNanos,
+            candidateObservation = if (ownsCurrent) null else visit.candidateObservation,
+        ))
+    }
+
+    fun recordCandidateExit(context: Context, meta: MerchantMeta, sampleNanos: Long, receiptNanos: Long) {
+        val visit = read(context) ?: return
+        val ids = meta.options.map { it.merchantId }.filter {
+            it in visit.consumedCandidates && sampleNanos > (visit.consumedAtNanos[it] ?: Long.MAX_VALUE)
+        }
+        if (ids.isEmpty()) return
+        write(context, visit.copy(candidateExitNanos = visit.candidateExitNanos + ids.associateWith { receiptNanos }))
+    }
+
+    fun recordConfirmationExit(context: Context, attempt: DwellAttempt, meta: MerchantMeta,
+        sampleNanos: Long, receiptNanos: Long) {
+        val candidate = attempt.confirmationCandidateId ?: return
+        val visit = read(context) ?: return
+        if (visit.departed || visit.createdAtMillis != attempt.confirmationAnchorCreatedAtMillis ||
+            visit.merchantIds != attempt.confirmationAnchorMerchantIds ||
+            candidate !in visit.consumedCandidates || meta.options.none { it.merchantId == candidate } ||
+            sampleNanos <= attempt.confirmationCandidateSampleNanos) return
+        write(context, visit.copy(candidateExitNanos = visit.candidateExitNanos + (candidate to receiptNanos)))
+    }
+
+    fun resetCandidateOnEntry(context: Context, meta: MerchantMeta, fix: FixObservation?, receiptNanos: Long) {
+        if (fix == null || !ArrivalPolicy.isFresh(fix, receiptNanos) ||
+            !ArrivalEvidence.compatible(context, meta, fix)) return
+        val visit = read(context) ?: return
+        val candidates = StoreResolver.candidates(GeofenceMetadataStore(context).readAll().flatMap { it.options },
+            fix.lat, fix.lng, meta.radiusM!!.toDouble() + fix.accuracyM)
+        val resolved = StoreResolver.resolveAtStore(candidates, fix.accuracyM.toDouble()).orEmpty()
+            .map { it.merchantId }.toSet()
+        val ids = meta.options.map { it.merchantId }.filter { id ->
+            val exit = visit.candidateExitNanos[id]
+            id in resolved && id in visit.consumedCandidates && exit != null && fix.elapsedRealtimeNanos > exit
+        }.toSet()
+        if (ids.isNotEmpty()) write(context, visit.copy(
+            consumedCandidates = visit.consumedCandidates - ids,
+            consumedAtNanos = visit.consumedAtNanos - ids,
+            candidateExitNanos = visit.candidateExitNanos - ids,
+        ))
     }
 
     /// Record raw EXIT without treating a potentially noisy fence as departure.
@@ -363,6 +422,7 @@ object VisitLock {
         val age = android.os.SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos
         if (age !in 0..(120_000L * 1_000_000L)) return
         val visit = read(context) ?: return
+        if (fix.elapsedRealtimeNanos <= (visit.anchorObservation?.elapsedRealtimeNanos ?: 0L)) return
         if (distanceM(visit.lat, visit.lng, fix.latitude, fix.longitude) > RADIUS_M + fix.accuracy) {
             write(context, visit.copy(departed = true, left = true, nextDoorCandidateId = null, candidateSampleNanos = 0L))
             NotificationHelper.cancelDwell(context)
@@ -382,12 +442,18 @@ object VisitLock {
             .putBoolean("left", visit.left)
             .putString("candidate", visit.nextDoorCandidateId)
             .putInt("sample_boot", BootIdentity.getBootCount(context))
+            .putLong("sample_epoch", GeofencePlugin.currentAccountEpoch(context))
             .putInt("schema", 1)
             .putLong("created", visit.createdAtMillis)
             .putBoolean("confirmed", visit.confirmed)
             .putLong("candidate_sample", visit.candidateSampleNanos)
             .putBoolean("departed", visit.departed)
             .putString("brands", visit.brandIds.joinToString(","))
+            .putString("candidate_observation", visit.candidateObservation?.json()?.toString())
+            .putString("consumed_candidates", org.json.JSONArray(visit.consumedCandidates.toList()).toString())
+            .putString("consumed_at", org.json.JSONObject(visit.consumedAtNanos).toString())
+            .putString("candidate_exits", org.json.JSONObject(visit.candidateExitNanos).toString())
+            .putString("anchor_observation", visit.anchorObservation?.json()?.toString())
             .commit()
     }
 }

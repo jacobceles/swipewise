@@ -14,23 +14,27 @@ import 'reward_ranking_sheet.dart';
 Future<void> showDisambiguationSheet(
   BuildContext context, {
   required List<PendingMerchantOption> options,
+  PendingMerchantConfidence confidence = PendingMerchantConfidence.unknown,
 }) {
   return showModalBottomSheet<void>(
     context: context,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
-    builder: (_) => _DisambiguationSheet(options: options),
+    builder: (_) =>
+        _DisambiguationSheet(options: options, confidence: confidence),
   );
 }
 
 class _DisambiguationSheet extends StatelessWidget {
-  const _DisambiguationSheet({required this.options});
+  const _DisambiguationSheet({required this.options, required this.confidence});
   final List<PendingMerchantOption> options;
+  final PendingMerchantConfidence confidence;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final mediaH = MediaQuery.of(context).size.height;
+    final uncertain = confidence != PendingMerchantConfidence.resolved;
     return Container(
       constraints: BoxConstraints(maxHeight: mediaH * 0.7, minHeight: 200),
       decoration: const BoxDecoration(
@@ -53,10 +57,17 @@ class _DisambiguationSheet extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          Text('You may be at one of these', style: AppText.titleLg()),
+          Text(
+            uncertain
+                ? 'Nearby choices — location uncertain'
+                : 'You may be at one of these',
+            style: AppText.titleLg(),
+          ),
           const SizedBox(height: 4),
           Text(
-            'Tap the store you went to - we will remember it',
+            uncertain
+                ? 'Choose a store for card advice. Only your selection is remembered.'
+                : 'Tap the store you went to - we will remember it',
             style: AppText.bodySm(),
           ),
           const SizedBox(height: 18),

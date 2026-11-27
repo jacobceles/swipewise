@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "af13549595312774f3d4671c0b08b551cbf2e8c2",
+  "files": {
+    "README.md": "dcaded9fc9b8fc8dc4d60904dbd8f9625f152901600c83f567f0e702461dab42",
+    "invalid-cases.json": "7b622cf97c5e67f89904cd78639677f2bcd4a2d23c34870458da46c04312bd6c",
+    "invalid-delete.json": "495f880c6672564ac573b11922968efd051f3519b8fa54467ad6bd255c81c0f4",
+    "schema.json": "776f90620bca14608c61e990b9016f7f77980163b8e54f9e1e261271639a32fd",
+    "valid-delete-ack.json": "f6b4d4f38694b5645c59fbc141f98d8c6d84aa20ef2c5edd23378abf2c02cff3",
+    "valid-delete.json": "4d7744dcac660a1b777e26d98e8971f663a88024f86585a92031abea5229e1b1",
+    "valid-error.json": "b3545d598d3161851a4e2aba2e62a52c7e72db732f174b087b02eb1482cc5493",
+    "valid-feedback-only.json": "3adea222db43dded669f93b60ea24e4f0c5b3f07a97afa811b9271407ab80986",
+    "valid-health-observation.json": "24ad8db279cf1112cba2a04ec5b4c935b7855421add4e618dc07b7d2f1d7e055",
+    "valid-report-ack.json": "a314d39b1b13f24679b47b4444c3c190cf6ddffaba3cf69bda3ff28789b9e7ed",
+    "valid-report.json": "24b5e8cdd16099fe1c647f7e074e03879d8dc532958a2bf241e67d6895cd739d"
+  },
+  "canonicalReportHashes": {
+    "valid-report.json": "5e0388f52e63beeb2ddca5b646dbbb5d84fcd4874a4d6b4bce7d97c5e2994fc1",
+    "valid-feedback-only.json": "639d0178c8ab64905cb32f7a158d5307b512feab92c4a53006dbdf95ec8f9dc9"
+  }
+}

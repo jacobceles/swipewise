@@ -55,22 +55,44 @@ object ActivityState {
             WalkinLog.w(context, "activity set: unknown boot count -> failing closed")
             return
         }
-        context
-            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sameEpisode = prefs.getInt(KEY_BOOT_COUNT, -1) == bootCount &&
+            prefs.getLong("account_epoch", Long.MIN_VALUE) == GeofencePlugin.currentAccountEpoch(context)
+        val previousNanos = if (sameEpisode) prefs.getLong(KEY_EVENT_ELAPSED_NANOS, 0L) else 0L
+        val walkingToStill = sameEpisode && prefs.getInt(KEY_TYPE, DetectedActivity.UNKNOWN) == DetectedActivity.WALKING &&
+            prefs.getInt(KEY_TRANSITION, -1) == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
+            activityType == DetectedActivity.STILL && transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
+            previousNanos in 1 until eventElapsedRealtimeNanos
+        prefs.edit()
             .putInt(KEY_BOOT_COUNT, bootCount)
+            .putLong("account_epoch", GeofencePlugin.currentAccountEpoch(context))
             .putInt(KEY_TYPE, activityType)
             .putInt(KEY_TRANSITION, transitionType)
             .putLong(KEY_EVENT_ELAPSED_NANOS, eventElapsedRealtimeNanos)
             .putLong(KEY_AT, atWallMillis)
+            .putLong("stop_walk", if (walkingToStill) previousNanos else 0L)
+            .putLong("stop_still", if (walkingToStill) eventElapsedRealtimeNanos else 0L)
             .apply()
+    }
+
+    fun orderedStopAfter(context: Context, boundary: Long, fix: FixObservation, now: Long): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (BootIdentity.getBootCount(context) == BootIdentity.UNKNOWN_BOOT_COUNT ||
+            prefs.getInt(KEY_BOOT_COUNT, -1) != BootIdentity.getBootCount(context) ||
+            prefs.getLong("account_epoch", Long.MIN_VALUE) != GeofencePlugin.currentAccountEpoch(context)) return false
+        val walk = prefs.getLong("stop_walk", 0L)
+        val still = prefs.getLong("stop_still", 0L)
+        return walk > boundary && still > walk && now - still in 0..ArrivalPolicy.AR_WALK_WINDOW_NANOS &&
+            fix.elapsedRealtimeNanos > still && ArrivalPolicy.isFresh(fix, now) &&
+            fix.speedMps != null && fix.speedMps <= ArrivalPolicy.STATIONARY_SPEED_CEILING_MPS
     }
 
     fun lastEventElapsedRealtimeNanos(context: Context): Long {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val bootCount = prefs.getInt(KEY_BOOT_COUNT, BootIdentity.UNKNOWN_BOOT_COUNT)
         val currentBoot = BootIdentity.getBootCount(context)
-        if (currentBoot == BootIdentity.UNKNOWN_BOOT_COUNT || bootCount != currentBoot) return 0L
+        if (currentBoot == BootIdentity.UNKNOWN_BOOT_COUNT || bootCount != currentBoot ||
+            prefs.getLong("account_epoch", Long.MIN_VALUE) != GeofencePlugin.currentAccountEpoch(context)) return 0L
         return prefs.getLong(KEY_EVENT_ELAPSED_NANOS, 0L)
     }
 
@@ -86,7 +108,8 @@ object ActivityState {
         if (!prefs.contains(KEY_TYPE)) return null
         val bootCount = prefs.getInt(KEY_BOOT_COUNT, BootIdentity.UNKNOWN_BOOT_COUNT)
         val currentBoot = BootIdentity.getBootCount(context)
-        if (currentBoot == BootIdentity.UNKNOWN_BOOT_COUNT || bootCount != currentBoot) return null
+        if (currentBoot == BootIdentity.UNKNOWN_BOOT_COUNT || bootCount != currentBoot ||
+            prefs.getLong("account_epoch", Long.MIN_VALUE) != GeofencePlugin.currentAccountEpoch(context)) return null
         val eventNanos = prefs.getLong(KEY_EVENT_ELAPSED_NANOS, 0L)
         if (eventNanos > nowElapsedNanos || eventNanos <= 0L) return null
         val type = prefs.getInt(KEY_TYPE, DetectedActivity.UNKNOWN)

@@ -1,10 +1,7 @@
 package com.appsoflife.swipewise
 
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.provider.DocumentsContract
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -33,36 +30,7 @@ class MainActivity : FlutterActivity() {
         captureMerchantFromIntent(intent)
         scheduleGeofenceValidation()
         ActivitySubscriber.start(applicationContext)
-        if (FieldLogFile.hasFolder(applicationContext)) {
-            FieldLogFile.startSession(applicationContext)
-        } else if (savedInstanceState == null) {
-            val picker = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    putExtra(DocumentsContract.EXTRA_INITIAL_URI,
-                        Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADocuments"))
-                }
-            }
-            @Suppress("DEPRECATION")
-            startActivityForResult(picker, FIELD_LOG_FOLDER)
-        }
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != FIELD_LOG_FOLDER || resultCode != RESULT_OK) return
-        val tree = data?.data ?: return
-        val required = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        val flags = data.flags and required
-        if (flags != required) return
-        try {
-            contentResolver.takePersistableUriPermission(tree,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            FieldLogFile.useFolder(applicationContext, tree)
-        } catch (_: SecurityException) {
-            // The private diagnostic buffer remains available if access was refused.
-        }
+        DiagnosticsWorker.schedule(applicationContext)
     }
 
     override fun onResume() {
@@ -111,7 +79,6 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val VALIDATION_WORK = "swipewise.geofence.validate"
-        private const val FIELD_LOG_FOLDER = 1701
 
         /// The UI engine is up in this process: `ReregisterWorker` tells its
         /// background engine to leave database create/upgrade to it (see

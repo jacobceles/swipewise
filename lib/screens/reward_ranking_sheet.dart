@@ -30,6 +30,7 @@ Future<void> showRewardRankingSheet(
   RewardRankingPrimary primary = RewardRankingPrimary.general,
   String? merchantName,
   String? brandId,
+  bool locationUncertain = false,
 }) {
   return showModalBottomSheet(
     context: context,
@@ -40,6 +41,7 @@ Future<void> showRewardRankingSheet(
       primary: primary,
       merchantName: merchantName,
       brandId: brandId,
+      locationUncertain: locationUncertain,
     ),
   );
 }
@@ -52,6 +54,7 @@ Future<void> showRewardRankingSheetForLabel(
   RewardRankingPrimary primary = RewardRankingPrimary.general,
   String? merchantName,
   String? brandId,
+  bool locationUncertain = false,
 }) {
   final resolvedBrand =
       brandId ??
@@ -64,6 +67,7 @@ Future<void> showRewardRankingSheetForLabel(
     primary: primary,
     merchantName: merchantName,
     brandId: brandId,
+    locationUncertain: locationUncertain,
   );
 }
 
@@ -73,12 +77,14 @@ class _RewardRankingSheet extends ConsumerStatefulWidget {
     required this.primary,
     this.merchantName,
     this.brandId,
+    this.locationUncertain = false,
   });
 
   final RewardCategory category;
   final RewardRankingPrimary primary;
   final String? merchantName;
   final String? brandId;
+  final bool locationUncertain;
 
   @override
   ConsumerState<_RewardRankingSheet> createState() =>
@@ -105,12 +111,19 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
     final cardCount = rankingAsync.asData?.value.isEmpty == false
         ? _cardCount(_entriesOf(rankingAsync.asData!.value), null)
         : null;
-    final subtitle = cardCount == null
+    final rankingSubtitle = cardCount == null
         ? (merchantName != null ? category.label : 'Ranked by value per \$1')
         : [
             if (merchantName != null) category.label,
             '$cardCount of your ${cardCount == 1 ? 'card' : 'cards'}',
           ].join(' · ');
+    final subtitle = widget.locationUncertain
+        ? [
+            'Location uncertain',
+            ?merchantName,
+            rankingSubtitle,
+          ].join(' · ')
+        : rankingSubtitle;
 
     return Container(
       constraints: BoxConstraints(
@@ -138,7 +151,9 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
           ),
           const SizedBox(height: 16),
           Text(
-            merchantName != null
+            widget.locationUncertain
+                ? 'Nearby card advice'
+                : merchantName != null
                 ? 'Best cards at $merchantName'
                 : 'Best cards for ${category.label}',
             style: AppText.titleLg(),

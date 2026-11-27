@@ -770,6 +770,7 @@ class ObScreen extends StatelessWidget {
     this.onSecondary,
     this.busy = false,
     this.center = false,
+    this.equalButtons = false,
   });
 
   final Widget? tracker;
@@ -785,10 +786,49 @@ class ObScreen extends StatelessWidget {
   /// Centre the body vertically (the welcome screen).
   final bool center;
 
+  /// Both buttons drawn alike and neutral, for a choice with no default.
+  final bool equalButtons;
+
   @override
   Widget build(BuildContext context) {
     final big = MediaQuery.textScalerOf(context).scale(10) > 15;
     final body = <Widget>[if (hero != null && !big) hero!, ...content];
+    Widget button(String label, VoidCallback? onPressed, IconData? icon) {
+      final bg = equalButtons ? Ob.secondary : Ob.primary;
+      final fg = equalButtons ? AppColors.foreground : Ob.onPrimary;
+      return SizedBox(
+        height: 52,
+        child: ElevatedButton(
+          onPressed: busy ? null : onPressed,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: bg,
+            foregroundColor: fg,
+            disabledBackgroundColor: bg.withValues(alpha: 0.5),
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  style: AppText.titleMd(color: fg),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              if (icon != null) ...[
+                const SizedBox(width: 8),
+                Icon(icon, size: 18, color: fg),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: Ob.background,
       body: SafeArea(
@@ -827,40 +867,11 @@ class ObScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SizedBox(
-                    height: 52,
-                    child: ElevatedButton(
-                      onPressed: busy ? null : onPrimary,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Ob.primary,
-                        foregroundColor: Ob.onPrimary,
-                        disabledBackgroundColor: Ob.primary.withValues(
-                          alpha: 0.5,
-                        ),
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              primary,
-                              style: AppText.titleMd(color: Ob.onPrimary),
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                          if (primaryIcon != null) ...[
-                            const SizedBox(width: 8),
-                            Icon(primaryIcon, size: 18, color: Ob.onPrimary),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (secondary != null) ...[
+                  button(primary, onPrimary, primaryIcon),
+                  if (secondary != null && equalButtons) ...[
+                    const SizedBox(height: 12),
+                    button(secondary!, onSecondary, null),
+                  ] else if (secondary != null) ...[
                     const SizedBox(height: 2),
                     SizedBox(
                       height: 44,
