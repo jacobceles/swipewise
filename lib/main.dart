@@ -26,7 +26,9 @@ import 'providers/popular_banks_cache_provider.dart';
 import 'providers/settings_provider.dart';
 import 'providers/sync_provider.dart';
 import 'router.dart';
+import 'screens/database_downgrade_screen.dart';
 import 'theme/app_theme.dart';
+import 'util/logger.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -66,6 +68,24 @@ Future<void> main() async {
   final remoteAssets = RemoteAssetService();
   await initBrandRegistry(remote: remoteAssets);
   await initCategoryRegistry(remote: remoteAssets);
+
+  // Launch gate: a database written by a newer build is refused on open
+  // rather than wiped, and the user decides. Any other open failure is left
+  // to surface where it always has, at the first real use (which retries).
+  try {
+    await DatabaseHelper().database;
+  } on DatabaseDowngradeException catch (e) {
+    Log.w('db', 'refusing to open: $e');
+    runApp(
+      DatabaseDowngradeApp(
+        onReset: () async {
+          await DatabaseHelper.deleteDatabaseFile();
+          runApp(const ProviderScope(child: SwipeWiseApp()));
+        },
+      ),
+    );
+    return;
+  } catch (_) {}
 
   runApp(const ProviderScope(child: SwipeWiseApp()));
 }
