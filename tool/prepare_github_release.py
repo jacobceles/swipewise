@@ -193,7 +193,15 @@ def main() -> int:
     certificates = run(str(build_tools / "apksigner"), "verify", "--print-certs", str(apk))
     badging = run(str(build_tools / "aapt"), "dump", "badging", str(apk))
     verify_identity(badging, certificates, version, version_code)
-    scan = run(sys.executable, "tool/verify_release_apk.py", "--apk", str(apk))
+    # Scan against the credential config AT the release ref, not the working tree.
+    inputs = output / "source-inputs"
+    inputs.mkdir()
+    keys_file = inputs / "keys.free.json"
+    google_services = inputs / "google-services.json"
+    keys_file.write_text(run("git", "show", f"{commit}:keys.free.json"))
+    google_services.write_text(run("git", "show", f"{commit}:android/app/google-services.json"))
+    scan = run(sys.executable, "tool/verify_release_apk.py", str(keys_file),
+               "--google-services", str(google_services), "--apk", str(apk))
     licensing = has_play_licensing(apk)
     with apk.open("rb") as file:
         digest = hashlib.file_digest(file, "sha256").hexdigest()
