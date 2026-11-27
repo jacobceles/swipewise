@@ -85268,7 +85268,7 @@
               "fill": "$--muted-foreground",
               "textGrowth": "fixed-width",
               "width": "fill_container",
-              "content": "Implemented in diagnostics_page.dart. Profile row “Improve store alerts” shows On or Off. The page is the “Share alert reports” switch with one status line: a green dot when reports send, an amber dot and the reason when sharing is on but paused. Below it, What's in a report and Report a problem each open a sheet with a Close button, and Delete sent reports asks to confirm. If the phone's report recorder can't be reached, the switch row is hidden and a red error line sits under the card.",
+              "content": "Implemented in diagnostics_page.dart. Profile row “Improve store alerts” shows On or Off. The page is the “Share alert reports” switch with one status line: a green dot when reports send, an amber dot and the reason when sharing is on but paused. Below it, What's in a report and Report a problem each open a sheet with a Close button. Send reports now (shown only while sharing is on) sends waiting reports at once with no confirm and shows a snackbar; it adds no feedback label and still counts toward the daily limit of 8 reports. Delete sent reports asks to confirm. If the phone's report recorder can't be reached, the switch row is hidden and a red error line sits under the card.",
               "lineHeight": 1.4,
               "fontFamily": "$--font-primary",
               "fontSize": 15,
@@ -85748,6 +85748,101 @@
                                   "icon": "chevron-right",
                                   "library": "lucide",
                                   "fill": "$--muted-foreground"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "oJkZK",
+                              "name": "Divider",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "padding": [
+                                0,
+                                0,
+                                0,
+                                60
+                              ],
+                              "children": [
+                                {
+                                  "type": "rectangle",
+                                  "id": "coKdE",
+                                  "name": "Line",
+                                  "fill": "$--border",
+                                  "width": "fill_container",
+                                  "height": 1
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "Y4jP1q",
+                              "name": "Row Send reports now",
+                              "width": "fill_container",
+                              "gap": 12,
+                              "padding": [
+                                12,
+                                16
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "KcAdJ",
+                                  "name": "Icon Tile",
+                                  "width": 32,
+                                  "height": 32,
+                                  "fill": "$--secondary",
+                                  "cornerRadius": 10,
+                                  "justifyContent": "center",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "icon",
+                                      "id": "Y4jIR",
+                                      "name": "Icon send",
+                                      "width": 18,
+                                      "height": 18,
+                                      "icon": "send",
+                                      "library": "lucide",
+                                      "fill": "$--foreground"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "OrVse",
+                                  "name": "Text",
+                                  "width": "fill_container",
+                                  "layout": "vertical",
+                                  "gap": 2,
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "BhnPt",
+                                      "name": "Title",
+                                      "fill": "$--foreground",
+                                      "textGrowth": "fixed-width",
+                                      "width": "fill_container",
+                                      "content": "Send reports now",
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 16,
+                                      "fontWeight": "500"
+                                    },
+                                    {
+                                      "type": "text",
+                                      "id": "Nvw3L",
+                                      "name": "Subtitle",
+                                      "fill": "$--muted-foreground",
+                                      "textGrowth": "fixed-width",
+                                      "width": "fill_container",
+                                      "content": "Don't wait for the automatic send",
+                                      "lineHeight": 1.35,
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 13,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
                                 }
                               ]
                             },
@@ -88210,6 +88305,77 @@
                               ]
                             }
                           ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "lb0IK",
+                  "name": "State SEND REPORTS NOW (SNACKBAR)",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 8,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "xFvJL",
+                      "name": "Label",
+                      "width": "fill_container",
+                      "padding": [
+                        0,
+                        16
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "zyhEy",
+                          "name": "Label",
+                          "fill": "$--muted-foreground",
+                          "content": "SEND REPORTS NOW (NO CONFIRM)",
+                          "fontFamily": "$--font-primary",
+                          "fontSize": 12,
+                          "fontWeight": "600",
+                          "letterSpacing": 0.6
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Zh373",
+                      "name": "Snackbar",
+                      "width": "fill_container",
+                      "fill": "$--secondary",
+                      "cornerRadius": 12,
+                      "gap": 10,
+                      "padding": [
+                        14,
+                        16
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "W5nzi",
+                          "name": "Send Icon",
+                          "width": 20,
+                          "height": 20,
+                          "icon": "send",
+                          "library": "lucide",
+                          "fill": "$--foreground"
+                        },
+                        {
+                          "type": "text",
+                          "id": "HkD14",
+                          "name": "Message",
+                          "fill": "$--foreground",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "Sending reports. They go out once you're online.",
+                          "fontFamily": "$--font-primary",
+                          "fontSize": 14,
+                          "fontWeight": "500"
                         }
                       ]
                     }
