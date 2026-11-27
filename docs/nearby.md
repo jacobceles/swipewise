@@ -160,7 +160,10 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    later than the physical arrival. A repeated ENTER preserves the
    token/deadline, including while a location request is in flight. A fresh ENTER location
    may seed a baseline observation.
-2. EXIT cancels the pending episode immediately. Tokens, phase, account epoch, metadata
+2. A reliable EXIT (a fresh fix whose accuracy circle lies wholly outside the fence, newer than the entry
+   evidence) cancels
+   the pending episode; an uncertain EXIT only quarantines it, so the check needs fresh
+   evidence before posting. Tokens, phase, account epoch, metadata
    revision, boot count and in-flight process ownership guard late callbacks and retries.
    Replayed initial intents cannot trigger a recheck early. An overdue episode is discarded.
 3. A location request has an eight-second budget and explicit maximum cached age of 15 s.
