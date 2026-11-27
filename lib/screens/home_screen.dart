@@ -95,7 +95,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Store-alert diagnostics unavailable. Check status in Settings.',
+            'Alert reports unavailable. Check Profile → Improve store alerts.',
           ),
         ),
       );

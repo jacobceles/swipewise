@@ -77,7 +77,7 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
   limit ([`docs/BACKUP_SCHEMA.md`](../docs/BACKUP_SCHEMA.md)), both reachable without a bank via
   `manual_card_flow_screen.dart`.
 - **Store-alert diagnostics are inside the Diagnostics row.** Optional: setup asks new users (*Share
-  diagnostics* / *Not now*), installs from before that question default on, and Settings turns
+  alert reports* / *Not now*), installs from before that question default on, and Settings turns
   it off. Reports hold alert timing, coarse location-quality buckets, motion-derived outcomes,
   Android capability states, app build, manufacturer category and Android version, plus optional
   fixed-choice feedback — no coordinates, store names/IDs, routes, account/install/advertising IDs,
@@ -99,7 +99,7 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
 | Allows account creation? | **Yes — OAuth.** Signing in with Google mints a Firebase Auth user |
 | Log in with accounts made outside the app? | Yes |
 | Encrypted in transit / at rest | Yes / Yes |
-| Data deletion request? | **Yes** — https://jacobcelestine.com/swipewise/delete_account.html; sent diagnostics are separately deletable in-app (*Delete sent diagnostics*), no account needed |
+| Data deletion request? | **Yes** — https://jacobcelestine.com/swipewise/delete_account.html; sent diagnostics are separately deletable in-app (*Delete sent reports* in Profile → Improve store alerts), no account needed |
 | Deletion *without* deleting the account? | No — turning backup off keeps the stored copy |
 
 Account creation gates the deletion question: answering "no" makes that answer unreachable.

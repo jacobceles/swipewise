@@ -8,26 +8,12 @@ import '../../nearby/geofence_channel.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/data_providers.dart';
 import '../../theme/app_theme.dart';
-import 'about_page.dart';
 import 'profile_ui.dart';
 
 const diagnosticsDisclosureVersion = 1;
 const diagnosticsOrigin = String.fromEnvironment('R2_BASE_URL');
-const diagnosticsDescription =
-    'Sends short reports on alert timing and reliability, used only to fix and '
-    'improve store alerts. No location, store names, account or device IDs. '
-    'Not linked to you.';
-const diagnosticsShared =
-    'Shared: alert timing, rough location-accuracy bands (never the location '
-    'itself), whether an alert was held back (for example because you seemed '
-    'to be driving), Android settings that affect alerts (notifications, '
-    'permissions, battery), app version, phone maker and Android version, and '
-    'feedback you choose to send.';
-const diagnosticsNeverShared =
-    'Never shared: location or coordinates, store or place names, routes, '
-    'account, device or advertising IDs, cards or rewards.';
 const diagnosticsRetention =
-    'Kept on the phone up to 48 hours until sent; sent reports are deleted 90 '
+    'Reports wait on your phone up to 48 hours until sent. We delete them 90 '
     'days after we receive them.';
 
 Future<DiagnosticsState> configureDiagnostics({
@@ -37,6 +23,35 @@ Future<DiagnosticsState> configureDiagnostics({
   trustedR2Origin: diagnosticsOrigin,
   disclosureAction: action,
 );
+
+/// The Profile row's On/Off. No retry: a missing recorder just shows no value.
+final diagnosticsSharingProvider = FutureProvider<bool>(
+  (ref) async => (await configureDiagnostics()).sharingPreference,
+  retry: (_, _) => null,
+);
+
+/// Profile's way in: "Improve store alerts", with sharing On or Off (no value
+/// while loading or when the recorder is unavailable).
+class ImproveStoreAlertsRow extends ConsumerWidget {
+  const ImproveStoreAlertsRow({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return SettingsRow(
+      icon: LucideIcons.shieldCheck,
+      title: 'Improve store alerts',
+      value: switch (ref.watch(diagnosticsSharingProvider)) {
+        AsyncData(:final value) => value ? 'On' : 'Off',
+        _ => null,
+      },
+      chevron: true,
+      onTap: () async {
+        await pushSettingsPage(context, const DiagnosticsPage());
+        if (context.mounted) ref.invalidate(diagnosticsSharingProvider);
+      },
+    );
+  }
+}
 
 /// On means automatic: an on preference is confirmed natively without a prompt
 /// (internal-test build decision, Nov 26 2026). Explicit off always wins.
@@ -75,6 +90,43 @@ Future<bool> diagnosticsChoicePending(
     await settings.getSetupPending(userId) &&
     await settings.getDiagnosticsSharing(userId) == null;
 
+/// Why sharing is on but nothing is being recorded, from the native
+/// `blockedReason` (DiagnosticsController.state).
+String diagnosticsBlockedLabel(String reason) => switch (reason) {
+  'signed_out' => 'Paused while signed out',
+  'disclosure' => 'Waiting to be confirmed',
+  'configuration' => 'Not available in this version of the app',
+  'storage' => "Paused: reports can't be saved on this phone",
+  _ => 'Paused for now',
+};
+
+String _feedbackLabel(DiagnosticsFeedback f) => switch (f) {
+  DiagnosticsFeedback.missed => 'Missed an alert',
+  DiagnosticsFeedback.late => 'Arrived late',
+  DiagnosticsFeedback.wrongPlace => 'Wrong place',
+  DiagnosticsFeedback.duplicate => 'Duplicate',
+  DiagnosticsFeedback.helpfulCorrect => 'Worked well',
+  DiagnosticsFeedback.unknown => 'Something else',
+};
+
+const _feedbackOrder = [
+  DiagnosticsFeedback.missed,
+  DiagnosticsFeedback.late,
+  DiagnosticsFeedback.wrongPlace,
+  DiagnosticsFeedback.duplicate,
+  DiagnosticsFeedback.helpfulCorrect,
+  DiagnosticsFeedback.unknown,
+];
+
+String _offsetLabel(DiagnosticsArrivalOffset o) => switch (o) {
+  DiagnosticsArrivalOffset.under1m => 'Under 1 min',
+  DiagnosticsArrivalOffset.m1_5 => '1–5 min',
+  DiagnosticsArrivalOffset.m5_15 => '5–15 min',
+  DiagnosticsArrivalOffset.over15m => 'Over 15 min',
+  DiagnosticsArrivalOffset.unknown => 'Not sure',
+};
+
+/// Wireframe "Improve store alerts — sharing on/off".
 class DiagnosticsPage extends ConsumerStatefulWidget {
   const DiagnosticsPage({super.key});
   @override
@@ -85,9 +137,6 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
   DiagnosticsState? _state;
   bool _busy = false;
   String? _message;
-  DiagnosticsFeedback _feedback = DiagnosticsFeedback.missed;
-  DiagnosticsArrivalOffset _offset = DiagnosticsArrivalOffset.unknown;
-  bool _showShared = false;
 
   SettingsRepository get _settings =>
       SettingsRepository(ref.read(dataRepositoryProvider));
@@ -103,7 +152,8 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
       ? configureDiagnostics()
       : enableDiagnosticsIfOn();
 
-  Future<void> _perform(Future<DiagnosticsState> Function() action) async {
+  /// True when the native call succeeded.
+  Future<bool> _perform(Future<DiagnosticsState> Function() action) async {
     setState(() {
       _busy = true;
       _message = null;
@@ -111,34 +161,54 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
     try {
       final state = await action();
       if (mounted) setState(() => _state = state);
+      return true;
     } catch (_) {
       if (mounted) {
         setState(() {
           _state = null;
           _message =
-              'Diagnostics unavailable. No change or delivery has been confirmed.';
+              'Alert reports unavailable. No change or delivery has been '
+              'confirmed.';
         });
       }
+      return false;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _setSharing(bool enabled) => _perform(
-    () => chooseDiagnostics(_settings, ref.read(authProvider).userId, enabled),
-  );
+  Future<void> _setSharing(bool enabled) async {
+    await _perform(
+      () =>
+          chooseDiagnostics(_settings, ref.read(authProvider).userId, enabled),
+    );
+    if (mounted) ref.invalidate(diagnosticsSharingProvider);
+  }
 
-  Future<void> _report() async {
-    final allowed = await showDialog<bool>(
+  Future<void> _report(
+    DiagnosticsFeedback feedback,
+    DiagnosticsArrivalOffset offset,
+  ) async {
+    final sent = await _perform(
+      () => GeofenceChannel.diagnosticsReportIssue(
+        label: feedback,
+        arrivalOffsetBucket: offset,
+        authorizeOneShot: true,
+      ),
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(sent ? 'Report sent' : _message!)));
+  }
+
+  Future<void> _deleteSent() async {
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Send this issue report?'),
-        content: const SingleChildScrollView(
-          child: Text(
-            'This sends your selected feedback and the Android settings that '
-            'affect alerts. If sharing is off, it sends only this one report, '
-            'without earlier alert history, and leaves sharing off.',
-          ),
+        title: const Text('Delete sent reports?'),
+        content: const Text(
+          'Asks our server to delete the reports this phone already sent.',
         ),
         actions: [
           TextButton(
@@ -147,19 +217,13 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Send issue report'),
+            child: const Text('Delete'),
           ),
         ],
       ),
     );
-    if (allowed != true || !mounted) return;
-    await _perform(
-      () => GeofenceChannel.diagnosticsReportIssue(
-        label: _feedback,
-        arrivalOffsetBucket: _offset,
-        authorizeOneShot: true,
-      ),
-    );
+    if (confirmed != true || !mounted) return;
+    await _perform(GeofenceChannel.diagnosticsDeleteSent);
   }
 
   @override
@@ -167,113 +231,335 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
     final state = _state;
     final palette = AppPalette.of(context);
     return SettingsPage(
-      title: 'Store-alert diagnostics',
+      title: 'Improve store alerts',
       children: [
-        if (state != null)
-          SwitchListTile(
-            title: const Text('Share store-alert diagnostics'),
-            value: state.sharingPreference,
-            onChanged: _busy ? null : _setSharing,
+        SettingsGroup(
+          children: [
+            if (state != null) _sharingRow(state, palette),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                kTextColumn,
+                12,
+                kRowInset,
+                14,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'When an alert is missed, late or at the wrong place, a '
+                    'short report helps us find out why. Reports aren\'t '
+                    'linked to you and are used only to fix store alerts.',
+                    style: rowSubtitleStyle(palette),
+                  ),
+                  if (state != null && state.sharingPreference) ...[
+                    const SizedBox(height: 12),
+                    _statusLine(state, palette),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (_message != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(kRowInset, 10, kRowInset, 0),
+            child: Text(_message!, style: AppText.bodySm(color: palette.red)),
           ),
-        const GroupCaption(diagnosticsDescription),
-        const SizedBox(height: 12),
+        if (_busy)
+          const Padding(
+            padding: EdgeInsets.only(top: 10),
+            child: LinearProgressIndicator(),
+          ),
+        const SizedBox(height: kGroupGap),
         SettingsGroup(
           children: [
             SettingsRow(
-              icon: LucideIcons.info,
-              title: "What's shared",
-              trailing: Icon(
-                _showShared ? LucideIcons.chevronUp : LucideIcons.chevronDown,
-                size: 18,
-                color: palette.muted,
-              ),
-              onTap: () => setState(() => _showShared = !_showShared),
+              icon: LucideIcons.listChecks,
+              title: "What's in a report",
+              subtitle: "What's shared, and what never is",
+              chevron: true,
+              onTap: () =>
+                  showProfileSheet(context, const _ReportContentsSheet()),
             ),
             SettingsRow(
-              icon: LucideIcons.shieldCheck,
-              title: 'Privacy policy',
-              trailing: Icon(
-                LucideIcons.externalLink,
-                size: 18,
-                color: palette.muted,
-              ),
-              onTap: () => AboutPage.openLink(
+              icon: LucideIcons.messageSquareWarning,
+              title: 'Report a problem',
+              subtitle: 'Missed, late or wrong alert',
+              chevron: true,
+              enabled: !_busy,
+              onTap: () => showProfileSheet(
                 context,
-                AboutPage.privacyPolicy,
-                'the privacy policy',
+                _ReportProblemSheet(onSend: _report),
               ),
+            ),
+            SettingsRow(
+              iconTile: IconTile(
+                LucideIcons.trash2,
+                color: palette.red,
+                background: palette.redBg,
+              ),
+              title: 'Delete sent reports',
+              titleColor: palette.red,
+              enabled: !_busy,
+              onTap: _deleteSent,
             ),
           ],
         ),
-        if (_showShared) ...const [
-          GroupCaption(diagnosticsShared),
-          GroupCaption(diagnosticsNeverShared),
-          GroupCaption(diagnosticsRetention),
-        ],
-        if (state != null) ...[
-          Text(
-            state.effectiveCollection
-                ? 'Automatic recording enabled.'
-                : 'Automatic recording disabled: ${state.blockedReason}.',
-          ),
-          Text(
-            'Pending reports: ${state.pendingReports}. Upload: ${state.uploadStatus}.',
-          ),
-          Text(
-            'Deletion receipts: ${state.deletionReceipts}. Deletion: ${state.deletionStatus}.',
-          ),
-          TextButton(
-            onPressed: _busy
-                ? null
-                : () => _perform(GeofenceChannel.diagnosticsSendNow),
-            child: const Text('Queue pending reports'),
-          ),
-          TextButton(
-            onPressed: _busy
-                ? null
-                : () => _perform(GeofenceChannel.diagnosticsDeleteSent),
-            child: const Text('Delete sent diagnostics'),
-          ),
-        ],
-        if (_message != null) Text(_message!),
-        if (_busy) const LinearProgressIndicator(),
-        TextButton(
-          onPressed: _busy ? null : () => _perform(enableDiagnosticsIfOn),
-          child: const Text('Refresh status'),
+        const GroupCaption(diagnosticsRetention),
+      ],
+    );
+  }
+
+  Widget _sharingRow(DiagnosticsState state, AppPalette palette) {
+    final on = state.sharingPreference;
+    return SettingsRow(
+      iconTile: on
+          ? IconTile(
+              LucideIcons.shieldCheck,
+              color: palette.green,
+              background: palette.greenBg,
+            )
+          : IconTile(LucideIcons.shieldOff, color: palette.muted),
+      title: 'Share alert reports',
+      subtitle: on ? 'On · sent automatically' : 'Off · nothing is recorded',
+      trailing: Switch.adaptive(
+        value: on,
+        onChanged: _busy ? null : _setSharing,
+      ),
+    );
+  }
+
+  Widget _statusLine(DiagnosticsState state, AppPalette palette) {
+    final (color, text) = !state.effectiveCollection
+        ? (palette.amber, diagnosticsBlockedLabel(state.blockedReason))
+        : state.pendingReports > 0
+        ? (
+            palette.green,
+            '${countOf(state.pendingReports, 'report')} waiting · they send '
+                'on their own',
+          )
+        : (palette.green, 'Nothing waiting to send');
+    return Row(
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
-        const Text('Report a store-alert issue'),
-        DropdownButton<DiagnosticsFeedback>(
-          value: _feedback,
-          isExpanded: true,
-          items: [
-            for (final value in DiagnosticsFeedback.values)
-              DropdownMenuItem(value: value, child: Text(value.label)),
-          ],
-          onChanged: _busy
-              ? null
-              : (value) {
-                  if (value != null) setState(() => _feedback = value);
-                },
-        ),
-        const Text('How long before the alert/report did you arrive?'),
-        DropdownButton<DiagnosticsArrivalOffset>(
-          value: _offset,
-          isExpanded: true,
-          items: [
-            for (final value in DiagnosticsArrivalOffset.values)
-              DropdownMenuItem(value: value, child: Text(value.label)),
-          ],
-          onChanged: _busy
-              ? null
-              : (value) {
-                  if (value != null) setState(() => _offset = value);
-                },
-        ),
-        TextButton(
-          onPressed: _busy ? null : _report,
-          child: const Text('Report issue'),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(text, style: AppText.bodySm(color: AppColors.foreground)),
         ),
       ],
+    );
+  }
+}
+
+/// A sheet's title and one-line subtitle, with a round close button.
+class _SheetHeader extends StatelessWidget {
+  const _SheetHeader({required this.title, required this.subtitle});
+
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: AppText.titleLg().copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 2),
+              Text(subtitle, style: rowSubtitleStyle(palette)),
+            ],
+          ),
+        ),
+        Semantics(
+          label: 'Close',
+          button: true,
+          child: GestureDetector(
+            onTap: () => Navigator.of(context).pop(),
+            child: Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: palette.secondary,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(LucideIcons.x, size: 18),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Wireframe "Sheet — What's in a report".
+class _ReportContentsSheet extends StatelessWidget {
+  const _ReportContentsSheet();
+
+  static const _included = [
+    'When alerts fired, and whether one was held back (for example, you '
+        'seemed to be driving)',
+    "How accurate the phone's location was, as a rough range",
+    'Phone settings that affect alerts (notifications, location permission, '
+        'battery)',
+    'App version, phone maker and Android version',
+  ];
+
+  static const _never = [
+    'Your location, routes or the stores you visit',
+    'Account, device or advertising IDs',
+    'Your cards or rewards',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    Widget item(IconData icon, Color color, String text) => Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: 12),
+          Expanded(child: Text(text, style: AppText.bodyMd())),
+        ],
+      ),
+    );
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(kGutter, 4, kGutter, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const _SheetHeader(
+              title: "What's in a report",
+              subtitle: 'Used only to fix store alerts. Not linked to you.',
+            ),
+            const SizedBox(height: 20),
+            for (final t in _included)
+              item(LucideIcons.check, palette.green, t),
+            Divider(height: 24, color: palette.border),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                'Never included',
+                style: AppText.bodyMd(
+                  color: palette.muted,
+                ).copyWith(fontWeight: FontWeight.w500, fontSize: 12),
+              ),
+            ),
+            for (final t in _never) item(LucideIcons.x, palette.red, t),
+            const SizedBox(height: 4),
+            Text(diagnosticsRetention, style: rowSubtitleStyle(palette)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Wireframe "Sheet — Report a problem". Its caption discloses what is sent,
+/// so sending needs no second confirmation.
+class _ReportProblemSheet extends StatefulWidget {
+  const _ReportProblemSheet({required this.onSend});
+
+  final void Function(DiagnosticsFeedback, DiagnosticsArrivalOffset) onSend;
+
+  @override
+  State<_ReportProblemSheet> createState() => _ReportProblemSheetState();
+}
+
+class _ReportProblemSheetState extends State<_ReportProblemSheet> {
+  DiagnosticsFeedback _feedback = DiagnosticsFeedback.missed;
+  DiagnosticsArrivalOffset _offset = DiagnosticsArrivalOffset.unknown;
+
+  Widget _chips<T>(
+    List<T> options,
+    T selected,
+    String Function(T) labelOf,
+    ValueChanged<T> onSelected,
+  ) => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: [
+      for (final o in options)
+        ChoiceChip(
+          label: Text(labelOf(o)),
+          selected: o == selected,
+          labelStyle: AppText.bodySm(
+            color: o == selected ? AppColors.onPrimary : null,
+          ),
+          onSelected: (_) => onSelected(o),
+        ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final label = AppText.labelSm(color: palette.muted);
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(kGutter, 4, kGutter, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const _SheetHeader(
+              title: 'Report a problem',
+              subtitle: 'Tell us what went wrong with a store alert.',
+            ),
+            const SizedBox(height: 20),
+            Text('What happened?', style: label),
+            const SizedBox(height: 8),
+            _chips(
+              _feedbackOrder,
+              _feedback,
+              _feedbackLabel,
+              (f) => setState(() => _feedback = f),
+            ),
+            const SizedBox(height: 20),
+            Text('How long had you been there?', style: label),
+            const SizedBox(height: 8),
+            _chips(
+              DiagnosticsArrivalOffset.values,
+              _offset,
+              _offsetLabel,
+              (o) => setState(() => _offset = o),
+            ),
+            const SizedBox(height: 24),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+              ),
+              onPressed: () {
+                Navigator.of(context).pop();
+                widget.onSend(_feedback, _offset);
+              },
+              child: const Text('Send report'),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Sent with your recent alert history. If sharing is off, only '
+              'this report is sent.',
+              style: rowSubtitleStyle(palette),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

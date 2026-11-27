@@ -332,7 +332,7 @@ void main() {
     }
 
     for (final (button, share) in [
-      ('Share diagnostics', true),
+      ('Share alert reports', true),
       ('Not now', false),
     ]) {
       testWidgets('$button answers ${share ? 'on' : 'off'} and moves on', (
@@ -348,7 +348,11 @@ void main() {
         await settle(tester);
         expect(find.text(question), findsOneWidget);
         expect(find.textContaining('Never included:'), findsOneWidget);
-        expect(find.text('Share diagnostics'), findsOneWidget);
+        expect(find.text('Share alert reports'), findsOneWidget);
+        expect(
+          find.textContaining('Profile → Improve store alerts.'),
+          findsOneWidget,
+        );
         expect(answers, isEmpty);
         await tester.tap(find.text(button));
         await settle(tester);
@@ -372,7 +376,7 @@ void main() {
       );
       await tester.tap(find.text('Not now'));
       await settle(tester);
-      await tester.tap(find.text('Share diagnostics'));
+      await tester.tap(find.text('Share alert reports'));
       await settle(tester);
       expect(find.text('Store alerts are off'), findsOneWidget);
     });

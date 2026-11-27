@@ -703,11 +703,11 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
             Text(
               "Reports aren't linked to you and are only used to fix and "
               'improve alerts. You can turn this off any time in Profile → '
-              'Share store-alert diagnostics.',
+              'Improve store alerts.',
               style: AppText.bodyMd(color: Ob.muted),
             ),
           ],
-          primary: 'Share diagnostics',
+          primary: 'Share alert reports',
           onPrimary: () => _answerDiagnostics(true),
           secondary: 'Not now',
           onSecondary: () => _answerDiagnostics(false),

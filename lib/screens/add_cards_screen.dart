@@ -35,8 +35,8 @@ final catalogProductNamesByIssuerProvider =
     });
 
 /// Constant across every step of the flow — the app bar names the task, and
-/// per-step context lives in the header block instead. Wireframe `kjiHP` /
-/// `tvrOa` / `QYoqF` / `I2kWs7`.
+/// per-step context lives in the header block instead. Wireframe `A3KKT` /
+/// `QqeiU` / `jvNhY` / `srsqJ`.
 const String kAddCardsTitle = 'Add a Card';
 
 /// Build a wallet with no bank involved: pick an issuer, then pick cards.

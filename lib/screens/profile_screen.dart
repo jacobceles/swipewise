@@ -48,13 +48,7 @@ class ProfileScreen extends ConsumerWidget {
             const SizedBox(height: 16),
             SettingsGroup(
               children: [
-                SettingsRow(
-                  icon: LucideIcons.shield,
-                  title: 'Store-alert diagnostics',
-                  chevron: true,
-                  onTap: () =>
-                      pushSettingsPage(context, const DiagnosticsPage()),
-                ),
+                const ImproveStoreAlertsRow(),
                 SettingsRow(
                   icon: LucideIcons.listOrdered,
                   title: 'Card preference',

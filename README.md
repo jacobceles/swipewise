@@ -79,7 +79,7 @@ What leaves your phone, and what doesn't:
   and diagnostic reports via Firebase Crashlytics (anonymous install ID, session starts); we
   don't attach wallet or location data.
 - **Store-alert diagnostics are optional.** Setup asks; once on it works automatically, and
-  Settings turns it off. Reports carry alert
+  Profile → Improve store alerts turns it off. Reports carry alert
   timing, coarse location-quality buckets, motion-derived outcomes and Android capability states,
   with no coordinates, stores, routes, account IDs, cards or raw logs, and aren't linked to your
   account. Pending data stays on your phone up to 48 h; sent reports expire after 90 days, and you

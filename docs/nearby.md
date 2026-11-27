@@ -66,8 +66,8 @@ guarantee. EV charging is distinct from gas.
 
 ### Store-alert diagnostics
 
-Profile → **Share store-alert diagnostics** controls minimized, optional diagnostics, used
-only to fix and improve store alerts. Setup asks new users (**Share diagnostics** / **Not
+Profile → **Improve store alerts** → **Share alert reports** controls minimized, optional diagnostics, used
+only to fix and improve store alerts. Setup asks new users (**Share alert reports** / **Not
 now**); installations set up before that question default on with no prompt. While on, it
 records and uploads automatically; switching it off stops new recording and uploads. The
 explicit on/off choice travels in the wallet backup. Signing out clears pending content; an off
@@ -82,9 +82,9 @@ choice survives. Store alerts work with diagnostics on or off.
   days after server receipt; normal cleanup can take up to one more hour. Cloud-provider
   recovery history may retain deleted data separately and is never restored into normal service.
 - **Transport:** uploads are authorized by App Check attestation, not identity; reports are
-  not linked to the account. **Delete sent diagnostics** works while sharing is off or signed
+  not linked to the account. **Delete sent reports** works while sharing is off or signed
   out; bytes already transmitted cannot be unsent, and deletion is processed by the server.
-- **Report an issue** can send one fixed-choice feedback report while automatic sharing is off.
+- **Report a problem** can send one fixed-choice feedback report while automatic sharing is off.
   It includes no earlier history and does not turn sharing on.
 
 Wire format, limits and deletion semantics:
