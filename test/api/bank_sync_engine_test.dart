@@ -198,14 +198,17 @@ void _breakerTests() {
 /// while the account Worker allowlisted PUT instead of POST) leaves the read
 /// replaying the last snapshot. That must not be recorded as a fresh `ok`.
 void _staleReadTests() {
-  test('a refresh that never started records stale and keeps last_synced_at', () {
-    final after = BankSyncEngine.connectionStatusAfterRead(
-      refreshStarted: false,
-      neverSyncedBefore: false,
-    );
-    expect(after.status, 'stale');
-    expect(after.advanceLastSynced, isFalse);
-  });
+  test(
+    'a refresh that never started records stale and keeps last_synced_at',
+    () {
+      final after = BankSyncEngine.connectionStatusAfterRead(
+        refreshStarted: false,
+        neverSyncedBefore: false,
+      );
+      expect(after.status, 'stale');
+      expect(after.advanceLastSynced, isFalse);
+    },
+  );
 
   test('a refresh that ran records ok', () {
     final after = BankSyncEngine.connectionStatusAfterRead(
@@ -387,18 +390,21 @@ void _challengeTests() {
     );
   });
 
-  test('a CURRENT_TIMESTAMP creation time (UTC, no Z) is not read as local', () {
-    // The US Bank case: created_at '2026-10-15 04:04:14', 30 minutes before
-    // now. Read as EDT it looked 3.5 hours in the future and was spared.
-    expect(
-      BankSyncEngine.flagChallengeNow(
-        neverSyncedBefore: true,
-        createdAtRaw: '2026-10-15 11:30:00',
-        now: now,
-      ),
-      isTrue,
-    );
-  });
+  test(
+    'a CURRENT_TIMESTAMP creation time (UTC, no Z) is not read as local',
+    () {
+      // The US Bank case: created_at '2026-10-15 04:04:14', 30 minutes before
+      // now. Read as EDT it looked 3.5 hours in the future and was spared.
+      expect(
+        BankSyncEngine.flagChallengeNow(
+          neverSyncedBefore: true,
+          createdAtRaw: '2026-10-15 11:30:00',
+          now: now,
+        ),
+        isTrue,
+      );
+    },
+  );
 
   test('an unknown creation time defers rather than flags', () {
     expect(

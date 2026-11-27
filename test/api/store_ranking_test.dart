@@ -259,66 +259,60 @@ void main() {
       expect(r.general.last.notAcceptedReason, 'Costco takes Mastercard only');
     });
 
-    test(
-      'an even US/CA wallet breaks the tie using homeCountry (R5)',
-      () {
-        final caRanker = EngineRanker(
-          snapshot: s,
-          linkedCards: [
-            const LinkedCard(
-              cardId: 'c-cibc',
-              cardProductId: 'cibc',
-              cardName: 'cibc',
-            ),
-            const LinkedCard(
-              cardId: 'c-costcovisa',
-              cardProductId: 'costcovisa',
-              cardName: 'costcovisa',
-            ),
-          ],
-          when: when,
-          homeCountry: 'CA',
-        );
-        final caResult = caRanker.rewardRanking(
-          RewardCategory.wholesale,
-          brandFilter: 'costco',
-        );
-        expect(caResult.general.first.cardName, 'cibc');
-        expect(caResult.general.first.isBest, isTrue);
-        expect(
-          caResult.general.last.notAcceptedReason,
-          'Costco takes Mastercard only',
-        );
+    test('an even US/CA wallet breaks the tie using homeCountry (R5)', () {
+      final caRanker = EngineRanker(
+        snapshot: s,
+        linkedCards: [
+          const LinkedCard(
+            cardId: 'c-cibc',
+            cardProductId: 'cibc',
+            cardName: 'cibc',
+          ),
+          const LinkedCard(
+            cardId: 'c-costcovisa',
+            cardProductId: 'costcovisa',
+            cardName: 'costcovisa',
+          ),
+        ],
+        when: when,
+        homeCountry: 'CA',
+      );
+      final caResult = caRanker.rewardRanking(
+        RewardCategory.wholesale,
+        brandFilter: 'costco',
+      );
+      expect(caResult.general.first.cardName, 'cibc');
+      expect(caResult.general.first.isBest, isTrue);
+      expect(
+        caResult.general.last.notAcceptedReason,
+        'Costco takes Mastercard only',
+      );
 
-        final usRanker = EngineRanker(
-          snapshot: s,
-          linkedCards: [
-            const LinkedCard(
-              cardId: 'c-cibc',
-              cardProductId: 'cibc',
-              cardName: 'cibc',
-            ),
-            const LinkedCard(
-              cardId: 'c-costcovisa',
-              cardProductId: 'costcovisa',
-              cardName: 'costcovisa',
-            ),
-          ],
-          when: when,
-          homeCountry: 'US',
-        );
-        final usResult = usRanker.rewardRanking(
-          RewardCategory.wholesale,
-          brandFilter: 'costco',
-        );
-        expect(usResult.general.first.cardName, 'costcovisa');
-        expect(usResult.general.first.isBest, isTrue);
-        expect(
-          usResult.general.last.notAcceptedReason,
-          'Costco takes Visa only',
-        );
-      },
-    );
+      final usRanker = EngineRanker(
+        snapshot: s,
+        linkedCards: [
+          const LinkedCard(
+            cardId: 'c-cibc',
+            cardProductId: 'cibc',
+            cardName: 'cibc',
+          ),
+          const LinkedCard(
+            cardId: 'c-costcovisa',
+            cardProductId: 'costcovisa',
+            cardName: 'costcovisa',
+          ),
+        ],
+        when: when,
+        homeCountry: 'US',
+      );
+      final usResult = usRanker.rewardRanking(
+        RewardCategory.wholesale,
+        brandFilter: 'costco',
+      );
+      expect(usResult.general.first.cardName, 'costcovisa');
+      expect(usResult.general.first.isBest, isTrue);
+      expect(usResult.general.last.notAcceptedReason, 'Costco takes Visa only');
+    });
   });
 
   group('rewardRankingProvider applies storeCategory (R1)', () {

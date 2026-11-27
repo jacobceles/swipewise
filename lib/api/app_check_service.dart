@@ -54,7 +54,8 @@ class AppCheckService {
   static Future<String?> Function()? _getTokenForceRefresh;
 
   static Future<String?> _getTokenForceRefreshCall() {
-    final fn = _getTokenForceRefresh ??
+    final fn =
+        _getTokenForceRefresh ??
         (_getToken == _defaultGetToken
             ? _defaultGetTokenForceRefresh
             : _getToken);
@@ -182,7 +183,10 @@ class AppCheckService {
       // since `activate` picks the debug provider under kDebugMode. A cold round
       // trip and any failure are both worth a line; a warm hit is not.
       if (ms >= _slowAttestationMs || token == null) {
-        Log.w('appcheck', 'getToken $outcome in ${ms}ms (cold round trip or failure — not a cached hit)');
+        Log.w(
+          'appcheck',
+          'getToken $outcome in ${ms}ms (cold round trip or failure — not a cached hit)',
+        );
       } else {
         Log.d('appcheck', 'getToken ok in ${ms}ms (cached)');
       }

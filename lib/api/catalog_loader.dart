@@ -204,10 +204,7 @@ class CatalogLoader {
     await _applyCatalog(userId, remoteData);
   }
 
-  Future<void> _applyCatalog(
-    String userId,
-    Map<String, dynamic> data,
-  ) async {
+  Future<void> _applyCatalog(String userId, Map<String, dynamic> data) async {
     final dataVersion = (data['dataVersion'] as num?)?.toInt() ?? 0;
     await _catalog.replaceCatalog(
       pointSystems: _project(data['point_systems'], pointSystemCols),

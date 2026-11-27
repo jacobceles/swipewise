@@ -712,7 +712,10 @@ class BankSyncEngine {
         );
         if (!retried) {
           await settings.setMemberFirstJobRetried(userId, memberId);
-          Log.w('bank-sync', 'retrying first job once for $memberId ($instName)');
+          Log.w(
+            'bank-sync',
+            'retrying first job once for $memberId ($instName)',
+          );
           refreshOutcome = await _refreshMemberIfDue(
             client: client,
             customerId: customerId,
@@ -723,7 +726,10 @@ class BankSyncEngine {
           );
         }
         if (refreshOutcome == _RefreshOutcome.jobFailed) {
-          Log.w('bank-sync', 'first job failed twice for $memberId ($instName)');
+          Log.w(
+            'bank-sync',
+            'first job failed twice for $memberId ($instName)',
+          );
           await _repo.setConnectionSyncStatus(
             memberId,
             status: 'failed',
@@ -969,7 +975,9 @@ class BankSyncEngine {
       await _repo.setConnectionSyncStatus(
         memberId,
         status: after.status,
-        error: after.status == 'stale' ? "Couldn't refresh from the bank" : null,
+        error: after.status == 'stale'
+            ? "Couldn't refresh from the bank"
+            : null,
       );
       onProgress?.call(
         MemberCompleted(memberId: memberId, bankName: instName, success: true),
@@ -1308,7 +1316,10 @@ class BankSyncEngine {
         // the rebuild deletes only rows at or after the oldest one returned,
         // and the next sync's window re-fetches the gap.
         if (!fetchedAny) rethrow;
-        Log.w('bank-sync', 'older transactions unavailable before $to: ${e.summary}');
+        Log.w(
+          'bank-sync',
+          'older transactions unavailable before $to: ${e.summary}',
+        );
         break;
       }
       fetchedAny = true;

@@ -339,8 +339,7 @@ void main() {
       );
 
       final snap = await catalog.loadSnapshot();
-      final ruleIds =
-          snap.rulesByProduct['p1']!.map((r) => r.ruleId).toList();
+      final ruleIds = snap.rulesByProduct['p1']!.map((r) => r.ruleId).toList();
       expect(ruleIds, containsAll(['p1#base', 'p1#other']));
       expect(ruleIds, isNot(contains('p1#future')));
     },
