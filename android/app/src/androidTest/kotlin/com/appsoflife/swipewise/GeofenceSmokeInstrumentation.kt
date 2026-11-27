@@ -8,7 +8,6 @@ import android.database.sqlite.SQLiteDatabase
 import android.location.Location
 import android.os.Bundle
 import android.os.SystemClock
-import com.google.android.gms.tasks.CancellationToken
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
@@ -96,22 +95,19 @@ class GeofenceSmokeInstrumentation : Instrumentation() {
         QualificationObserver.listener = { event ->
             if (!observations.offer(SystemClock.elapsedRealtimeNanos() to event)) dropped.set(true)
         }
+        val sdkCurrent = FreshLocationAcquisition.requestCurrent
         runOnMainSync {
-            DwellCheckReceiver.locationProvider = object : LocationProvider {
-                override fun getCurrentLocation(context: Context, priority: Int, durationMillis: Long,
-                    maxUpdateAgeMillis: Long, cancellationToken: CancellationToken,
-                    onSuccess: (Location?) -> Unit, onFailure: (Exception) -> Unit) {
-                    emit("verification_request", JSONObject().put("priority", priority).put("duration_ms", durationMillis)
-                        .put("max_age_ms", maxUpdateAgeMillis).put("attempts", attempt()).put("delegate", "DefaultLocationProvider"))
-                    DefaultLocationProvider.getCurrentLocation(context, priority, durationMillis, maxUpdateAgeMillis,
-                        cancellationToken, { location ->
-                            emit("verification_sample", JSONObject().put("sample", fix(location)).put("attempts", attempt()))
-                            onSuccess(location)
-                        }, { error ->
-                            emit("verification_failure", JSONObject().put("class", error.javaClass.simpleName))
-                            onFailure(error)
-                        })
-                }
+            // Observe the real fused SDK beneath the production verifier paths.
+            FreshLocationAcquisition.requestCurrent = { context, request, token ->
+                emit("verification_request", JSONObject().put("priority", request.priority).put("duration_ms", request.durationMillis)
+                    .put("max_age_ms", request.maxUpdateAgeMillis).put("attempts", attempt()).put("delegate", "DefaultLocationProvider"))
+                sdkCurrent(context, request, token)
+                    .addOnSuccessListener { location ->
+                        emit("verification_sample", JSONObject().put("sample", fix(location)).put("attempts", attempt()))
+                    }
+                    .addOnFailureListener { error ->
+                        emit("verification_failure", JSONObject().put("class", error.javaClass.simpleName))
+                    }
             }
             DwellCheckReceiver.notificationPoster = object : NotificationPoster {
                 override fun postDwell(context: Context, meta: MerchantMeta, verifiedAtMillis: Long): Boolean {
@@ -193,7 +189,7 @@ class GeofenceSmokeInstrumentation : Instrumentation() {
         } finally {
             QualificationObserver.listener = null
             runOnMainSync {
-                DwellCheckReceiver.locationProvider = DefaultLocationProvider
+                FreshLocationAcquisition.requestCurrent = sdkCurrent
                 DwellCheckReceiver.notificationPoster = DefaultNotificationPoster
                 engine.destroy()
             }

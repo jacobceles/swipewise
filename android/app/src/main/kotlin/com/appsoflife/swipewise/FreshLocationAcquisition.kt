@@ -30,16 +30,21 @@ internal data class AcquisitionResult(
 
 /**
  * The receiver and all fused callbacks are serialized on the main looper.
- * This is separate from LocationProvider's legacy callback contract.
+ * [requestCurrent], [requestUpdates] and [removeUpdates] are the only location
+ * seam: DefaultLocationProvider's shared balanced request also calls
+ * [requestCurrent], so tests replace only the fused SDK, never decision code.
  */
 internal object FreshLocationAcquisition {
     private const val BUDGET_MS = 8_000L
     private val handler = Handler(Looper.getMainLooper())
 
-    @Volatile var requestCurrent: (Context, CurrentLocationRequest, CancellationToken) -> Task<Location> =
-        { context, request, token -> DefaultLocationProvider.requestLocation(context, request, token) }
+    @Volatile var requestCurrent: (Context, CurrentLocationRequest, CancellationToken) -> Task<Location> = ::current
     @Volatile var requestUpdates: (Context, LocationRequest, LocationCallback) -> Task<Void> = ::updates
     @Volatile var removeUpdates: (Context, LocationCallback) -> Unit = ::remove
+
+    @RequiresPermission(anyOf = ["android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION"])
+    private fun current(context: Context, request: CurrentLocationRequest, token: CancellationToken): Task<Location> =
+        LocationServices.getFusedLocationProviderClient(context).getCurrentLocation(request, token)
 
     @RequiresPermission(anyOf = ["android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION"])
     private fun updates(context: Context, request: LocationRequest, callback: LocationCallback): Task<Void> =

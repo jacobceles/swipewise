@@ -26,13 +26,13 @@ class LocationSharingTest {
 
     @Test fun `stale SDK result is shared once for uncertain fence advice`() {
         val context = RuntimeEnvironment.getApplication() as Context
-        val original = DefaultLocationProvider.requestLocation
+        val original = FreshLocationAcquisition.requestCurrent
         val initial = TaskCompletionSource<Location>()
         val requests = mutableListOf<CurrentLocationRequest>()
         val a = CancellationTokenSource()
         val b = CancellationTokenSource()
         val replies = mutableListOf<Location?>()
-        DefaultLocationProvider.requestLocation = { _, request, _ ->
+        FreshLocationAcquisition.requestCurrent = { _, request, _ ->
             requests.add(request)
             initial.task
         }
@@ -50,19 +50,19 @@ class LocationSharingTest {
             assertEquals(listOf(stale, stale), replies)
         } finally {
             a.cancel(); b.cancel()
-            DefaultLocationProvider.requestLocation = original
+            FreshLocationAcquisition.requestCurrent = original
             ShadowLooper.idleMainLooper()
         }
     }
 
     @Test fun `stale result does not launch the ineffective second SDK request`() {
         val context = RuntimeEnvironment.getApplication() as Context
-        val original = DefaultLocationProvider.requestLocation
+        val original = FreshLocationAcquisition.requestCurrent
         val initial = TaskCompletionSource<Location>()
         val cancellation = CancellationTokenSource()
         var requests = 0
         var reply: Location? = null
-        DefaultLocationProvider.requestLocation = { _, _, _ ->
+        FreshLocationAcquisition.requestCurrent = { _, _, _ ->
             requests++
             initial.task
         }
@@ -75,18 +75,18 @@ class LocationSharingTest {
             assertEquals(1, requests)
         } finally {
             cancellation.cancel()
-            DefaultLocationProvider.requestLocation = original
+            FreshLocationAcquisition.requestCurrent = original
             ShadowLooper.idleMainLooper()
         }
     }
 
     @Test fun `a late stale SDK result cannot extend the request budget`() {
         val context = RuntimeEnvironment.getApplication() as Context
-        val original = DefaultLocationProvider.requestLocation
+        val original = FreshLocationAcquisition.requestCurrent
         val initial = TaskCompletionSource<Location>()
         val cancellation = CancellationTokenSource()
         var requests = 0
-        DefaultLocationProvider.requestLocation = { _, _, _ -> requests++; initial.task }
+        FreshLocationAcquisition.requestCurrent = { _, _, _ -> requests++; initial.task }
         try {
             DefaultLocationProvider.getCurrentLocation(context, 102, 8000, 15000, cancellation.token, {}, { throw it })
             SystemClock.sleep(8000L)
@@ -95,19 +95,19 @@ class LocationSharingTest {
             assertEquals(1, requests)
         } finally {
             cancellation.cancel()
-            DefaultLocationProvider.requestLocation = original
+            FreshLocationAcquisition.requestCurrent = original
             ShadowLooper.idleMainLooper()
         }
     }
 
     @Test fun `cancelling all consumers suppresses a late SDK callback`() {
         val context = RuntimeEnvironment.getApplication() as Context
-        val original = DefaultLocationProvider.requestLocation
+        val original = FreshLocationAcquisition.requestCurrent
         val initial = TaskCompletionSource<Location>()
         val cancellation = CancellationTokenSource()
         var requests = 0
         var replies = 0
-        DefaultLocationProvider.requestLocation = { _, _, _ -> requests++; initial.task }
+        FreshLocationAcquisition.requestCurrent = { _, _, _ -> requests++; initial.task }
         try {
             DefaultLocationProvider.getCurrentLocation(context, 102, 8000, 15000, cancellation.token, { replies++ }, { throw it })
             cancellation.cancel()
@@ -118,20 +118,20 @@ class LocationSharingTest {
             assertEquals(0, replies)
         } finally {
             cancellation.cancel()
-            DefaultLocationProvider.requestLocation = original
+            FreshLocationAcquisition.requestCurrent = original
             ShadowLooper.idleMainLooper()
         }
     }
 
     @Test fun `cancellation during acquisition cancels upstream and suppresses delivery`() {
         val context = RuntimeEnvironment.getApplication() as Context
-        val original = DefaultLocationProvider.requestLocation
+        val original = FreshLocationAcquisition.requestCurrent
         val initial = TaskCompletionSource<Location>()
         val cancellation = CancellationTokenSource()
         var upstream: com.google.android.gms.tasks.CancellationToken? = null
         var requests = 0
         var replies = 0
-        DefaultLocationProvider.requestLocation = { _, _, token ->
+        FreshLocationAcquisition.requestCurrent = { _, _, token ->
             upstream = token
             requests++
             initial.task
@@ -147,20 +147,20 @@ class LocationSharingTest {
             assertEquals(0, replies)
         } finally {
             cancellation.cancel()
-            DefaultLocationProvider.requestLocation = original
+            FreshLocationAcquisition.requestCurrent = original
             ShadowLooper.idleMainLooper()
         }
     }
 
     @Test fun `SDK acquisition error reaches failure callback`() {
         val context = RuntimeEnvironment.getApplication() as Context
-        val original = DefaultLocationProvider.requestLocation
+        val original = FreshLocationAcquisition.requestCurrent
         val initial = TaskCompletionSource<Location>()
         val cancellation = CancellationTokenSource()
         val error = SecurityException("permission revoked")
         var requests = 0
         var failure: Exception? = null
-        DefaultLocationProvider.requestLocation = { _, _, _ ->
+        FreshLocationAcquisition.requestCurrent = { _, _, _ ->
             requests++
             initial.task
         }
@@ -172,18 +172,18 @@ class LocationSharingTest {
             assertSame(error, failure)
         } finally {
             cancellation.cancel()
-            DefaultLocationProvider.requestLocation = original
+            FreshLocationAcquisition.requestCurrent = original
             ShadowLooper.idleMainLooper()
         }
     }
 
     @Test fun `overlapping requests share a fix without one cancellation affecting another`() {
         val context = RuntimeEnvironment.getApplication() as Context
-        val original = DefaultLocationProvider.requestLocation
+        val original = FreshLocationAcquisition.requestCurrent
         val result = TaskCompletionSource<Location>()
         var requests = 0
         var upstream: com.google.android.gms.tasks.CancellationToken? = null
-        DefaultLocationProvider.requestLocation = { _, _, token -> requests++; upstream = token; result.task }
+        FreshLocationAcquisition.requestCurrent = { _, _, token -> requests++; upstream = token; result.task }
         val a = CancellationTokenSource()
         val b = CancellationTokenSource()
         var repliesA = 0
@@ -201,16 +201,16 @@ class LocationSharingTest {
             assertEquals(1, repliesB)
         } finally {
             a.cancel(); b.cancel()
-            DefaultLocationProvider.requestLocation = original
+            FreshLocationAcquisition.requestCurrent = original
         }
     }
 
     @Test fun `last cancellation releases upstream request and a later request is fresh`() {
         val context = RuntimeEnvironment.getApplication() as Context
-        val original = DefaultLocationProvider.requestLocation
+        val original = FreshLocationAcquisition.requestCurrent
         var requests = 0
         val tokens = mutableListOf<com.google.android.gms.tasks.CancellationToken>()
-        DefaultLocationProvider.requestLocation = { _, _, token ->
+        FreshLocationAcquisition.requestCurrent = { _, _, token ->
             requests++; tokens.add(token); TaskCompletionSource<Location>(token).task
         }
         val a = CancellationTokenSource()
@@ -224,7 +224,7 @@ class LocationSharingTest {
             assertEquals(2, requests)
         } finally {
             a.cancel(); b.cancel()
-            DefaultLocationProvider.requestLocation = original
+            FreshLocationAcquisition.requestCurrent = original
             ShadowLooper.idleMainLooper()
         }
     }

@@ -7,33 +7,12 @@ import android.location.Location
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import androidx.annotation.RequiresPermission
 import com.google.android.gms.location.CurrentLocationRequest
-import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationToken
 import com.google.android.gms.tasks.CancellationTokenSource
 
-interface LocationProvider {
-    fun getCurrentLocation(
-        context: Context,
-        priority: Int,
-        durationMillis: Long,
-        maxUpdateAgeMillis: Long,
-        cancellationToken: CancellationToken,
-        onSuccess: (Location?) -> Unit,
-        onFailure: (Exception) -> Unit,
-    )
-}
-
-object DefaultLocationProvider : LocationProvider {
-    @Volatile var requestLocation: (Context, CurrentLocationRequest, CancellationToken) -> com.google.android.gms.tasks.Task<Location> =
-        ::requestCurrentLocation
-
-    @RequiresPermission(anyOf = ["android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION"])
-    private fun requestCurrentLocation(context: Context, request: CurrentLocationRequest, token: CancellationToken): com.google.android.gms.tasks.Task<Location> =
-        LocationServices.getFusedLocationProviderClient(context).getCurrentLocation(request, token)
-
+object DefaultLocationProvider {
     private class SharedFix(val task: com.google.android.gms.tasks.Task<Location>, val cancellation: CancellationTokenSource) {
         var consumers = 0
     }
@@ -41,7 +20,7 @@ object DefaultLocationProvider : LocationProvider {
     // with identical bounds; one fence EXIT must not cancel another's verifier.
     private val inFlight = mutableMapOf<Triple<Int, Long, Long>, SharedFix>()
 
-    override fun getCurrentLocation(
+    fun getCurrentLocation(
         context: Context,
         priority: Int,
         durationMillis: Long,
@@ -55,7 +34,7 @@ object DefaultLocationProvider : LocationProvider {
             val cancellation = CancellationTokenSource()
             val request = CurrentLocationRequest.Builder().setPriority(priority)
                 .setDurationMillis(durationMillis).setMaxUpdateAgeMillis(maxUpdateAgeMillis).build()
-            val task = requestLocation(context, request, cancellation.token)
+            val task = FreshLocationAcquisition.requestCurrent(context, request, cancellation.token)
             SharedFix(task, cancellation).also { job ->
                 inFlight[key] = job
                 job.task.addOnCompleteListener { if (inFlight[key] === job) inFlight.remove(key) }
@@ -174,7 +153,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
 
         try {
             val needsFreshHighAccuracy = intentIsRecheck || fetchingAttempt.isNextDoor || meta.dense || fetchingAttempt.quarantineNanos > 0
-            if (needsFreshHighAccuracy && locationProvider === DefaultLocationProvider) {
+            if (needsFreshHighAccuracy) {
                 handler.removeCallbacks(timeoutRunnable)
                 FreshLocationAcquisition.acquire(context,
                     { DwellAlarms.validateAttempt(context, geofenceId, token)?.lastUncertainExitNanos ?: Long.MAX_VALUE },
@@ -231,13 +210,11 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 }
                 return
             }
-            val priority = if (needsFreshHighAccuracy) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY
-            val maxUpdateAgeMillis = if (needsFreshHighAccuracy) 0L else MAX_UPDATE_AGE_MS
-            locationProvider.getCurrentLocation(
+            DefaultLocationProvider.getCurrentLocation(
                 context = context,
-                priority = priority,
+                priority = Priority.PRIORITY_BALANCED_POWER_ACCURACY,
                 durationMillis = FIX_TIMEOUT_MS,
-                maxUpdateAgeMillis = maxUpdateAgeMillis,
+                maxUpdateAgeMillis = MAX_UPDATE_AGE_MS,
                 cancellationToken = cts.token,
                 onSuccess = { fix ->
                     handler.removeCallbacks(timeoutRunnable)
@@ -752,9 +729,6 @@ class DwellCheckReceiver : BroadcastReceiver() {
         internal fun cancelAcquisition(geofenceId: String, token: Long) {
             activeAcquisitions.remove(geofenceId to token)?.invoke()
         }
-
-        @Volatile
-        var locationProvider: LocationProvider = DefaultLocationProvider
 
         @Volatile
         var notificationPoster: NotificationPoster = DefaultNotificationPoster

@@ -62,8 +62,7 @@ internal object ArrivalObserver {
     fun armed(context: Context, attempt: DwellAttempt, meta: MerchantMeta?, entry: Location?, dwellSeconds: Int) = guard {
         // Capturing capabilities costs ~10 binder calls; skip it when nothing would be recorded.
         if (!recorder(context).mayRecord()) return@guard
-        val freshAtInitial = DwellCheckReceiver.locationProvider === DefaultLocationProvider &&
-            (attempt.isNextDoor || meta?.dense == true)
+        val freshAtInitial = attempt.isNextDoor || meta?.dense == true
         val start = DiagnosticsController.AttemptStart(
             context = when {
                 meta == null -> DiagnosticsReport.Context.UNKNOWN

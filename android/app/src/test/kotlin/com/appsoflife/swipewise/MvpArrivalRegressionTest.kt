@@ -46,7 +46,7 @@ class MvpArrivalRegressionTest {
         SQLiteDatabase.openOrCreateDatabase(path, null).use {
             it.execSQL("CREATE TABLE IF NOT EXISTS merchant_notification_cooldown (merchant_id TEXT PRIMARY KEY, last_notified_at INTEGER)")
         }
-        DwellCheckReceiver.locationProvider = location
+        location.install()
         DwellCheckReceiver.notificationPoster = notifications
     }
 
@@ -54,7 +54,7 @@ class MvpArrivalRegressionTest {
         diagnostics.close()
         DwellAlarms.clearAll(context)
         BootIdentity.testBootCount = null
-        DwellCheckReceiver.locationProvider = DefaultLocationProvider
+        location.uninstall()
         DwellCheckReceiver.notificationPoster = DefaultNotificationPoster
     }
 
@@ -76,7 +76,7 @@ class MvpArrivalRegressionTest {
     @Test fun `minute-old outside SDK fix without supported entry cannot invent advice`() {
         val attempt = arm()
         location.nextFix = fix(60_000L, lat = 41.0)
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), location)
         assertTrue(notifications.postedMetas.isEmpty())
     }
 
@@ -100,6 +100,7 @@ class MvpArrivalRegressionTest {
             action = "com.appsoflife.swipewise.DWELL_CHECK:costco_main"
             putExtra("token", attempt1.token)
         })
+        location.settle()
         assertEquals(1, notifications.postedMetas.size)
         assertEquals("costco", notifications.postedMetas.first().primary.merchantId)
 
@@ -112,6 +113,7 @@ class MvpArrivalRegressionTest {
             action = "com.appsoflife.swipewise.DWELL_CHECK:costco_counters"
             putExtra("token", attempt2.token)
         })
+        location.settle()
 
         // Suppressed as same visit! No second notification inside the warehouse!
         assertEquals(1, notifications.postedMetas.size)
@@ -123,7 +125,7 @@ class MvpArrivalRegressionTest {
     @Test fun `fresh in-fence fix no longer requires STILL or two sharp samples`() {
         val attempt = arm()
         location.nextFix = fix()
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), location)
         assertEquals(1, notifications.postedMetas.size)
     }
 
@@ -133,7 +135,7 @@ class MvpArrivalRegressionTest {
         store.write(meta.copy(options = listOf(thai, chicken)))
         val attempt = arm(supported = true)
         location.nextFix = fix(130_000L)
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), location)
         val posted = notifications.postedMetas.single()
         assertTrue(posted.approximate)
         assertEquals(listOf("thai", "chicken"), posted.options.map { it.merchantId })
@@ -145,18 +147,18 @@ class MvpArrivalRegressionTest {
         val attempt = DwellAlarms.arm(context, "mvp", 10)!!
         assertEquals(started + 10_000_000_000L, attempt.scheduledDueElapsedNanos)
         SystemClock.sleep(8_000L)
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), location)
         assertEquals(0, location.callCount)
         SystemClock.sleep(2_000L)
         location.nextFix = fix()
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), location)
         assertEquals(1, notifications.postedMetas.size)
     }
 
     @Test fun `null location restores fence advice after live dwell`() {
         val attempt = arm(supported = true)
         location.nextFix = null
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), location)
         assertEquals(1, notifications.postedMetas.size)
     }
 
@@ -165,7 +167,7 @@ class MvpArrivalRegressionTest {
         ActivityState.set(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
             SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
         location.nextFix = fix(60_000L)
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), location)
         assertTrue(notifications.postedMetas.isEmpty())
     }
 
@@ -174,21 +176,21 @@ class MvpArrivalRegressionTest {
         ActivityState.set(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
             SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
         location.nextFix = null
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), location)
         assertTrue(notifications.postedMetas.isEmpty())
     }
 
     @Test fun `non-permission SDK failure restores uncertain fence advice`() {
         val attempt = arm(supported = true)
         location.shouldFail = true
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), location)
         assertTrue(notifications.postedMetas.single().approximate)
     }
 
     @Test fun `revoking location while acquisition is held cannot post fallback advice`() {
         val attempt = arm()
         location.holdCallback = true
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), location)
         org.robolectric.Shadows.shadowOf(context as android.app.Application)
             .denyPermissions("android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION")
         location.heldSuccessCallback!!.invoke(null)
@@ -205,14 +207,14 @@ class MvpArrivalRegressionTest {
         assertEquals(attempt.scheduledDueElapsedNanos, preserved!!.scheduledDueElapsedNanos)
         SystemClock.sleep(30_000L)
         location.nextFix = null
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), location)
         assertEquals("Card B", notifications.postedMetas.single().primary.bestCardName)
     }
 
     @Test fun `advice update during acquisition uses latest metadata`() {
         val attempt = arm(supported = true)
         location.holdCallback = true
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), location)
         store.write(meta.copy(options = meta.options.map { it.copy(bestCardName = "Card B") }))
         location.heldSuccessCallback!!.invoke(null)
         assertEquals("Card B", notifications.postedMetas.single().primary.bestCardName)
@@ -221,7 +223,7 @@ class MvpArrivalRegressionTest {
     @Test fun `muting while acquisition is held suppresses fallback`() {
         val attempt = arm()
         location.holdCallback = true
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), location)
         store.write(meta.copy(options = meta.options.map { it.copy(muted = true) }))
         assertNotNull(DwellAlarms.validateAttempt(context, "mvp", attempt.token))
         location.heldSuccessCallback!!.invoke(null)
@@ -239,7 +241,7 @@ class MvpArrivalRegressionTest {
         val attempt = arm()
         location.holdCallback = true
         ShadowLog.clear()
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), location)
         assertNotNull(location.heldSuccessCallback)
         store.write(meta.copy(options = meta.options.map { it.copy(muted = true) }))
         assertNotNull(DwellAlarms.validateAttempt(context, "mvp", attempt.token))
@@ -265,7 +267,7 @@ class MvpArrivalRegressionTest {
             store.write(invalid)
             val attempt = arm()
             location.nextFix = null
-            DwellCheckReceiver().onReceive(context, intent(attempt.token))
+            DwellCheckReceiver().receive(context, intent(attempt.token), location)
             assertTrue(notifications.postedMetas.isEmpty())
             assertEquals(0, location.callCount)
             assertNull(DwellAlarms.getAttempt(context, "mvp"))
