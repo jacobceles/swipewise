@@ -24,7 +24,8 @@ enum DeleteFailure {
 /// unreachable orphans — the user is gone, their data is not, and nothing can
 /// ever find it again.
 class AccountDeleteClient {
-  AccountDeleteClient({http.Client? client}) : _client = client ?? http.Client();
+  AccountDeleteClient({http.Client? client})
+    : _client = client ?? http.Client();
 
   final http.Client _client;
 
@@ -68,7 +69,9 @@ class AccountDeleteClient {
       // Firebase requires a fresh sign-in before destructive account changes.
       // Surfaced rather than swallowed: the user has to act, and "it didn't
       // work" with no reason is the worst possible answer here.
-      if (e.code == 'requires-recent-login') return DeleteFailure.needsRecentLogin;
+      if (e.code == 'requires-recent-login') {
+        return DeleteFailure.needsRecentLogin;
+      }
       return DeleteFailure.failed;
     } catch (_) {
       return DeleteFailure.failed;

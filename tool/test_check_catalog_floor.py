@@ -135,8 +135,10 @@ class CatalogFloorTest(unittest.TestCase):
         ).read_text()
         self.assertIn("python3 -m unittest discover -s tool -p 'test_*.py'", workflow)
         self.assertIn("run: python3 tool/check_catalog_floor.py", workflow)
-        self.assertEqual(workflow.count("- 'keys.free.json'"), 2)
-        self.assertEqual(workflow.count("- '.github/workflows/app.yml'"), 2)
+        # keys*.json covers keys.free.json; .github/workflows/** covers app.yml.
+        self.assertEqual(workflow.count("- 'keys*.json'"), 2)
+        self.assertEqual(workflow.count("- '.github/workflows/**'"), 2)
+        self.assertEqual(workflow.count("- 'assets/**'"), 2)
 
     def test_cli_exit_status_matches_freshness_result(self):
         directory = self.keys.parent

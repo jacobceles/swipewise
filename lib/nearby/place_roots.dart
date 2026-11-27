@@ -70,10 +70,7 @@ const kPlaceRoots = <PlaceRoot>[
     description: 'Gas stations & EV charging',
     icon: Icons.local_gas_station,
     defaultEnabled: true,
-    includedTypes: [
-      'gas_station',
-      'electric_vehicle_charging_station',
-    ],
+    includedTypes: ['gas_station', 'electric_vehicle_charging_station'],
   ),
   PlaceRoot(
     id: 'dining',
@@ -145,11 +142,7 @@ const kPlaceRoots = <PlaceRoot>[
     description: 'Car dealers, repair shops & car washes',
     icon: Icons.directions_car,
     defaultEnabled: true,
-    includedTypes: [
-      'car_dealer',
-      'car_repair',
-      'car_wash',
-    ],
+    includedTypes: ['car_dealer', 'car_repair', 'car_wash'],
   ),
   PlaceRoot(
     id: 'travel',
@@ -157,12 +150,7 @@ const kPlaceRoots = <PlaceRoot>[
     description: 'Airports, hotels & transit',
     icon: Icons.flight,
     defaultEnabled: true,
-    includedTypes: [
-      'airport',
-      'lodging',
-      'transit_station',
-      'car_rental',
-    ],
+    includedTypes: ['airport', 'lodging', 'transit_station', 'car_rental'],
   ),
   PlaceRoot(
     id: 'arts',
@@ -225,10 +213,7 @@ const kPlaceRoots = <PlaceRoot>[
     description: 'Banks & post offices',
     icon: Icons.account_balance,
     defaultEnabled: true,
-    includedTypes: [
-      'bank',
-      'post_office',
-    ],
+    includedTypes: ['bank', 'post_office'],
   ),
   PlaceRoot(
     id: 'drugstore',
@@ -236,10 +221,7 @@ const kPlaceRoots = <PlaceRoot>[
     description: 'Pharmacies & drug stores',
     icon: Icons.local_pharmacy,
     defaultEnabled: true,
-    includedTypes: [
-      'pharmacy',
-      'drugstore',
-    ],
+    includedTypes: ['pharmacy', 'drugstore'],
   ),
   PlaceRoot(
     id: 'health',

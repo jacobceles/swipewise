@@ -134,9 +134,12 @@ void main() {
       expect((await catalog.issuers()).single.countries, {'US'});
     });
 
-    test('is idempotent — re-running does not throw on existing columns', () async {
-      await DatabaseHelper.runUpgrade(db, 13, 14);
-      await DatabaseHelper.runUpgrade(db, 13, 14);
-    });
+    test(
+      'is idempotent — re-running does not throw on existing columns',
+      () async {
+        await DatabaseHelper.runUpgrade(db, 13, 14);
+        await DatabaseHelper.runUpgrade(db, 13, 14);
+      },
+    );
   });
 }

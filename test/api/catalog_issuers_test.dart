@@ -67,11 +67,11 @@ void main() {
 
     final issuers = await catalog.issuers();
 
-    expect(
-      issuers.map((i) => i.displayName),
-      ['American Express', 'Bank of America', 'U.S. Bank'],
-      reason: 'ordered by the displayed name, not the underlying slug',
-    );
+    expect(issuers.map((i) => i.displayName), [
+      'American Express',
+      'Bank of America',
+      'U.S. Bank',
+    ], reason: 'ordered by the displayed name, not the underlying slug');
   });
 
   test('an unmapped issuer still shows up, under its raw name', () async {

@@ -220,7 +220,11 @@ class SettingsRepository {
       await _repo.getSetting(userId, _kActivationRemindersEnabled) != 'false';
 
   Future<void> setActivationRemindersEnabled(String userId, bool enabled) =>
-      _repo.setSetting(userId, _kActivationRemindersEnabled, enabled.toString());
+      _repo.setSetting(
+        userId,
+        _kActivationRemindersEnabled,
+        enabled.toString(),
+      );
 
   // Search radius (5 / 10 / 25 mi). Default 10.
   Future<int> getNearbyRadiusMi(String userId) async {

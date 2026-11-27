@@ -118,8 +118,8 @@ def load_blobs(apk: str) -> list[bytes]:
         return [z.read(entry) for entry in z.infolist() if not entry.is_dir()]
 
 
-def google_services_keys() -> set[str]:
-    gs = json.load(open(GOOGLE_SERVICES_JSON))
+def google_services_keys(path: str = GOOGLE_SERVICES_JSON) -> set[str]:
+    gs = json.load(open(path))
     return {k["current_key"] for c in gs.get("client", []) for k in c.get("api_key", [])}
 
 
@@ -139,6 +139,8 @@ def main() -> int:
     parser.add_argument("keys_file", nargs="?", default="keys.free.json")
     parser.add_argument("--input-only", action="store_true")
     parser.add_argument("--apk", default=APK)
+    parser.add_argument("--google-services", default=GOOGLE_SERVICES_JSON,
+                        help="google-services.json whose keys are allowed in the APK")
     args = parser.parse_args()
     input_only = args.input_only
     keys_path = args.keys_file
@@ -177,7 +179,7 @@ def main() -> int:
     #     it runs on the pre-commit path too — the earliest point a repoint shows up.
     print("\nFirebase key set — android/app/google-services.json:")
     try:
-        gs_keys = google_services_keys()
+        gs_keys = google_services_keys(args.google_services)
     except (OSError, json.JSONDecodeError, KeyError) as exc:
         print(f"  FAIL  unreadable ({exc}) — cannot trust the APK key allowlist")
         gs_keys = set()

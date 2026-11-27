@@ -1,5 +1,3 @@
-
-
 class MissingSophtronCreds implements Exception {
   @override
   String toString() =>
@@ -26,7 +24,9 @@ class MissingSophtronCreds implements Exception {
 class SophtronConfig {
   /// The account service, which proxies every aggregator call. Not the
   /// aggregator's own host — the app no longer talks to it directly.
-  static const String _rawAccountUrl = String.fromEnvironment('ACCOUNT_API_URL');
+  static const String _rawAccountUrl = String.fromEnvironment(
+    'ACCOUNT_API_URL',
+  );
   static final String accountBaseUrl = _rawAccountUrl.replaceAll(
     RegExp(r'/+$'),
     '',

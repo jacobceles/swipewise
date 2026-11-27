@@ -135,19 +135,24 @@ void main() {
     );
   });
 
-  test('AuthState.copyWith clears error when clearError is true and friendlyAuthError maps FirebaseAuthException', () {
-    final withErr = AuthState(error: 'previous error');
-    expect(withErr.copyWith(isLoading: true).error, 'previous error');
-    expect(withErr.copyWith(isLoading: true, clearError: true).error, isNull);
-    expect(
-      friendlyAuthError(FirebaseAuthException(code: 'network-request-failed')),
-      contains('No internet connection'),
-    );
-    expect(
-      friendlyAuthError(FirebaseAuthException(code: 'internal-error')),
-      "Sign-in didn't finish. Please try again.",
-    );
-  });
+  test(
+    'AuthState.copyWith clears error when clearError is true and friendlyAuthError maps FirebaseAuthException',
+    () {
+      final withErr = AuthState(error: 'previous error');
+      expect(withErr.copyWith(isLoading: true).error, 'previous error');
+      expect(withErr.copyWith(isLoading: true, clearError: true).error, isNull);
+      expect(
+        friendlyAuthError(
+          FirebaseAuthException(code: 'network-request-failed'),
+        ),
+        contains('No internet connection'),
+      );
+      expect(
+        friendlyAuthError(FirebaseAuthException(code: 'internal-error')),
+        "Sign-in didn't finish. Please try again.",
+      );
+    },
+  );
 
   test('setupPendingProvider persists across container relaunch', () async {
     final first = await launch();

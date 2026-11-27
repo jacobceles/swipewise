@@ -365,10 +365,8 @@ class _NoIssuers extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         TextButton(
-          onPressed: () => launchUrl(
-            _missingCardUri,
-            mode: LaunchMode.externalApplication,
-          ),
+          onPressed: () =>
+              launchUrl(_missingCardUri, mode: LaunchMode.externalApplication),
           child: const Text('Card missing? Tell us'),
         ),
       ],

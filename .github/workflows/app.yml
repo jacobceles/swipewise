@@ -4,7 +4,8 @@
 #
 #   analyze-test  — Flutter analysis/tests, Python tool tests and catalog validation.
 #   release-gate  — clean release APK, credential scan, native lint and native tests.
-# Both jobs run on matching pushes and pull requests.
+# Both jobs run on matching pushes (any branch) and pull requests.
+# The gate's APK is debug-signed (-PallowDebugReleaseSigning) — it is inspected, never shipped.
 #
 # What the gate actually asserts, as of 2026-08-10:
 #   - the keys file carries no SOPHTRON_* and no GOOGLE_PLACES_KEY
@@ -45,39 +46,42 @@
 
 name: app
 
+# Every push (any branch) and every PR runs the same two jobs. Neither job
+# publishes anything — there is no deploy, upload, tag or release step in this file —
+# so running on branch pushes is safe. Keep it that way: publishing belongs in a
+# separate workflow restricted to main.
 on:
   push:
-    branches: [main]
     paths:
       - 'lib/**'
       - 'test/**'
+      - 'integration_test/**'
       - 'android/**'
       - 'tool/**'
-      # assets/** matters for the offline-floor check below: refreshing
+      # assets/** matters for the offline-floor and schema checks below: refreshing
       # assets/catalog/free.json is usually a lone commit, and without this the
-      # one job that validates it would not run on the change it guards.
+      # jobs that validate it would not run on the change it guards.
       - 'assets/**'
       - 'pubspec.yaml'
       - 'pubspec.lock'
+      - 'analysis_options.yaml'
       - 'keys*.json'
-      - 'keys.free.json'
-      - '.github/workflows/app.yml'
       - '.github/workflows/**'
   pull_request:
     paths:
       - 'lib/**'
       - 'test/**'
+      - 'integration_test/**'
       - 'android/**'
       - 'tool/**'
-      # assets/** matters for the offline-floor check below: refreshing
+      # assets/** matters for the offline-floor and schema checks below: refreshing
       # assets/catalog/free.json is usually a lone commit, and without this the
-      # one job that validates it would not run on the change it guards.
+      # jobs that validate it would not run on the change it guards.
       - 'assets/**'
       - 'pubspec.yaml'
       - 'pubspec.lock'
+      - 'analysis_options.yaml'
       - 'keys*.json'
-      - 'keys.free.json'
-      - '.github/workflows/app.yml'
       - '.github/workflows/**'
   workflow_dispatch: {}
 
@@ -98,6 +102,8 @@ jobs:
         with:
           channel: stable
       - run: flutter pub get
+      - name: Dart format
+        run: dart format --output=none --set-exit-if-changed lib test integration_test tool
       - run: flutter analyze
       - run: flutter test
         env:
@@ -114,6 +120,9 @@ jobs:
       #
       # Compare with the live Worker. Bounded retries tolerate transient failures;
       # an outage or invalid response must fail, not silently skip verification.
+      - name: Catalog schema and referential integrity
+        run: python3 tool/check_catalog_schema.py
+
       - name: Offline floor matches the published catalog
         run: python3 tool/check_catalog_floor.py
 
@@ -145,7 +154,8 @@ jobs:
         run: |
           flutter build apk --release \
             --dart-define-from-file=keys.free.json \
-            --obfuscate --split-debug-info=build/symbols
+            --obfuscate --split-debug-info=build/symbols \
+            --android-project-arg=allowDebugReleaseSigning=true
 
       - name: Verify no credentials reached the APK
         run: python3 tool/verify_release_apk.py

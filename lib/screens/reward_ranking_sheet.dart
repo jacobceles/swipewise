@@ -118,11 +118,7 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
             '$cardCount of your ${cardCount == 1 ? 'card' : 'cards'}',
           ].join(' · ');
     final subtitle = widget.locationUncertain
-        ? [
-            'Location uncertain',
-            ?merchantName,
-            rankingSubtitle,
-          ].join(' · ')
+        ? ['Location uncertain', ?merchantName, rankingSubtitle].join(' · ')
         : rankingSubtitle;
 
     return Container(

@@ -164,9 +164,16 @@ void main() {
       'source': 'heuristic',
     });
 
-    expect(await repository.deleteManualCard('u1', 'bank:abc:1234:freedomflex'), 0);
     expect(
-      await db.query('card_links', where: 'card_id = ?', whereArgs: ['bank:abc:1234:freedomflex']),
+      await repository.deleteManualCard('u1', 'bank:abc:1234:freedomflex'),
+      0,
+    );
+    expect(
+      await db.query(
+        'card_links',
+        where: 'card_id = ?',
+        whereArgs: ['bank:abc:1234:freedomflex'],
+      ),
       hasLength(1),
       reason:
           'a bank card must keep its reward-engine link — unlinking it while '

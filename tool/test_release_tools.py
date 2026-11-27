@@ -146,6 +146,60 @@ class NotesOnlyPublicationTest(unittest.TestCase):
         self.assert_no_publication()
 
 
+class PlayApkScanUsesSourceRefTest(unittest.TestCase):
+    def test_scan_gets_credential_files_from_source_ref_not_working_tree(self):
+        calls = []
+
+        def run_command(*args):
+            calls.append(args)
+            if args[:2] == ("git", "rev-parse"):
+                return "b" * 40
+            if args[:2] == ("git", "show"):
+                path = args[2].split(":", 1)[1]
+                return {"pubspec.yaml": "version: 1.0.22+32\n",
+                        "release-notes.json": json.dumps([{"language": "en-US", "text": "x"}]),
+                        "keys.free.json": "REF-KEYS",
+                        "android/app/google-services.json": "REF-GS"}[path]
+            if args[0] == "gplay" and args[1] == "generated-apks" and args[2] == "download":
+                out = Path(args[args.index("--output") + 1])
+                (out / "dl.apk").write_bytes(b"x")
+                return json.dumps({"path": str(out / "dl.apk"), "downloaded": True})
+            if args[0] == "gplay":
+                return "{}"
+            if args[0] == sys.executable:
+                return "scan ok"
+            return ""
+
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory) / "bt"
+            tools.mkdir()
+            for name in ("aapt", "apksigner"):
+                (tools / name).write_text("")
+            argv = ["prepare_github_release.py", "--build-tools", str(tools),
+                    "--output", str(Path(directory) / "release")]
+            seen = {}
+
+            def capture(*args):
+                if args and args[0] == sys.executable:
+                    keys, gs = Path(args[2]), Path(args[args.index("--google-services") + 1])
+                    seen["keys"], seen["gs"] = keys.read_text(), gs.read_text()
+                    seen["args"] = args
+                return run_command(*args)
+
+            with patch.object(sys, "argv", argv), \
+                    patch.object(prepare, "run", side_effect=capture), \
+                    patch.object(prepare, "require_production"), \
+                    patch.object(prepare, "select_universal",
+                                 return_value={"generatedUniversalApk": {"downloadId": "d"}}), \
+                    patch.object(prepare, "verify_identity"), \
+                    patch.object(prepare, "has_play_licensing", return_value=False), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(prepare.main(), 0)
+        self.assertEqual(seen["keys"], "REF-KEYS")
+        self.assertEqual(seen["gs"], "REF-GS")
+        self.assertNotIn("keys.free.json", seen["args"])
+
+
 class ReleaseGateTest(unittest.TestCase):
     def run_gate(self, directory, overrides=None, blobs=None, input_only=False):
         keys = Path(directory) / "keys.json"
