@@ -141,6 +141,8 @@ class _AccountPageState extends ConsumerState<AccountPage> {
         RestoreOutcome.nothingToRestore => 'No backup found for your account.',
         RestoreOutcome.unavailable => 'Sign in to restore your wallet.',
         RestoreOutcome.failed => "Restore didn't complete.",
+        RestoreOutcome.needsAppUpdate =>
+          'Update the app to restore this backup.',
       };
     });
   }

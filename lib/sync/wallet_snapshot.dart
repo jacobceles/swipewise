@@ -34,7 +34,8 @@ class WalletSnapshot {
 
   /// Bumped when the shape changes incompatibly. The service stores it
   /// alongside the payload so a newer app can recognise an older backup
-  /// instead of misreading it.
+  /// instead of misreading it, and an older app refuses to restore a newer
+  /// one (`RestoreOutcome.needsAppUpdate`).
   static const int currentSchemaVersion = 1;
 
   final int schemaVersion;

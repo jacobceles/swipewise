@@ -114,7 +114,15 @@ final backupAvailableProvider = Provider<bool>((ref) {
   return signedIn && ref.watch(backupSupportedProvider);
 });
 
-enum RestoreOutcome { restored, nothingToRestore, unavailable, failed }
+/// [needsAppUpdate]: the backup was written by a newer build whose format this
+/// one can't read, so it is not applied.
+enum RestoreOutcome {
+  restored,
+  nothingToRestore,
+  unavailable,
+  failed,
+  needsAppUpdate,
+}
 
 enum AutoBackupOutcome { off, unchanged, uploaded, held, failed }
 
@@ -297,6 +305,9 @@ class WalletBackupController {
     }
     final snapshot = result.snapshot;
     if (snapshot == null) return RestoreOutcome.nothingToRestore;
+    if (snapshot.schemaVersion > WalletSnapshot.currentSchemaVersion) {
+      return RestoreOutcome.needsAppUpdate;
+    }
     await _ref
         .read(walletBackupRepositoryProvider)
         .apply(snapshot, userId: userId);

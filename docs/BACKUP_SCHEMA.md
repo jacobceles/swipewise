@@ -22,7 +22,9 @@ Every exported table and column is allowlisted in `WalletBackupRepository.captur
 | `muted_merchants` | Stores you silenced for arrival alerts | `merchant_id` (Google Place ID), `name` (store display name), `muted_at` (mute timestamp) |
 | `rotating_activations` | Quarterly bonus activation records | *(not exported)* |
 
-Plus two pieces of bookkeeping on the root JSON object: `schemaVersion` and `capturedAt`.
+Plus two pieces of bookkeeping on the root JSON object: `schemaVersion` and `capturedAt`. A backup whose
+`schemaVersion` is newer than this build understands is not restored; Profile asks you to
+update the app.
 
 ## What is never uploaded
 
@@ -41,7 +43,8 @@ Plus two pieces of bookkeeping on the root JSON object: `schemaVersion` and `cap
 > the Android geofence receivers read it without a user context. It is still backed up: from
 > your side it is a preference, and a new phone that starts alerting for every store you had
 > silenced would look broken. Restoring **replaces** this device's mute list rather than
-> merging into it.
+> merging into it. A backup written before mutes were backed up has no mute list, and
+> restoring it leaves this device's mutes as they are.
 
 ## Settings: an allowlist, not a blocklist
 
