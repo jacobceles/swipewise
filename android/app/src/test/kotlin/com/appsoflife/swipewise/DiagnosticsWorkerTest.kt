@@ -48,11 +48,8 @@ class DiagnosticsWorkerTest {
             chain.proceed(chain.request().newBuilder().url(server.url(chain.request().url.encodedPath)).build())
         }.build()
         val uploader = DiagnosticsUploader(controller, { null }, client)
-        try {
-            DiagnosticsWorker.run(controller, uploader, { error("header unavailable") }) { false }
-        } catch (_: IllegalStateException) {
-            // doWork contains this; deletions must already have been sent.
-        }
+        // Must not throw: run() isolates the freeze failure itself.
+        DiagnosticsWorker.run(controller, uploader, { error("header unavailable") }) { false }
         assertEquals(1, server.requestCount)
         assertEquals(0, db.readableDatabase.rawQuery("SELECT COUNT(*) FROM receipts", null).use { it.moveToFirst(); it.getInt(0) })
     }

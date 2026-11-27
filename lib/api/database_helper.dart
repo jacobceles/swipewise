@@ -87,7 +87,12 @@ class DatabaseHelper {
     final opening = _opening ??= () async {
       final init = _testInit;
       try {
-        return _database = await (init != null ? init() : _initDatabase());
+        if (init == null) return _database = await _initDatabase();
+        // Test factories open their own connection, so production's
+        // onConfigure (foreign_keys = ON) would never run; apply it here.
+        final db = await init();
+        await _onConfigure(db);
+        return _database = db;
       } finally {
         _opening = null;
       }

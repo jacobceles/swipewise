@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:swipewise/api/database_helper.dart';
@@ -22,14 +24,80 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
 
-  for (var version = 1; version < 21; version++) {
-    test('upgrade from $version tolerates an already current schema', () async {
-      final db = await _openDatabase(inMemoryDatabasePath);
-      await DatabaseHelper.bootstrapSchema(db);
-      await DatabaseHelper.runUpgrade(db, version, 21);
-      final cols = await db.rawQuery('PRAGMA table_info(merchant_tile_cache)');
-      expect(cols.where((c) => c['name'] == 'business_status'), hasLength(1));
-    });
+  // Real upgrade path: build a database exactly as an old release's _onCreate
+  // left it (fixtures dumped from git history: v13 = oldest commit, v21 = the
+  // release before v22), run the real _onUpgrade, and require the end state to
+  // equal a fresh install's schema.
+  const currentVersion = 22;
+
+  Future<Map<String, String>> schemaOf(Database db) async {
+    final rows = await db.rawQuery(
+      "SELECT type, name, sql FROM sqlite_master "
+      "WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'",
+    );
+    // Whitespace-insensitive: ALTER TABLE ADD COLUMN appends where _onCreate
+    // may order differently, so compare columns/indexes structurally below.
+    return {
+      for (final r in rows)
+        '${r['type']}:${r['name']}': (r['sql'] as String).replaceAll(
+          RegExp(r'\s+'),
+          ' ',
+        ),
+    };
+  }
+
+  Future<Map<String, Set<String>>> columnsOf(Database db) async {
+    final out = <String, Set<String>>{};
+    final tables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' "
+      "AND name NOT LIKE 'sqlite_%'",
+    );
+    for (final t in tables) {
+      final name = t['name'] as String;
+      final cols = await db.rawQuery('PRAGMA table_info($name)');
+      out[name] = {
+        for (final c in cols)
+          '${c['name']} ${c['type']} nn=${c['notnull']} '
+              'dflt=${c['dflt_value']} pk=${c['pk']}',
+      };
+    }
+    return out;
+  }
+
+  for (final from in [13, 21]) {
+    test(
+      'real upgrade from v$from lands on the fresh-install schema',
+      () async {
+        final fixture = File(
+          'test/fixtures/schema_v$from.sql',
+        ).readAsStringSync();
+        final dir = Directory.systemTemp.createTempSync('swipewise_mig');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final old = await _openDatabase('${dir.path}/old.db');
+        for (final stmt in fixture.split(RegExp(r';\s*\n\s*\n'))) {
+          final sql = stmt.trim().replaceAll(RegExp(r';$'), '');
+          if (sql.isNotEmpty) await old.execute(sql);
+        }
+        await DatabaseHelper.runUpgrade(old, from, currentVersion);
+
+        final fresh = await _openDatabase('${dir.path}/fresh.db');
+        await DatabaseHelper.bootstrapSchema(fresh);
+
+        final upgradedCols = await columnsOf(old);
+        final freshCols = await columnsOf(fresh);
+        expect(upgradedCols.keys.toSet(), freshCols.keys.toSet());
+        for (final t in freshCols.keys) {
+          expect(upgradedCols[t], freshCols[t], reason: 'columns of $t');
+        }
+        final upgraded = await schemaOf(old);
+        final freshSchema = await schemaOf(fresh);
+        expect(
+          upgraded.keys.where((k) => k.startsWith('index:')).toSet(),
+          freshSchema.keys.where((k) => k.startsWith('index:')).toSet(),
+          reason: 'indexes',
+        );
+      },
+    );
   }
 
   test('onUpgrade(1→3) creates the catalog tables on a v1 DB', () async {
