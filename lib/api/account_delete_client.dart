@@ -69,8 +69,9 @@ class AccountDeleteClient {
       // Firebase requires a fresh sign-in before destructive account changes.
       // Surfaced rather than swallowed: the user has to act, and "it didn't
       // work" with no reason is the worst possible answer here.
-      if (e.code == 'requires-recent-login')
+      if (e.code == 'requires-recent-login') {
         return DeleteFailure.needsRecentLogin;
+      }
       return DeleteFailure.failed;
     } catch (_) {
       return DeleteFailure.failed;

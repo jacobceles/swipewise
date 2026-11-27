@@ -56,8 +56,9 @@ class ProEntitlementNotifier extends Notifier<bool> {
     if (cached && !state) state = true;
 
     final answer = await ref.read(entitlementClientProvider).isPro();
-    if (!ref.mounted || answer == null)
+    if (!ref.mounted || answer == null) {
       return; // couldn't find out — keep cache
+    }
     await _settings.setProCached(userId, answer);
     if (!ref.mounted) return;
     if (state != (answer || BuildConfig.proSeed)) {
