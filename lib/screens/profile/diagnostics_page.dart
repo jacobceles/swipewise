@@ -202,6 +202,18 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
     ).showSnackBar(SnackBar(content: Text(sent ? 'Report sent' : _message!)));
   }
 
+  Future<void> _sendNow() async {
+    final sent = await _perform(GeofenceChannel.diagnosticsSendNow);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          sent ? "Sending reports. They go out once you're online." : _message!,
+        ),
+      ),
+    );
+  }
+
   Future<void> _deleteSent() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -293,6 +305,14 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                 _ReportProblemSheet(onSend: _report),
               ),
             ),
+            if (state != null && state.sharingPreference)
+              SettingsRow(
+                icon: LucideIcons.send,
+                title: 'Send reports now',
+                subtitle: "Don't wait for the automatic send",
+                enabled: !_busy,
+                onTap: _sendNow,
+              ),
             SettingsRow(
               iconTile: IconTile(
                 LucideIcons.trash2,

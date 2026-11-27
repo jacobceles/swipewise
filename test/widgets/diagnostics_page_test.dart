@@ -180,6 +180,41 @@ void main() {
     expect(find.textContaining('Alert reports unavailable.'), findsWidgets);
   });
 
+  testWidgets('send reports now is hidden while sharing is off', (
+    tester,
+  ) async {
+    await openPage(tester);
+    expect(find.text('Send reports now'), findsNothing);
+  });
+
+  testWidgets('send reports now sends at once, without a label or prompt', (
+    tester,
+  ) async {
+    sharing = true;
+    effective = true;
+    await openPage(tester);
+    calls.clear();
+    await tester.tap(find.text('Send reports now'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(calls.single.method, 'diagnostics.sendNow');
+    expect(
+      find.text("Sending reports. They go out once you're online."),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a failed send now says so', (tester) async {
+    sharing = true;
+    effective = true;
+    await openPage(tester);
+    unavailable = true;
+    await tester.tap(find.text('Send reports now'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Sending reports.'), findsNothing);
+    expect(find.textContaining('Alert reports unavailable.'), findsWidgets);
+  });
+
   testWidgets('switching sharing on confirms it without a prompt', (
     tester,
   ) async {

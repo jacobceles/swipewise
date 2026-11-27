@@ -86,6 +86,8 @@ choice survives. Store alerts work with diagnostics on or off.
   out; bytes already transmitted cannot be unsent, and deletion is processed by the server.
 - **Report a problem** can send one fixed-choice feedback report while automatic sharing is off.
   It includes no earlier history and does not turn sharing on.
+- **Send reports now** (shown while sharing is on) uploads waiting reports at once instead of
+  waiting for the 6-hour periodic run. It adds no feedback label and stays within the 8/day budget.
 
 Wire format, limits and deletion semantics:
 [`tool/diagnostics_protocol/v1/README.md`](../tool/diagnostics_protocol/v1/README.md). General
