@@ -14,9 +14,10 @@ plugins {
 }
 
 // Release signing is driven by a gitignored `android/key.properties` that points at the
-// org upload keystore (see docs/setup.md). When it's absent — fresh clones, OSS
-// contributors, CI without secrets — the release build falls back to the debug key so
-// `flutter build` still works; only Play Store uploads need the real key.
+// org upload keystore (see docs/setup.md). When it's absent, a release build FAILS unless
+// `-PallowDebugReleaseSigning=true` is passed (CI gates, OSS contributors), in which case
+// it is signed with the debug key. Never a silent fallback: a debug-signed release that
+// looks fine is exactly the artifact that must not reach the Play Store.
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 val hasReleaseKeystore = keystorePropertiesFile.exists()
@@ -26,17 +27,22 @@ if (hasReleaseKeystore) {
 
 // The native worker must not trust an origin supplied solely by a Dart caller.
 // This is the same committed public configuration used for the Flutter build.
-val diagnosticsOrigin = try {
-    val config = JsonSlurper().parse(rootProject.file("../keys.free.json")) as Map<*, *>
-    val raw = config["R2_BASE_URL"] as String
-    val uri = URI(raw)
-    if (uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
-        uri.rawQuery == null && uri.rawFragment == null &&
-        (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") &&
-        raw.matches(Regex("https://[a-z0-9.-]+(?::[0-9]+)?/?"))
-    ) raw.removeSuffix("/") else ""
-} catch (_: Exception) {
-    ""
+val diagnosticsOrigin: String = run {
+    val keysFile = rootProject.file("../keys.free.json")
+    try {
+        val config = JsonSlurper().parse(keysFile) as Map<*, *>
+        val raw = config["R2_BASE_URL"] as? String
+            ?: throw IllegalStateException("R2_BASE_URL missing or not a string")
+        val uri = URI(raw)
+        if (uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
+            uri.rawQuery == null && uri.rawFragment == null &&
+            (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") &&
+            raw.matches(Regex("https://[a-z0-9.-]+(?::[0-9]+)?/?"))
+        ) raw.removeSuffix("/")
+        else throw IllegalStateException("R2_BASE_URL must be a bare https origin, got '$raw'")
+    } catch (e: Exception) {
+        throw GradleException("Cannot derive diagnostics origin from $keysFile: ${e.message}", e)
+    }
 }
 
 android {
@@ -121,8 +127,9 @@ android {
             resValue("string", "app_name", "SwipeWiseDev")
         }
         release {
-            // Real upload key when key.properties is present; debug key otherwise so
-            // contributor builds still work. See docs/setup.md (Release signing).
+            // Real upload key when key.properties is present. Otherwise the build fails
+            // (see the guard below) unless -PallowDebugReleaseSigning=true opts in to the
+            // debug key. See docs/setup.md (Release signing).
             signingConfig = signingConfigs.getByName(if (hasReleaseKeystore) "release" else "debug")
             // R8 minification + obfuscation (Play flags DEX obfuscation below 25%). When AGP 9
             // first turned this on by default, with no keep rules, R8 stripped the
@@ -147,6 +154,20 @@ android {
             storePassword = "android"
             keyAlias = "qualification"
             keyPassword = "android"
+        }
+    }
+}
+
+if (!hasReleaseKeystore &&
+    providers.gradleProperty("allowDebugReleaseSigning").orNull != "true"
+) {
+    gradle.taskGraph.whenReady {
+        if (allTasks.any { it.project == project && it.name.matches(Regex("(assemble|bundle|package).*Release")) }) {
+            throw GradleException(
+                "Release build requested but android/key.properties is missing, so it would be " +
+                    "signed with the DEBUG key. Provide key.properties (docs/setup.md), or pass " +
+                    "-PallowDebugReleaseSigning=true for a non-publishable build (CI gates)."
+            )
         }
     }
 }
