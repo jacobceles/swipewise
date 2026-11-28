@@ -196,7 +196,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                             if (contradiction != null) {
                                 if (!current.isRecheck) {
                                     val rearmed = DwellAlarms.armRecheck(context, geofenceId,
-                                        if (meta.dense || current.isNextDoor) 60 else meta.dwellSeconds,
+                                        recheckSeconds(meta, current),
                                         current, contradiction.first, motionRecheck = true)
                                     if (rearmed == null) DwellAlarms.cancel(context, geofenceId, token)
                                 } else {
@@ -334,7 +334,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 ArrivalEvidence.compatible(context, meta, currentObs)
             if (!stable && !orderedStop) {
                 val rearmed = DwellAlarms.armRecheck(context, meta.geofenceId,
-                    if (meta.dense || attempt.isNextDoor) 60 else meta.dwellSeconds,
+                    recheckSeconds(meta, live),
                     live, currentObs.takeIf { it.elapsedRealtimeNanos > motion }, nowElapsedNanos)
                 if (rearmed == null) {
                     DwellAlarms.reject(context, meta.geofenceId, attempt.token)
@@ -373,9 +373,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 val rearmed = DwellAlarms.armRecheck(
                     context = context,
                     geofenceId = meta.geofenceId,
-                    // Give two ordinary 10–15m fixes enough independent time
-                    // to establish stability without waiting another full dwell.
-                    dwellSeconds = if (meta.dense) 60 else meta.dwellSeconds,
+                    dwellSeconds = recheckSeconds(meta, attempt),
                     attempt = attempt,
                     priorObservation = currentObs,
                     nowElapsedNanos = nowElapsedNanos,
@@ -477,7 +475,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
 
     private fun quarantineRecheck(context: Context, meta: MerchantMeta, attempt: DwellAttempt, outcome: DwellOutcome) {
         val rearmed = DwellAlarms.armRecheck(context, meta.geofenceId,
-            if (meta.dense || attempt.isNextDoor) 60 else meta.dwellSeconds, attempt, null)
+            recheckSeconds(meta, attempt), attempt, null)
         if (rearmed == null) {
             DwellAlarms.cancel(context, meta.geofenceId, attempt.token)
         }
@@ -606,7 +604,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             return
         }
         if (VisitLock.holdsSpentCandidates(lastVisit, now) && candidate != null &&
-            (candidate in lastVisit!!.consumedCandidates || lastVisit.consumedCandidates.size >= 200)) {
+            (candidate in lastVisit.consumedCandidates || lastVisit.consumedCandidates.size >= 200)) {
             DwellAlarms.reject(context, attempt.geofenceId, attempt.token)
             done(context, attempt, meta, DwellOutcome.SAME_VISIT, fix)
             return
@@ -639,7 +637,8 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 if (attempt.confirmation && !attempt.isRecheck && candidate !in lastVisit.consumedCandidates &&
                     lastVisit.candidateObservation != null &&
                     interval in 0..ArrivalPolicy.MAX_BASELINE_INTERVAL_NANOS) {
-                    val rearmed = DwellAlarms.armRecheck(context, attempt.geofenceId, 60, currentAttempt, observation)
+                    val rearmed = DwellAlarms.armRecheck(context, attempt.geofenceId,
+                        recheckSeconds(meta, currentAttempt), currentAttempt, observation)
                     if (rearmed != null) {
                         done(context, attempt, meta, DwellOutcome.SAME_VISIT, fix)
                         return
@@ -741,6 +740,14 @@ class DwellCheckReceiver : BroadcastReceiver() {
         private const val MERCHANT_COOLDOWN_MS = 6L * 60L * 60L * 1000L
         // Receivers, fused callbacks, and alarm cancellation run on the main looper.
         private val activeAcquisitions = mutableMapOf<Pair<String, Long>, () -> Unit>()
+
+        /// Delay before a recheck. Dense and next-door checks use a short fixed
+        /// delay so a confirmation and its recheck fit VisitLock's 150 s sample
+        /// window; others wait the fence dwell. DwellAlarms applies its 30 s floor.
+        internal fun recheckSeconds(meta: MerchantMeta, attempt: DwellAttempt): Int =
+            if (meta.dense || attempt.isNextDoor) SHORT_RECHECK_SECONDS else meta.dwellSeconds
+
+        private const val SHORT_RECHECK_SECONDS = 60
 
         internal fun cancelAcquisition(geofenceId: String, token: Long) {
             activeAcquisitions.remove(geofenceId to token)?.invoke()

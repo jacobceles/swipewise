@@ -1238,4 +1238,23 @@ class DwellReceiverLifecycleTest {
         assertEquals(Priority.PRIORITY_HIGH_ACCURACY, fakeLocationProvider.lastPriority)
         assertEquals(0L, fakeLocationProvider.lastMaxUpdateAge)
     }
+
+    @Test
+    fun `next door recheck after driving uses the next door delay not the fence dwell`() {
+        GeofenceMetadataStore(context).write(GeofenceMetadataStore(context).read(testGid)!!.copy(dwellSeconds = 300))
+        val attempt = DwellAlarms.arm(context, testGid, 300, nextDoor = true)!!
+        SystemClock.sleep(300_000L)
+        ActivityState.set(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+            SystemClock.elapsedRealtimeNanos() - 10L * 60L * 1_000_000_000L, System.currentTimeMillis())
+        fakeLocationProvider.nextFix = mockLocation()
+        val sent = SystemClock.elapsedRealtimeNanos()
+        DwellCheckReceiver().receive(context, dwellIntent(attempt.token, nextDoor = true), fakeLocationProvider)
+
+        val recheck = DwellAlarms.getAttempt(context, testGid)!!
+        assertEquals(AttemptPhase.RECHECK_ARMED, recheck.phase)
+        // A next-door confirmation must fit VisitLock's 150 s sample window.
+        assertEquals(DwellCheckReceiver.recheckSeconds(GeofenceMetadataStore(context).read(testGid)!!, recheck).toLong(),
+            TimeUnit.NANOSECONDS.toSeconds(recheck.scheduledDueElapsedNanos - sent))
+        assertEquals(60L, TimeUnit.NANOSECONDS.toSeconds(recheck.scheduledDueElapsedNanos - sent))
+    }
 }
