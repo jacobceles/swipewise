@@ -22,6 +22,7 @@ import '../../theme/app_theme.dart';
 import '../bonus_category_picker_screen.dart';
 import '../due_date_sheet.dart';
 import '../../util/logger.dart';
+import '../../widgets/empty_state.dart';
 import '../../widgets/error_state.dart';
 import '../../widgets/async_action_button.dart';
 import '../../widgets/bank_sync_progress_banner.dart';
@@ -97,12 +98,11 @@ class _CardsScreenState extends ConsumerState<CardsScreen> {
                     // failure with a Retry that re-runs the sync.
                     if (syncState.hasError) {
                       return _SyncFailedBody(
-                        palette: palette,
                         onRetry: () =>
                             ref.read(bankSyncProvider.notifier).runSync(),
                       );
                     }
-                    return _EmptyBody(palette: palette);
+                    return const _EmptyBody();
                   }
                   // Banner is only shown when the user has cards to look
                   // at. The empty-DB first-sync path renders FirstSyncBody

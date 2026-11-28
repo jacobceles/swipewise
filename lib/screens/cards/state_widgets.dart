@@ -41,97 +41,49 @@ class _LoadingBody extends StatelessWidget {
 }
 
 class _EmptyBody extends ConsumerWidget {
-  const _EmptyBody({required this.palette});
-  final AppPalette palette;
+  const _EmptyBody();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isPro = ref.watch(proEntitlementProvider);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              LucideIcons.creditCard,
-              size: 56,
-              color: palette.muted.withValues(alpha: 0.5),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              isPro ? 'No banks linked yet' : 'No cards yet',
-              style: AppText.titleMd(),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              isPro
-                  ? 'Connect a bank or add a card manually to get started.'
-                  : 'Add the cards you carry and we’ll tell you which one to '
-                        'use at every store.',
-              style: AppText.bodySm(),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: 200,
-              child: ElevatedButton.icon(
-                onPressed: () {
-                  if (!isPro) {
-                    context.push('/add-cards');
-                  } else if (_canLinkBank(context, ref)) {
-                    context.push('/add-bank');
-                  }
-                },
-                icon: const Icon(LucideIcons.plus, size: 18),
-                label: Text(isPro ? 'Add bank' : 'Add cards'),
-              ),
-            ),
-          ],
-        ),
+    return EmptyState(
+      icon: LucideIcons.creditCard,
+      title: isPro ? 'No banks linked yet' : 'No cards yet',
+      message: isPro
+          ? 'Connect a bank or add a card manually to get started.'
+          : 'Add the cards you carry and we’ll tell you which one to '
+                'use at every store.',
+      action: ElevatedButton.icon(
+        onPressed: () {
+          if (!isPro) {
+            context.push('/add-cards');
+          } else if (_canLinkBank(context, ref)) {
+            context.push('/add-bank');
+          }
+        },
+        icon: const Icon(LucideIcons.plus, size: 18),
+        label: Text(isPro ? 'Add bank' : 'Add cards'),
       ),
     );
   }
 }
 
 class _SyncFailedBody extends StatelessWidget {
-  const _SyncFailedBody({required this.palette, required this.onRetry});
-  final AppPalette palette;
+  const _SyncFailedBody({required this.onRetry});
   final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              LucideIcons.triangleAlert,
-              size: 56,
-              color: palette.muted.withValues(alpha: 0.5),
-            ),
-            const SizedBox(height: 16),
-            Text("We couldn't finish setting up", style: AppText.titleMd()),
-            const SizedBox(height: 8),
-            Text(
-              'Your bank linked, but the sync ran into a problem. '
-              'Check your connection and try again.',
-              style: AppText.bodySm(),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: 200,
-              child: ElevatedButton.icon(
-                onPressed: onRetry,
-                icon: const Icon(LucideIcons.refreshCw, size: 18),
-                label: const Text('Try again'),
-              ),
-            ),
-          ],
-        ),
+    return EmptyState(
+      icon: LucideIcons.triangleAlert,
+      title: "We couldn't finish setting up",
+      message:
+          'Your bank linked, but the sync ran into a problem. '
+          'Check your connection and try again.',
+      action: ElevatedButton.icon(
+        onPressed: onRetry,
+        icon: const Icon(LucideIcons.refreshCw, size: 18),
+        label: const Text('Try again'),
       ),
     );
   }
