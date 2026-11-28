@@ -1,0 +1,18 @@
+[
+  {"name": "unknown envelope field", "base": "valid-report.json", "definition": "reportRequest", "path": ["unexpected"], "value": true},
+  {"name": "v1 version with v2 attempt shape", "base": "valid-report.json", "definition": "reportRequest", "path": ["schemaVersion"], "value": 1},
+  {"name": "unsupported version", "base": "valid-report.json", "definition": "reportRequest", "path": ["schemaVersion"], "value": 3},
+  {"name": "missing attempt start offset", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "startedOffsetSeconds"], "remove": true},
+  {"name": "attempt start offset not a 60 s bucket", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "startedOffsetSeconds"], "value": 7201},
+  {"name": "attempt start offset beyond local retention", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "startedOffsetSeconds"], "value": 172860},
+  {"name": "negative attempt start offset", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "startedOffsetSeconds"], "value": -60},
+  {"name": "fractional attempt start offset", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "startedOffsetSeconds"], "value": 60.5},
+  {"name": "absolute attempt time forbidden", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "startedAtEpochSeconds"], "value": 1800000000},
+  {"name": "report capture time forbidden", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "capturedAtEpochSeconds"], "value": 1800000000},
+  {"name": "merchant hash forbidden", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "merchantHash"], "value": "synthetic-forbidden"},
+  {"name": "coordinates forbidden", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 0, "latitude"], "value": 40.0},
+  {"name": "free text feedback forbidden", "base": "valid-feedback-only.json", "definition": "reportRequest", "path": ["content", "feedback", "text"], "value": "synthetic-forbidden"},
+  {"name": "dangling attempt reference", "base": "valid-feedback-only.json", "definition": "reportRequest", "path": ["content", "feedback", "attemptId"], "value": "00000000-0000-4000-8000-000000000012"},
+  {"name": "unknown nested capability", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "capabilities", "oemSetting"], "value": "unknown"},
+  {"name": "relative timing overflow", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 0, "elapsedMs"], "value": 3600001}
+]

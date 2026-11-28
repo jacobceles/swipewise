@@ -43,6 +43,17 @@ class DiagnosticsStorageBoundsTest {
         it.moveToFirst(); it.getInt(0)
     }
 
+    /** Freezes everything pending; returns the newest report, or null when nothing was made. */
+    private fun freeze(): String? {
+        if (controller.freezePendingReports(header) == 0) return null
+        return database.readableDatabase.rawQuery("SELECT report_id FROM outbox ORDER BY rowid DESC LIMIT 1", null)
+            .use { if (it.moveToFirst()) it.getString(0) else null }
+    }
+    private fun payload(id: String): ByteArray? =
+        database.readableDatabase.rawQuery("SELECT payload FROM outbox WHERE report_id=?", arrayOf(id))
+            .use { if (it.moveToFirst()) it.getBlob(0) else null }
+    private fun content(id: String) = JSONObject(String(requireNotNull(payload(id)), Charsets.UTF_8)).getJSONObject("content")
+
     @Before fun setup() {
         file.delete()
         database = DiagnosticsDatabase(context)
@@ -59,14 +70,8 @@ class DiagnosticsStorageBoundsTest {
         health()
         reject = false
         health()
-        val batch = controller.selectAttemptBatch()
-        assertEquals(65535, batch.observedAttempts)
-        assertEquals(65535, batch.droppedAttempts)
-        assertEquals(1, batch.droppedEvents)
-        assertTrue(batch.incomplete)
-        val id = requireNotNull(controller.freezePendingReport(header))
-        val report = JSONObject(String(requireNotNull(controller.pendingReportBytes(id)), Charsets.UTF_8))
-        val summary = report.getJSONObject("content").getJSONObject("health")
+        val summary = content(requireNotNull(freeze())).getJSONObject("health")
+        assertEquals(65535, summary.getInt("observedAttempts"))
         assertEquals(65535, summary.getInt("droppedAttempts"))
         assertEquals(1, summary.getInt("droppedEvents"))
         assertTrue(summary.getBoolean("incomplete"))
@@ -81,18 +86,17 @@ class DiagnosticsStorageBoundsTest {
         controller.setSharing(false)
         controller.setSharing(true)
         health()
-        var batch = controller.selectAttemptBatch()
-        assertEquals(0, batch.droppedAttempts)
-        assertEquals(0, batch.droppedEvents)
-        assertFalse(batch.incomplete)
+        val first = content(requireNotNull(freeze())).getJSONObject("health")
+        assertEquals(0, first.getInt("droppedAttempts"))
+        assertEquals(0, first.getInt("droppedEvents"))
+        assertFalse(first.getBoolean("incomplete"))
         reject = true
         health()
         reject = false
         controller.revokeForSignOut()
         enable()
         health()
-        batch = controller.selectAttemptBatch()
-        assertFalse(batch.incomplete)
+        assertFalse(content(requireNotNull(freeze())).getJSONObject("health").getBoolean("incomplete"))
     }
 
     @Test fun `freeze flushes queue drops without a later observer commit`() {
@@ -101,9 +105,7 @@ class DiagnosticsStorageBoundsTest {
         controller.beginAttempt(1, start)
         health()
         reject = false
-        val id = requireNotNull(controller.freezePendingReport(header))
-        val health = JSONObject(String(requireNotNull(controller.pendingReportBytes(id)), Charsets.UTF_8))
-            .getJSONObject("content").getJSONObject("health")
+        val health = content(requireNotNull(freeze())).getJSONObject("health")
         assertTrue(health.getBoolean("incomplete"))
         assertEquals(1, health.getInt("observedAttempts"))
         assertEquals(1, health.getInt("droppedAttempts"))
@@ -116,8 +118,7 @@ class DiagnosticsStorageBoundsTest {
         controller.observeAttemptEvent(55, DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0))
         reject = false
         controller.finishAttempt(55, DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.NOT_ATTEMPTED)
-        val id = requireNotNull(controller.freezePendingReport(header))
-        val content = JSONObject(String(requireNotNull(controller.pendingReportBytes(id)), Charsets.UTF_8)).getJSONObject("content")
+        val content = content(requireNotNull(freeze()))
         assertTrue(content.getJSONObject("health").getBoolean("incomplete"))
         assertTrue(content.getJSONArray("attempts").getJSONObject(0).getBoolean("incomplete"))
     }
@@ -134,8 +135,7 @@ class DiagnosticsStorageBoundsTest {
         pending.removeAt(0).run()
         controller.finishAttempt(55, DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.NOT_ATTEMPTED)
         pending.removeAt(0).run()
-        val id = requireNotNull(controller.freezePendingReport(header))
-        val content = JSONObject(String(requireNotNull(controller.pendingReportBytes(id)), Charsets.UTF_8)).getJSONObject("content")
+        val content = content(requireNotNull(freeze()))
         assertTrue(content.getJSONArray("attempts").getJSONObject(0).getBoolean("incomplete"))
     }
 
@@ -145,8 +145,6 @@ class DiagnosticsStorageBoundsTest {
             override fun wall() = System.currentTimeMillis()
             override fun elapsed() = nowElapsed
             override fun boot() = 1
-            override fun process() = "test-process"
-            override fun processStartElapsed() = 0L
         }
         controller = DiagnosticsController(database, origin, writer, clock) { header }
         enable()
@@ -154,15 +152,14 @@ class DiagnosticsStorageBoundsTest {
         reject = true
         controller.finishAttempt(55, DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.NOT_ATTEMPTED)
         reject = false
-        assertNotNull(controller.freezePendingReport(header)) // A drop-only summary, not the live attempt.
+        assertNotNull(freeze()) // A drop-only summary, not the live attempt.
         assertEquals(1, count("attempts"))
         clock.nowElapsed += 1001
-        val id = requireNotNull(controller.freezePendingReport(header))
-        val content = JSONObject(String(requireNotNull(controller.pendingReportBytes(id)), Charsets.UTF_8)).getJSONObject("content")
+        val content = content(requireNotNull(freeze()))
         assertTrue(content.getJSONArray("attempts").getJSONObject(0).getBoolean("incomplete"))
     }
 
-    @Test fun `multibatch totals count selected attempts and a dropped attempt exactly once`() {
+    @Test fun `one report counts every selected attempt and a dropped attempt exactly once`() {
         enable()
         repeat(33) {
             controller.beginAttempt(it.toLong(), start)
@@ -171,16 +168,12 @@ class DiagnosticsStorageBoundsTest {
         reject = true
         controller.beginAttempt(999, start)
         reject = false
-        val first = requireNotNull(controller.freezePendingReport(header))
-        val firstContent = JSONObject(String(requireNotNull(controller.pendingReportBytes(first)), Charsets.UTF_8)).getJSONObject("content")
-        val second = requireNotNull(controller.freezePendingReport(header))
-        val secondContent = JSONObject(String(requireNotNull(controller.pendingReportBytes(second)), Charsets.UTF_8)).getJSONObject("content")
-        assertEquals(32, firstContent.getJSONArray("attempts").length())
-        assertEquals(1, firstContent.getJSONObject("health").getInt("droppedAttempts"))
-        assertEquals(33, firstContent.getJSONObject("health").getInt("observedAttempts"))
-        assertEquals(1, secondContent.getJSONArray("attempts").length())
-        assertEquals(0, secondContent.getJSONObject("health").getInt("droppedAttempts"))
-        assertEquals(1, secondContent.getJSONObject("health").getInt("observedAttempts"))
+        assertEquals(1, controller.freezePendingReports(header))
+        val content = content(requireNotNull(freeze() ?: database.readableDatabase
+            .rawQuery("SELECT report_id FROM outbox", null).use { it.moveToFirst(); it.getString(0) }))
+        assertEquals(33, content.getJSONArray("attempts").length())
+        assertEquals(1, content.getJSONObject("health").getInt("droppedAttempts"))
+        assertEquals(34, content.getJSONObject("health").getInt("observedAttempts"))
     }
 
     @Test fun `delete journal and bounded database remain bounded through churn and full disk`() {
@@ -190,6 +183,7 @@ class DiagnosticsStorageBoundsTest {
         assertTrue(db.maximumSize <= DiagnosticsDatabase.MAX_DATABASE_BYTES)
         repeat(40) { n ->
             controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false)
+            db.execSQL("UPDATE receipts SET sent=1") // as if transmitted: opting out keeps them
             controller.setSharing(false)
             controller.setSharing(true)
             assertTrue("database at $n", file.length() <= DiagnosticsDatabase.MAX_DATABASE_BYTES)
@@ -198,7 +192,6 @@ class DiagnosticsStorageBoundsTest {
             assertFalse(File("${file.path}-journal").exists())
         }
         assertEquals(40, count("receipts"))
-        db.execSQL("UPDATE receipts SET last_claim='transmitted'") // never-sent receipts are deleted locally
         db.execSQL("CREATE TABLE test_padding (data BLOB)")
         while (file.length() < 3L * 1024 * 1024) {
             db.execSQL("INSERT INTO test_padding VALUES (zeroblob(262144))")
@@ -240,7 +233,8 @@ class DiagnosticsStorageBoundsTest {
         controller.beginAttempt(1, start)
         controller.finishAttempt(1, DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.NOT_ATTEMPTED)
         health()
-        val id = requireNotNull(controller.freezePendingReport(header))
+        val id = requireNotNull(freeze())
+        database.writableDatabase.execSQL("UPDATE receipts SET sent=1") // possibly on the server: kept
         controller.beginAttempt(2, start)
         health()
         val db = database.writableDatabase
@@ -251,7 +245,8 @@ class DiagnosticsStorageBoundsTest {
         db.execSQL("UPDATE outbox SET expires_at=?", arrayOf(System.currentTimeMillis() - 1))
         controller.beginAttempt(3, start)
         health()
-        assertNull(controller.pendingReportBytes(id))
+        controller.getState()
+        assertNull(payload(id))
         assertEquals(1, count("attempts"))
         assertEquals(1, count("health_events"))
         assertEquals(0, count("outbox"))
@@ -266,6 +261,7 @@ class DiagnosticsStorageBoundsTest {
             db.insertOrThrow("outbox", null, android.content.ContentValues().apply {
                 put("report_id", id); put("generation", 1); put("captured_at", System.currentTimeMillis())
                 put("expires_at", System.currentTimeMillis() + 60_000); put("payload", ByteArray(60_000))
+                put("batch_id", "fixture")
             })
             db.insertOrThrow("receipts", null, android.content.ContentValues().apply {
                 put("report_id", id); put("capability", ByteArray(32)); put("retain_until", Long.MAX_VALUE)

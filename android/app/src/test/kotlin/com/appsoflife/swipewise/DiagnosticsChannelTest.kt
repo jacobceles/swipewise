@@ -54,11 +54,13 @@ class DiagnosticsChannelTest {
         return outcome
     }
 
-    @Test fun `state crosses as the frozen categorical map only`() {
+    @Test fun `state crosses as the v2 map only`() {
         val state = call("diagnostics.getState") as Map<*, *>
         assertEquals(setOf("sharingPreference", "disclosureRequired", "effectiveCollection", "blockedReason",
-            "pendingReports", "deletionReceipts", "uploadStatus", "deletionStatus"), state.keys)
+            "pendingAttempts", "pendingReports", "deletionReceipts", "deletionStatus", "budgetRemaining",
+            "nextAvailableAt", "lastUpload"), state.keys)
         assertEquals(true, state["effectiveCollection"])
+        assertEquals(setOf("state", "finishedAt", "failureReason"), (state["lastUpload"] as Map<*, *>).keys)
     }
 
     @Test fun `switching off is authoritative and persisted`() {
@@ -88,7 +90,16 @@ class DiagnosticsChannelTest {
         val outcome = call("diagnostics.reportIssue",
             mapOf("label" to "missed", "arrivalOffsetBucket" to "m1_5", "authorizeOneShot" to true))
         val state = outcome as? Map<*, *> ?: error("unexpected $outcome")
-        assertEquals("queued", state["uploadStatus"])
         assertEquals(1, state["pendingReports"])
+    }
+
+    @Test fun `send now changes nothing and a malformed attempt reference fails closed`() {
+        val before = call("diagnostics.getState")
+        assertEquals(before, call("diagnostics.sendNow"))
+        assertEquals("error:INVALID_ARGUMENT", call("diagnostics.reportIssue",
+            mapOf("label" to "missed", "authorizeOneShot" to true, "attemptRef" to "1")))
+        val linked = call("diagnostics.reportIssue",
+            mapOf("label" to "missed", "authorizeOneShot" to false, "attemptRef" to 7)) as Map<*, *>
+        assertEquals(1, linked["pendingReports"])
     }
 }

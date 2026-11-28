@@ -5,14 +5,15 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.File
+import org.json.JSONObject
 
 /** Private to the observer; never used as operational arrival state. */
 internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     File(context.noBackupFilesDir, "diagnostics-v1.db").absolutePath,
     null,
-    // Never shipped before v1; add a real migration with the first schema change after release.
-    1,
+    // v1 shipped to internal testers (1.0.25–1.0.27); onUpgrade migrates it.
+    2,
     { throw SQLiteException("Diagnostics database corrupt") },
 ) {
     internal val appContext = context.applicationContext
@@ -54,40 +55,50 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
             )""",
         )
         createAttempts(db)
-        db.execSQL("CREATE TABLE feedback (id TEXT PRIMARY KEY, generation INTEGER NOT NULL, captured_at INTEGER NOT NULL)")
+        createOutbox(db)
+        createReceipts(db)
+        createBudget(db)
+        createUploadOutcome(db)
+    }
+
+    private fun createOutbox(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE outbox (
                 report_id TEXT PRIMARY KEY, generation INTEGER NOT NULL, captured_at INTEGER NOT NULL,
-                payload BLOB, expires_at INTEGER,
-                lease_id TEXT, lease_boot INTEGER, lease_until_elapsed INTEGER, lease_until_wall INTEGER, lease_process TEXT,
-                one_shot INTEGER NOT NULL DEFAULT 0, one_shot_disclosure INTEGER, send_requested INTEGER NOT NULL DEFAULT 0
+                payload BLOB NOT NULL, expires_at INTEGER NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0,
+                one_shot INTEGER NOT NULL DEFAULT 0, one_shot_disclosure INTEGER, batch_id TEXT NOT NULL
             )""",
         )
-        // Receipts deliberately have no cascading relationship to disposable content.
+    }
+
+    // Receipts deliberately have no cascading relationship to disposable content.
+    // sent=1 from the first transmission claim on: the server may hold the report.
+    private fun createReceipts(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE receipts (
                 report_id TEXT PRIMARY KEY, capability BLOB NOT NULL,
                 retain_until INTEGER NOT NULL, delete_requested INTEGER NOT NULL DEFAULT 0,
-                last_claim TEXT, server_expiry_seconds INTEGER,
-                created_wall INTEGER, created_elapsed INTEGER, created_boot INTEGER, created_credit INTEGER
+                sent INTEGER NOT NULL DEFAULT 0
             )""",
         )
-        createBudget(db)
-        createRetentionClock(db)
     }
 
+    /**
+     * One row per upload batch transmitted, at its first claim's wall-clock time. A
+     * batch is every report packaged while it is unsent (outbox.batch_id), so a split
+     * upload and its retries cost one unit.
+     */
     private fun createBudget(db: SQLiteDatabase) {
-        db.execSQL(
-            """CREATE TABLE transmission_budget (
-                id INTEGER PRIMARY KEY CHECK(id=1), window_start INTEGER NOT NULL,
-                high_wall INTEGER NOT NULL, count INTEGER NOT NULL,
-                boot INTEGER NOT NULL, boot_start_elapsed INTEGER NOT NULL
-            )""",
-        )
+        db.execSQL("CREATE TABLE budget_claims (batch_id TEXT PRIMARY KEY, claimed_at INTEGER NOT NULL)")
     }
 
-    private fun createRetentionClock(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE retention_clock (id INTEGER PRIMARY KEY CHECK(id=1), high_wall INTEGER NOT NULL, boot INTEGER NOT NULL, boot_start_elapsed INTEGER NOT NULL, last_elapsed INTEGER NOT NULL, total_elapsed INTEGER NOT NULL)")
+    private fun createUploadOutcome(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE upload_outcome (
+                id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL,
+                finished_at INTEGER NOT NULL, failure_reason TEXT
+            )""",
+        )
     }
 
     // Several bounded time-window rows per generation; see DiagnosticsController.countRow.
@@ -116,8 +127,46 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
         )
     }
 
+    /**
+     * v1 → v2: drops lease, boot and retention-clock bookkeeping. Keeps every receipt
+     * (deletion capabilities) and every frozen report, which v1 servers still accept.
+     * Recreates tables rather than DROP COLUMN, which needs SQLite 3.35.
+     */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        error("Unsupported diagnostics database upgrade")
+        if (oldVersion < 2) {
+            db.execSQL("DROP TABLE feedback")
+            db.execSQL("DROP TABLE retention_clock")
+            db.execSQL("DROP TABLE transmission_budget")
+            createBudget(db)
+            createUploadOutcome(db)
+            db.execSQL("ALTER TABLE receipts RENAME TO receipts_v1")
+            createReceipts(db)
+            db.execSQL(
+                "INSERT INTO receipts (report_id, capability, retain_until, delete_requested, sent) " +
+                    "SELECT report_id, capability, retain_until, delete_requested, last_claim IS NOT NULL FROM receipts_v1",
+            )
+            db.execSQL("DROP TABLE receipts_v1")
+            db.execSQL("ALTER TABLE outbox RENAME TO outbox_v1")
+            createOutbox(db)
+            db.execSQL(
+                "INSERT INTO outbox (report_id, generation, captured_at, payload, expires_at, one_shot, one_shot_disclosure, batch_id) " +
+                    "SELECT report_id, generation, captured_at, payload, expires_at, one_shot, one_shot_disclosure, ? " +
+                    "FROM outbox_v1 WHERE payload IS NOT NULL AND expires_at IS NOT NULL",
+                // Every unsent v1 report goes out as one upload.
+                arrayOf(java.util.UUID.randomUUID().toString()),
+            )
+            db.execSQL("DROP TABLE outbox_v1")
+            val counts = mutableMapOf<String, Int>()
+            db.rawQuery("SELECT report_id, payload FROM outbox", null).use { c ->
+                while (c.moveToNext()) {
+                    counts[c.getString(0)] = JSONObject(String(c.getBlob(1), Charsets.UTF_8))
+                        .getJSONObject("content").getJSONArray("attempts").length()
+                }
+            }
+            counts.forEach { (id, n) ->
+                db.execSQL("UPDATE outbox SET attempt_count=? WHERE report_id=?", arrayOf<Any>(n, id))
+            }
+        }
     }
 
     companion object {

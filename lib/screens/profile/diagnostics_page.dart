@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -53,10 +55,23 @@ class ImproveStoreAlertsRow extends ConsumerWidget {
   }
 }
 
-/// On means automatic: an on preference is confirmed natively without a prompt
-/// (internal-test build decision, Nov 26 2026). Explicit off always wins.
-Future<DiagnosticsState> enableDiagnosticsIfOn() async {
+/// Every app start and page open. A stored explicit off is applied natively
+/// first (native may have lost it, or never got it), so an explicit no can
+/// never become on. Then an on preference is confirmed natively without a
+/// prompt (internal-test build decision, Nov 26 2026). A new install still
+/// owed the setup question is only configured.
+Future<DiagnosticsState> startDiagnostics(
+  SettingsRepository settings,
+  String? userId,
+) async {
+  final pending = await diagnosticsChoicePending(settings, userId);
   final state = await configureDiagnostics();
+  if (pending) return state;
+  if (state.sharingPreference &&
+      userId != null &&
+      await settings.getDiagnosticsSharing(userId) == false) {
+    return GeofenceChannel.diagnosticsSetSharing(false);
+  }
   if (!state.sharingPreference || !state.disclosureRequired) return state;
   return configureDiagnostics(action: DiagnosticsDisclosureAction.continueWith);
 }
@@ -69,15 +84,26 @@ Future<DiagnosticsState> applyDiagnosticsSharing(bool on) async {
   return configureDiagnostics(action: DiagnosticsDisclosureAction.continueWith);
 }
 
-/// An explicit choice (the setup question or the switch): kept for the wallet
-/// backup, then applied natively.
+/// An explicit choice (the setup question or the switch). Applied natively
+/// first and kept for the wallet backup only once native has it, so a failed
+/// "on" is never remembered. A failed "off" is still kept: [startDiagnostics]
+/// applies a stored off on the next start.
 Future<DiagnosticsState> chooseDiagnostics(
   SettingsRepository settings,
   String? userId,
   bool on,
 ) async {
+  final DiagnosticsState state;
+  try {
+    state = await applyDiagnosticsSharing(on);
+  } catch (_) {
+    if (!on && userId != null) {
+      await settings.setDiagnosticsSharing(userId, false);
+    }
+    rethrow;
+  }
   if (userId != null) await settings.setDiagnosticsSharing(userId, on);
-  return applyDiagnosticsSharing(on);
+  return state;
 }
 
 /// A new install still owed the setup question: nothing may switch sharing on
@@ -96,7 +122,6 @@ String diagnosticsBlockedLabel(String reason) => switch (reason) {
   'signed_out' => 'Paused while signed out',
   'disclosure' => 'Waiting to be confirmed',
   'configuration' => 'Not available in this version of the app',
-  'storage' => "Paused: reports can't be saved on this phone",
   _ => 'Paused for now',
 };
 
@@ -133,10 +158,12 @@ class DiagnosticsPage extends ConsumerStatefulWidget {
   ConsumerState<DiagnosticsPage> createState() => _DiagnosticsPageState();
 }
 
-class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
+class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage>
+    with WidgetsBindingObserver {
   DiagnosticsState? _state;
   bool _busy = false;
   String? _message;
+  Timer? _poll;
 
   SettingsRepository get _settings =>
       SettingsRepository(ref.read(dataRepositoryProvider));
@@ -144,13 +171,43 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _perform(_load);
   }
 
-  Future<DiagnosticsState> _load() async =>
-      await diagnosticsChoicePending(_settings, ref.read(authProvider).userId)
-      ? configureDiagnostics()
-      : enableDiagnosticsIfOn();
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  /// The upload runs natively in the background: read its result again on
+  /// return to the app, and every 2 seconds while it is sending.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !_busy) _refresh();
+  }
+
+  void _show(DiagnosticsState state) {
+    _state = state;
+    _poll?.cancel();
+    if (state.lastUploadState == 'sending') {
+      _poll = Timer(const Duration(seconds: 2), _refresh);
+    }
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final state = await GeofenceChannel.diagnosticsGetState();
+      if (mounted) setState(() => _show(state));
+    } catch (_) {
+      // The next action or resume shows any failure.
+    }
+  }
+
+  Future<DiagnosticsState> _load() =>
+      startDiagnostics(_settings, ref.read(authProvider).userId);
 
   /// True when the native call succeeded.
   Future<bool> _perform(Future<DiagnosticsState> Function() action) async {
@@ -160,7 +217,7 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
     });
     try {
       final state = await action();
-      if (mounted) setState(() => _state = state);
+      if (mounted) setState(() => _show(state));
       return true;
     } catch (_) {
       if (mounted) {
@@ -302,7 +359,10 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
               enabled: !_busy,
               onTap: () => showProfileSheet(
                 context,
-                _ReportProblemSheet(onSend: _report),
+                _ReportProblemSheet(
+                  onSend: _report,
+                  withHistory: state?.effectiveCollection ?? false,
+                ),
               ),
             ),
             if (state != null && state.sharingPreference)
@@ -353,6 +413,14 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
   Widget _statusLine(DiagnosticsState state, AppPalette palette) {
     final (color, text) = !state.effectiveCollection
         ? (palette.amber, diagnosticsBlockedLabel(state.blockedReason))
+        : state.lastUploadState == 'sending'
+        ? (palette.green, 'Sending now')
+        : state.pendingAttempts > 0
+        ? (
+            palette.green,
+            '${countOf(state.pendingAttempts, 'visit')} waiting · they send '
+                'on their own',
+          )
         : state.pendingReports > 0
         ? (
             palette.green,
@@ -493,9 +561,12 @@ class _ReportContentsSheet extends StatelessWidget {
 /// Wireframe "Sheet — Report a problem". Its caption discloses what is sent,
 /// so sending needs no second confirmation.
 class _ReportProblemSheet extends StatefulWidget {
-  const _ReportProblemSheet({required this.onSend});
+  const _ReportProblemSheet({required this.onSend, required this.withHistory});
 
   final void Function(DiagnosticsFeedback, DiagnosticsArrivalOffset) onSend;
+
+  /// Sharing is on, so native sends the pending alert history with it.
+  final bool withHistory;
 
   @override
   State<_ReportProblemSheet> createState() => _ReportProblemSheetState();
@@ -572,8 +643,10 @@ class _ReportProblemSheetState extends State<_ReportProblemSheet> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Sent with your recent alert history. If sharing is off, only '
-              'this report is sent.',
+              widget.withHistory
+                  ? 'Sent with your recent alert history.'
+                  : 'Sharing is off, so only this report is sent, without '
+                        'your alert history.',
               style: rowSubtitleStyle(palette),
               textAlign: TextAlign.center,
             ),

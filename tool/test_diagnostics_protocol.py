@@ -10,16 +10,18 @@ import unittest
 
 
 PROTOCOL = Path(__file__).resolve().parent / "diagnostics_protocol" / "v1"
+PROTOCOL_V2 = PROTOCOL.parent / "v2"
 SCHEMA = json.loads((PROTOCOL / "schema.json").read_text())
+SCHEMA_V2 = json.loads((PROTOCOL_V2 / "schema.json").read_text())
 SUPPORTED = {
     "$schema", "$defs", "$ref", "title", "type", "enum", "const", "pattern",
     "minimum", "maximum", "required", "properties", "additionalProperties",
-    "minItems", "maxItems", "items",
+    "minItems", "maxItems", "items", "multipleOf",
 }
 
 
-def load(name):
-    return json.loads((PROTOCOL / name).read_text())
+def load(name, protocol=PROTOCOL):
+    return json.loads((protocol / name).read_text())
 
 
 def canonical_report_hash(report):
@@ -73,12 +75,14 @@ def validate(value, schema, root=SCHEMA):
     if kind == "integer":
         if not schema["minimum"] <= value <= schema["maximum"]:
             raise ValueError("integer bound")
+        if value % schema.get("multipleOf", 1):
+            raise ValueError("multiple")
     if "pattern" in schema and not re.fullmatch(schema["pattern"], value):
         raise ValueError("pattern")
 
 
-def validate_body(body, definition):
-    cap = 8192 if definition == "deleteRequest" else 65536
+def validate_body(body, definition, schema=SCHEMA):
+    cap = 8192 if definition == "deleteRequest" else 131072 if schema is SCHEMA_V2 else 65536
     if len(body) > cap:
         raise ValueError("body too large")
 
@@ -104,7 +108,7 @@ def validate_body(body, definition):
 
     value = json.loads(body.decode("utf-8"), object_pairs_hook=pairs,
                        parse_constant=invalid_constant, parse_float=integer_number)
-    validate(value, SCHEMA["$defs"][definition])
+    validate(value, schema["$defs"][definition], schema)
     if definition == "reportRequest":
         content = value["content"]
         attempts = content["attempts"]
@@ -315,6 +319,89 @@ class DiagnosticsProtocolTest(unittest.TestCase):
         self.assertEqual(digest, canonical_report_hash(report))
         report["content"]["appBuild"] += 1
         self.assertNotEqual(digest, canonical_report_hash(report))
+
+
+class DiagnosticsProtocolV2Test(unittest.TestCase):
+    def body(self, value):
+        return validate_body(encoded(value), "reportRequest", SCHEMA_V2)
+
+    def test_manifest_pins_every_contract_file(self):
+        manifest = load("manifest.json", PROTOCOL_V2)
+        names = {path.name for path in PROTOCOL_V2.iterdir() if path.is_file()} - {"manifest.json"}
+        self.assertEqual(names, set(manifest["files"]))
+        for name, digest in manifest["files"].items():
+            with self.subTest(name=name):
+                self.assertEqual(digest, hashlib.sha256((PROTOCOL_V2 / name).read_bytes()).hexdigest())
+        for name, digest in manifest["canonicalReportHashes"].items():
+            self.assertEqual(digest, canonical_report_hash(load(name, PROTOCOL_V2)))
+
+    def test_valid_bodies_and_v1_bodies_stay_v1(self):
+        for name in ("valid-report.json", "valid-feedback-only.json"):
+            with self.subTest(name=name):
+                validate_body((PROTOCOL_V2 / name).read_bytes(), "reportRequest", SCHEMA_V2)
+                with self.assertRaises(ValueError):
+                    validate_body((PROTOCOL / name).read_bytes(), "reportRequest", SCHEMA_V2)
+
+    def test_portable_negative_matrix(self):
+        for case in load("invalid-cases.json", PROTOCOL_V2):
+            with self.subTest(name=case["name"]):
+                value = load(case["base"], PROTOCOL_V2)
+                parent = value
+                for key in case["path"][:-1]:
+                    parent = parent[key]
+                if case.get("remove"):
+                    del parent[case["path"][-1]]
+                else:
+                    parent[case["path"][-1]] = case["value"]
+                with self.assertRaises(ValueError):
+                    self.body(value)
+
+    def test_attempt_limit_and_body_cap(self):
+        value = load("valid-report.json", PROTOCOL_V2)
+        attempt = value["content"]["attempts"][0]
+        attempt["events"] = []
+        value["content"].pop("feedback")
+
+        def with_attempts(count):
+            value["content"]["attempts"] = []
+            for i in range(count):
+                item = copy.deepcopy(attempt)
+                item["attemptId"] = f"00000000-0000-4000-8000-{i:012x}"
+                value["content"]["attempts"].append(item)
+            value["content"]["health"]["observedAttempts"] = count
+            return value
+
+        # 1,000 attempts are schema-valid but far over the byte cap.
+        validate(with_attempts(1000), SCHEMA_V2["$defs"]["reportRequest"], SCHEMA_V2)
+        with self.assertRaises(ValueError):
+            validate(with_attempts(1001), SCHEMA_V2["$defs"]["reportRequest"], SCHEMA_V2)
+        raw = encoded(with_attempts(200))
+        self.assertGreater(len(raw), 65536)
+        boundary = raw + b" " * (131072 - len(raw))
+        validate_body(boundary, "reportRequest", SCHEMA_V2)
+        with self.assertRaises(ValueError):
+            validate_body(boundary + b" ", "reportRequest", SCHEMA_V2)
+
+    def test_every_object_is_closed_and_schema_keywords_are_known(self):
+        def visit(node):
+            self.assertFalse(set(node) - SUPPORTED)
+            if node.get("type") == "object":
+                self.assertIs(node.get("additionalProperties"), False)
+            for child in node.get("properties", {}).values():
+                visit(child)
+            for child in node.get("$defs", {}).values():
+                visit(child)
+            if "items" in node:
+                visit(node["items"])
+        visit(SCHEMA_V2)
+
+    def test_only_documented_deltas_from_v1(self):
+        mutant = copy.deepcopy(SCHEMA_V2["$defs"])
+        del mutant["attempt"]["properties"]["startedOffsetSeconds"]
+        mutant["attempt"]["required"].remove("startedOffsetSeconds")
+        mutant["content"]["properties"]["attempts"]["maxItems"] = 32
+        mutant["reportRequest"]["properties"]["schemaVersion"] = {"const": 1}
+        self.assertEqual(mutant, {key: SCHEMA["$defs"][key] for key in mutant})
 
 
 if __name__ == "__main__":

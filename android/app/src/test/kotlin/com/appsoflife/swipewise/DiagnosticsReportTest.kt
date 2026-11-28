@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class DiagnosticsReportTest {
     private fun fixture(name: String) = requireNotNull(
-        javaClass.getResourceAsStream("/diagnostics_protocol/v1/$name"),
+        javaClass.getResourceAsStream("/diagnostics_protocol/v2/$name"),
     ).bufferedReader().use { JSONObject(it.readText()) }
 
     private fun canonical(value: Any): String = when (value) {
@@ -41,7 +41,7 @@ class DiagnosticsReportTest {
             DiagnosticsReport.Feedback(DiagnosticsReport.FeedbackLabel.MISSED, arrivalOffset = DiagnosticsReport.Offset.M5_15),
         )
         val bytes = DiagnosticsReport.serialize(
-            "00000000-0000-4000-8000-000000000003",
+            "00000000-0000-4000-8000-000000000014",
             "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA", content,
         )
         assertEquals(canonical(fixture("valid-feedback-only.json")), canonical(JSONObject(String(bytes, Charsets.UTF_8))))
@@ -53,14 +53,19 @@ class DiagnosticsReportTest {
             A.ENABLED, A.ENABLED, A.DISABLED, A.DISABLED, A.UNKNOWN,
         )
         val attempt = DiagnosticsReport.Attempt(
-            "00000000-0000-4000-8000-000000000002", DiagnosticsReport.Context.BASELINE, 30,
+            "00000000-0000-4000-8000-000000000002", 120, DiagnosticsReport.Context.BASELINE, 30,
             DiagnosticsReport.VerificationMode.BALANCED, DiagnosticsReport.EntryQuality.COMPATIBLE,
             cap, DiagnosticsReport.Outcome.NOTIFICATION_SUBMITTED, DiagnosticsReport.Notification.SUBMITTED,
             false, listOf(DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0)),
         )
         val json = attempt.json()
-        assertEquals(10, json.length())
+        assertEquals(11, json.length())
         assertFalse(json.has("operationalToken"))
+        assertThrows(IllegalArgumentException::class.java) { attempt.copy(startedOffsetSeconds = 61) }
+        assertThrows(IllegalArgumentException::class.java) { attempt.copy(startedOffsetSeconds = 172_860) }
+        assertEquals(120, DiagnosticsReport.startedOffsetSeconds(1_000_000, 1_000_000 - 179_999))
+        assertEquals(0, DiagnosticsReport.startedOffsetSeconds(1_000_000, 1_000_001))
+        assertEquals(172_800, DiagnosticsReport.startedOffsetSeconds(Long.MAX_VALUE / 2, 0))
         assertThrows(IllegalArgumentException::class.java) {
             attempt.copy(events = listOf(
                 DiagnosticsReport.Event(DiagnosticsReport.Stage.ALARM, 2),
@@ -85,7 +90,8 @@ class DiagnosticsReportTest {
         )
         val attemptCap = header.copy(activityPermission = A.UNKNOWN, exactAlarm = A.DISABLED,
             batterySaver = A.ENABLED, backgroundRestricted = A.UNKNOWN, ignoresBatteryOptimizations = A.DISABLED)
-        val attemptId = "00000000-0000-4000-8000-000000000002"
+        val attemptId = "00000000-0000-4000-8000-000000000012"
+        val laterId = "00000000-0000-4000-8000-000000000013"
         val events = listOf(
             DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0, fixAge = DiagnosticsReport.FixAge.S15_60, fixAccuracy = DiagnosticsReport.FixAccuracy.M0_25),
             DiagnosticsReport.Event(DiagnosticsReport.Stage.ARM, 0, scheduledDelayMs = 30000, outcome = DiagnosticsReport.Outcome.ARMED),
@@ -98,17 +104,25 @@ class DiagnosticsReportTest {
             DiagnosticsReport.Event(DiagnosticsReport.Stage.NOTIFICATION_SUBMISSION, 32000, outcome = DiagnosticsReport.Outcome.NOTIFICATION_SUBMITTED),
         )
         val attempt = DiagnosticsReport.Attempt(
-            attemptId, DiagnosticsReport.Context.BASELINE, 30, DiagnosticsReport.VerificationMode.BALANCED,
+            attemptId, 7200, DiagnosticsReport.Context.BASELINE, 30, DiagnosticsReport.VerificationMode.BALANCED,
             DiagnosticsReport.EntryQuality.COMPATIBLE, attemptCap, DiagnosticsReport.Outcome.NOTIFICATION_SUBMITTED,
             DiagnosticsReport.Notification.SUBMITTED, false, events,
         )
-        val health = DiagnosticsReport.Health(DiagnosticsController.Discovery.CACHE_ONLY,
-            DiagnosticsController.Registration.REGISTERED, DiagnosticsController.Cache.HIT, 1, 0, 0, false)
-        val content = DiagnosticsReport.Content(
-            1, 39, 1, DiagnosticsReport.Manufacturer.GOOGLE, 34, header, health, listOf(attempt),
-            DiagnosticsReport.Feedback(DiagnosticsReport.FeedbackLabel.HELPFUL_CORRECT, attemptId, DiagnosticsReport.Offset.M1_5),
+        val later = attempt.copy(
+            attemptId = laterId, startedOffsetSeconds = 0, outcome = DiagnosticsReport.Outcome.REJECTED_MOTION,
+            notification = DiagnosticsReport.Notification.NOT_ATTEMPTED,
+            events = listOf(
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0, fixAge = DiagnosticsReport.FixAge.S0_15, fixAccuracy = DiagnosticsReport.FixAccuracy.M25_50),
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.DECISION, 30000, outcome = DiagnosticsReport.Outcome.REJECTED_MOTION),
+            ),
         )
-        val bytes = DiagnosticsReport.serialize("00000000-0000-4000-8000-000000000001",
+        val health = DiagnosticsReport.Health(DiagnosticsController.Discovery.CACHE_ONLY,
+            DiagnosticsController.Registration.REGISTERED, DiagnosticsController.Cache.HIT, 2, 0, 0, false)
+        val content = DiagnosticsReport.Content(
+            1, 39, 1, DiagnosticsReport.Manufacturer.GOOGLE, 34, header, health, listOf(attempt, later),
+            DiagnosticsReport.Feedback(DiagnosticsReport.FeedbackLabel.MISSED, laterId, DiagnosticsReport.Offset.M1_5),
+        )
+        val bytes = DiagnosticsReport.serialize("00000000-0000-4000-8000-000000000011",
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", content)
         assertEquals(canonical(fixture("valid-report.json")), canonical(JSONObject(String(bytes, Charsets.UTF_8))))
     }

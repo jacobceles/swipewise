@@ -83,7 +83,20 @@ class ArrivalObserverTest {
         return attempt
     }
 
-    private fun attempts() = DiagnosticsController.get(context).selectAttemptBatch().attempts
+    /** Freezes the finished attempts into a report and returns its attempt projection. */
+    private fun attempts(): org.json.JSONArray {
+        val unknown = DiagnosticsReport.Availability.UNKNOWN
+        DiagnosticsController.get(context).freezePendingReports(DiagnosticsController.ReportHeader(
+            39, 1, DiagnosticsReport.Manufacturer.GOOGLE, 34, DiagnosticsReport.Capabilities(
+                unknown, unknown, DiagnosticsReport.LocationPermission.UNKNOWN, unknown, unknown, unknown, unknown, unknown),
+        ))
+        return DiagnosticsDatabase(context).use { db ->
+            db.readableDatabase.rawQuery("SELECT payload FROM outbox ORDER BY rowid DESC LIMIT 1", null).use {
+                if (!it.moveToFirst()) org.json.JSONArray()
+                else JSONObject(String(it.getBlob(0), Charsets.UTF_8)).getJSONObject("content").getJSONArray("attempts")
+            }
+        }
+    }
     private fun events(attempt: JSONObject) = attempt.getJSONArray("events").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
 
     private fun rawCount(table: String) = DiagnosticsDatabase(context).use { db ->
@@ -140,6 +153,10 @@ class ArrivalObserverTest {
     @Test fun `verified post finishes one attempt with its timeline`() {
         val attempt = arriveAndCheck()
         assertEquals(1, notifications.postedMetas.size)
+        val deadline = DiagnosticsDatabase(context).use { db ->
+            db.readableDatabase.rawQuery("SELECT deadline_elapsed FROM attempts", null).use { it.moveToFirst(); it.getLong(0) }
+        }
+        assertEquals((attempt.deadlineElapsedNanos + 999_999) / 1_000_000 + 120_000, deadline)
 
         val recorded = attempts()
         assertEquals(1, recorded.length())
@@ -165,10 +182,6 @@ class ArrivalObserverTest {
         val text = a.toString()
         listOf(attempt.token.toString(), "obs", "shop", "Shop", "40.0", "-74").forEach { assertFalse(it, text.contains(it)) }
 
-        val deadline = DiagnosticsDatabase(context).use { db ->
-            db.readableDatabase.rawQuery("SELECT deadline_elapsed FROM attempts", null).use { it.moveToFirst(); it.getLong(0) }
-        }
-        assertEquals((attempt.deadlineElapsedNanos + 999_999) / 1_000_000 + 120_000, deadline)
     }
 
     @Test fun `muted and same visit terminals finish without a submission`() {

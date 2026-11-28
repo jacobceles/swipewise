@@ -29,8 +29,6 @@ class DiagnosticsFeedbackTest {
         override fun wall() = now
         override fun elapsed() = elapsed
         override fun boot() = 1
-        override fun process() = "fixture-process"
-        override fun processStartElapsed() = 0L
     }
     private val clock = Clock()
     private fun header() = DiagnosticsController.ReportHeader(
@@ -52,6 +50,8 @@ class DiagnosticsFeedbackTest {
     private fun count(table: String) = db.readableDatabase.rawQuery("SELECT COUNT(*) FROM $table", null).use {
         it.moveToFirst(); it.getInt(0)
     }
+    private fun canStart(claim: DiagnosticsController.ReportClaim) =
+        controller.attachClaimCall(claim) {}.also { controller.detachClaimCall(claim) }
     private fun firstReport(): JSONObject = db.readableDatabase.rawQuery("SELECT payload FROM outbox ORDER BY rowid LIMIT 1", null).use {
         assertTrue(it.moveToFirst())
         JSONObject(String(it.getBlob(0), Charsets.UTF_8))
@@ -69,7 +69,8 @@ class DiagnosticsFeedbackTest {
         assertTrue(state.sharingPreference)
         assertTrue(state.disclosureRequired)
         assertFalse(state.effectiveCollection)
-        assertEquals("queued", state.uploadStatus)
+        assertEquals(1, state.pendingReports)
+        assertEquals(0, state.pendingAttempts)
         enabled = DiagnosticsReport.Availability.DISABLED
         val content = firstReport().getJSONObject("content")
         assertEquals("enabled", content.getJSONObject("capabilities").getString("notifications"))
@@ -77,9 +78,8 @@ class DiagnosticsFeedbackTest {
         assertEquals(0, content.getJSONObject("health").getInt("observedAttempts"))
         assertEquals("missed", content.getJSONObject("feedback").getString("label"))
         assertEquals(1, count("receipts"))
-        clock.now = System.currentTimeMillis()
         val claim = requireNotNull(controller.claimNextReport())
-        assertTrue(controller.canStartClaim(claim))
+        assertTrue(canStart(claim))
         assertFalse(controller.getState().effectiveCollection)
         controller.observeHealth(DiagnosticsController.Discovery.AVAILABLE, DiagnosticsController.Registration.REGISTERED,
             DiagnosticsController.Cache.HIT, false)
@@ -110,16 +110,15 @@ class DiagnosticsFeedbackTest {
         val id = "00000000-0000-4000-8000-000000000099"
         db.writableDatabase.insertOrThrow("outbox", null, ContentValues().apply {
             put("report_id", id); put("generation", generation); put("captured_at", clock.now - 10)
-            put("expires_at", clock.now + 60_000); put("payload", byteArrayOf(1))
+            put("expires_at", clock.now + 60_000); put("payload", byteArrayOf(1)); put("batch_id", "stale")
         })
         db.writableDatabase.insertOrThrow("receipts", null, ContentValues().apply {
             put("report_id", id); put("capability", ByteArray(32)); put("retain_until", clock.now + 93L * 24 * 60 * 60 * 1000)
         })
-        clock.now = System.currentTimeMillis()
         val claim = requireNotNull(controller.claimNextReport())
         assertNotEquals(id, claim.reportId)
-        assertTrue(controller.canStartClaim(claim))
-        controller.completeClaim(claim, DiagnosticsController.ClaimResult.TERMINAL)
+        assertTrue(canStart(claim))
+        controller.dropClaim(claim)
         assertNull(controller.claimNextReport())
         assertFalse(controller.getState().sharingPreference)
     }
@@ -127,31 +126,18 @@ class DiagnosticsFeedbackTest {
     @Test fun `repeat off and signout revoke queued or claimed one shot but keep receipts`() {
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITHOUT)
         controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, true)
-        clock.now = System.currentTimeMillis()
         val claim = requireNotNull(controller.claimNextReport())
         controller.setSharing(false)
-        assertFalse(controller.canStartClaim(claim))
+        assertFalse(canStart(claim))
         assertNull(controller.claimNextReport())
         assertEquals(0, count("outbox"))
         assertEquals(1, count("receipts"))
         controller.reportIssue(DiagnosticsReport.FeedbackLabel.LATE, null, true)
         controller.revokeForSignOut()
         assertEquals(0, count("outbox"))
-        assertEquals(2, count("receipts"))
+        assertEquals(1, count("receipts")) // the never-sent one is gone
         assertThrows(IllegalArgumentException::class.java) {
             controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, true)
-        }
-    }
-
-    @Test fun `send now persists intent without claiming or spending budget`() {
-        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITHOUT)
-        controller.reportIssue(DiagnosticsReport.FeedbackLabel.UNKNOWN, null, true)
-        db.writableDatabase.execSQL("UPDATE outbox SET send_requested=0")
-        val result = controller.sendNow()
-        assertEquals("queued", result.uploadStatus)
-        assertEquals(0, count("transmission_budget"))
-        db.readableDatabase.rawQuery("SELECT send_requested FROM outbox", null).use {
-            assertTrue(it.moveToFirst()); assertEquals(1, it.getInt(0))
         }
     }
 
@@ -163,8 +149,61 @@ class DiagnosticsFeedbackTest {
         db.readableDatabase.rawQuery("SELECT one_shot FROM outbox", null).use {
             assertTrue(it.moveToFirst()); assertEquals(0, it.getInt(0))
         }
-        clock.now = System.currentTimeMillis()
         assertNotNull(controller.claimNextReport())
+    }
+
+    private fun attempt(token: Long) {
+        controller.beginAttempt(token, DiagnosticsController.AttemptStart(
+            DiagnosticsReport.Context.BASELINE, 30, DiagnosticsReport.VerificationMode.BALANCED,
+            DiagnosticsReport.EntryQuality.COMPATIBLE, header().capabilities,
+        ))
+        controller.finishAttempt(token, DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.SUBMITTED)
+        queued.toList().forEach { it.run() }; queued.clear()
+    }
+    private fun rowId(token: Long) = db.readableDatabase.rawQuery("SELECT id FROM attempts WHERE token=?", arrayOf(token.toString()))
+        .use { it.moveToFirst(); it.getLong(0) }
+
+    @Test fun `with sharing on a problem report carries the pending history and links its attempt`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        attempt(1)
+        attempt(2)
+        controller.observeHealth(DiagnosticsController.Discovery.AVAILABLE, DiagnosticsController.Registration.REGISTERED,
+            DiagnosticsController.Cache.HIT, false)
+        queued.toList().forEach { it.run() }; queued.clear()
+        val ref = rowId(2)
+        controller.reportIssue(DiagnosticsReport.FeedbackLabel.LATE, DiagnosticsReport.Offset.M1_5, false, ref)
+        assertEquals(0, count("attempts"))
+        assertEquals(1, count("outbox"))
+        val content = firstReport().getJSONObject("content")
+        val attempts = content.getJSONArray("attempts")
+        assertEquals(2, attempts.length())
+        assertEquals("available", content.getJSONObject("health").getString("discovery"))
+        val feedback = content.getJSONObject("feedback")
+        assertEquals("late", feedback.getString("label"))
+        assertEquals(attempts.getJSONObject(1).getString("attemptId"), feedback.getString("attemptId"))
+    }
+
+    @Test fun `an unknown attempt reference sends the report unlinked`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        attempt(1)
+        controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false, 999_999)
+        val content = firstReport().getJSONObject("content")
+        assertEquals(1, content.getJSONArray("attempts").length())
+        assertFalse(content.getJSONObject("feedback").has("attemptId"))
+    }
+
+    @Test fun `with sharing off a problem report carries no history even with a reference`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        attempt(1)
+        val ref = rowId(1)
+        controller.setSharing(false)
+        controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, true, ref)
+        val content = firstReport().getJSONObject("content")
+        assertEquals(0, content.getJSONArray("attempts").length())
+        assertFalse(content.getJSONObject("feedback").has("attemptId"))
+        db.readableDatabase.rawQuery("SELECT one_shot FROM outbox", null).use {
+            assertTrue(it.moveToFirst()); assertEquals(1, it.getInt(0))
+        }
     }
 
     @Test fun `native header captures standard permissions without requesting them`() {
@@ -182,25 +221,9 @@ class DiagnosticsFeedbackTest {
         assertEquals(1, header.arrivalPolicyVersion)
     }
 
-    @Test fun `send now does not override spent budget`() {
-        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITHOUT)
-        controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, true)
-        clock.now = System.currentTimeMillis()
-        repeat(8) {
-            val claim = requireNotNull(controller.claimNextReport())
-            controller.completeClaim(claim, DiagnosticsController.ClaimResult.RETRY)
-        }
-        assertEquals("budget_exhausted", controller.sendNow().uploadStatus)
-        assertNull(controller.claimNextReport())
-        db.readableDatabase.rawQuery("SELECT count FROM transmission_budget", null).use {
-            assertTrue(it.moveToFirst()); assertEquals(8, it.getInt(0))
-        }
-    }
-
     @Test fun `off racing a one shot claim prevents any post revoke start`() {
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITHOUT)
         controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, true)
-        clock.now = System.currentTimeMillis()
         val latch = java.util.concurrent.CountDownLatch(1)
         val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
         try {
@@ -209,10 +232,11 @@ class DiagnosticsFeedbackTest {
             latch.countDown()
             val result = claim.get()
             revoke.get()
-            if (result != null) assertFalse(controller.canStartClaim(result))
+            if (result != null) assertFalse(canStart(result))
             assertNull(controller.claimNextReport())
             assertEquals(0, count("outbox"))
-            assertEquals(1, count("receipts"))
+            // Claimed first: possibly sent, so kept. Revoked first: never sent, so gone.
+            assertEquals(if (result != null) 1 else 0, count("receipts"))
         } finally {
             pool.shutdownNow()
         }
@@ -221,10 +245,9 @@ class DiagnosticsFeedbackTest {
     @Test fun `one shot fails closed if native expected origin changes`() {
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITHOUT)
         controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, true)
-        clock.now = System.currentTimeMillis()
         val claim = requireNotNull(controller.claimNextReport())
         controller = DiagnosticsController(db, "https://other.example", Executor { queued.add(it) }, clock) { header() }
-        assertFalse(controller.canStartClaim(claim))
+        assertFalse(canStart(claim))
         assertNull(controller.claimNextReport())
         assertFalse(controller.getState().sharingPreference)
         assertEquals(1, count("receipts"))

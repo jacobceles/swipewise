@@ -75,7 +75,9 @@ choice survives. Store alerts work with diagnostics on or off.
 
 - **Collected:** alert timing, coarse location-quality buckets, motion-derived outcomes,
   Android capability states (notifications, permissions, battery/background restrictions),
-  app build, manufacturer category, Android version and optional fixed-choice feedback.
+  app build, manufacturer category, Android version and optional fixed-choice feedback. Each
+  visit in a report also carries how many whole minutes before the report was packaged it
+  started. That orders visits within one report but is never a clock time.
 - **Excluded:** coordinates, store/place names or IDs, routes, account/install/advertising IDs,
   cards/rewards, free text and raw logs.
 - **Retention:** pending content stays on the device up to 48 hours. Sent reports expire 90
@@ -84,13 +86,22 @@ choice survives. Store alerts work with diagnostics on or off.
 - **Transport:** uploads are authorized by App Check attestation, not identity; reports are
   not linked to the account. **Delete sent reports** works while sharing is off or signed
   out; bytes already transmitted cannot be unsent, and deletion is processed by the server.
-- **Report a problem** can send one fixed-choice feedback report while automatic sharing is off.
-  It includes no earlier history and does not turn sharing on.
-- **Send reports now** (shown while sharing is on) uploads waiting reports at once instead of
-  waiting for the 6-hour periodic run. It adds no feedback label and stays within the 8/day budget.
+- **Uploads:** one background run at a time. Each run packages everything waiting into as
+  few reports as fit 128 KiB each (usually one) and sends them all in that run. At most 8
+  uploads go out in any 24 hours. A split upload counts once, and so does finishing or
+  retrying it. When the budget is used up, a run sends nothing rather than part.
+  Offline, server, attestation and "server too old" failures keep the report and retry with
+  backoff until it expires; the 6-hour periodic run picks up anything left.
+- **Report a problem** with sharing on is sent with the waiting alert history. With sharing
+  off it sends only that fixed-choice feedback report, with no history, and does not turn
+  sharing on.
+- **Send reports now** (shown while sharing is on) starts the upload at once instead of
+  waiting for the 6-hour periodic run. It adds no feedback label and stays within the budget.
 
 Wire format, limits and deletion semantics:
-[`tool/diagnostics_protocol/v1/README.md`](../tool/diagnostics_protocol/v1/README.md). General
+[`tool/diagnostics_protocol/v1/README.md`](../tool/diagnostics_protocol/v1/README.md) (frozen, still
+accepted) and [`tool/diagnostics_protocol/v2/README.md`](../tool/diagnostics_protocol/v2/README.md)
+(what the app sends now). General
 Crashlytics crash reporting is separate and unchanged; arrival-specific Crashlytics beacons
 were removed. Arrival text log files (`walkin.txt`, `walkin.log`, `arrival-diagnostics.log`)
 are no longer written and there is no log-folder picker; old captures are left untouched.

@@ -17,19 +17,24 @@ void main() {
   var unavailable = false;
   var effective = false;
   var pending = 0;
+  var pendingReports = 0;
+  var upload = 'idle';
   String? reason;
   late _FakeRepo repo;
-  Map<String, Object> state() => {
+  Map<String, Object?> state() => {
     'sharingPreference': sharing,
     'disclosureRequired': true,
     'effectiveCollection': effective,
     'blockedReason': effective
         ? 'none'
         : reason ?? (sharing ? 'disclosure' : 'off'),
-    'pendingReports': pending,
+    'pendingAttempts': pending,
+    'pendingReports': pendingReports,
     'deletionReceipts': 1,
-    'uploadStatus': 'idle',
     'deletionStatus': 'idle',
+    'budgetRemaining': 8,
+    'nextAvailableAt': null,
+    'lastUpload': {'state': upload, 'finishedAt': null, 'failureReason': null},
   };
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
   setUp(() {
@@ -38,6 +43,8 @@ void main() {
     unavailable = false;
     effective = false;
     pending = 0;
+    pendingReports = 0;
+    upload = 'idle';
     reason = null;
     repo = _FakeRepo();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -151,6 +158,25 @@ void main() {
     });
     expect(find.text('Report sent'), findsOneWidget);
     expect(sharing, isFalse);
+  });
+
+  testWidgets('the report sheet says whether history goes with it', (
+    tester,
+  ) async {
+    await openPage(tester);
+    await openReportSheet(tester);
+    expect(find.textContaining('only this report is sent'), findsOneWidget);
+    expect(find.text('Sent with your recent alert history.'), findsNothing);
+  });
+
+  testWidgets('with sharing on the report sheet says history goes with it', (
+    tester,
+  ) async {
+    sharing = true;
+    effective = true;
+    await openPage(tester);
+    await openReportSheet(tester);
+    expect(find.text('Sent with your recent alert history.'), findsOneWidget);
   });
 
   testWidgets('a report sends the chosen feedback and arrival time', (
@@ -296,16 +322,41 @@ void main() {
   });
 
   group('status line when on', () {
-    testWidgets('pending reports', (tester) async {
+    testWidgets('pending visits', (tester) async {
       sharing = true;
       effective = true;
       pending = 2;
+      pendingReports = 1;
       await openPage(tester);
       expect(find.text('On · sent automatically'), findsOneWidget);
       expect(
-        find.text('2 reports waiting · they send on their own'),
+        find.text('2 visits waiting · they send on their own'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('a pending problem report without visits', (tester) async {
+      sharing = true;
+      effective = true;
+      pendingReports = 1;
+      await openPage(tester);
+      expect(
+        find.text('1 report waiting · they send on their own'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('sending refreshes until the native run ends', (tester) async {
+      sharing = true;
+      effective = true;
+      upload = 'sending';
+      await openPage(tester);
+      expect(find.text('Sending now'), findsOneWidget);
+      upload = 'sent';
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(calls.last.method, 'diagnostics.getState');
+      expect(find.text('Nothing waiting to send'), findsOneWidget);
     });
 
     testWidgets('nothing pending', (tester) async {
@@ -392,6 +443,50 @@ void main() {
       expect(await settings().getDiagnosticsSharing('u1'), isFalse);
     });
 
+    test('a failed on is not recorded; a failed off still is', () async {
+      unavailable = true;
+      await expectLater(
+        chooseDiagnostics(settings(), 'u1', true),
+        throwsA(anything),
+      );
+      expect(await settings().getDiagnosticsSharing('u1'), isNull);
+      await expectLater(
+        chooseDiagnostics(settings(), 'u1', false),
+        throwsA(anything),
+      );
+      expect(await settings().getDiagnosticsSharing('u1'), isFalse);
+    });
+
+    test('the choice is recorded only after native has it', () async {
+      final order = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            order.add(call.method);
+            return state();
+          });
+      repo.onSet = (key) => order.add('wallet:$key');
+      await chooseDiagnostics(settings(), 'u1', false);
+      expect(order, ['diagnostics.setSharing', 'wallet:diagnostics_sharing']);
+    });
+
+    test('every start applies a stored off that native lost', () async {
+      sharing = true; // native reads an unset preference as on
+      repo.values['diagnostics_sharing'] = 'off';
+      final result = await startDiagnostics(settings(), 'u1');
+      expect(calls.map((c) => c.method), [
+        'diagnostics.configure',
+        'diagnostics.setSharing',
+      ]);
+      expect(calls.last.arguments, {'enabled': false});
+      expect(result.sharingPreference, isFalse);
+    });
+
+    test('a start with native already off changes nothing', () async {
+      repo.values['diagnostics_sharing'] = 'off';
+      await startDiagnostics(settings(), 'u1');
+      expect(calls.single.method, 'diagnostics.configure');
+    });
+
     test('is owed only to a new install that has not answered', () async {
       final s = SettingsRepository(_FakeRepo());
       expect(await diagnosticsChoicePending(s, 'u1'), isFalse);
@@ -410,11 +505,15 @@ class _User extends AuthNotifier {
 
 class _FakeRepo implements DataRepository {
   final values = <String, String>{};
+  void Function(String key)? onSet;
   @override
   Future<String?> getSetting(String userId, String key) async => values[key];
   @override
-  Future<void> setSetting(String userId, String key, String value) async =>
-      values[key] = value;
+  Future<void> setSetting(String userId, String key, String value) async {
+    onSet?.call(key);
+    values[key] = value;
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

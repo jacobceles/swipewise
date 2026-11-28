@@ -14,8 +14,8 @@ import java.security.MessageDigest
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class DiagnosticsFixtureTest {
-    private fun fixture(name: String): ByteArray =
-        requireNotNull(javaClass.getResourceAsStream("/diagnostics_protocol/v1/$name")).use { it.readBytes() }
+    private fun fixture(name: String, version: String = "v1"): ByteArray =
+        requireNotNull(javaClass.getResourceAsStream("/diagnostics_protocol/$version/$name")).use { it.readBytes() }
 
     private fun digest(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
@@ -49,12 +49,23 @@ class DiagnosticsFixtureTest {
         for (name in files.keys()) assertEquals(name, files.getString(name), digest(fixture(name)))
     }
 
+    @Test fun `v2 manifest pins every fixture and the v1 freeze it extends`() {
+        val manifestBytes = fixture("manifest.json", "v2")
+        assertEquals("e5272c1deb04bc53500c192adf8012b0dd9700a98b5e26d4b173ae884876df54", digest(manifestBytes))
+        val manifest = JSONObject(String(manifestBytes, Charsets.UTF_8))
+        assertEquals(digest(fixture("manifest.json")), manifest.getString("v1FreezeId"))
+        val files = manifest.getJSONObject("files")
+        for (name in files.keys()) assertEquals(name, files.getString(name), digest(fixture(name, "v2")))
+    }
+
     @Test fun `canonical hashes match both report fixtures`() {
-        val manifest = JSONObject(String(fixture("manifest.json"), Charsets.UTF_8))
-        val hashes = manifest.getJSONObject("canonicalReportHashes")
-        for (name in hashes.keys()) {
-            val report = JSONObject(String(fixture(name), Charsets.UTF_8))
-            assertEquals(name, hashes.getString(name), reportHash(report))
+        for (version in listOf("v1", "v2")) {
+            val manifest = JSONObject(String(fixture("manifest.json", version), Charsets.UTF_8))
+            val hashes = manifest.getJSONObject("canonicalReportHashes")
+            for (name in hashes.keys()) {
+                val report = JSONObject(String(fixture(name, version), Charsets.UTF_8))
+                assertEquals(name, hashes.getString(name), reportHash(report))
+            }
         }
     }
 

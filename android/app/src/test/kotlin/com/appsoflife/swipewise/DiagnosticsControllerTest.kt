@@ -75,24 +75,30 @@ class DiagnosticsControllerTest {
         var now = System.currentTimeMillis()
         var uptime = 1_000_000L
         var bootCount = 1
-        var processId = "process-one"
-        var processStart = uptime
         override fun wall() = now
         override fun elapsed() = uptime
         override fun boot() = bootCount
-        override fun process() = processId
-        override fun processStartElapsed() = processStart
         fun advance(ms: Long) { now += ms; uptime += ms }
     }
     private fun claimController(clock: FakeClaimClock): DiagnosticsController {
-        controller = DiagnosticsController(database, origin, writer, clock)
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
         controller.configure(1, origin, DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         completeAttempt(987654321)
         drain()
-        assertNotNull(controller.freezePendingReport(header()))
-        clock.now = System.currentTimeMillis()
+        assertNotNull(freeze())
         return controller
     }
+    /** Freezes everything pending; returns the newest report, or null when nothing was made. */
+    private fun freeze(): String? {
+        if (controller.freezePendingReports(header()) == 0) return null
+        return database.readableDatabase.rawQuery("SELECT report_id FROM outbox ORDER BY rowid DESC LIMIT 1", null)
+            .use { if (it.moveToFirst()) it.getString(0) else null }
+    }
+    private fun payload(id: String): ByteArray? =
+        database.readableDatabase.rawQuery("SELECT payload FROM outbox WHERE report_id=?", arrayOf(id))
+            .use { if (it.moveToFirst()) it.getBlob(0) else null }
+    private fun frozenContent(id: String) =
+        org.json.JSONObject(String(requireNotNull(payload(id)), Charsets.UTF_8)).getJSONObject("content")
 
     @Test fun `default is on but observation requires configuration and affirmative disclosure`() {
         val initial = controller.getState()
@@ -107,11 +113,15 @@ class DiagnosticsControllerTest {
         observe()
         queued.removeAt(0).run()
         assertEquals(1, count("health_events"))
+        val map = controller.getState().toMap()
         assertEquals(
             setOf("sharingPreference", "disclosureRequired", "effectiveCollection", "blockedReason",
-                "pendingReports", "deletionReceipts", "uploadStatus", "deletionStatus"),
-            controller.getState().toMap().keys,
+                "pendingAttempts", "pendingReports", "deletionReceipts", "deletionStatus",
+                "budgetRemaining", "nextAvailableAt", "lastUpload"),
+            map.keys,
         )
+        assertEquals(mapOf("state" to "idle", "finishedAt" to null, "failureReason" to null), map["lastUpload"])
+        assertEquals(8, map["budgetRemaining"])
         assertTrue(File(context.noBackupFilesDir, "diagnostics-v1.db").exists())
         assertFalse(context.getDatabasePath("diagnostics-v1.db").exists())
     }
@@ -143,15 +153,11 @@ class DiagnosticsControllerTest {
     @Test fun `signout clears content but retains receipts and explicit off`() {
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         val db = database.writableDatabase
-        db.insertOrThrow("outbox", null, ContentValues().apply {
-            put("report_id", "test")
-            put("generation", 1)
-            put("captured_at", 1)
-        })
         db.insertOrThrow("receipts", null, ContentValues().apply {
             put("report_id", "test")
             put("capability", ByteArray(32))
             put("retain_until", Long.MAX_VALUE)
+            put("sent", 1)
         })
         observe()
         queued.removeAt(0).run()
@@ -204,28 +210,6 @@ class DiagnosticsControllerTest {
         assertTrue(configure(DiagnosticsController.DisclosureAction.NONE).effectiveCollection)
     }
 
-    @Test fun `health writes prune old entries and cap retained rows`() {
-        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
-        val db = database.writableDatabase
-        db.insertOrThrow("health_events", null, ContentValues().apply {
-            put("generation", 1)
-            // Relative to now, so this fixture does not expire with calendar time.
-            put("captured_at", System.currentTimeMillis() - 49L * 60 * 60 * 1000)
-            put("discovery", "unknown")
-            put("registration", "unknown")
-            put("cache", "unknown")
-            put("incomplete", 0)
-        })
-        repeat(501) { observe() }
-        queued.toList().forEach { it.run() }
-        queued.clear()
-        assertEquals(500, count("health_events"))
-        db.rawQuery("SELECT COUNT(*) FROM health_events WHERE discovery='unknown'", null).use {
-            it.moveToFirst()
-            assertEquals(0, it.getInt(0))
-        }
-    }
-
     @Test fun `observation submitted before cold bootstrap completes is recorded off caller`() {
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         database.close()
@@ -274,9 +258,9 @@ class DiagnosticsControllerTest {
         val stop = java.util.concurrent.atomic.AtomicBoolean(false)
         val calls = 20_000
         try {
-            val mutations = pool.submit { while (!stop.get()) { controller.sendNow(); running.countDown() } }
+            val mutations = pool.submit { while (!stop.get()) { controller.deleteSent(); running.countDown() } }
             assertTrue(running.await(10, java.util.concurrent.TimeUnit.SECONDS))
-            repeat(calls) { observe() } // every call overlaps the sendNow loop
+            repeat(calls) { observe() } // every call overlaps the deleteSent loop
             stop.set(true)
             mutations.get()
         } finally {
@@ -284,7 +268,7 @@ class DiagnosticsControllerTest {
         }
         assertEquals(calls, submitted.size)
         submitted.take(3).forEach { it.run() }
-        assertEquals(3, count("health_events"))
+        assertEquals(1, count("health_events"))
     }
 
     @Test fun `attempts cannot capture before disclosure or after revocation`() {
@@ -310,34 +294,21 @@ class DiagnosticsControllerTest {
         }
         controller.finishAttempt(987654321L, DiagnosticsReport.Outcome.SUPPRESSED_MUTED, DiagnosticsReport.Notification.NOT_ATTEMPTED)
         drain()
-        val batch = controller.selectAttemptBatch()
-        assertTrue(batch.incomplete)
-        assertEquals(2, batch.droppedEvents)
-        assertEquals(1, batch.observedAttempts)
-        val attempt = batch.attempts.getJSONObject(0)
-        assertFalse(attempt.toString().contains("987654321"))
-        assertEquals(20, attempt.getJSONArray("events").length())
-        assertTrue(attempt.getBoolean("incomplete"))
-        assertEquals("suppressed_muted", attempt.getString("outcome"))
         database.readableDatabase.rawQuery("SELECT dropped_events FROM attempts", null).use {
             it.moveToFirst()
             assertEquals(2, it.getInt(0))
         }
-        assertNotEquals(attempt.getString("attemptId"), controller.selectAttempts().getJSONObject(0).getString("attemptId"))
-    }
-
-    @Test fun `selection is limited to 32 and expires old attempts`() {
-        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
-        repeat(33) { controller.beginAttempt(it.toLong(), start()) }
-        drain()
-        assertEquals(32, controller.selectAttempts().length())
-        // Relative to now to avoid calendar-dependent tests.
-        database.writableDatabase.execSQL("UPDATE attempts SET captured_at=? WHERE token=0",
-            arrayOf(System.currentTimeMillis() - 49L * 60 * 60 * 1000))
-        assertEquals(32, controller.selectAttempts().length())
-        controller.beginAttempt(40, start())
-        drain()
-        assertEquals(33, count("attempts"))
+        val id = requireNotNull(freeze())
+        assertFalse(String(requireNotNull(payload(id)), Charsets.UTF_8).contains("987654321"))
+        val content = frozenContent(id)
+        val health = content.getJSONObject("health")
+        assertTrue(health.getBoolean("incomplete"))
+        assertEquals(2, health.getInt("droppedEvents"))
+        assertEquals(1, health.getInt("observedAttempts"))
+        val attempt = content.getJSONArray("attempts").getJSONObject(0)
+        assertEquals(20, attempt.getJSONArray("events").length())
+        assertTrue(attempt.getBoolean("incomplete"))
+        assertEquals("suppressed_muted", attempt.getString("outcome"))
     }
 
     @Test fun `attempt capacity is uniform and counts dropped attempts`() {
@@ -359,7 +330,7 @@ class DiagnosticsControllerTest {
                 put("report_id", "00000000-0000-4000-8000-%012d".format(n))
                 put("capability", ByteArray(32) { n.toByte() })
                 put("retain_until", Long.MAX_VALUE)
-                put("last_claim", "transmitted") // never-sent receipts are deleted locally
+                put("sent", 1) // never-sent receipts are deleted locally
             })
         }
         controller.revokeForSignOut()
@@ -377,46 +348,6 @@ class DiagnosticsControllerTest {
         assertEquals(33, count("receipts"))
     }
 
-    @Test fun `freeze atomically consumes observations and retains immutable receipt on opt out`() {
-        controller.beginAttempt(987654321L, start())
-        assertNull(controller.freezePendingReport(header()))
-        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
-        completeAttempt(987654321L)
-        observe()
-        drain()
-        val before = System.currentTimeMillis()
-        val reportId = requireNotNull(controller.freezePendingReport(header()))
-        val payload = requireNotNull(controller.pendingReportBytes(reportId))
-        val report = org.json.JSONObject(String(payload, Charsets.UTF_8))
-        assertEquals(reportId, report.getString("reportId"))
-        assertFalse(String(payload, Charsets.UTF_8).contains("987654321"))
-        assertEquals(1, report.getJSONObject("content").getJSONArray("attempts").length())
-        assertEquals(0, count("attempts"))
-        assertEquals(0, count("health_events"))
-        assertEquals(1, count("receipts"))
-        database.readableDatabase.rawQuery("SELECT capability, retain_until FROM receipts WHERE report_id=?", arrayOf(reportId)).use {
-            assertTrue(it.moveToFirst())
-            assertEquals(32, it.getBlob(0).size)
-            val encoded = android.util.Base64.encodeToString(it.getBlob(0),
-                android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
-            assertEquals(report.getString("deletionCapability"), encoded)
-            assertTrue(it.getLong(1) >= before + 92L * 24 * 60 * 60 * 1000 + 60 * 60 * 1000)
-        }
-        payload[0] = 0
-        assertNotEquals(0, requireNotNull(controller.pendingReportBytes(reportId))[0].toInt())
-        assertNull(controller.freezePendingReport(header()))
-        completeAttempt(42)
-        drain()
-        val second = requireNotNull(controller.freezePendingReport(header()))
-        assertNotEquals(reportId, second)
-        assertEquals(2, count("receipts"))
-        controller.setSharing(false)
-        assertNull(controller.pendingReportBytes(reportId))
-        assertEquals(2, count("receipts"))
-        controller.revokeForSignOut()
-        assertEquals(2, count("receipts"))
-    }
-
     @Test fun `receipt insert failure rolls back outbox and consumption`() {
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         completeAttempt(1)
@@ -425,82 +356,13 @@ class DiagnosticsControllerTest {
         database.writableDatabase.execSQL(
             "CREATE TRIGGER reject_receipt BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT, 'test'); END",
         )
-        assertThrows(android.database.SQLException::class.java) { controller.freezePendingReport(header()) }
+        assertThrows(android.database.SQLException::class.java) { freeze() }
         assertEquals(1, count("attempts"))
         assertEquals(1, count("health_events"))
         assertEquals(0, count("outbox"))
         assertEquals(0, count("receipts"))
         database.writableDatabase.execSQL("DROP TRIGGER reject_receipt")
-        assertNotNull(controller.freezePendingReport(header()))
-    }
-
-    @Test fun `freeze limits attempts and leaves remaining outcomes for later report`() {
-        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
-        repeat(33) { completeAttempt(it.toLong()) }
-        drain()
-        val first = requireNotNull(controller.freezePendingReport(header()))
-        val json = org.json.JSONObject(String(requireNotNull(controller.pendingReportBytes(first)), Charsets.UTF_8))
-        assertEquals(32, json.getJSONObject("content").getJSONArray("attempts").length())
-        assertEquals(32, json.getJSONObject("content").getJSONObject("health").getInt("observedAttempts"))
-        assertEquals(1, count("attempts"))
-        val second = requireNotNull(controller.freezePendingReport(header()))
-        assertNotEquals(first, second)
-        val secondJson = org.json.JSONObject(String(requireNotNull(controller.pendingReportBytes(second)), Charsets.UTF_8))
-        assertEquals(1, secondJson.getJSONObject("content").getJSONObject("health").getInt("observedAttempts"))
-        assertEquals(0, count("attempts"))
-    }
-
-    @Test fun `oversized selection trims deterministically and keeps remaining attempts`() {
-        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
-        repeat(32) { token ->
-            controller.beginAttempt(token.toLong(), start())
-            repeat(20) { elapsed ->
-                controller.observeAttemptEvent(token.toLong(), DiagnosticsReport.Event(
-                    DiagnosticsReport.Stage.ACQUISITION_RESULT, elapsed,
-                    check = DiagnosticsReport.Check.RECHECK, scheduledDelayMs = 30_000, acquisitionMs = 8_000,
-                    fixAge = DiagnosticsReport.FixAge.S15_60, fixAccuracy = DiagnosticsReport.FixAccuracy.M0_25,
-                    acquisitionCompletion = DiagnosticsReport.AcquisitionCompletion.ACTIVE_UPDATE,
-                    outcome = DiagnosticsReport.Outcome.VERIFIED, capabilities = start().capabilities,
-                ))
-            }
-            if (token == 31) {
-                controller.observeAttemptEvent(token.toLong(), DiagnosticsReport.Event(DiagnosticsReport.Stage.ALARM, 20))
-            }
-            controller.finishAttempt(token.toLong(), DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.NOT_ATTEMPTED)
-        }
-        drain()
-        val id = requireNotNull(controller.freezePendingReport(header()))
-        val bytes = requireNotNull(controller.pendingReportBytes(id))
-        val content = org.json.JSONObject(String(bytes, Charsets.UTF_8)).getJSONObject("content")
-        assertTrue(bytes.size <= 65_536)
-        assertTrue(content.getJSONObject("health").getBoolean("incomplete"))
-        assertEquals(content.getJSONArray("attempts").length(), content.getJSONObject("health").getInt("observedAttempts"))
-        assertEquals(0, content.getJSONObject("health").getInt("droppedEvents"))
-        assertTrue(content.getJSONArray("attempts").length() in 1..31)
-        assertEquals(32 - content.getJSONArray("attempts").length(), count("attempts"))
-        var totalEventsDropped = 0
-        var totalAttempts = content.getJSONArray("attempts").length()
-        while (count("attempts") > 0) {
-            val next = requireNotNull(controller.freezePendingReport(header()))
-            val nextContent = org.json.JSONObject(String(requireNotNull(controller.pendingReportBytes(next)), Charsets.UTF_8))
-                .getJSONObject("content")
-            totalEventsDropped += nextContent.getJSONObject("health").getInt("droppedEvents")
-            totalAttempts += nextContent.getJSONArray("attempts").length()
-        }
-        assertEquals(32, totalAttempts)
-        assertEquals(1, totalEventsDropped)
-    }
-
-    @Test fun `expired pending bytes are inaccessible while receipt remains`() {
-        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
-        completeAttempt(1)
-        drain()
-        val id = requireNotNull(controller.freezePendingReport(header()))
-        database.writableDatabase.execSQL("UPDATE outbox SET expires_at=? WHERE report_id=?",
-            arrayOf<Any>(System.currentTimeMillis() - 1, id))
-        assertNull(controller.pendingReportBytes(id))
-        assertEquals(0, count("outbox"))
-        assertEquals(1, count("receipts"))
+        assertNotNull(freeze())
     }
 
     @Test fun `stale stored rows cannot be frozen without current disclosure`() {
@@ -510,7 +372,7 @@ class DiagnosticsControllerTest {
             put("discovery", "unknown"); put("registration", "unknown"); put("cache", "unknown")
             put("incomplete", 0)
         })
-        assertNull(controller.freezePendingReport(header()))
+        assertNull(freeze())
         assertEquals(1, count("health_events"))
         assertEquals(0, count("outbox"))
         assertEquals(0, count("receipts"))
@@ -525,168 +387,25 @@ class DiagnosticsControllerTest {
                 put("report_id", "00000000-0000-4000-8000-%012d".format(n))
                 put("capability", ByteArray(32) { n.toByte() })
                 put("retain_until", Long.MAX_VALUE)
+                put("sent", 1)
             })
         }
-        assertNull(controller.freezePendingReport(header()))
+        assertNull(freeze())
         assertEquals(DiagnosticsDatabase.MAX_RECEIPTS, count("receipts"))
         assertEquals(1, count("attempts"))
         assertEquals(0, count("outbox"))
-    }
-
-    @Test fun `claim persists receipt first and retries consume durable budget`() {
-        val clock = FakeClaimClock()
-        claimController(clock)
-        repeat(8) { n ->
-            val claim = requireNotNull(controller.claimNextReport())
-            assertEquals(30_000, claim.deadlineWallMillis - clock.now)
-            assertTrue(controller.canStartClaim(claim))
-            assertEquals("sending", controller.getState().uploadStatus)
-            val bytes = claim.bytes()
-            bytes[0] = 0
-            assertNotEquals(0, claim.bytes()[0].toInt())
-            database.readableDatabase.rawQuery("SELECT last_claim FROM receipts WHERE report_id=?", arrayOf(claim.reportId)).use {
-                assertTrue(it.moveToFirst())
-                assertEquals(claim.leaseId, it.getString(0))
-            }
-            controller.completeClaim(claim, DiagnosticsController.ClaimResult.RETRY)
-            database.readableDatabase.rawQuery("SELECT count FROM transmission_budget", null).use {
-                assertTrue(it.moveToFirst())
-                assertEquals(n + 1, it.getInt(0))
-            }
-        }
-        assertNull(controller.claimNextReport())
-        assertEquals("budget_exhausted", controller.getState().uploadStatus)
-        controller = DiagnosticsController(database, origin, writer, clock)
-        assertNull(controller.claimNextReport())
-        clock.now -= 1
-        assertNull(controller.claimNextReport())
-        clock.now += 1
-        clock.advance(24L * 60 * 60 * 1000)
-        assertNotNull(controller.claimNextReport())
-    }
-
-    @Test fun `claim is exclusive and stale lease is recoverable after deadline`() {
-        val clock = FakeClaimClock()
-        claimController(clock)
-        val start = java.util.concurrent.CountDownLatch(1)
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
-        try {
-            val results = (0..1).map { pool.submit<DiagnosticsController.ReportClaim?> { start.await(); controller.claimNextReport() } }
-            start.countDown()
-            val claims = results.mapNotNull { it.get() }
-            assertEquals(1, claims.size)
-            assertNull(controller.claimNextReport())
-            clock.advance(30_000)
-            assertFalse(controller.canStartClaim(claims.single()))
-            val replacement = requireNotNull(controller.claimNextReport())
-            assertNotEquals(claims.single().leaseId, replacement.leaseId)
-            controller.completeClaim(claims.single(), DiagnosticsController.ClaimResult.TERMINAL)
-            assertTrue(controller.canStartClaim(replacement))
-        } finally {
-            pool.shutdownNow()
-        }
-    }
-
-    @Test fun `reboot and signout preserve budget and lost ack receipt`() {
-        val clock = FakeClaimClock()
-        claimController(clock)
-        val claim = requireNotNull(controller.claimNextReport())
-        controller = DiagnosticsController(database, origin, writer, clock)
-        assertNull(controller.claimNextReport())
-        clock.bootCount++
-        clock.uptime = 1000
-        val retry = requireNotNull(controller.claimNextReport())
-        assertEquals(claim.reportId, retry.reportId)
-        controller.revokeForSignOut()
-        assertFalse(controller.canStartClaim(retry))
-        assertNull(controller.claimNextReport())
-        assertEquals(1, count("receipts"))
-        assertFalse(controller.acknowledgeClaim(retry, "wrong", 2_000_000_000))
-        assertTrue(controller.acknowledgeClaim(retry, retry.reportId, 2_000_000_000))
-        assertEquals(1, count("receipts"))
-        database.readableDatabase.rawQuery("SELECT count FROM transmission_budget", null).use {
-            it.moveToFirst()
-            assertEquals(2, it.getInt(0))
-        }
-    }
-
-    @Test fun `missing receipt blocks claim and terminal completion retains capability`() {
-        val clock = FakeClaimClock()
-        claimController(clock)
-        database.writableDatabase.delete("receipts", null, null)
-        assertNull(controller.claimNextReport())
-        database.writableDatabase.delete("outbox", null, null)
-        completeAttempt(2)
-        drain()
-        assertNotNull(controller.freezePendingReport(header()))
-        clock.now = System.currentTimeMillis()
-        val claim = requireNotNull(controller.claimNextReport())
-        controller.completeClaim(claim, DiagnosticsController.ClaimResult.TERMINAL)
-        assertEquals(0, count("outbox"))
-        assertEquals(1, count("receipts"))
-    }
-
-    @Test fun `forward wall jump cannot reset budget without monotonic passage or across reboot`() {
-        val clock = FakeClaimClock()
-        claimController(clock)
-        repeat(8) {
-            val claim = requireNotNull(controller.claimNextReport())
-            controller.completeClaim(claim, DiagnosticsController.ClaimResult.RETRY)
-        }
-        clock.now += 24L * 60 * 60 * 1000
-        assertNull(controller.claimNextReport())
-        clock.bootCount++
-        clock.uptime = 0
-        assertNull(controller.claimNextReport())
-        assertEquals("budget_exhausted", controller.getState().uploadStatus)
-        database.readableDatabase.rawQuery("SELECT count FROM transmission_budget", null).use {
-            it.moveToFirst()
-            assertEquals(8, it.getInt(0))
-        }
     }
 
     @Test fun `claim and budget roll back if receipt marker cannot persist`() {
         val clock = FakeClaimClock()
         claimController(clock)
         database.writableDatabase.execSQL(
-            "CREATE TRIGGER reject_claim BEFORE UPDATE OF last_claim ON receipts BEGIN SELECT RAISE(ABORT, 'test'); END",
+            "CREATE TRIGGER reject_claim BEFORE UPDATE OF sent ON receipts BEGIN SELECT RAISE(ABORT, 'test'); END",
         )
         assertThrows(android.database.SQLException::class.java) { controller.claimNextReport() }
-        assertEquals(0, count("transmission_budget"))
-        database.readableDatabase.rawQuery("SELECT lease_id FROM outbox", null).use {
-            assertTrue(it.moveToFirst())
-            assertTrue(it.isNull(0))
-        }
+        assertEquals(0, count("budget_claims"))
         database.writableDatabase.execSQL("DROP TRIGGER reject_claim")
         assertNotNull(controller.claimNextReport())
-    }
-
-    @Test fun `off blocks later claims and old ack cannot acknowledge a replacement claim`() {
-        val clock = FakeClaimClock()
-        claimController(clock)
-        val old = requireNotNull(controller.claimNextReport())
-        controller.completeClaim(old, DiagnosticsController.ClaimResult.RETRY)
-        val replacement = requireNotNull(controller.claimNextReport())
-        assertFalse(controller.acknowledgeClaim(old, old.reportId, 2_000_000_000))
-        assertEquals(1, count("outbox"))
-        controller.setSharing(false)
-        assertNull(controller.claimNextReport())
-        assertFalse(controller.canStartClaim(replacement))
-        assertTrue(controller.acknowledgeClaim(replacement, replacement.reportId, 2_000_000_000))
-        assertEquals(1, count("receipts"))
-    }
-
-    @Test fun `claim deadline is bounded by content expiry`() {
-        val clock = FakeClaimClock()
-        claimController(clock)
-        database.writableDatabase.execSQL("UPDATE outbox SET expires_at=?", arrayOf(clock.now + 1000))
-        val claim = requireNotNull(controller.claimNextReport())
-        assertEquals(clock.now + 1000, claim.deadlineWallMillis)
-        assertTrue(controller.canStartClaim(claim))
-        clock.advance(1000)
-        assertFalse(controller.canStartClaim(claim))
-        assertNull(controller.claimNextReport())
-        assertEquals(1, count("receipts"))
     }
 
     @Test fun `stale same-generation content cannot be claimed after off`() {
@@ -698,33 +417,14 @@ class DiagnosticsControllerTest {
         val id = "00000000-0000-4000-8000-000000000099"
         db.insertOrThrow("outbox", null, ContentValues().apply {
             put("report_id", id); put("generation", generation); put("captured_at", clock.now)
-            put("expires_at", clock.now + 60_000); put("payload", byteArrayOf(1))
+            put("expires_at", clock.now + 60_000); put("payload", byteArrayOf(1)); put("batch_id", "stale")
         })
         db.insertOrThrow("receipts", null, ContentValues().apply {
             put("report_id", id); put("capability", ByteArray(32))
             put("retain_until", clock.now + 93L * 24 * 60 * 60 * 1000)
         })
         assertNull(controller.claimNextReport())
-        assertEquals(0, count("transmission_budget"))
-    }
-
-    @Test fun `unknown boot recovers stale lease after bounded fresh process wait`() {
-        val clock = FakeClaimClock()
-        clock.bootCount = -1
-        claimController(clock)
-        val first = requireNotNull(controller.claimNextReport())
-        // Simulate a fresh process with an unknown boot and a reset monotonic clock.
-        clock.processId = "process-two"
-        clock.uptime = 0
-        clock.processStart = 0
-        controller = DiagnosticsController(database, origin, writer, clock)
-        assertNull(controller.claimNextReport())
-        clock.advance(29_999)
-        assertNull(controller.claimNextReport())
-        clock.advance(1)
-        val next = requireNotNull(controller.claimNextReport())
-        assertEquals(first.reportId, next.reportId)
-        assertNotEquals(first.leaseId, next.leaseId)
+        assertEquals(0, count("budget_claims"))
     }
 
     @Test fun `live unfinished attempt waits for deadline then freezes incomplete after restart`() {
@@ -735,47 +435,13 @@ class DiagnosticsControllerTest {
         drain()
         controller = DiagnosticsController(database, origin, writer, clock)
         controller.getState()
-        assertNull(controller.freezePendingReport(header()))
+        assertNull(freeze())
         clock.uptime += 5001
-        val id = requireNotNull(controller.freezePendingReport(header()))
-        val content = org.json.JSONObject(String(requireNotNull(controller.pendingReportBytes(id)), Charsets.UTF_8)).getJSONObject("content")
+        val id = requireNotNull(freeze())
+        val content = frozenContent(id)
         assertTrue(content.getJSONObject("health").getBoolean("incomplete"))
         assertTrue(content.getJSONArray("attempts").getJSONObject(0).getBoolean("incomplete"))
         assertEquals("incomplete", content.getJSONArray("attempts").getJSONObject(0).getString("outcome"))
-    }
-
-    @Test fun `safe receipt expiry recovers capacity and respects elapsed and rollback`() {
-        val clock = FakeClaimClock()
-        controller = DiagnosticsController(database, origin, writer, clock)
-        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
-        val horizon = 92L * 24 * 60 * 60 * 1000 + 60 * 60 * 1000 + 60_000
-        controller.getState()
-        val credit = database.readableDatabase.rawQuery("SELECT total_elapsed FROM retention_clock", null).use {
-            it.moveToFirst(); it.getLong(0)
-        }
-        repeat(DiagnosticsDatabase.MAX_RECEIPTS) { n ->
-            database.writableDatabase.insertOrThrow("receipts", null, ContentValues().apply {
-                put("report_id", "00000000-0000-4000-8000-%012d".format(n))
-                put("capability", ByteArray(32)); put("retain_until", clock.now + horizon)
-                put("created_wall", clock.now); put("created_elapsed", clock.uptime); put("created_boot", clock.bootCount)
-                put("created_credit", credit)
-                put("delete_requested", n % 2)
-            })
-        }
-        completeAttempt(1)
-        drain()
-        assertNull(controller.freezePendingReport(header()))
-        clock.now += horizon + 1
-        controller.getState()
-        assertEquals(DiagnosticsDatabase.MAX_RECEIPTS, count("receipts")) // wall advance alone is not proof
-        clock.now -= horizon + 1
-        clock.uptime += horizon + 1
-        controller.getState()
-        assertEquals(DiagnosticsDatabase.MAX_RECEIPTS, count("receipts")) // rollback cannot expire them
-        clock.now += horizon + 1
-        controller.getState()
-        assertEquals(0, count("receipts"))
-        assertNotNull(controller.freezePendingReport(header()))
     }
 
     @Test fun `expired unfinished attempts become counted incomplete drops`() {
@@ -786,36 +452,18 @@ class DiagnosticsControllerTest {
         drain()
         database.writableDatabase.execSQL("UPDATE attempts SET captured_at=?",
             arrayOf(System.currentTimeMillis() - 49L * 60 * 60 * 1000))
-        val id = requireNotNull(controller.freezePendingReport(header()))
-        val content = org.json.JSONObject(String(requireNotNull(controller.pendingReportBytes(id)), Charsets.UTF_8)).getJSONObject("content")
+        val id = requireNotNull(freeze())
+        val content = frozenContent(id)
         assertEquals(0, content.getJSONArray("attempts").length())
         assertEquals(1, content.getJSONObject("health").getInt("droppedAttempts"))
         assertTrue(content.getJSONObject("health").getBoolean("incomplete"))
     }
 
-    @Test fun `lost ack receipt waits full monotonic horizon after reboot before expiry`() {
+    @Test fun `receipts with pending content never prune`() {
         val clock = FakeClaimClock()
         claimController(clock)
-        val claim = requireNotNull(controller.claimNextReport())
-        controller.completeClaim(claim, DiagnosticsController.ClaimResult.RETRY)
-        database.writableDatabase.execSQL("UPDATE outbox SET expires_at=?", arrayOf(System.currentTimeMillis() - 1))
-        val horizon = 92L * 24 * 60 * 60 * 1000 + 60 * 60 * 1000 + 60_000
-        clock.now += horizon + 5000
-        clock.bootCount++
-        clock.uptime = 100
+        database.writableDatabase.execSQL("UPDATE receipts SET retain_until=?", arrayOf<Any>(clock.now - 1))
         controller.getState()
-        assertEquals(1, count("receipts"))
-        clock.advance(horizon)
-        controller.getState()
-        assertEquals(0, count("receipts"))
-    }
-
-    @Test fun `unexpired receipts and receipts with pending content never prune`() {
-        val clock = FakeClaimClock()
-        claimController(clock)
-        val horizon = 92L * 24 * 60 * 60 * 1000 + 60 * 60 * 1000 + 60_000
-        clock.advance(horizon + 5000)
-        controller.getState() // Real-clock outbox still exists; simulated wall cannot erase its receipt.
         assertEquals(1, count("outbox"))
         assertEquals(1, count("receipts"))
     }
@@ -828,29 +476,11 @@ class DiagnosticsControllerTest {
         drain()
         clock.bootCount++
         clock.uptime = 100
-        val id = requireNotNull(controller.freezePendingReport(header()))
-        val content = org.json.JSONObject(String(requireNotNull(controller.pendingReportBytes(id)), Charsets.UTF_8)).getJSONObject("content")
+        val id = requireNotNull(freeze())
+        val content = frozenContent(id)
         assertTrue(content.getJSONArray("attempts").getJSONObject(0).getBoolean("incomplete"))
     }
 
-    @Test fun `receipt elapsed credit accumulates conservatively across reboots`() {
-        val clock = FakeClaimClock()
-        claimController(clock)
-        database.writableDatabase.delete("outbox", null, null)
-        val horizon = 92L * 24 * 60 * 60 * 1000 + 60 * 60 * 1000 + 60_000
-        clock.advance(horizon / 2)
-        controller.getState()
-        assertEquals(1, count("receipts"))
-        clock.bootCount++
-        val nextUptime = horizon - horizon / 2 + 10_000
-        clock.now += nextUptime
-        clock.uptime = nextUptime
-        controller.getState()
-        assertEquals(0, count("receipts"))
-    }
-
-    private fun frozenContent(id: String) =
-        org.json.JSONObject(String(requireNotNull(controller.pendingReportBytes(id)), Charsets.UTF_8)).getJSONObject("content")
     private fun rejectEvent(token: Long) {
         rejectWrites = true
         controller.observeAttemptEvent(token, DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0))
@@ -865,13 +495,13 @@ class DiagnosticsControllerTest {
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         controller.beginAttempt(7, start()) // queued, not yet run
         rejectEvent(7) // writer queue full
-        val dropOnly = frozenContent(requireNotNull(controller.freezePendingReport(header())))
+        val dropOnly = frozenContent(requireNotNull(freeze()))
         assertEquals(0, dropOnly.getJSONArray("attempts").length())
         assertEquals(1, dropOnly.getJSONObject("health").getInt("droppedEvents"))
         controller.finishAttempt(7, DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.NOT_ATTEMPTED)
         completeAttempt(8) // begun after the rejection: unaffected
         drain()
-        val content = frozenContent(requireNotNull(controller.freezePendingReport(header())))
+        val content = frozenContent(requireNotNull(freeze()))
         val attempts = content.getJSONArray("attempts")
         assertEquals(2, attempts.length())
         assertTrue(attempts.getJSONObject(0).getBoolean("incomplete"))
@@ -887,12 +517,12 @@ class DiagnosticsControllerTest {
         controller.setSharing(true)
         controller.beginAttempt(8, start()) // new generation, queued
         rejectEvent(8)
-        val dropOnly = frozenContent(requireNotNull(controller.freezePendingReport(header())))
+        val dropOnly = frozenContent(requireNotNull(freeze()))
         assertEquals(1, dropOnly.getJSONObject("health").getInt("droppedEvents")) // revoked drop not counted
         controller.finishAttempt(8, DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.NOT_ATTEMPTED)
         completeAttempt(9)
         drain() // revoked begin(7) is discarded
-        val content = frozenContent(requireNotNull(controller.freezePendingReport(header())))
+        val content = frozenContent(requireNotNull(freeze()))
         val attempts = content.getJSONArray("attempts")
         assertEquals(2, attempts.length())
         assertTrue(attempts.getJSONObject(0).getBoolean("incomplete"))
@@ -909,7 +539,7 @@ class DiagnosticsControllerTest {
             arrayOf<Any>(currentGeneration(), System.currentTimeMillis() - 49L * 60 * 60 * 1000),
         )
         rejectEvent(1)
-        val health = frozenContent(requireNotNull(controller.freezePendingReport(header()))).getJSONObject("health")
+        val health = frozenContent(requireNotNull(freeze())).getJSONObject("health")
         assertEquals(1, health.getInt("droppedEvents"))
         assertEquals(0, health.getInt("droppedAttempts")) // the expired count is not resurrected
         assertTrue(health.getBoolean("incomplete"))
@@ -927,7 +557,7 @@ class DiagnosticsControllerTest {
         // Only the older row ages past retention; the recent rejection must not go with it.
         database.writableDatabase.execSQL("UPDATE attempt_counts SET captured_at=? WHERE captured_at<?",
             arrayOf<Any>(System.currentTimeMillis() - 49L * 60 * 60 * 1000, System.currentTimeMillis() - 60L * 60 * 1000))
-        val health = frozenContent(requireNotNull(controller.freezePendingReport(header()))).getJSONObject("health")
+        val health = frozenContent(requireNotNull(freeze())).getJSONObject("health")
         assertEquals(1, health.getInt("droppedEvents"))
         assertEquals(0, health.getInt("droppedAttempts"))
         assertTrue(health.getBoolean("incomplete"))
@@ -941,7 +571,7 @@ class DiagnosticsControllerTest {
         observe() // flushes the health drop into the counters
         completeAttempt(1)
         drain()
-        val content = frozenContent(requireNotNull(controller.freezePendingReport(header())))
+        val content = frozenContent(requireNotNull(freeze()))
         assertFalse(content.getJSONArray("attempts").getJSONObject(0).getBoolean("incomplete"))
         assertTrue(content.getJSONObject("health").getBoolean("incomplete")) // dropped content is still reported
     }
@@ -949,12 +579,10 @@ class DiagnosticsControllerTest {
     @Test fun `delete sent removes never transmitted receipts locally`() {
         val clock = FakeClaimClock()
         claimController(clock)
+        val sent = requireNotNull(controller.claimNextReport())
         completeAttempt(2)
         drain()
-        assertNotNull(controller.freezePendingReport(header()))
-        clock.now = System.currentTimeMillis()
-        val sent = requireNotNull(controller.claimNextReport())
-        controller.completeClaim(sent, DiagnosticsController.ClaimResult.RETRY)
+        assertNotNull(freeze())
         val state = controller.deleteSent()
         assertEquals(0, count("outbox"))
         assertEquals(1, state.deletionReceipts)
@@ -973,4 +601,396 @@ class DiagnosticsControllerTest {
             assertEquals(clock.now, it.getLong(0))
         }
     }
+    @Test fun `health keeps only the latest summary but folds earlier incompleteness`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        controller.observeHealth(DiagnosticsController.Discovery.AVAILABLE, DiagnosticsController.Registration.PARTIAL,
+            DiagnosticsController.Cache.MISS, true)
+        repeat(501) { observe() }
+        drain()
+        assertEquals(1, count("health_events"))
+        database.readableDatabase.rawQuery("SELECT discovery, incomplete FROM health_events", null).use {
+            it.moveToFirst()
+            assertEquals("cache_only", it.getString(0))
+            assertEquals(1, it.getInt(1))
+        }
+    }
+
+    @Test fun `legacy inspection rows stay capped at 500 and never make a report alone`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        repeat(501) { controller.observeLegacy(ArrivalDiagnostics.Event.BOOT) }
+        drain()
+        assertEquals(500, count("health_events"))
+        assertNull(freeze())
+    }
+
+    @Test fun `one freeze packages every pending attempt in order with minute offsets`() {
+        val clock = FakeClaimClock()
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        repeat(100) {
+            completeAttempt(it.toLong())
+            drain()
+            clock.advance(61_000)
+        }
+        assertEquals(100, controller.getState().pendingAttempts)
+        assertEquals(1, controller.freezePendingReports(header()))
+        assertEquals(1, count("outbox"))
+        assertEquals(0, count("attempts"))
+        val content = frozenContent(requireNotNull(freeze() ?: database.readableDatabase
+            .rawQuery("SELECT report_id FROM outbox", null).use { it.moveToFirst(); it.getString(0) }))
+        val attempts = content.getJSONArray("attempts")
+        assertEquals(100, attempts.length())
+        assertEquals(100, content.getJSONObject("health").getInt("observedAttempts"))
+        assertFalse(content.getJSONObject("health").getBoolean("incomplete"))
+        val offsets = (0 until 100).map { attempts.getJSONObject(it).getInt("startedOffsetSeconds") }
+        assertTrue(offsets.all { it % 60 == 0 })
+        assertEquals(offsets.sortedDescending(), offsets) // oldest first
+        // Attempt i started (100 - i) × 61 s before capture.
+        assertEquals(60, offsets.last())
+        assertEquals(6060, offsets.first())
+        val state = controller.getState()
+        assertEquals(100, state.pendingAttempts) // packaged but not yet sent
+        assertEquals(1, state.pendingReports)
+    }
+
+    @Test fun `only a report over 128 KiB is split and nothing is lost`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        repeat(30) { token ->
+            controller.beginAttempt(token.toLong(), start())
+            repeat(20) { elapsed ->
+                controller.observeAttemptEvent(token.toLong(), DiagnosticsReport.Event(
+                    DiagnosticsReport.Stage.ACQUISITION_RESULT, elapsed,
+                    check = DiagnosticsReport.Check.RECHECK, scheduledDelayMs = 30_000, acquisitionMs = 8_000,
+                    fixAge = DiagnosticsReport.FixAge.S15_60, fixAccuracy = DiagnosticsReport.FixAccuracy.M0_25,
+                    acquisitionCompletion = DiagnosticsReport.AcquisitionCompletion.ACTIVE_UPDATE,
+                    outcome = DiagnosticsReport.Outcome.VERIFIED, capabilities = start().capabilities,
+                ))
+            }
+            controller.finishAttempt(token.toLong(), DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.NOT_ATTEMPTED)
+            drain()
+        }
+        assertEquals(30, count("attempts")) // about 11 KB each
+        assertEquals(3, controller.freezePendingReports(header()))
+        assertEquals(0, count("attempts"))
+        val ids = database.readableDatabase.rawQuery("SELECT report_id FROM outbox ORDER BY rowid", null)
+            .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        assertEquals(3, ids.size)
+        val first = frozenContent(ids[0])
+        assertTrue(requireNotNull(payload(ids[0])).size in 110_000..131_072)
+        ids.forEach { assertTrue(requireNotNull(payload(it)).size <= 131_072) }
+        assertTrue(first.getJSONObject("health").getBoolean("incomplete")) // the rest follows
+        assertEquals(30, ids.sumOf { frozenContent(it).getJSONArray("attempts").length() })
+    }
+
+    @Test fun `freeze atomically consumes observations and retains immutable receipt`() {
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        controller.beginAttempt(987654321L, start())
+        assertNull(freeze())
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        completeAttempt(987654321L)
+        observe()
+        drain()
+        val before = System.currentTimeMillis()
+        val reportId = requireNotNull(freeze())
+        val report = org.json.JSONObject(String(requireNotNull(payload(reportId)), Charsets.UTF_8))
+        assertEquals(2, report.getInt("schemaVersion"))
+        assertEquals(reportId, report.getString("reportId"))
+        assertEquals(1, report.getJSONObject("content").getJSONArray("attempts").length())
+        assertEquals(0, count("attempts"))
+        assertEquals(0, count("health_events"))
+        assertEquals(1, count("receipts"))
+        database.readableDatabase.rawQuery("SELECT capability, retain_until, sent FROM receipts WHERE report_id=?", arrayOf(reportId)).use {
+            assertTrue(it.moveToFirst())
+            assertEquals(32, it.getBlob(0).size)
+            val encoded = android.util.Base64.encodeToString(it.getBlob(0),
+                android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
+            assertEquals(report.getString("deletionCapability"), encoded)
+            assertTrue(it.getLong(1) >= before + 92L * 24 * 60 * 60 * 1000 + 60 * 60 * 1000)
+            assertEquals(0, it.getInt(2))
+        }
+        assertNull(freeze())
+        completeAttempt(42)
+        drain()
+        val second = requireNotNull(freeze())
+        assertNotEquals(reportId, second)
+        assertEquals(2, count("receipts"))
+    }
+
+    @Test fun `opting out deletes never sent receipts but keeps possibly sent ones`() {
+        val clock = FakeClaimClock()
+        claimController(clock)
+        val sent = requireNotNull(controller.claimNextReport())
+        completeAttempt(2)
+        drain()
+        assertNotNull(freeze())
+        assertEquals(2, count("receipts"))
+        controller.setSharing(false)
+        assertEquals(0, count("outbox"))
+        database.readableDatabase.rawQuery("SELECT report_id FROM receipts", null).use {
+            assertTrue(it.moveToFirst())
+            assertEquals(sent.reportId, it.getString(0))
+            assertFalse(it.moveToNext())
+        }
+    }
+
+    @Test fun `turning sharing back on keeps a problem report queued while off`() {
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        controller.setSharing(false)
+        controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, true)
+        assertEquals(1, count("outbox"))
+        val state = controller.setSharing(true)
+        assertTrue(state.effectiveCollection)
+        assertEquals(1, state.pendingReports)
+        assertEquals(1, count("receipts"))
+        assertEquals(DiagnosticsController.Sendable.READY, controller.sendable())
+        assertNotNull(controller.claimNextReport())
+    }
+
+    @Test fun `expired pending bytes are pruned with their never sent receipt`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        completeAttempt(1)
+        drain()
+        val id = requireNotNull(freeze())
+        database.writableDatabase.execSQL("UPDATE outbox SET expires_at=? WHERE report_id=?",
+            arrayOf<Any>(System.currentTimeMillis() - 1, id))
+        controller.getState()
+        assertNull(payload(id))
+        assertEquals(0, count("outbox"))
+        assertEquals(0, count("receipts"))
+    }
+
+    @Test fun `claim marks the receipt sent and spends one budget unit per distinct report`() {
+        val clock = FakeClaimClock()
+        claimController(clock)
+        val claim = requireNotNull(controller.claimNextReport())
+        val bytes = claim.bytes()
+        bytes[0] = 0
+        assertNotEquals(0, claim.bytes()[0].toInt())
+        database.readableDatabase.rawQuery("SELECT sent FROM receipts WHERE report_id=?", arrayOf(claim.reportId)).use {
+            assertTrue(it.moveToFirst())
+            assertEquals(1, it.getInt(0))
+        }
+        // Retries of the same report (lost response, 401 refresh, next run) are free.
+        repeat(20) { assertEquals(claim.reportId, requireNotNull(controller.claimNextReport()).reportId) }
+        assertEquals(1, count("budget_claims"))
+        assertEquals(7, controller.getState().budgetRemaining)
+    }
+
+    /** One upload: report, send and acknowledge everything pending. */
+    @Test fun `budget does not depend on boot or uptime so daily reboots cannot lock it`() {
+        val clock = FakeClaimClock()
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        repeat(8) {
+            controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false)
+            controller.dropClaim(requireNotNull(controller.claimNextReport()))
+        }
+        controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false)
+        assertNull(controller.claimNextReport())
+        // Reboot every few hours: uptime never reaches 24 h, the boot count keeps changing.
+        repeat(6) {
+            clock.now += 4L * 60 * 60 * 1000 + 1
+            clock.uptime = 1_000
+            clock.bootCount++
+        }
+        assertNotNull(controller.claimNextReport())
+        clock.bootCount = -1
+        assertNotNull(controller.claimNextReport())
+    }
+
+    @Test fun `a clock set backwards cannot block sending and a bogus future claim is pruned`() {
+        val clock = FakeClaimClock()
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        repeat(2) { controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false) }
+        database.writableDatabase.execSQL("INSERT INTO budget_claims VALUES ('future', ?)", arrayOf<Any>(clock.now + 30L * 24 * 60 * 60 * 1000))
+        database.writableDatabase.execSQL("INSERT INTO budget_claims VALUES ('skew', ?)", arrayOf<Any>(clock.now + 30 * 60 * 1000))
+        assertEquals(7, controller.getState().budgetRemaining) // within 1 h ahead still counts
+        assertNotNull(controller.claimNextReport())
+        database.readableDatabase.rawQuery("SELECT batch_id FROM budget_claims ORDER BY batch_id", null).use {
+            val ids = buildList { while (it.moveToNext()) add(it.getString(0)) }
+            assertFalse("future" in ids)
+            assertTrue("skew" in ids)
+        }
+    }
+    @Test fun `missing receipt blocks claim and terminal drop retains capability`() {
+        val clock = FakeClaimClock()
+        claimController(clock)
+        database.writableDatabase.delete("receipts", null, null)
+        assertNull(controller.claimNextReport())
+        database.writableDatabase.delete("outbox", null, null)
+        completeAttempt(2)
+        drain()
+        assertNotNull(freeze())
+        val claim = requireNotNull(controller.claimNextReport())
+        controller.dropClaim(claim)
+        assertEquals(0, count("outbox"))
+        assertEquals(1, count("receipts"))
+    }
+
+    @Test fun `off blocks later claims and an in flight ack still extends the receipt`() {
+        val clock = FakeClaimClock()
+        claimController(clock)
+        val claim = requireNotNull(controller.claimNextReport())
+        assertTrue(controller.attachClaimCall(claim) {})
+        controller.detachClaimCall(claim)
+        controller.setSharing(false)
+        assertNull(controller.claimNextReport())
+        assertFalse(controller.attachClaimCall(claim) {})
+        assertFalse(controller.acknowledgeClaim(claim, "wrong", 2_000_000_000))
+        assertTrue(controller.acknowledgeClaim(claim, claim.reportId, 2_000_000_000))
+        database.readableDatabase.rawQuery("SELECT retain_until FROM receipts", null).use {
+            assertTrue(it.moveToFirst())
+            assertTrue(it.getLong(0) >= 2_000_000_000L * 1000 + 60 * 60 * 1000)
+        }
+    }
+
+    @Test fun `content expiry stops a claim from starting`() {
+        val clock = FakeClaimClock()
+        claimController(clock)
+        database.writableDatabase.execSQL("UPDATE outbox SET expires_at=?", arrayOf(clock.now + 1000))
+        val claim = requireNotNull(controller.claimNextReport())
+        assertTrue(controller.attachClaimCall(claim) {})
+        clock.advance(1000)
+        assertFalse(controller.attachClaimCall(claim) {})
+        assertNull(controller.claimNextReport())
+        assertEquals(1, count("receipts")) // sent: possibly on the server
+    }
+
+    @Test fun `receipts expire by wall clock only once nothing is pending`() {
+        val clock = FakeClaimClock()
+        claimController(clock)
+        val claim = requireNotNull(controller.claimNextReport())
+        assertTrue(controller.acknowledgeClaim(claim, claim.reportId, clock.now / 1000 + 60))
+        val horizon = 92L * 24 * 60 * 60 * 1000 + 60 * 60 * 1000 + 60_000
+        clock.now += horizon - 1
+        controller.getState()
+        assertEquals(1, count("receipts"))
+        clock.now += 2
+        clock.bootCount = -1 // no boot dependency
+        controller.getState()
+        assertEquals(0, count("receipts"))
+    }
+
+    @Test fun `upload outcome is persisted with the injected clock and sending is live only`() {
+        val clock = FakeClaimClock()
+        controller = DiagnosticsController(database, origin, writer, clock)
+        controller.setSending(true)
+        assertEquals("sending", controller.getState().lastUpload.state)
+        controller.setSending(false)
+        controller.recordUpload(DiagnosticsController.FailureReason.OFFLINE)
+        controller = DiagnosticsController(database, origin, writer, clock)
+        assertEquals(DiagnosticsController.LastUpload("failed", clock.now, DiagnosticsController.FailureReason.OFFLINE),
+            controller.getState().lastUpload)
+        clock.advance(5)
+        controller.recordUpload(null)
+        assertEquals(mapOf("state" to "sent", "finishedAt" to clock.now, "failureReason" to null),
+            controller.getState().toMap()["lastUpload"])
+    }
+    /** One upload: report, send and acknowledge everything pending. */
+    private fun upload() {
+        while (true) {
+            val claim = controller.claimNextReport() ?: return
+            assertTrue(controller.acknowledgeClaim(claim, claim.reportId, 2_000_000_000))
+        }
+    }
+    private fun heavyAttempts(n: Int, from: Int = 0) = repeat(n) { i ->
+        val token = (from + i).toLong()
+        controller.beginAttempt(token, start())
+        repeat(20) { elapsed ->
+            controller.observeAttemptEvent(token, DiagnosticsReport.Event(
+                DiagnosticsReport.Stage.ACQUISITION_RESULT, elapsed, check = DiagnosticsReport.Check.RECHECK,
+                scheduledDelayMs = 30_000, acquisitionMs = 8_000, fixAge = DiagnosticsReport.FixAge.S15_60,
+                fixAccuracy = DiagnosticsReport.FixAccuracy.M0_25,
+                acquisitionCompletion = DiagnosticsReport.AcquisitionCompletion.ACTIVE_UPDATE,
+                outcome = DiagnosticsReport.Outcome.VERIFIED, capabilities = start().capabilities,
+            ))
+        }
+        controller.finishAttempt(token, DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.NOT_ATTEMPTED)
+        drain()
+    }
+
+    @Test fun `budget allows 8 uploads per trailing 24 h then reopens`() {
+        val clock = FakeClaimClock()
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        val first = clock.now
+        repeat(8) {
+            controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false)
+            upload()
+            clock.advance(60_000)
+        }
+        controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false)
+        assertEquals(DiagnosticsController.Sendable.LIMITED, controller.sendable())
+        assertNull(controller.claimNextReport())
+        val state = controller.getState()
+        assertEquals(0, state.budgetRemaining)
+        assertEquals(first + 24L * 60 * 60 * 1000, state.nextAvailableAt)
+        clock.now = requireNotNull(state.nextAvailableAt) + 1
+        assertEquals(DiagnosticsController.Sendable.READY, controller.sendable())
+        assertNotNull(controller.claimNextReport())
+    }
+
+    @Test fun `every report of a split upload shares one budget unit`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        heavyAttempts(30)
+        assertEquals(3, controller.freezePendingReports(header()))
+        upload()
+        assertEquals(0, count("outbox"))
+        assertEquals(7, controller.getState().budgetRemaining)
+    }
+
+    @Test fun `reports frozen while an upload waits join it and still cost one unit`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        heavyAttempts(15)
+        controller.freezePendingReports(header()) // offline: nothing claimed
+        heavyAttempts(15, from = 100)
+        controller.freezePendingReports(header())
+        controller.reportIssue(DiagnosticsReport.FeedbackLabel.LATE, null, false)
+        assertTrue(count("outbox") >= 3)
+        assertEquals(1, database.readableDatabase.rawQuery("SELECT COUNT(DISTINCT batch_id) FROM outbox", null)
+            .use { it.moveToFirst(); it.getInt(0) })
+        upload()
+        assertEquals(7, controller.getState().budgetRemaining)
+        // Once counted, the next upload is a new unit.
+        completeAttempt(999)
+        drain()
+        controller.freezePendingReports(header())
+        upload()
+        assertEquals(6, controller.getState().budgetRemaining)
+    }
+
+    @Test fun `an interrupted split finishes in a later run for free`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        heavyAttempts(30)
+        controller.freezePendingReports(header())
+        val firstClaim = requireNotNull(controller.claimNextReport())
+        assertTrue(controller.acknowledgeClaim(firstClaim, firstClaim.reportId, 2_000_000_000))
+        // The connection drops; the rest goes out in the retry run.
+        repeat(8) { database.writableDatabase.execSQL("INSERT INTO budget_claims VALUES (?, ?)", arrayOf<Any>("other-$it", System.currentTimeMillis())) }
+        assertEquals(DiagnosticsController.Sendable.READY, controller.sendable())
+        upload()
+        assertEquals(0, count("outbox"))
+    }
+
+    @Test fun `an exhausted budget sends nothing rather than part of the pending upload`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        // A counted report still waiting for a retry, then a new upload with no budget left.
+        controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false)
+        requireNotNull(controller.claimNextReport())
+        val now = System.currentTimeMillis()
+        repeat(7) { database.writableDatabase.execSQL("INSERT INTO budget_claims VALUES (?, ?)", arrayOf<Any>("other-$it", now)) }
+        heavyAttempts(30)
+        controller.freezePendingReports(header())
+        assertEquals(DiagnosticsController.Sendable.LIMITED, controller.sendable())
+        assertNull(controller.claimNextReport())
+        assertEquals(4, count("outbox"))
+    }
+
 }

@@ -34,8 +34,6 @@ class DiagnosticsUploaderTest {
         override fun wall() = now
         override fun elapsed() = 100_000L
         override fun boot() = 1
-        override fun process() = "fixture-process"
-        override fun processStartElapsed() = 0L
     }
     private val clock = Clock()
     private val header = DiagnosticsController.ReportHeader(
@@ -54,7 +52,6 @@ class DiagnosticsUploaderTest {
         controller = DiagnosticsController(db, origin, Executor { it.run() }, clock) { header }
         controller.configure(1, origin, DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, true)
-        clock.now = System.currentTimeMillis()
         server.start()
     }
 
@@ -63,7 +60,7 @@ class DiagnosticsUploaderTest {
         db.close()
     }
 
-    private fun uploader(deadlineMs: Long = 5_000L, elapsedNow: Long = clock.elapsed()): DiagnosticsUploader {
+    private fun uploader(deadlineMs: Long = 5_000L): DiagnosticsUploader {
         // The trusted HTTPS origin is fixed; tests route it to the local server.
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
@@ -71,14 +68,15 @@ class DiagnosticsUploaderTest {
             assertEquals("diagnostics.example", request.url.host)
             chain.proceed(request.newBuilder().url(server.url(request.url.encodedPath)).build())
         }.build()
-        return DiagnosticsUploader(controller, { force -> tokenCalls.add(force); token }, client, deadlineMs) { elapsedNow }
+        return DiagnosticsUploader(controller, { force -> tokenCalls.add(force); token }, client, deadlineMs)
     }
 
     private fun count(sql: String) = db.readableDatabase.rawQuery(sql, null).use { it.moveToFirst(); it.getInt(0) }
     private fun reportId() = db.readableDatabase.rawQuery("SELECT report_id FROM outbox", null).use {
         assertTrue(it.moveToFirst()); it.getString(0)
     }
-    private fun spent() = count("SELECT COALESCE((SELECT count FROM transmission_budget WHERE id=1), 0)")
+    private fun spent() = count("SELECT COUNT(*) FROM budget_claims")
+    private fun extended() = count("SELECT COUNT(*) FROM receipts WHERE retain_until >= 2000000000000")
     private fun respond(code: Int, body: String = "") =
         server.enqueue(MockResponse.Builder().code(code).body(body).build())
     private fun ack(id: String, extra: String = "") =
@@ -96,7 +94,7 @@ class DiagnosticsUploaderTest {
         assertTrue(request.headers["Content-Type"]!!.startsWith("application/json"))
         assertTrue(request.body!!.utf8().contains(id))
         assertEquals(0, count("SELECT COUNT(*) FROM outbox"))
-        assertEquals(1, count("SELECT COUNT(*) FROM receipts WHERE server_expiry_seconds=2000000000"))
+        assertEquals(1, extended())
     }
 
     @Test fun `unverifiable 200 bodies never acknowledge`() {
@@ -108,9 +106,9 @@ class DiagnosticsUploaderTest {
             ack(id, ""","pad":"${"x".repeat(5000)}""""),
         )) {
             respond(200, body)
-            assertEquals(DiagnosticsUploader.Result.RETRY, uploader().sendNextReport())
+            assertEquals(DiagnosticsUploader.Result.SERVER, uploader().sendNextReport())
             assertEquals(1, count("SELECT COUNT(*) FROM outbox"))
-            assertEquals(0, count("SELECT COUNT(*) FROM receipts WHERE server_expiry_seconds IS NOT NULL"))
+            assertEquals(0, extended())
         }
     }
 
@@ -118,7 +116,6 @@ class DiagnosticsUploaderTest {
         listOf(400, 409, 413).forEachIndexed { index, code ->
             if (index > 0) {
                 controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, true)
-                clock.now = System.currentTimeMillis()
             }
             respond(code, """{"schemaVersion":1,"error":"invalid_report"}""")
             assertEquals(DiagnosticsUploader.Result.TERMINAL, uploader().sendNextReport())
@@ -127,38 +124,49 @@ class DiagnosticsUploaderTest {
         }
     }
 
-    @Test fun `one forced refresh after 401 spends a second claim`() {
+    @Test fun `a server that does not know the version keeps the report for a retry`() {
+        respond(400, """{"schemaVersion":1,"error":"unsupported_version"}""")
+        assertEquals(DiagnosticsUploader.Result.SERVER, uploader().sendNextReport())
+        assertEquals(1, count("SELECT COUNT(*) FROM outbox"))
+        respond(200, ack(reportId()))
+        assertEquals(DiagnosticsUploader.Result.ACKNOWLEDGED, uploader().sendNextReport())
+        assertEquals(1, spent()) // the retry spent no second budget unit
+    }
+
+    @Test fun `one forced refresh after 401 resends the same report without spending budget`() {
         val id = reportId()
         respond(401, """{"schemaVersion":1,"error":"unauthorized"}""")
         respond(200, ack(id))
         assertEquals(DiagnosticsUploader.Result.ACKNOWLEDGED, uploader().sendNextReport())
         assertEquals(listOf(false, true), tokenCalls)
         assertEquals(2, server.requestCount)
-        assertEquals(2, spent())
+        assertEquals(1, spent())
     }
 
     @Test fun `second 401 retries later without a third request`() {
         respond(401); respond(401); respond(200, ack(reportId()))
-        assertEquals(DiagnosticsUploader.Result.RETRY, uploader().sendNextReport())
+        assertEquals(DiagnosticsUploader.Result.SERVER, uploader().sendNextReport())
         assertEquals(2, server.requestCount)
-        assertEquals(1, count("SELECT COUNT(*) FROM outbox WHERE lease_id IS NULL"))
+        assertEquals(1, count("SELECT COUNT(*) FROM outbox"))
     }
 
     @Test fun `rate limit unavailable redirect and dropped connection retry later`() {
         respond(429); respond(503)
         server.enqueue(MockResponse.Builder().code(302).addHeader("Location", server.url("/elsewhere")).build())
         server.enqueue(MockResponse.Builder().onRequestStart(SocketEffect.CloseSocket()).build())
-        repeat(4) { assertEquals(DiagnosticsUploader.Result.RETRY, uploader().sendNextReport()) }
+        assertEquals(List(3) { DiagnosticsUploader.Result.SERVER } + DiagnosticsUploader.Result.OFFLINE,
+            List(4) { uploader().sendNextReport() })
         assertEquals(4, server.requestCount)
         // The fourth connection drops before a request line is recorded.
         repeat(3) { assertEquals(DiagnosticsUploader.REPORTS_PATH, server.takeRequest().url.encodedPath) }
-        assertEquals(1, count("SELECT COUNT(*) FROM outbox WHERE lease_id IS NULL"))
+        assertEquals(1, count("SELECT COUNT(*) FROM outbox"))
+        assertEquals(1, spent()) // four transmissions of one report
     }
 
     @Test fun `absolute deadline cancels a stalled response`() {
         server.enqueue(MockResponse.Builder().headersDelay(5, TimeUnit.SECONDS).body(ack(reportId())).build())
         val started = System.nanoTime()
-        assertEquals(DiagnosticsUploader.Result.RETRY, uploader(deadlineMs = 300).sendNextReport())
+        assertEquals(DiagnosticsUploader.Result.OFFLINE, uploader(deadlineMs = 300).sendNextReport())
         assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(3))
     }
 
@@ -170,20 +178,20 @@ class DiagnosticsUploaderTest {
             assertNotNull(server.takeRequest(5, TimeUnit.SECONDS))
             val started = System.nanoTime()
             controller.setSharing(false)
-            assertEquals(DiagnosticsUploader.Result.RETRY, result.get(3, TimeUnit.SECONDS))
+            assertEquals(DiagnosticsUploader.Result.OFFLINE, result.get(3, TimeUnit.SECONDS))
             assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(3))
         } finally {
             pool.shutdownNow()
         }
-        assertEquals(1, count("SELECT COUNT(*) FROM receipts"))
-        assertEquals(0, count("SELECT COUNT(*) FROM receipts WHERE server_expiry_seconds IS NOT NULL"))
+        assertEquals(1, count("SELECT COUNT(*) FROM receipts WHERE sent=1"))
+        assertEquals(0, extended())
     }
 
     @Test fun `oversized response stops reading at the bound`() {
         // 4097 bytes arrive at once; the rest trickles in. A bounded read returns immediately.
         server.enqueue(MockResponse.Builder().body("x".repeat(20_000)).throttleBody(4097, 3, TimeUnit.SECONDS).build())
         val started = System.nanoTime()
-        assertEquals(DiagnosticsUploader.Result.RETRY, uploader(deadlineMs = 20_000).sendNextReport())
+        assertEquals(DiagnosticsUploader.Result.SERVER, uploader(deadlineMs = 20_000).sendNextReport())
         assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(2))
     }
 
@@ -195,7 +203,7 @@ class DiagnosticsUploaderTest {
     }
 
     // Only transmitted receipts reach the server; never-sent ones are deleted locally.
-    private fun markTransmitted() = db.writableDatabase.execSQL("UPDATE receipts SET last_claim='transmitted'")
+    private fun markTransmitted() = db.writableDatabase.execSQL("UPDATE receipts SET sent=1")
 
     @Test fun `deletion works while off signed out and without a token`() {
         markTransmitted()
@@ -219,7 +227,7 @@ class DiagnosticsUploaderTest {
         controller.deleteSent()
         for (body in listOf("""{"schemaVersion":1,"status":"processed","x":1}""", "", """{"schemaVersion":1,"error":"unavailable"}""")) {
             respond(if (body.contains("error")) 503 else 200, body)
-            assertEquals(DiagnosticsUploader.Result.RETRY, uploader().sendDeletions())
+            assertEquals(DiagnosticsUploader.Result.SERVER, uploader().sendDeletions())
             assertEquals(1, count("SELECT COUNT(*) FROM receipts WHERE delete_requested=1"))
         }
     }
@@ -239,26 +247,16 @@ class DiagnosticsUploaderTest {
         assertEquals(0, spent())
     }
 
-    @Test fun `per call timeout is bounded by the claim deadline`() {
-        server.enqueue(MockResponse.Builder().headersDelay(5, TimeUnit.SECONDS).body(ack(reportId())).build())
-        val started = System.nanoTime()
-        // The claim ends 30 s after clock.elapsed(); only 300 ms of it remain when the call starts.
-        val late = uploader(deadlineMs = 20_000, elapsedNow = clock.elapsed() + 29_700)
-        assertEquals(DiagnosticsUploader.Result.RETRY, late.sendNextReport())
-        assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(3))
-    }
-
     @Test fun `report ack string form never exposes the report id`() {
         val id = reportId()
         val parsed = requireNotNull(DiagnosticsResponse.reportAck(ack(id).toByteArray(), id))
         assertFalse(parsed.toString().contains(id))
     }
 
-    @Test fun `exhausted daily budget sends nothing`() {
-        repeat(8) {
-            controller.completeClaim(requireNotNull(controller.claimNextReport()), DiagnosticsController.ClaimResult.RETRY)
-        }
-        assertEquals(DiagnosticsUploader.Result.NOTHING, uploader().sendNextReport())
+    @Test fun `exhausted daily budget sends nothing and fetches no token`() {
+        repeat(8) { db.writableDatabase.execSQL("INSERT INTO budget_claims VALUES (?, ?)", arrayOf<Any>("other-$it", clock.now)) }
+        assertEquals(DiagnosticsUploader.Result.LIMITED, uploader().sendNextReport())
         assertEquals(0, server.requestCount)
+        assertTrue(tokenCalls.isEmpty())
     }
 }
