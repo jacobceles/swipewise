@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart';
 
 import '../api/data_repository.dart';
 import '../api/settings_repository.dart';
@@ -360,10 +361,13 @@ class WalletBackupController {
         Log.w('backup', 'diagnostics choice not applied', e);
       }
     }
-    // Restore also replaces preferences; bank-sync invalidation alone leaves
-    // their already-loaded defaults visible until the next app launch.
-    for (final p in [
-      ...syncInvalidatedProviders,
+    // Restore replaced the wallet's tables: re-read every data provider.
+    _ref.read(walletGenerationProvider.notifier).bump();
+    // It also replaced preferences, which load once per user; without this
+    // their already-loaded values stay visible until the next app launch.
+    // Not driven by the wallet generation, which every sync bumps: that
+    // would reset every preference to its default on each sync.
+    for (final ProviderOrFamily p in [
       defaultScreenProvider,
       advisorViewProvider,
       nearbyEnabledProvider,

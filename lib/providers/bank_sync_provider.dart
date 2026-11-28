@@ -91,7 +91,7 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
   AsyncValue<BankSyncState> build() {
     _repo = ref.read(dataRepositoryProvider);
     _settings = SettingsRepository(_repo);
-    _engine = BankSyncEngine(_repo);
+    _engine = ref.read(bankSyncEngineProvider);
     return const AsyncValue.data(BankSyncState());
   }
 
@@ -268,10 +268,8 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
       }
 
       // Re-fire data providers - they read tables we just wrote.
-      for (final p in syncInvalidatedProviders) {
-        ref.invalidate(p);
-      }
-      // The catalog snapshot is opt-out of that list (it's the global catalog,
+      ref.read(walletGenerationProvider.notifier).bump();
+      // The catalog snapshot doesn't watch that (it's the global catalog,
       // not user sync data), but this sync just re-hydrated it. When the bundle
       // actually changed, refresh the in-memory snapshot so the engine ranks
       // off the new catalog instead of the boot-time copy — otherwise catalog
@@ -348,6 +346,11 @@ bool bankSyncJustSucceeded(
   return next.value.lastProgress is SyncCompleted &&
       prev?.value?.lastProgress is! SyncCompleted;
 }
+
+/// The engine [BankSyncNotifier] runs; a seam for tests.
+final bankSyncEngineProvider = Provider<BankSyncEngine>(
+  (ref) => BankSyncEngine(ref.read(dataRepositoryProvider)),
+);
 
 /// Held by a bank sync and by a reconnect's wipe of the replaced login's
 /// rows, so the two never interleave writes to the same bank's rows. Both run

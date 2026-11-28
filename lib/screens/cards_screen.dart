@@ -741,9 +741,7 @@ Future<void> _confirmRemoveOrphan({
       userId: userId,
       institutionId: institutionId,
     );
-    for (final p in syncInvalidatedProviders) {
-      container.invalidate(p);
-    }
+    container.read(walletGenerationProvider.notifier).bump();
     messenger.showSnackBar(
       SnackBar(
         content: Text(
@@ -1222,9 +1220,7 @@ Future<void> _runDisconnect({
     // Refresh sync-derived providers so the Cards screen drops the
     // disconnected bank without waiting for the next sync. Use the
     // captured container, not `ref` — the sheet pop below unmounts it.
-    for (final p in syncInvalidatedProviders) {
-      container.invalidate(p);
-    }
+    container.read(walletGenerationProvider.notifier).bump();
     // Mark settled BEFORE the pop so PopScope (canPop = !_isDisconnecting)
     // doesn't block the success pop.
     onSettled();

@@ -393,9 +393,7 @@ class IncludeDebitAccountsNotifier extends Notifier<bool> {
       // immediately. Future syncs already skip them because the engine
       // reads the setting at run start.
       await DataRepository().pruneDebitBankData(userId);
-      for (final p in syncInvalidatedProviders) {
-        ref.invalidate(p);
-      }
+      ref.read(walletGenerationProvider.notifier).bump();
     }
   }
 }

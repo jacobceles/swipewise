@@ -143,9 +143,7 @@ class ReconciliationSheet extends ConsumerWidget {
     );
     // Groups that did move are real even when a later one failed.
     if (outcome.groupsAttached > 0) {
-      for (final p in syncInvalidatedProviders) {
-        container.invalidate(p);
-      }
+      container.read(walletGenerationProvider.notifier).bump();
     }
     final attached =
         'Attached ${outcome.moved} transaction'
