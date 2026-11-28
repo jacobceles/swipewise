@@ -21,6 +21,16 @@ enum SetupStep { cards, notifications, location, always }
 
 enum TrackState { todo, now, done, off }
 
+extension TrackStateSpoken on TrackState {
+  /// What a screen reader says for the state.
+  String get spoken => switch (this) {
+    TrackState.todo => 'not set up',
+    TrackState.now => 'current',
+    TrackState.done => 'done',
+    TrackState.off => 'blocked',
+  };
+}
+
 extension SetupStepStyle on SetupStep {
   String get label => switch (this) {
     SetupStep.cards => 'Cards',
@@ -116,8 +126,10 @@ class _TrackerStep extends StatelessWidget {
       ),
     };
     return Semantics(
-      label: '${step.label}: ${state.name}',
+      label: '${step.label}: ${state.spoken}',
       button: onTap != null,
+      // The label already names the step; don't read its caption twice.
+      excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,

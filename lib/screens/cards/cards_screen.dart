@@ -27,6 +27,7 @@ import '../../widgets/error_state.dart';
 import '../../widgets/async_action_button.dart';
 import '../../widgets/bank_sync_progress_banner.dart';
 import '../../widgets/identify_card_sheet.dart';
+import '../../widgets/round_icon_button.dart';
 import '../../widgets/first_sync_body.dart';
 
 part 'bank_section.dart';
@@ -134,10 +135,11 @@ class _CardsScreenState extends ConsumerState<CardsScreen> {
 class _TopBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final palette = AppPalette.of(context);
     final isPro = ref.watch(proEntitlementProvider);
+    // 6 dp less on each edge than the design: RoundIconButton's 48 dp target
+    // carries 6 dp of margin around its 36 px circle.
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+      padding: const EdgeInsets.fromLTRB(20, 6, 14, 2),
       child: Row(
         children: [
           Expanded(
@@ -146,24 +148,16 @@ class _TopBar extends ConsumerWidget {
               style: AppText.displayLg().copyWith(fontSize: 28),
             ),
           ),
-          GestureDetector(
-            onTap: () {
+          RoundIconButton(
+            icon: LucideIcons.plus,
+            tooltip: isPro ? 'Add bank' : 'Add cards',
+            onPressed: () {
               if (!isPro) {
                 context.push('/add-cards');
               } else if (_canLinkBank(context, ref)) {
                 context.push('/add-bank');
               }
             },
-            child: Container(
-              width: 36,
-              height: 36,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: palette.secondary,
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(LucideIcons.plus, size: 18),
-            ),
           ),
         ],
       ),
