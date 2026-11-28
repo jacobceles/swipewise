@@ -201,7 +201,9 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     final enabled = ref.watch(backupEnabledProvider) && available;
     final last = ref.watch(lastBackupAtProvider).value;
     final held = ref.watch(backupHeldCardsProvider).value ?? 0;
-    final paused = enabled && held > 0;
+    final needsUpdate =
+        enabled && (ref.watch(backupNeedsAppUpdateProvider).value ?? false);
+    final paused = (enabled && held > 0) || needsUpdate;
 
     return SettingsPage(
       title: 'Account',
@@ -284,7 +286,12 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                paused
+                                needsUpdate
+                                    ? 'Automatic backup paused. Your backup '
+                                          'was made by a newer version of '
+                                          'SwipeWise. Update the app to keep '
+                                          'backing up.'
+                                    : paused
                                     ? 'Automatic backup paused. Your backup '
                                           'has $held ${held == 1 ? 'card' : 'cards'} '
                                           'this phone doesn\'t, and backing up '

@@ -24,7 +24,8 @@ Every exported table and column is allowlisted in `WalletBackupRepository.captur
 
 Plus two pieces of bookkeeping on the root JSON object: `schemaVersion` and `capturedAt`. A backup whose
 `schemaVersion` is newer than this build understands is not restored; Profile asks you to
-update the app.
+update the app. Automatic backup
+will not overwrite such a backup either; it pauses and Profile says why.
 
 ## What is never uploaded
 

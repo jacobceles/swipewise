@@ -250,6 +250,32 @@ void main() {
     },
   );
 
+  test('auto backup never overwrites a backup from a newer build', () async {
+    await settings.setBackupEnabled(userId, true);
+    await addCard('a');
+    final newer = WalletSnapshot(
+      schemaVersion: WalletSnapshot.currentSchemaVersion + 1,
+      capturedAt: DateTime.utc(2026),
+      cards: const [],
+      cardOverrides: const [],
+      cardLinks: const [],
+      settings: const {},
+    );
+    client.stored = newer;
+    final c = container();
+
+    expect(await run(c), AutoBackupOutcome.needsAppUpdate);
+    expect(client.pushes, 0);
+    expect(client.stored, same(newer));
+    expect(await c.read(backupNeedsAppUpdateProvider.future), isTrue);
+
+    // Once the stored backup is one this build can read again (the newer
+    // phone was updated or the backup replaced there), backup resumes.
+    client.stored = null;
+    expect(await run(c), AutoBackupOutcome.uploaded);
+    expect(await c.read(backupNeedsAppUpdateProvider.future), isFalse);
+  });
+
   test('a backup from a newer, incompatible build is not applied', () async {
     await addCard('local');
     client.stored = WalletSnapshot(

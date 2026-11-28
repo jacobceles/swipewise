@@ -313,6 +313,7 @@ END
         'backup_fingerprint',
         'last_backup_at',
         'backup_held_cards',
+        'backup_needs_app_update',
       ];
       for (final key in privateKeys) {
         await db.insert('settings', {
@@ -396,7 +397,7 @@ END
       expect(
         await db.query(
           'settings',
-          where: 'user_id = ? AND key IN (?, ?, ?, ?, ?)',
+          where: 'user_id = ? AND key IN (?, ?, ?, ?, ?, ?)',
           whereArgs: ['uid-other', ...privateKeys],
         ),
         isEmpty,

@@ -285,9 +285,10 @@ class _BackupLine extends ConsumerWidget {
     final enabled = ref.watch(backupEnabledProvider);
     final last = ref.watch(lastBackupAtProvider).value;
     final held = ref.watch(backupHeldCardsProvider).value ?? 0;
+    final needsUpdate = ref.watch(backupNeedsAppUpdateProvider).value ?? false;
     final (icon, color, text) = !enabled
         ? (LucideIcons.cloudOff, palette.muted, 'Backup is off')
-        : held > 0
+        : held > 0 || needsUpdate
         ? (LucideIcons.cloudAlert, palette.amber, 'Backup paused')
         : last == null
         ? (LucideIcons.cloudUpload, palette.amber, 'Not backed up yet')

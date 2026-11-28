@@ -124,7 +124,16 @@ enum RestoreOutcome {
   needsAppUpdate,
 }
 
-enum AutoBackupOutcome { off, unchanged, uploaded, held, failed }
+/// [needsAppUpdate]: the stored backup was written by a newer build; this one
+/// would replace it with a format that build has moved past, so it doesn't.
+enum AutoBackupOutcome {
+  off,
+  unchanged,
+  uploaded,
+  held,
+  failed,
+  needsAppUpdate,
+}
 
 /// What the service already holds, so the UI can warn before overwriting it.
 class RemoteBackupInfo {
@@ -251,6 +260,12 @@ class WalletBackupController {
       return AutoBackupOutcome.failed;
     }
     final stored = remote.snapshot;
+    if (stored != null &&
+        stored.schemaVersion > WalletSnapshot.currentSchemaVersion) {
+      await _settings.setBackupNeedsAppUpdate(userId, true);
+      _ref.invalidate(backupNeedsAppUpdateProvider);
+      return AutoBackupOutcome.needsAppUpdate;
+    }
     if (stored != null && stored.fingerprint != known) {
       final here = snapshot.cards.map((c) => c['id']).toSet();
       final missing = stored.cards.where((c) => !here.contains(c['id'])).length;
@@ -280,6 +295,8 @@ class WalletBackupController {
     await _settings.setBackupFingerprint(userId, snapshot.fingerprint);
     await _settings.setBackupHeldCards(userId, 0);
     _ref.invalidate(backupHeldCardsProvider);
+    await _settings.setBackupNeedsAppUpdate(userId, false);
+    _ref.invalidate(backupNeedsAppUpdateProvider);
   }
 
   /// Pulls the stored backup and applies it over the local wallet.
@@ -397,6 +414,14 @@ final backupHeldCardsProvider = FutureProvider<int>((ref) async {
   final userId = ref.watch(authProvider.select((s) => s.userId));
   if (userId == null) return 0;
   return _settings.getBackupHeldCards(userId);
+});
+
+/// Whether automatic backup stopped because the stored backup is from a newer
+/// build. See [WalletBackupController.maybeAutoBackup].
+final backupNeedsAppUpdateProvider = FutureProvider<bool>((ref) async {
+  final userId = ref.watch(authProvider.select((s) => s.userId));
+  if (userId == null) return false;
+  return _settings.getBackupNeedsAppUpdate(userId);
 });
 
 final walletBackupControllerProvider = Provider<WalletBackupController>(

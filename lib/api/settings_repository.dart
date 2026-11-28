@@ -42,6 +42,7 @@ class SettingsRepository {
   static const _kLastBackupAt = 'last_backup_at';
   static const _kBackupFingerprint = 'backup_fingerprint';
   static const _kBackupHeldCards = 'backup_held_cards';
+  static const _kBackupNeedsAppUpdate = 'backup_needs_app_update';
 
   /// The user's explicit store-alert diagnostics choice, 'on' or 'off'.
   /// Absent until they make one. Backed up; the native state itself is not.
@@ -70,7 +71,8 @@ class SettingsRepository {
   ///   and bookkeeping about this device, meaningless on another.
   /// * [_kLastBackupAt] — when THIS phone last uploaded; restored onto another
   ///   phone it would claim a backup that phone never made.
-  /// * [_kBackupFingerprint], [_kBackupHeldCards] — this phone's view of the
+  /// * [_kBackupFingerprint], [_kBackupHeldCards], [_kBackupNeedsAppUpdate] —
+  ///   this phone's view of the
   ///   stored backup, for automatic backup; meaningless anywhere else.
   static const Set<String> syncableSettingsKeys = {
     _kDefaultScreen,
@@ -442,6 +444,14 @@ class SettingsRepository {
 
   Future<void> setBackupHeldCards(String userId, int cards) =>
       _repo.setSetting(userId, _kBackupHeldCards, cards.toString());
+
+  /// True when automatic backup stopped because the stored backup was written
+  /// by a newer build, which this one must not overwrite.
+  Future<bool> getBackupNeedsAppUpdate(String userId) async =>
+      await _repo.getSetting(userId, _kBackupNeedsAppUpdate) == 'true';
+
+  Future<void> setBackupNeedsAppUpdate(String userId, bool value) =>
+      _repo.setSetting(userId, _kBackupNeedsAppUpdate, value.toString());
 
   /// Last known answer to "is this user Pro?", so a launch without network
   /// does not demote a paying subscriber.
