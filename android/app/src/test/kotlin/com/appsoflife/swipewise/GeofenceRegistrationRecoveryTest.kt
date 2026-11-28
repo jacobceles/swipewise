@@ -339,6 +339,24 @@ class GeofenceRegistrationRecoveryTest {
         assertEquals(3, dispatches.map { it.third.id }.toSet().size)
     }
 
+    @Test fun `registration exception replies an error and does not wedge logout unregister`() {
+        // A zone without dwell_seconds throws inside the serialized action.
+        val broken = register(zones = listOf(zone - "dwell_seconds"))
+        assertEquals("NATIVE_ERROR", broken.errorCode)
+        assertEquals(1, broken.calls)
+
+        val unregister = ChannelResult()
+        plugin.onMethodCall(MethodCall("unregisterAll", null), unregister)
+        ShadowLooper.idleMainLooper()
+        assertEquals("Queue must advance after a failed action", 1, unregister.calls)
+
+        val next = register()
+        ShadowLooper.idleMainLooper()
+        client.completeAdds()
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, next.calls)
+    }
+
     private fun registerInitialSet() {
         val result = register()
         ShadowLooper.idleMainLooper()

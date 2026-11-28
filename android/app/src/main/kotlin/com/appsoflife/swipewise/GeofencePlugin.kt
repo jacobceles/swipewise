@@ -117,7 +117,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
     }
 
     private fun registerSet(call: MethodCall, result: MethodChannel.Result) {
-        runSerialized { done ->
+        runSerialized(result) { done ->
             registerSetLocked(call, result, done)
         }
     }
@@ -245,7 +245,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
         val removals = mutableListOf<Task<Void>>()
         if (!keepMerchants) removals.add(client.removeGeofences(merchantPendingIntent))
         removals.add(client.removeGeofences(boundaryPendingIntent))
-        Tasks.whenAllComplete(removals).addOnCompleteListener {
+        Tasks.whenAllComplete(removals).addOnCompleteListener { guarded(result, done) {
             val adds = mutableListOf<Task<Void>>()
             try {
                 if (!keepMerchants && merchantGeofences.isNotEmpty()) {
@@ -288,7 +288,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 store.writeHashes(null, null)
                 result.error("PERMISSION_DENIED", e.message, null)
                 done()
-                return@addOnCompleteListener
+                return@guarded
             } catch (e: Exception) {
                 ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.REGISTRATION_FAILED)
                 lastRegisteredHash = null
@@ -296,7 +296,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 store.writeHashes(null, null)
                 result.error("ADD_FAILED", e.message, null)
                 done()
-                return@addOnCompleteListener
+                return@guarded
             }
             if (adds.isEmpty()) {
                 lastRegisteredHash = hash
@@ -305,7 +305,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 PendingReregister.complete(context, recoveryGeneration)
                 result.success(0)
                 done()
-                return@addOnCompleteListener
+                return@guarded
             }
             // addGeofences() is asynchronous: returning normally only means the
             // request was accepted for delivery, not that the OS took the fences.
@@ -316,7 +316,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             // and never retry, leaving the device with no fences and no signal:
             // the same silent-miss class the Play-services check above exists to
             // prevent, one branch later. Await the tasks and report what happened.
-            Tasks.whenAllComplete(adds).addOnCompleteListener { completed ->
+            Tasks.whenAllComplete(adds).addOnCompleteListener { completed -> guarded(result, done) {
                 val failed = completed.result.firstOrNull { !it.isSuccessful }
                 if (failed == null) {
                     if (!keepMerchants) merchantGeofences.forEach {
@@ -337,12 +337,12 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                     result.error("ADD_FAILED", failed.exception?.message, null)
                 }
                 done()
-            }
-        }
+            } }
+        } }
     }
 
     private fun unregisterAll(result: MethodChannel.Result, owner: Map<*, *>? = null) {
-        runSerialized { done ->
+        runSerialized(result) { done ->
             if (owner != null) {
                 val currentOwner = if ((owner["account_epoch"] as? Number)?.toLong() != currentAccountEpoch(context)) false
                     else isCurrentUser(owner["user_id"] as? String)
@@ -364,12 +364,12 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 Tasks.whenAllComplete(
                     client.removeGeofences(merchantPendingIntent),
                     client.removeGeofences(boundaryPendingIntent),
-                ).addOnCompleteListener { completed ->
+                ).addOnCompleteListener { completed -> guarded(result, done) {
                     val failed = completed.result.firstOrNull { !it.isSuccessful }
                     if (failed == null) result.success(null)
                     else result.error("REMOVE_FAILED", failed.exception?.message, null)
                     done()
-                }
+                } }
             } catch (e: SecurityException) {
                 result.error("PERMISSION_DENIED", e.message, null)
                 done()
@@ -454,16 +454,33 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
         private var lastRegisteredHash: Int? = null
         @Volatile private var lastMerchantHash: Int? = null
 
-        private fun runSerialized(action: (done: () -> Unit) -> Unit) {
+        /// An exception must neither leave the caller unanswered nor wedge the queue
+        /// for the process (logout's unregisterAll waits behind it). [done] is idempotent.
+        private fun runSerialized(result: MethodChannel.Result, action: (done: () -> Unit) -> Unit) {
+            val run = {
+                val advanced = java.util.concurrent.atomic.AtomicBoolean(false)
+                val done = { if (advanced.compareAndSet(false, true)) advanceQueue() }
+                guarded(result, done) { action(done) }
+            }
             synchronized(registerLock) {
                 if (!registerInFlight) {
                     registerInFlight = true
                 } else {
-                    registerQueue.addLast { action(::advanceQueue) }
+                    registerQueue.addLast(run)
                     return
                 }
             }
-            action(::advanceQueue)
+            run()
+        }
+
+        /// Runs [block]; on an exception replies an error (if no reply was sent yet) and advances.
+        private fun guarded(result: MethodChannel.Result, done: () -> Unit, block: () -> Unit) {
+            try {
+                block()
+            } catch (e: Exception) {
+                try { result.error("NATIVE_ERROR", e.message, null) } catch (_: Exception) { }
+                done()
+            }
         }
 
         private fun advanceQueue() {
