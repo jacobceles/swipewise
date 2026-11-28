@@ -81,6 +81,13 @@ void main() {
       tester.getSemantics(find.text('Advisor')),
       isSemantics(label: 'Advisor', isButton: true, isSelected: false),
     );
+    // The pill keeps its 44 dp; the tap target is the bar's full height.
+    final pill = find.ancestor(
+      of: find.text('Cards'),
+      matching: find.byType(DecoratedBox),
+    );
+    expect(tester.getSize(pill.first).height, 44);
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
     handle.dispose();
   });
 

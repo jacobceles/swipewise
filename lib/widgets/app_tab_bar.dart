@@ -84,7 +84,9 @@ class AppTabBar extends StatelessWidget {
       ),
       child: Container(
         height: 56,
-        padding: const EdgeInsets.all(6),
+        // Horizontal only: the vertical 6 dp sits inside each segment, so
+        // its touch target is the bar's full 56 dp while the pill stays 44.
+        padding: const EdgeInsets.symmetric(horizontal: 6),
         decoration: BoxDecoration(
           color: AppColors.tabBar,
           borderRadius: BorderRadius.circular(28),
@@ -138,6 +140,7 @@ class _Segment extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 6),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: active ? AppColors.primary : Colors.transparent,
