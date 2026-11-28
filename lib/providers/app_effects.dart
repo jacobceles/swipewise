@@ -1,0 +1,125 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'auth_provider.dart';
+import 'bank_sync_provider.dart';
+import 'data_providers.dart';
+import 'entitlement_provider.dart';
+import 'nearby_providers.dart';
+import 'popular_banks_cache_provider.dart';
+import 'settings_provider.dart';
+
+/// Side effects the running app owns. Each is a `Provider<void>` the root
+/// widget watches to keep alive; the work happens in `ref.listen` callbacks,
+/// so it runs on the relevant input transitions only — never because a widget
+/// rebuilt.
+
+/// The signed-in user's id while they have Pro, else null. Only changes on a
+/// user switch or a Pro flip, so listeners fire on exactly those transitions.
+final _proUserIdProvider = Provider<String?>((ref) {
+  if (!ref.watch(proEntitlementProvider)) return null;
+  return ref.watch(authProvider.select((s) => s.userId));
+});
+
+/// Primes the popular-banks logo cache so the Add Bank picker renders logos
+/// the first time it opens: once each time a Pro user becomes current (cold
+/// start, re-login, upgrade), and after each successful sync to pick up
+/// aggregator-side rebrands. Pro only: a non-Pro user cannot open the picker.
+final popularBanksAutoRefreshProvider = Provider<void>((ref) {
+  void refresh() =>
+      unawaited(ref.read(popularBanksCacheProvider.notifier).refresh());
+
+  ref.listen<String?>(_proUserIdProvider, (prev, next) {
+    if (next != null && next != prev) refresh();
+  }, fireImmediately: true);
+  ref.listen<AsyncValue<BankSyncState>>(bankSyncProvider, (prev, next) {
+    if (bankSyncJustSucceeded(prev, next) && ref.read(proEntitlementProvider)) {
+      refresh();
+    }
+  });
+});
+
+/// Inputs that should trigger a geofence re-register.
+typedef NearbyBootstrapInputs = ({
+  String? userId,
+  bool enabled,
+  int radius,
+  Map<String, int> dwell,
+  List<String> cardOrder,
+  Set<String> placeTypeIds,
+  bool hasCards,
+});
+
+final nearbyBootstrapInputsProvider = Provider<NearbyBootstrapInputs>((ref) {
+  final auth = ref.watch(authProvider);
+  return (
+    // The first card turns fences on (and the last one removed turns them
+    // off): GeofenceManager registers nothing for an empty wallet.
+    hasCards: ref.watch(cardsProvider).value?.isNotEmpty ?? false,
+    userId: auth.userId,
+    enabled: ref.watch(nearbyEnabledProvider),
+    radius: ref.watch(nearbyRadiusProvider),
+    dwell: ref.watch(nearbyDwellProvider),
+    cardOrder: ref.watch(cardPreferenceOrderProvider).value ?? const [],
+    placeTypeIds: ref.watch(nearbyPlaceTypesProvider),
+  );
+});
+
+String _signature(NearbyBootstrapInputs i) =>
+    '${i.userId}|${i.enabled}|${i.radius}|${i.dwell.entries.map((e) => '${e.key}:${e.value}').join(',')}|${i.cardOrder.join(',')}|${i.placeTypeIds.join(',')}|${i.hasCards}';
+
+/// Re-registers native geofences when auth or nearby settings change, and
+/// after a successful sync (so dwell notifications use the fresh best card
+/// per merchant).
+///
+/// The signature dedupe stops re-firing on every disk-load recompute during
+/// boot (the record holds collections, so it never compares equal). Gated on
+/// [permissionGateCompleteProvider] so the manager's location read doesn't
+/// race the up-front permission gate on first launch. Both triggers share one
+/// debounce: on sync end they fire within ms of each other, and without it we
+/// double-fetch Places and double-write the native channel.
+final geofenceBootstrapProvider = Provider<void>((ref) {
+  Timer? debounce;
+  String? lastSig;
+  ref.onDispose(() => debounce?.cancel());
+
+  void schedule(NearbyBootstrapInputs inputs, String trigger) {
+    debounce?.cancel();
+    debounce = Timer(const Duration(milliseconds: 750), () {
+      ref
+          .read(geofenceManagerProvider)
+          .ensureRegistered(
+            userId: inputs.userId!,
+            enabled: inputs.enabled,
+            radiusMi: inputs.radius,
+            dwellByCategory: inputs.dwell,
+            cardPreferenceOrder: inputs.cardOrder,
+            categoryIds: inputs.placeTypeIds,
+            trigger: trigger,
+          );
+    });
+  }
+
+  void onInputs() {
+    final inputs = ref.read(nearbyBootstrapInputsProvider);
+    if (!ref.read(permissionGateCompleteProvider) || inputs.userId == null) {
+      return;
+    }
+    final sig = _signature(inputs);
+    if (sig == lastSig) return;
+    lastSig = sig;
+    schedule(inputs, 'app');
+  }
+
+  ref.listen(nearbyBootstrapInputsProvider, (_, _) => onInputs());
+  ref.listen(permissionGateCompleteProvider, (_, _) => onInputs());
+  onInputs();
+
+  ref.listen<AsyncValue<BankSyncState>>(bankSyncProvider, (prev, next) {
+    if (!bankSyncJustSucceeded(prev, next)) return;
+    final fresh = ref.read(nearbyBootstrapInputsProvider);
+    if (fresh.userId == null || !fresh.enabled) return;
+    schedule(fresh, 'sync');
+  });
+});

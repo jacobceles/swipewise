@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/foundation.dart';
@@ -14,17 +12,12 @@ import 'api/database_helper.dart';
 import 'api/remote_asset_service.dart';
 import 'api/reward_category_mapper.dart';
 import 'api/settings_repository.dart';
-import 'providers/entitlement_provider.dart';
+import 'providers/app_effects.dart';
 import 'nearby/google_places_provider.dart';
 import 'nearby/geofence_manager.dart';
 import 'nearby/location_service.dart';
 import 'nearby/tile_cache.dart';
-import 'providers/auth_provider.dart';
 import 'providers/data_providers.dart';
-import 'providers/nearby_providers.dart';
-import 'providers/popular_banks_cache_provider.dart';
-import 'providers/settings_provider.dart';
-import 'providers/bank_sync_provider.dart';
 import 'router.dart';
 import 'screens/database_downgrade_screen.dart';
 import 'theme/app_theme.dart';
@@ -90,109 +83,16 @@ Future<void> main() async {
   runApp(const ProviderScope(child: SwipeWiseApp()));
 }
 
-String? _lastBootstrapSig;
-
-/// In-process debounce for the two `ensureRegistered` triggers (signature
-/// change from `_nearbyBootstrapInputs` + sync-complete listener). Without
-/// this, both fire within ~ms of each other on sync end and we double-
-/// fetch from Google Places + double-write to the native channel. The
-/// callback wins the race and the duplicate is cancelled.
-Timer? _ensureRegisteredDebounce;
-
-void _scheduleEnsureRegistered(VoidCallback run) {
-  _ensureRegisteredDebounce?.cancel();
-  _ensureRegisteredDebounce = Timer(const Duration(milliseconds: 750), run);
-}
-
 class SwipeWiseApp extends ConsumerWidget {
   const SwipeWiseApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(routerProvider);
-
-    // Re-register native geofences whenever auth or nearby settings change.
-    // The signature dedupe stops us re-firing on every Notifier disk-load
-    // rebuild during boot - only changed inputs trigger a real run.
-    //
-    // Gated on `permissionGateCompleteProvider` so the geofence manager's
-    // internal `getOneShot()` (location reads, never asks: `ask: false`)
-    // doesn't race the up-front permission gate on first launch and null
-    // out its dialogs.
-    final inputs = ref.watch(_nearbyBootstrapInputs);
-    final gateDone = ref.watch(permissionGateCompleteProvider);
-    final sig =
-        '${inputs.userId}|${inputs.enabled}|${inputs.radius}|${inputs.dwell.entries.map((e) => '${e.key}:${e.value}').join(',')}|${inputs.cardOrder.join(',')}|${inputs.placeTypeIds.join(',')}|${inputs.hasCards}';
-    if (gateDone && inputs.userId != null && _lastBootstrapSig != sig) {
-      _lastBootstrapSig = sig;
-      _scheduleEnsureRegistered(() {
-        ref
-            .read(geofenceManagerProvider)
-            .ensureRegistered(
-              userId: inputs.userId!,
-              enabled: inputs.enabled,
-              radiusMi: inputs.radius,
-              dwellByCategory: inputs.dwell,
-              cardPreferenceOrder: inputs.cardOrder,
-              categoryIds: inputs.placeTypeIds,
-              trigger: 'app',
-            );
-      });
-    }
-
-    // Sync just brought in fresh bank data - re-register so dwell
-    // notifications use the new best-card-per-merchant values, not the
-    // stale ones we precomputed before the sync ran. Also refresh the
-    // popular-banks logo cache so the Add Bank picker stays in sync with
-    // any Sophtron-side rebrands without waiting for the next cold start.
-    ref.listen<AsyncValue<BankSyncState>>(bankSyncProvider, (prev, next) {
-      if (!bankSyncJustSucceeded(prev, next)) return;
-      // Pro only: the popular-banks cache exists to prime the Add Bank
-      // picker, which a non-Pro user cannot open.
-      if (ref.read(proEntitlementProvider)) {
-        // ignore: unawaited_futures
-        ref.read(popularBanksCacheProvider.notifier).refresh();
-      }
-      final fresh = ref.read(_nearbyBootstrapInputs);
-      if (fresh.userId == null || !fresh.enabled) return;
-      // Routed through the same debounce as the sig-based trigger so a
-      // sync-completion event arriving alongside an inputs change doesn't
-      // double-fetch from Google Places or double-write the geofence set.
-      _scheduleEnsureRegistered(() {
-        ref
-            .read(geofenceManagerProvider)
-            .ensureRegistered(
-              userId: fresh.userId!,
-              enabled: fresh.enabled,
-              radiusMi: fresh.radius,
-              dwellByCategory: fresh.dwell,
-              cardPreferenceOrder: fresh.cardOrder,
-              categoryIds: fresh.placeTypeIds,
-              trigger: 'sync',
-            );
-      });
-    });
-
-    // App-boot prefetch of the popular-banks logo cache so the Add Bank
-    // picker renders brand logos instantly the first time it's opened.
-    // Fires on the first auth resolution and again whenever the userId
-    // flips (post-logout / re-login), best-effort.
-    // Pro only, same reason as above.
-    if (ref.watch(proEntitlementProvider)) {
-      ref.listen<String?>(authProvider.select((s) => s.userId), (prev, next) {
-        if (next == null || prev == next) return;
-        // ignore: unawaited_futures
-        ref.read(popularBanksCacheProvider.notifier).refresh();
-      });
-      // Initial fire - `ref.listen` itself doesn't deliver the current value,
-      // so handle the cold-start case (auth resolves before this listener was
-      // attached) explicitly.
-      if (ref.read(authProvider).userId != null) {
-        Future.microtask(
-          () => ref.read(popularBanksCacheProvider.notifier).refresh(),
-        );
-      }
-    }
+    // Keep the app-lifetime side effects alive. They react to their own
+    // inputs; rebuilding this widget never re-runs them.
+    ref.watch(geofenceBootstrapProvider);
+    ref.watch(popularBanksAutoRefreshProvider);
 
     return MaterialApp.router(
       title: 'SwipeWise',
@@ -263,34 +163,6 @@ class CatalogStatusGate extends ConsumerWidget {
     );
   }
 }
-
-/// Bundles the inputs that should trigger a geofence re-register so we can
-/// react to all of them with a single `ref.listen`.
-final _nearbyBootstrapInputs =
-    Provider<
-      ({
-        String? userId,
-        bool enabled,
-        int radius,
-        Map<String, int> dwell,
-        List<String> cardOrder,
-        Set<String> placeTypeIds,
-        bool hasCards,
-      })
-    >((ref) {
-      final auth = ref.watch(authProvider);
-      return (
-        // The first card turns fences on (and the last one removed turns them
-        // off): GeofenceManager registers nothing for an empty wallet.
-        hasCards: ref.watch(cardsProvider).value?.isNotEmpty ?? false,
-        userId: auth.userId,
-        enabled: ref.watch(nearbyEnabledProvider),
-        radius: ref.watch(nearbyRadiusProvider),
-        dwell: ref.watch(nearbyDwellProvider),
-        cardOrder: ref.watch(cardPreferenceOrderProvider).value ?? const [],
-        placeTypeIds: ref.watch(nearbyPlaceTypesProvider),
-      );
-    });
 
 /// Entrypoint for the spawned-engine background re-registration. Triggered by
 /// `BoundaryGeofenceReceiver` → `ReregisterWorker` when the user moves out of
