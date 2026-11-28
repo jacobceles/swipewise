@@ -76,7 +76,8 @@ class DiagnosticsMigrationTest {
             fun columns(table: String) = db.rawQuery("PRAGMA table_info($table)", null)
                 .use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } }
             assertEquals(listOf("report_id", "generation", "captured_at", "payload", "expires_at", "attempt_count",
-                "one_shot", "one_shot_disclosure"), columns("outbox"))
+                "one_shot", "one_shot_disclosure", "batch_id"), columns("outbox"))
+            assertEquals(listOf("batch_id", "claimed_at"), columns("budget_claims"))
             assertEquals(listOf("report_id", "capability", "retain_until", "delete_requested", "sent"), columns("receipts"))
             db.rawQuery("SELECT payload, attempt_count FROM outbox WHERE report_id='pending'", null).use {
                 assertTrue(it.moveToFirst())

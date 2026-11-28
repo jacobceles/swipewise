@@ -417,7 +417,7 @@ class DiagnosticsControllerTest {
         val id = "00000000-0000-4000-8000-000000000099"
         db.insertOrThrow("outbox", null, ContentValues().apply {
             put("report_id", id); put("generation", generation); put("captured_at", clock.now)
-            put("expires_at", clock.now + 60_000); put("payload", byteArrayOf(1))
+            put("expires_at", clock.now + 60_000); put("payload", byteArrayOf(1)); put("batch_id", "stale")
         })
         db.insertOrThrow("receipts", null, ContentValues().apply {
             put("report_id", id); put("capability", ByteArray(32))
@@ -778,36 +778,16 @@ class DiagnosticsControllerTest {
         assertEquals(7, controller.getState().budgetRemaining)
     }
 
-    @Test fun `budget allows 8 distinct reports per trailing 24 h then reopens`() {
-        val clock = FakeClaimClock()
-        controller = DiagnosticsController(database, origin, writer, clock) { header() }
-        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
-        val first = clock.now
-        repeat(9) {
-            controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false)
-            clock.advance(60_000)
-        }
-        repeat(8) {
-            val claim = requireNotNull(controller.claimNextReport())
-            assertTrue(controller.acknowledgeClaim(claim, claim.reportId, 2_000_000_000))
-        }
-        assertEquals(DiagnosticsController.Sendable.LIMITED, controller.sendable())
-        assertNull(controller.claimNextReport())
-        val state = controller.getState()
-        assertEquals(0, state.budgetRemaining)
-        assertEquals(first + 9 * 60_000 + 24L * 60 * 60 * 1000, state.nextAvailableAt)
-        clock.now = requireNotNull(state.nextAvailableAt)
-        assertEquals(DiagnosticsController.Sendable.READY, controller.sendable())
-        assertNotNull(controller.claimNextReport())
-        assertNull(controller.getState().nextAvailableAt)
-    }
-
+    /** One upload: report, send and acknowledge everything pending. */
     @Test fun `budget does not depend on boot or uptime so daily reboots cannot lock it`() {
         val clock = FakeClaimClock()
         controller = DiagnosticsController(database, origin, writer, clock) { header() }
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
-        repeat(10) { controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false) }
-        repeat(8) { controller.dropClaim(requireNotNull(controller.claimNextReport())) }
+        repeat(8) {
+            controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false)
+            controller.dropClaim(requireNotNull(controller.claimNextReport()))
+        }
+        controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false)
         assertNull(controller.claimNextReport())
         // Reboot every few hours: uptime never reaches 24 h, the boot count keeps changing.
         repeat(6) {
@@ -829,13 +809,12 @@ class DiagnosticsControllerTest {
         database.writableDatabase.execSQL("INSERT INTO budget_claims VALUES ('skew', ?)", arrayOf<Any>(clock.now + 30 * 60 * 1000))
         assertEquals(7, controller.getState().budgetRemaining) // within 1 h ahead still counts
         assertNotNull(controller.claimNextReport())
-        database.readableDatabase.rawQuery("SELECT report_id FROM budget_claims ORDER BY report_id", null).use {
+        database.readableDatabase.rawQuery("SELECT batch_id FROM budget_claims ORDER BY batch_id", null).use {
             val ids = buildList { while (it.moveToNext()) add(it.getString(0)) }
             assertFalse("future" in ids)
             assertTrue("skew" in ids)
         }
     }
-
     @Test fun `missing receipt blocks claim and terminal drop retains capability`() {
         val clock = FakeClaimClock()
         claimController(clock)
@@ -910,4 +889,108 @@ class DiagnosticsControllerTest {
         assertEquals(mapOf("state" to "sent", "finishedAt" to clock.now, "failureReason" to null),
             controller.getState().toMap()["lastUpload"])
     }
+    /** One upload: report, send and acknowledge everything pending. */
+    private fun upload() {
+        while (true) {
+            val claim = controller.claimNextReport() ?: return
+            assertTrue(controller.acknowledgeClaim(claim, claim.reportId, 2_000_000_000))
+        }
+    }
+    private fun heavyAttempts(n: Int, from: Int = 0) = repeat(n) { i ->
+        val token = (from + i).toLong()
+        controller.beginAttempt(token, start())
+        repeat(20) { elapsed ->
+            controller.observeAttemptEvent(token, DiagnosticsReport.Event(
+                DiagnosticsReport.Stage.ACQUISITION_RESULT, elapsed, check = DiagnosticsReport.Check.RECHECK,
+                scheduledDelayMs = 30_000, acquisitionMs = 8_000, fixAge = DiagnosticsReport.FixAge.S15_60,
+                fixAccuracy = DiagnosticsReport.FixAccuracy.M0_25,
+                acquisitionCompletion = DiagnosticsReport.AcquisitionCompletion.ACTIVE_UPDATE,
+                outcome = DiagnosticsReport.Outcome.VERIFIED, capabilities = start().capabilities,
+            ))
+        }
+        controller.finishAttempt(token, DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.NOT_ATTEMPTED)
+        drain()
+    }
+
+    @Test fun `budget allows 8 uploads per trailing 24 h then reopens`() {
+        val clock = FakeClaimClock()
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        val first = clock.now
+        repeat(8) {
+            controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false)
+            upload()
+            clock.advance(60_000)
+        }
+        controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false)
+        assertEquals(DiagnosticsController.Sendable.LIMITED, controller.sendable())
+        assertNull(controller.claimNextReport())
+        val state = controller.getState()
+        assertEquals(0, state.budgetRemaining)
+        assertEquals(first + 24L * 60 * 60 * 1000, state.nextAvailableAt)
+        clock.now = requireNotNull(state.nextAvailableAt) + 1
+        assertEquals(DiagnosticsController.Sendable.READY, controller.sendable())
+        assertNotNull(controller.claimNextReport())
+    }
+
+    @Test fun `every report of a split upload shares one budget unit`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        heavyAttempts(30)
+        assertEquals(3, controller.freezePendingReports(header()))
+        upload()
+        assertEquals(0, count("outbox"))
+        assertEquals(7, controller.getState().budgetRemaining)
+    }
+
+    @Test fun `reports frozen while an upload waits join it and still cost one unit`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        heavyAttempts(15)
+        controller.freezePendingReports(header()) // offline: nothing claimed
+        heavyAttempts(15, from = 100)
+        controller.freezePendingReports(header())
+        controller.reportIssue(DiagnosticsReport.FeedbackLabel.LATE, null, false)
+        assertTrue(count("outbox") >= 3)
+        assertEquals(1, database.readableDatabase.rawQuery("SELECT COUNT(DISTINCT batch_id) FROM outbox", null)
+            .use { it.moveToFirst(); it.getInt(0) })
+        upload()
+        assertEquals(7, controller.getState().budgetRemaining)
+        // Once counted, the next upload is a new unit.
+        completeAttempt(999)
+        drain()
+        controller.freezePendingReports(header())
+        upload()
+        assertEquals(6, controller.getState().budgetRemaining)
+    }
+
+    @Test fun `an interrupted split finishes in a later run for free`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        heavyAttempts(30)
+        controller.freezePendingReports(header())
+        val firstClaim = requireNotNull(controller.claimNextReport())
+        assertTrue(controller.acknowledgeClaim(firstClaim, firstClaim.reportId, 2_000_000_000))
+        // The connection drops; the rest goes out in the retry run.
+        repeat(8) { database.writableDatabase.execSQL("INSERT INTO budget_claims VALUES (?, ?)", arrayOf<Any>("other-$it", System.currentTimeMillis())) }
+        assertEquals(DiagnosticsController.Sendable.READY, controller.sendable())
+        upload()
+        assertEquals(0, count("outbox"))
+    }
+
+    @Test fun `an exhausted budget sends nothing rather than part of the pending upload`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        // A counted report still waiting for a retry, then a new upload with no budget left.
+        controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false)
+        requireNotNull(controller.claimNextReport())
+        val now = System.currentTimeMillis()
+        repeat(7) { database.writableDatabase.execSQL("INSERT INTO budget_claims VALUES (?, ?)", arrayOf<Any>("other-$it", now)) }
+        heavyAttempts(30)
+        controller.freezePendingReports(header())
+        assertEquals(DiagnosticsController.Sendable.LIMITED, controller.sendable())
+        assertNull(controller.claimNextReport())
+        assertEquals(4, count("outbox"))
+    }
+
 }

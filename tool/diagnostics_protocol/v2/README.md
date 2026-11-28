@@ -33,7 +33,8 @@ when one would be over 128 KiB. All of them go out in the same upload run, so it
 is still one tap. The app keeps at most 128 attempts on the phone. A typical
 attempt is 1–2 KB, so a full phone is usually one or two reports. The worst case
 is about 11 KB per attempt (20 events, each with a capability snapshot), which
-makes up to 12 reports. Each report counts once against the daily budget.
+makes up to 12 reports. All of them are one upload and count once against the
+daily budget.
 
 `unsupported_version` is retryable for v2, unlike v1: the app keeps the report
 and retries until it expires locally, in case the app ships before the server.
@@ -103,9 +104,13 @@ report IDs, capabilities, generations or content ever reach Dart.
 
 ## Budgets
 
-8 report transmissions in any trailing 24 hours, counted once per distinct
-report: a retry of a report already counted does not count again. The count
-uses the wall-clock times of past claims. Times more than 1 hour in the future
+8 uploads in any trailing 24 hours. An upload is every report packaged while
+the upload is unsent: a split, a problem report and anything frozen while the
+phone was offline all join it. It counts once, at its first transmission, and
+finishing or retrying it costs nothing more. All or nothing: a run sends only
+when the budget covers every pending upload not yet counted. Otherwise it sends
+nothing, so no upload goes out in part. The count uses the wall-clock times of
+past claims. Times more than 1 hour in the future
 are dropped, so a clock set backwards cannot block sending. Content, and
 reports that were never sent, expire 48 hours after capture by the wall clock.
 Deletion has no daily budget. Failed deletions and transient upload failures

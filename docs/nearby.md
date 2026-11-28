@@ -88,7 +88,8 @@ choice survives. Store alerts work with diagnostics on or off.
   out; bytes already transmitted cannot be unsent, and deletion is processed by the server.
 - **Uploads:** one background run at a time. Each run packages everything waiting into as
   few reports as fit 128 KiB each (usually one) and sends them all in that run. At most 8
-  reports go out in any 24 hours, and resending the same report does not count again.
+  uploads go out in any 24 hours. A split upload counts once, and so does finishing or
+  retrying it. When the budget is used up, a run sends nothing rather than part.
   Offline, server, attestation and "server too old" failures keep the report and retry with
   backoff until it expires; the 6-hour periodic run picks up anything left.
 - **Report a problem** with sharing on is sent with the waiting alert history. With sharing

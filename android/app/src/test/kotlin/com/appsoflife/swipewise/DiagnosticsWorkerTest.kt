@@ -128,7 +128,7 @@ class DiagnosticsWorkerTest {
         val state = controller.getState()
         assertEquals(0, state.pendingAttempts)
         assertEquals(0, state.pendingReports)
-        assertEquals(5, state.budgetRemaining)
+        assertEquals(7, state.budgetRemaining) // one upload, one unit
         assertEquals("sent", state.lastUpload.state)
     }
 

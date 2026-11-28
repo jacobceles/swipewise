@@ -66,7 +66,7 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
             """CREATE TABLE outbox (
                 report_id TEXT PRIMARY KEY, generation INTEGER NOT NULL, captured_at INTEGER NOT NULL,
                 payload BLOB NOT NULL, expires_at INTEGER NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0,
-                one_shot INTEGER NOT NULL DEFAULT 0, one_shot_disclosure INTEGER
+                one_shot INTEGER NOT NULL DEFAULT 0, one_shot_disclosure INTEGER, batch_id TEXT NOT NULL
             )""",
         )
     }
@@ -83,9 +83,13 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
         )
     }
 
-    /** One row per distinct report transmitted, at its first claim's wall-clock time. */
+    /**
+     * One row per upload batch transmitted, at its first claim's wall-clock time. A
+     * batch is every report packaged while it is unsent (outbox.batch_id), so a split
+     * upload and its retries cost one unit.
+     */
     private fun createBudget(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE budget_claims (report_id TEXT PRIMARY KEY, claimed_at INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE budget_claims (batch_id TEXT PRIMARY KEY, claimed_at INTEGER NOT NULL)")
     }
 
     private fun createUploadOutcome(db: SQLiteDatabase) {
@@ -145,9 +149,11 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
             db.execSQL("ALTER TABLE outbox RENAME TO outbox_v1")
             createOutbox(db)
             db.execSQL(
-                "INSERT INTO outbox (report_id, generation, captured_at, payload, expires_at, one_shot, one_shot_disclosure) " +
-                    "SELECT report_id, generation, captured_at, payload, expires_at, one_shot, one_shot_disclosure " +
+                "INSERT INTO outbox (report_id, generation, captured_at, payload, expires_at, one_shot, one_shot_disclosure, batch_id) " +
+                    "SELECT report_id, generation, captured_at, payload, expires_at, one_shot, one_shot_disclosure, ? " +
                     "FROM outbox_v1 WHERE payload IS NOT NULL AND expires_at IS NOT NULL",
+                // Every unsent v1 report goes out as one upload.
+                arrayOf(java.util.UUID.randomUUID().toString()),
             )
             db.execSQL("DROP TABLE outbox_v1")
             val counts = mutableMapOf<String, Int>()

@@ -110,7 +110,7 @@ class DiagnosticsFeedbackTest {
         val id = "00000000-0000-4000-8000-000000000099"
         db.writableDatabase.insertOrThrow("outbox", null, ContentValues().apply {
             put("report_id", id); put("generation", generation); put("captured_at", clock.now - 10)
-            put("expires_at", clock.now + 60_000); put("payload", byteArrayOf(1))
+            put("expires_at", clock.now + 60_000); put("payload", byteArrayOf(1)); put("batch_id", "stale")
         })
         db.writableDatabase.insertOrThrow("receipts", null, ContentValues().apply {
             put("report_id", id); put("capability", ByteArray(32)); put("retain_until", clock.now + 93L * 24 * 60 * 60 * 1000)

@@ -232,7 +232,7 @@ internal class DiagnosticsController internal constructor(
         )
     }
 
-    /** Wall-clock times of distinct reports claimed in the trailing 24 h; >1 h in the future is ignored. */
+    /** Wall-clock times of uploads (batches) claimed in the trailing 24 h; >1 h in the future is ignored. */
     private fun claimTimes(db: SQLiteDatabase, now: Long): List<Long> = db.rawQuery(
         "SELECT claimed_at FROM budget_claims WHERE claimed_at>? AND claimed_at<=?",
         arrayOf((now - DAY_MS).toString(), (now + CLOCK_SKEW_MS).toString()),
@@ -649,6 +649,16 @@ internal class DiagnosticsController internal constructor(
     private fun encode(capability: ByteArray): String =
         Base64.encodeToString(capability, Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE)
 
+    /**
+     * The batch new reports join: the one already waiting unsent and not yet counted
+     * against the budget, else a new one. So everything pending is one upload.
+     */
+    private fun openBatch(db: SQLiteDatabase, now: Long): String = db.rawQuery(
+        "SELECT o.batch_id FROM outbox o WHERE NOT EXISTS (SELECT 1 FROM budget_claims b " +
+            "WHERE b.batch_id=o.batch_id AND b.claimed_at>? AND b.claimed_at<=?) LIMIT 1",
+        arrayOf((now - DAY_MS).toString(), (now + CLOCK_SKEW_MS).toString()),
+    ).use { if (it.moveToFirst()) it.getString(0) else UUID.randomUUID().toString() }
+
     /** Immutable payload and its privacy receipt commit together. */
     private fun insertReport(
         db: SQLiteDatabase,
@@ -667,6 +677,7 @@ internal class DiagnosticsController internal constructor(
             put("expires_at", expiresAt); put("payload", payload); put("attempt_count", content.attempts.size)
             put("one_shot", if (oneShot) 1 else 0)
             if (oneShot) put("one_shot_disclosure", auth.disclosure)
+            put("batch_id", openBatch(db, now))
         })
         db.insertOrThrow("receipts", null, ContentValues().apply {
             put("report_id", reportId); put("capability", capability); put("retain_until", now + RECEIPT_MS)
@@ -842,13 +853,16 @@ internal class DiagnosticsController internal constructor(
 
     enum class Sendable { NONE, PAUSED, LIMITED, READY }
 
-    private class Candidate(val reportId: String, val payload: ByteArray, val counted: Boolean)
+    private class Candidate(val reportId: String, val payload: ByteArray, val batchId: String, val counted: Boolean)
 
     private fun claimableArgs(auth: Authorization, effective: Boolean, now: Long) = arrayOf(
         now.toString(), now.toString(), auth.disclosure.toString(), auth.generation.toString(), if (effective) "1" else "0",
     )
 
-    /** Read-only. The first sendable report, oldest first; a report already counted needs no budget. */
+    /**
+     * Read-only. All or nothing: ready only if the budget covers every pending batch
+     * not yet counted (normally one), so an upload never goes out in part. Oldest first.
+     */
     private fun next(db: SQLiteDatabase, now: Long): Pair<Sendable, Candidate?> {
         val auth = authorization(db)
         val effective = state(db).effectiveCollection
@@ -856,24 +870,18 @@ internal class DiagnosticsController internal constructor(
         if (auth.signedOut || auth.disclosure == 0 || auth.origin == null || !validOrigin(auth.origin)) {
             return (if (pending) Sendable.PAUSED else Sendable.NONE) to null
         }
-        val free = claimTimes(db, now).size < BUDGET
-        var any = false
-        db.rawQuery(
-            "SELECT o.report_id, o.payload, EXISTS (SELECT 1 FROM budget_claims b WHERE b.report_id=o.report_id) " +
+        val candidates = db.rawQuery(
+            "SELECT o.report_id, o.payload, o.batch_id, EXISTS (SELECT 1 FROM budget_claims b " +
+                "WHERE b.batch_id=o.batch_id AND b.claimed_at>? AND b.claimed_at<=?) " +
                 "$CLAIMABLE ORDER BY o.captured_at, o.rowid",
-            claimableArgs(auth, effective, now),
+            arrayOf((now - DAY_MS).toString(), (now + CLOCK_SKEW_MS).toString()) + claimableArgs(auth, effective, now),
         ).use { c ->
-            while (c.moveToNext()) {
-                any = true
-                val counted = c.getInt(2) != 0
-                if (counted || free) return Sendable.READY to Candidate(c.getString(0), c.getBlob(1), counted)
-            }
+            buildList { while (c.moveToNext()) add(Candidate(c.getString(0), c.getBlob(1), c.getString(2), c.getInt(3) != 0)) }
         }
-        return when {
-            any -> Sendable.LIMITED
-            pending -> Sendable.PAUSED
-            else -> Sendable.NONE
-        } to null
+        if (candidates.isEmpty()) return (if (pending) Sendable.PAUSED else Sendable.NONE) to null
+        val needed = candidates.filterNot { it.counted }.map { it.batchId }.toSet().size
+        if (needed > (BUDGET - claimTimes(db, now).size).coerceAtLeast(0)) return Sendable.LIMITED to null
+        return Sendable.READY to candidates.first()
     }
 
     /** Lets the uploader skip App Check (Play Integrity) when nothing could be claimed. */
@@ -881,7 +889,8 @@ internal class DiagnosticsController internal constructor(
 
     /**
      * Grant one prospective HTTP transmission and mark the receipt as possibly sent.
-     * A new report spends one unit of the 24 h budget; claiming it again does not.
+     * The first claim of a batch spends one unit of the 24 h budget; every other
+     * report of that batch, and every retry, is free.
      * Token acquisition must happen before this call.
      */
     internal fun claimNextReport(): ReportClaim? = synchronized(lock) {
@@ -897,7 +906,7 @@ internal class DiagnosticsController internal constructor(
             if (candidate != null) {
                 if (!candidate.counted) {
                     db.insertOrThrow("budget_claims", null, ContentValues().apply {
-                        put("report_id", candidate.reportId); put("claimed_at", now)
+                        put("batch_id", candidate.batchId); put("claimed_at", now)
                     })
                 }
                 check(db.update("receipts", ContentValues().apply { put("sent", 1) },
@@ -1052,7 +1061,7 @@ internal class DiagnosticsController internal constructor(
         private const val SERVER_EXPIRY_MS = 90L * DAY_MS
         // Local content life + server life + its cleanup hour + its 60 s acceptance window.
         private const val RECEIPT_MS = RETENTION_MS + SERVER_EXPIRY_MS + 60 * 60 * 1000 + 60_000
-        // Distinct reports transmitted per trailing 24 h.
+        // Uploads (batches) transmitted per trailing 24 h.
         internal const val BUDGET = 8
         // Claims recorded further ahead than this are a wrong clock: not counted, pruned.
         private const val CLOCK_SKEW_MS = 60L * 60 * 1000
