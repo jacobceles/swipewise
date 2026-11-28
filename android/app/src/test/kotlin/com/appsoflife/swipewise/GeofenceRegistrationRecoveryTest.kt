@@ -121,13 +121,15 @@ class GeofenceRegistrationRecoveryTest {
     }
 
     @Test fun `unknown discovery preserves dense context wait and live attempt`() {
-        val denseZone = zone + mapOf("dense" to true, "dwell_seconds" to 150)
+        // Dart sends the user's wait; native alone applies the dense minimum.
+        val denseZone = zone + mapOf("dense" to true, "dwell_seconds" to 30)
         register(zones = listOf(denseZone))
         ShadowLooper.idleMainLooper()
         client.completeAdds()
         ShadowLooper.idleMainLooper()
         val store = GeofenceMetadataStore(context)
         assertTrue(store.read(gid)!!.dense)
+        assertEquals(150, store.read(gid)!!.dwellSeconds)
         val attempt = DwellAlarms.arm(context, gid, 150)!!
         client.clearCalls()
 
