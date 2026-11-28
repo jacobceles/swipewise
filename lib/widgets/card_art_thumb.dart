@@ -53,25 +53,25 @@ class CardArtThumb extends StatelessWidget {
   static List<Color> _gradientFor(String name) {
     final n = name.toLowerCase();
     if (n.contains('platinum')) {
-      return [const Color(0xFF1E293B), const Color(0xFF475569)];
+      return AppColors.cardArtPlatinum;
     }
     if (n.contains('sapphire')) {
-      return [const Color(0xFF1E3A8A), const Color(0xFF3B82F6)];
+      return AppColors.cardArtSapphire;
     }
     if (n.contains('gold')) {
-      return [const Color(0xFF92400E), const Color(0xFFD97706)];
+      return AppColors.cardArtGold;
     }
     if (n.contains('venture') || n.contains('capital one')) {
-      return [const Color(0xFF7F1D1D), const Color(0xFFDC2626)];
+      return AppColors.cardArtVenture;
     }
     if (n.contains('discover')) {
-      return [const Color(0xFFC2410C), const Color(0xFFFB923C)];
+      return AppColors.cardArtDiscover;
     }
     if (n.contains('freedom')) {
-      return [const Color(0xFF2563EB), const Color(0xFF60A5FA)];
+      return AppColors.cardArtFreedom;
     }
     if (n.contains('costco') || n.contains('visa')) {
-      return [const Color(0xFFEA580C), const Color(0xFFF97316)];
+      return AppColors.cardArtCostco;
     }
     return [AppColors.primary, AppColors.primary.withValues(alpha: 0.7)];
   }

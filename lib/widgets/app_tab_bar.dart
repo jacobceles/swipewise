@@ -86,11 +86,11 @@ class AppTabBar extends StatelessWidget {
         height: 56,
         padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(
-          color: const Color(0xCC1A1A1A),
+          color: AppColors.tabBar,
           borderRadius: BorderRadius.circular(28),
           boxShadow: const [
             BoxShadow(
-              color: Color(0x4D000000),
+              color: AppColors.tabBarShadow,
               blurRadius: 16,
               offset: Offset(0, -2),
             ),

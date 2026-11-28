@@ -45,10 +45,10 @@ class _IntroScreenState extends State<IntroScreen>
       center: true,
       hero: ObHero(
         height: 230,
-        top: Ob.inkSun,
+        top: AppColors.obInkSun,
         glows: const [
-          Glow(Ob.flame, -40, -30, 220, 180, 0.35),
-          Glow(Ob.gold, 180, 40, 220, 180, 0.25),
+          Glow(AppColors.obFlame, -40, -30, 220, 180, 0.35),
+          Glow(AppColors.obGold, 180, 40, 220, 180, 0.25),
         ],
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -57,7 +57,7 @@ class _IntroScreenState extends State<IntroScreen>
             const SizedBox(height: 4),
             Text(
               DateFormat('EEEE, MMMM d').format(DateTime.now()),
-              style: AppText.bodySm(color: Ob.muted),
+              style: AppText.bodySm(color: AppColors.mutedFg),
             ),
             const SizedBox(height: 18),
             FadeTransition(
@@ -85,16 +85,16 @@ class _IntroScreenState extends State<IntroScreen>
           rows: [
             ObRow(
               icon: LucideIcons.walletCards,
-              iconColor: Ob.pink,
-              tileColor: Ob.inkViolet,
+              iconColor: AppColors.obPink,
+              tileColor: AppColors.obInkViolet,
               title: 'Add your cards',
               subtitle: 'So SwipeWise can compare them',
               trailing: _Tag('1 MIN'),
             ),
             ObRow(
               icon: LucideIcons.bell,
-              iconColor: Ob.gold,
-              tileColor: Ob.inkSun,
+              iconColor: AppColors.obGold,
+              tileColor: AppColors.obInkSun,
               title: 'Store alerts',
               subtitle: 'A heads-up like the one above',
               trailing: _Tag('OPTIONAL'),
@@ -115,5 +115,5 @@ class _Tag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      Text(text, style: AppText.monoXs(color: Ob.muted));
+      Text(text, style: AppText.monoXs(color: AppColors.mutedFg));
 }
