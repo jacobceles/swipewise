@@ -126,15 +126,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
   /// Pulls a wallet backup down onto an empty device.
   ///
-  /// Fire-and-forget, and silent on every outcome except a successful restore:
-  /// having no backup is the normal case for most launches, and announcing it
-  /// would be noise. The controller decides whether anything should happen at
-  /// all — notably, it refuses to touch a wallet that already has cards.
+  /// Fire-and-forget, and silent unless it restored or found a backup this
+  /// build is too old to read: having no backup is the normal case for most
+  /// launches, and announcing it would be noise. The controller decides
+  /// whether anything should happen at all — notably, it refuses to touch a
+  /// wallet that already has cards.
   Future<void> _maybeRestoreWallet() async {
     final outcome = await ref
         .read(walletBackupControllerProvider)
         .maybeAutoRestore();
-    if (!mounted || outcome != RestoreOutcome.restored) return;
+    if (!mounted) return;
+    if (outcome == RestoreOutcome.needsAppUpdate) {
+      // Same words as Profile's Restore button.
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Update the app to restore this backup.')),
+      );
+      return;
+    }
+    if (outcome != RestoreOutcome.restored) return;
     for (final p in syncInvalidatedProviders) {
       ref.invalidate(p);
     }

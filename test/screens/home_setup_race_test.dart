@@ -141,6 +141,58 @@ void main() {
     await tester.pump();
     expect(find.byType(SetupFlow), findsNothing);
   });
+
+  testWidgets('a launch restore from a newer build says to update', (
+    tester,
+  ) async {
+    final container = ProviderContainer(
+      overrides: [
+        authProvider.overrideWith(_Guest.new),
+        proEntitlementProvider.overrideWith(_Free.new),
+        backupSupportedProvider.overrideWithValue(false),
+        walletBackupControllerProvider.overrideWithValue(
+          _NoBackup(RestoreOutcome.needsAppUpdate),
+        ),
+        paymentReminderControllerProvider.overrideWithValue(
+          _NoPaymentReminders(),
+        ),
+        activationReminderControllerProvider.overrideWithValue(
+          _NoActivationReminders(),
+        ),
+        catalogReadyProvider.overrideWith(
+          (_) async => CatalogLoadResult.upToDate,
+        ),
+        categoryTilesProvider.overrideWith((_) async => []),
+        brandTilesProvider.overrideWith((_) async => []),
+        nearbyMerchantsProvider.overrideWith((_) async => []),
+        alertChecksProvider.overrideWith((_) async => {}),
+        locationReducedAccuracyProvider.overrideWith((_) async => false),
+        cardsProvider.overrideWith((ref) async => []),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(theme: darkTheme(), home: const HomeScreen()),
+      ),
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+    for (
+      var i = 0;
+      i < 30 && !container.read(permissionGateCompleteProvider);
+      i++
+    ) {
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      await tester.pump();
+    }
+    expect(find.text('Update the app to restore this backup.'), findsOneWidget);
+  });
 }
 
 class _Guest extends AuthNotifier {
@@ -154,9 +206,10 @@ class _Free extends ProEntitlementNotifier {
 }
 
 class _NoBackup implements WalletBackupController {
+  _NoBackup([this.outcome = RestoreOutcome.nothingToRestore]);
+  final RestoreOutcome outcome;
   @override
-  Future<RestoreOutcome> maybeAutoRestore() async =>
-      RestoreOutcome.nothingToRestore;
+  Future<RestoreOutcome> maybeAutoRestore() async => outcome;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
