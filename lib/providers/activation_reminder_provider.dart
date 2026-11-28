@@ -72,21 +72,3 @@ final activationRemindersEnabledProvider = FutureProvider<bool>((ref) async {
     ref.watch(dataRepositoryProvider),
   ).getActivationRemindersEnabled(userId);
 });
-
-/// Names of the wallet's cards that need quarterly activation, for the
-/// Notifications screen's subtitle.
-final activationCardNamesProvider = FutureProvider<List<String>>((ref) async {
-  final userId = ref.watch(authProvider).userId;
-  if (userId == null) return const [];
-  final repo = ref.watch(dataRepositoryProvider);
-  final cards = ref.watch(cardsProvider).value ?? const <CardSummary>[];
-  return [
-    for (final c in cards)
-      if ((await repo.catalog.rotatingScheduleForCard(
-            userId,
-            c.cardId,
-          ))?.requiresActivation ==
-          true)
-        c.customName ?? c.name,
-  ];
-});

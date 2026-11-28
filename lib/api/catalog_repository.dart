@@ -402,15 +402,6 @@ class CatalogRepository {
     };
   }
 
-  /// Every known `card_product_id` — used to validate a card's stored
-  /// `product_identification` against the *current* catalog before treating
-  /// it as an explicit link.
-  Future<Set<String>> allProductIds() async {
-    final db = await _dbHelper.database;
-    final rows = await db.query('card_products', columns: ['card_product_id']);
-    return {for (final r in rows) r['card_product_id'] as String};
-  }
-
   // ─────────────── card_links (user-side) ───────────────
 
   /// The user's cards bound to a catalog product, joined to the synced
@@ -735,29 +726,6 @@ class CatalogRepository {
           ? quarterAt(when.year + 1, 1)
           : quarterAt(when.year, quarter + 1),
     );
-  }
-
-  /// card_id → display currency ('USD' / 'POINTS' / 'MILES'), from each card's
-  /// linked product's baseline point system. Replaces the wallet_rewards-based
-  /// currency map used by the transactions list.
-  Future<Map<String, String>> cardCurrencyMap(String userId) async {
-    final db = await _dbHelper.database;
-    final rows = await db.rawQuery(
-      '''
-      SELECT cl.card_id, rr.point_system_id, ps.unit AS ps_unit
-      FROM card_links cl
-      JOIN reward_rules rr ON rr.card_product_id = cl.card_product_id
-                          AND rr.kind = 'baseline'
-      LEFT JOIN point_systems ps ON ps.point_system_id = rr.point_system_id
-      WHERE cl.user_id = ?
-      ''',
-      [userId],
-    );
-    final labels = _currencyLabels(rows);
-    return {
-      for (final r in rows)
-        r['card_id'] as String: labels[r['point_system_id'] as String]!,
-    };
   }
 
   /// Same buckets as [PointSystem.currencyLabel]: point_system_id → label,

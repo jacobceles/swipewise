@@ -178,20 +178,6 @@ class CardLinkService {
     );
   }
 
-  /// Best catalog `card_product_id` for a card name (+ optional issuer/provider
-  /// hint), or null below the match threshold. Bridges the Identify Card
-  /// picker — which still operates in seed-product space — to a catalog slug
-  /// so the explicit pick can be recorded as a `card_links` binding.
-  Future<String?> matchProductSlug(String cardName, String? provider) async {
-    final products = await _catalog.productsForIssuer(null);
-    if (products.isEmpty) return null;
-    final tokenized = [
-      for (final p in products)
-        (product: p, tokens: _normalizeTokens(p.displayName)),
-    ];
-    return _bestMatch(cardName, provider, tokenized)?.product.id;
-  }
-
   // ─────────────── Fuzzy name matching ───────────────
   //
   // Mirrors RewardSeedService's Jaccard matcher, retargeted at

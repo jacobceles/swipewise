@@ -6,7 +6,6 @@ import 'package:sqflite/sqflite.dart';
 import '../models/insights.dart';
 import '../models/transaction.dart' as model;
 import 'database_helper.dart';
-import 'types.dart';
 
 /// Owns the transactions-table read surface — paged list
 /// rollups, monthly trend, category drilldown, merchant summary, and the
@@ -163,59 +162,6 @@ class TransactionRepository {
       pages: (total / pageSize).ceil(),
       total: total,
     );
-  }
-
-  Future<List<({String month, double total})>> queryMonthlyTrend(
-    String userId, {
-    int months = 6,
-    List<String> cardIds = const [],
-    DateTime? startDate,
-    DateTime? endDate,
-  }) async {
-    final db = await _dbHelper.database;
-    final now = DateTime.now();
-    final defaultFirst = DateTime(now.year, now.month - (months - 1), 1);
-    final firstMonth = startDate != null
-        ? DateTime(startDate.year, startDate.month, 1)
-        : defaultFirst;
-    final lastMonth = endDate != null
-        ? DateTime(endDate.year, endDate.month, 1)
-        : DateTime(now.year, now.month, 1);
-    final spanMonths =
-        (lastMonth.year - firstMonth.year) * 12 +
-        (lastMonth.month - firstMonth.month) +
-        1;
-
-    String filter = ' AND posted_at >= ?';
-    final params = <dynamic>[userId, firstMonth.toIso8601String()];
-    if (endDate != null) {
-      filter += ' AND posted_at <= ?';
-      params.add(endDate.toIso8601String());
-    }
-    if (cardIds.isNotEmpty) {
-      final placeholders = List.filled(cardIds.length, '?').join(',');
-      filter += ' AND card_id IN ($placeholders)';
-      params.addAll(cardIds);
-    }
-
-    final rows = await db.rawQuery('''
-      SELECT strftime('%Y-%m', posted_at) as month, SUM(ABS(amount)) as total
-      FROM transactions
-      WHERE user_id = ? AND type = 'DEBIT'$filter
-      GROUP BY month ORDER BY month
-    ''', params);
-
-    final byMonth = {
-      for (var r in rows)
-        r['month'] as String: (r['total'] as num?)?.toDouble() ?? 0.0,
-    };
-
-    return List.generate(spanMonths, (i) {
-      final d = DateTime(firstMonth.year, firstMonth.month + i, 1);
-      final mm = d.month.toString().padLeft(2, '0');
-      final key = '${d.year}-$mm';
-      return (month: key, total: byMonth[key] ?? 0.0);
-    });
   }
 
   /// Categories the user has at least one transaction in. Drives the
@@ -439,76 +385,6 @@ class TransactionRepository {
       lastVisit: lastVisitRaw == null ? null : DateTime.tryParse(lastVisitRaw),
       avgPerVisit: visits == 0 ? 0 : total / visits,
       mostUsedCard: mostUsed,
-    );
-  }
-
-  Future<CategoryDrilldown> queryCategoryDrilldown(
-    String userId,
-    String category, {
-    DateTime? startDate,
-    DateTime? endDate,
-  }) async {
-    final db = await _dbHelper.database;
-    final isUncategorized = category == 'Uncategorized';
-    final categoryClause = isUncategorized
-        ? 'category IS NULL'
-        : 'category = ?';
-    String filter = '';
-    final args = <dynamic>[userId];
-    if (!isUncategorized) args.add(category);
-    if (startDate != null) {
-      filter += ' AND COALESCE(posted_at, created_at) >= ?';
-      args.add(startDate.toIso8601String());
-    }
-    if (endDate != null) {
-      filter += ' AND COALESCE(posted_at, created_at) <= ?';
-      args.add(endDate.toIso8601String());
-    }
-
-    final aggRow = await db.rawQuery('''
-      SELECT
-        SUM(CASE WHEN type = 'DEBIT' THEN amount ELSE 0 END) AS total_spent,
-        SUM(CASE WHEN type = 'DEBIT' THEN 1 ELSE 0 END) AS tx_count
-      FROM transactions
-      WHERE user_id = ? AND $categoryClause $filter
-      ''', args);
-    final spent = (aggRow.first['total_spent'] as num?)?.toDouble() ?? 0.0;
-    final txCount = (aggRow.first['tx_count'] as num?)?.toInt() ?? 0;
-
-    final totalRow = await db.rawQuery(
-      '''
-      SELECT SUM(amount) AS total FROM transactions
-      WHERE user_id = ? AND type = 'DEBIT'
-        ${startDate != null ? 'AND COALESCE(posted_at, created_at) >= ?' : ''}
-        ${endDate != null ? 'AND COALESCE(posted_at, created_at) <= ?' : ''}
-      ''',
-      [
-        userId,
-        if (startDate != null) startDate.toIso8601String(),
-        if (endDate != null) endDate.toIso8601String(),
-      ],
-    );
-    final periodTotal = (totalRow.first['total'] as num?)?.toDouble() ?? 0.0;
-    final shareOfTotal = periodTotal == 0 ? 0.0 : (spent / periodTotal);
-
-    final mostUsedRow = await db.rawQuery('''
-      SELECT card, COUNT(*) AS uses FROM transactions
-      WHERE user_id = ? AND $categoryClause AND card IS NOT NULL $filter
-      GROUP BY card ORDER BY uses DESC LIMIT 1
-      ''', args);
-    final mostUsed = mostUsedRow.isNotEmpty
-        ? mostUsedRow.first['card'] as String?
-        : null;
-    final mostUsedShare = mostUsedRow.isNotEmpty && txCount > 0
-        ? (mostUsedRow.first['uses'] as num).toDouble() / txCount
-        : 0.0;
-
-    return CategoryDrilldown(
-      totalSpent: spent,
-      txCount: txCount,
-      shareOfTotal: shareOfTotal,
-      mostUsedCard: mostUsed,
-      mostUsedShare: mostUsedShare,
     );
   }
 }

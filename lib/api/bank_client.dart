@@ -247,24 +247,6 @@ class BankClient {
     return r;
   }
 
-  Future<Map<String, dynamic>?> getMember({
-    required String customerId,
-    required String memberId,
-  }) async {
-    final r = await _request(
-      'GET',
-      'v2/customers/$customerId/members/$memberId',
-    );
-    if (r == null) return null;
-    if (r is! Map<String, dynamic>) {
-      throw SophtronProtocolException(
-        path: 'v2/customers/$customerId/members/$memberId',
-        reason: 'expected Map, got ${r.runtimeType}',
-      );
-    }
-    return r;
-  }
-
   /// Creates a Member with bank credentials. Returns the job descriptor
   /// (`{JobID, UserInstitutionID, MemberID}` per the v2 schema).
   ///

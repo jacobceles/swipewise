@@ -18,21 +18,6 @@ class CashFlow {
   double get net => spent - credited;
 }
 
-class CategoryDrilldown {
-  const CategoryDrilldown({
-    required this.totalSpent,
-    required this.txCount,
-    required this.shareOfTotal,
-    required this.mostUsedCard,
-    required this.mostUsedShare,
-  });
-  final double totalSpent;
-  final int txCount;
-  final double shareOfTotal;
-  final String? mostUsedCard;
-  final double mostUsedShare;
-}
-
 /// One row from `bank_connections`. Used by the Cards-screen
 /// broken-connection treatment and by the reconnect flow.
 class BankConnectionRow {

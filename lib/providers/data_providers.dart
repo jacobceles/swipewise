@@ -263,23 +263,6 @@ final bankConnectionsByInstitutionIdProvider =
       return byInstitution;
     });
 
-final monthlyTrendProvider =
-    FutureProvider.family<
-      List<({String month, double total})>,
-      ({List<String> cardIds, DateTime? startDate, DateTime? endDate})
-    >((ref, arg) async {
-      ref.watch(walletGenerationProvider);
-      final auth = ref.watch(sessionProvider);
-      if (!auth.isLoggedIn) throw Exception("Not logged in");
-      final repo = ref.watch(dataRepositoryProvider);
-      return await repo.queryMonthlyTrend(
-        auth.userId!,
-        cardIds: arg.cardIds,
-        startDate: arg.startDate,
-        endDate: arg.endDate,
-      );
-    });
-
 final categoriesProvider = FutureProvider<List<String>>((ref) async {
   ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
@@ -527,34 +510,6 @@ final merchantSummaryProvider =
       );
     });
 
-final categoryDrilldownProvider =
-    FutureProvider.family<
-      CategoryDrilldown,
-      ({String category, DateTime? startDate, DateTime? endDate})
-    >((ref, arg) async {
-      ref.watch(walletGenerationProvider);
-      final auth = ref.watch(sessionProvider);
-      if (!auth.isLoggedIn) throw Exception('Not logged in');
-      final repo = ref.watch(dataRepositoryProvider);
-      return repo.queryCategoryDrilldown(
-        auth.userId!,
-        arg.category,
-        startDate: arg.startDate,
-        endDate: arg.endDate,
-      );
-    });
-
-final cardCurrencyMapProvider = FutureProvider<Map<String, String>>((
-  ref,
-) async {
-  ref.watch(walletGenerationProvider);
-  final auth = ref.watch(sessionProvider);
-  if (!auth.isLoggedIn) return const {};
-  final repo = ref.watch(dataRepositoryProvider);
-  await ref.watch(catalogReadyProvider.future);
-  return repo.catalog.cardCurrencyMap(auth.userId!);
-});
-
 // ─────────────── Catalog RewardEngine (Track B) ───────────────
 //
 // These feed the pure engine. `catalogReadyProvider` hydrates the bundled
@@ -754,80 +709,6 @@ final noForeignFeeCardsProvider = FutureProvider<List<LinkedCard>>((ref) async {
       // now excluded: the banner claims only what the catalog actually knows.
       if (snapshot.products[c.cardProductId]?.foreignTxFeePct == 0) c,
   ];
-});
-
-/// A rotating-bonus card whose categories are live this quarter and require
-/// activation (Track B / B6). The engine assumes the current quarter's
-/// rotating bonus is activated during ranking (see `resolve` in
-/// `reward_engine.dart`); this surfaces the set for activation reminders and
-/// any future per-quarter toggle.
-class RotatingCardStatus {
-  const RotatingCardStatus({
-    required this.cardId,
-    required this.cardName,
-    required this.cardProductId,
-    required this.year,
-    required this.quarter,
-    required this.categories,
-    required this.activated,
-  });
-
-  final String cardId;
-  final String cardName;
-  final String cardProductId;
-  final int year;
-  final int quarter;
-  final List<RewardCategory> categories;
-  final bool activated;
-}
-
-// Doesn't watch walletGenerationProvider: derived from card_links + the global catalog; cascades via
-// cardLinksProvider rather than reading a sync-replaced table directly.
-final rotatingCardsProvider = FutureProvider<List<RotatingCardStatus>>((
-  ref,
-) async {
-  final auth = ref.watch(sessionProvider);
-  if (!auth.isLoggedIn) return const [];
-  final repo = ref.watch(dataRepositoryProvider);
-  final snapshot = await ref.watch(catalogSnapshotProvider.future);
-  if (snapshot.isEmpty) return const [];
-  final links = await ref.watch(cardLinksProvider.future);
-  final activations = await repo.rotatingActivations(auth.userId!);
-  final now = DateTime.now();
-  final year = now.year;
-  final quarter = quarterOf(now);
-  final out = <RotatingCardStatus>[];
-  for (final c in links) {
-    final cats = <RewardCategory>{};
-    for (final r
-        in snapshot.rulesByProduct[c.cardProductId] ?? const <RewardRule>[]) {
-      if (r.kind != RewardRuleKind.rotating || !r.requiresActivation) continue;
-      if (r.rotationYear != year) continue;
-      if (r.rotationQuarter != null && r.rotationQuarter != quarter) continue;
-      if (r.category != null) cats.add(r.category!);
-    }
-    if (cats.isEmpty) continue;
-    out.add(
-      RotatingCardStatus(
-        cardId: c.cardId,
-        cardName: c.cardName,
-        cardProductId: c.cardProductId,
-        year: year,
-        quarter: quarter,
-        categories: cats.toList(),
-        activated: activations[c.cardId]?.contains((year, quarter)) ?? false,
-      ),
-    );
-  }
-  return out;
-});
-
-final bestCardByCategoryProvider = FutureProvider<BestCardLookup>((ref) async {
-  ref.watch(walletGenerationProvider);
-  final auth = ref.watch(sessionProvider);
-  if (!auth.isLoggedIn) return BestCardLookup.empty;
-  final ranker = await ref.watch(engineRankerProvider.future);
-  return ranker?.bestCardByCategory() ?? BestCardLookup.empty;
 });
 
 /// Categories-tab tile data: best general rate per category + count of brand

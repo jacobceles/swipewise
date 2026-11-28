@@ -40,12 +40,6 @@ class CardRepository {
   static const Object _keepExistingNum = Object();
   static const Object _keepExistingInt = Object();
 
-  /// Exposed for callers (sync engine, providers) that need to use the
-  /// sentinels via `CardRepository.keepExisting*`.
-  static const Object keepExistingString = _keepExistingString;
-  static const Object keepExistingNum = _keepExistingNum;
-  static const Object keepExistingInt = _keepExistingInt;
-
   Future<List<CardSummary>> queryAllCards(String userId) async {
     final db = await _dbHelper.database;
 

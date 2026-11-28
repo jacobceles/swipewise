@@ -101,20 +101,6 @@ class DataRepository {
     merchantExact: merchantExact,
   );
 
-  Future<List<({String month, double total})>> queryMonthlyTrend(
-    String userId, {
-    int months = 6,
-    List<String> cardIds = const [],
-    DateTime? startDate,
-    DateTime? endDate,
-  }) => transactions.queryMonthlyTrend(
-    userId,
-    months: months,
-    cardIds: cardIds,
-    startDate: startDate,
-    endDate: endDate,
-  );
-
   Future<List<String>> distinctCategories(String userId) =>
       transactions.distinctCategories(userId);
 
@@ -155,18 +141,6 @@ class DataRepository {
   }) => transactions.queryMerchantSummary(
     userId,
     merchant,
-    startDate: startDate,
-    endDate: endDate,
-  );
-
-  Future<CategoryDrilldown> queryCategoryDrilldown(
-    String userId,
-    String category, {
-    DateTime? startDate,
-    DateTime? endDate,
-  }) => transactions.queryCategoryDrilldown(
-    userId,
-    category,
     startDate: startDate,
     endDate: endDate,
   );
@@ -329,9 +303,6 @@ class DataRepository {
   BrandResolver loadBrandResolver() => BrandResolver.fromDefaultRegistry();
 
   // ── catalog: rotating activations (Track B / B6) ──
-
-  Future<Map<String, Set<(int, int)>>> rotatingActivations(String userId) =>
-      catalog.activations(userId);
 
   Future<void> setRotatingActivation({
     required String userId,
