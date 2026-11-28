@@ -210,7 +210,7 @@ coordinates excepted).
 
 | Check | Fix accepted for a **precise** alert | Older fix |
 |---|---|---|
-| Sparse first check (balanced request) | ≤ 120 s, evaluated as if fresh; a fix > 15 s old reporting speed > 2 m/s is rejected | Uncertain advice if eligible (none while driving) |
+| Sparse first check (balanced request) | ≤ 15 s; or ≤ 120 s and newer than the ENTER receipt, evaluated as if fresh; a fix > 15 s old reporting speed > 2 m/s is rejected | Uncertain advice if eligible (none while driving); this includes a 15–120 s fix from before ENTER, such as the cached ENTER fix |
 | Sparse next-door check | ≤ 120 s | No alert (a confirmation rechecks once) |
 | Sparse recheck | ≤ 15 s (fresh high-accuracy request) | Uncertain advice if eligible |
 | Any check after an uncertain EXIT | ≤ 15 s and newer than that EXIT | One more recheck, never uncertain advice |

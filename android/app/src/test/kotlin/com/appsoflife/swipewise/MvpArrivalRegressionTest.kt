@@ -95,7 +95,7 @@ class MvpArrivalRegressionTest {
         // 1. Enter Costco Wholesale; alert posts for Costco
         val attempt1 = DwellAlarms.arm(context, "costco_main", 30)!!
         SystemClock.sleep(30_000L)
-        location.nextFix = fix(60_000L)
+        location.nextFix = fix(20_000L)
         DwellCheckReceiver().onReceive(context, Intent(context, DwellCheckReceiver::class.java).apply {
             action = "com.appsoflife.swipewise.DWELL_CHECK:costco_main"
             putExtra("token", attempt1.token)
@@ -108,7 +108,7 @@ class MvpArrivalRegressionTest {
         SystemClock.sleep(330_000L)
         val attempt2 = DwellAlarms.arm(context, "costco_counters", 30)!!
         SystemClock.sleep(30_000L)
-        location.nextFix = fix(60_000L, lat = 40.0004)
+        location.nextFix = fix(20_000L, lat = 40.0004)
         DwellCheckReceiver().onReceive(context, Intent(context, DwellCheckReceiver::class.java).apply {
             action = "com.appsoflife.swipewise.DWELL_CHECK:costco_counters"
             putExtra("token", attempt2.token)

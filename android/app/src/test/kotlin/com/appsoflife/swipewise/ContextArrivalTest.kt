@@ -261,7 +261,7 @@ class ContextArrivalTest {
     fun `sparse 60 second cached indoor fix still posts`() {
         GeofenceMetadataStore(context).write(metadata(dense = false, dwell = 30))
         val attempt = DwellAlarms.arm(context, gid, 30)!!
-        SystemClock.sleep(30_000L)
+        SystemClock.sleep(70_000L) // late alarm: the cached fix is still newer than ENTER
         provider.nextFix = location(at = SystemClock.elapsedRealtimeNanos() - 60 * second)
         DwellCheckReceiver().receive(context, intent(attempt.token), provider)
         assertEquals(1, poster.postedMetas.size)

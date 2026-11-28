@@ -356,6 +356,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             isNextDoor = attempt.isNextDoor,
             nowElapsedNanos = nowElapsedNanos,
             dense = meta.dense,
+            entryReceiptNanos = attempt.entryReceiptNanos,
         )
 
         QualificationObserver.emit(QualificationObserver.Event(QualificationObserver.Stage.DECISION,

@@ -126,6 +126,7 @@ object ArrivalPolicy {
         isNextDoor: Boolean = false,
         nowElapsedNanos: Long,
         dense: Boolean = false,
+        entryReceiptNanos: Long = 0L,
     ): ArrivalDecision {
         if (fence == null || isInvalidFence(fence)) {
             return decision(ArrivalVerdict.REJECT, DwellOutcome.NO_META, "missing_or_invalid_fence_geometry")
@@ -151,8 +152,11 @@ object ArrivalPolicy {
         }
         // Sparse fences evaluate an in-reach fix up to MAX_IN_FENCE_FIX_AGE_NANOS old as if
         // fresh: BALANCED_POWER_ACCURACY returns the 30-60 s old entry fix while the user is
-        // stationary in the store. Dense fences, and anything older, take the stale path.
-        if (ageNanos > MAX_FIX_AGE_NANOS && (dense || ageNanos > MAX_IN_FENCE_FIX_AGE_NANOS)) {
+        // stationary in the store. Dense fences, anything older, and (except next-door
+        // checks) a fix from before the attempt's ENTER take the stale path: a precise
+        // alert needs a sample taken after the user was seen entering.
+        val predatesEntry = !isNextDoor && currentFix.elapsedRealtimeNanos <= entryReceiptNanos
+        if (ageNanos > MAX_FIX_AGE_NANOS && (dense || ageNanos > MAX_IN_FENCE_FIX_AGE_NANOS || predatesEntry)) {
             val driving = activity != null && activity.type == DetectedActivity.IN_VEHICLE &&
                 activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
                 nowElapsedNanos - activity.elapsedRealtimeNanos in 0 until AR_DRIVE_LONG_WINDOW_NANOS
