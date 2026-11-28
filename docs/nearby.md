@@ -252,6 +252,30 @@ cannot retain a sliding two-hour lock over lunch. Migration clears old frequency
 resident bans while preserving explicit mutes and remembered picks. Frequent legitimate
 visits are **not** evidence of residency.
 
+[`VisitLock.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/VisitLock.kt) is the
+one owner of this state: one persisted visit record, a state derived from it and the clock,
+and named transitions.
+
+```
+None ──alert posted──▶ Visiting(anchor stores, 250 m, window 20 min / linger +2 h until raw EXIT)
+Provisional (legacy, no stores; 5 min) ──sharp look──▶ Visiting (new anchor id)
+Visiting ──new independent store sampled──▶ NextDoorPending(candidate)
+NextDoorPending ──independent 2nd sample──▶ alert posts ──▶ Visiting (new anchor)
+NextDoorPending ──rejected──▶ Visiting (candidate spent) ──reliable EXIT + newer re-entry──▶ unspent
+NextDoorPending ──anchor seen again──▶ Visiting (window slides)
+Visiting(spentOnly) : own lock lapsed, spent candidates hold it to window + linger
+any ──fresh fix > 250 m + accuracy──▶ None (departed);  any ──expiry──▶ None
+boot / account change: candidate, spent and anchor-sample state are dropped on read
+```
+
+Each check asks `VisitLock.decide` for a typed decision: a new visit (may post), one more
+candidate look, or held under a named rule (stale confirmation, spent candidate, sample
+not newer than the anchor, another candidate pending, unstable candidate, uncertain advice
+near an anchor, same visit). Rules that decide "not at this candidate" spend it. A
+confirmation attempt references its candidate by visit id + candidate sample; any change
+of anchor or candidate makes it stale. Visits saved before ids existed read back with an
+id derived from their creation time and stores, and so do old in-flight attempts.
+
 ## Recommendation
 
 Payloads use the same brand/category/catch-all ranker as the Advisor: brand-specific advice
