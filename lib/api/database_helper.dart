@@ -20,7 +20,6 @@ const List<String> kUserScopedTables = [
   'settings',
   'financial_accounts',
   'bank_connections',
-  'sync_state',
   'sync_runs',
   'card_links',
   'rotating_activations',
@@ -191,7 +190,7 @@ class DatabaseHelper {
         return await openDatabase(
           path,
           options: OpenDatabaseOptions(
-            version: 23,
+            version: 24,
             onConfigure: _onConfigure,
             onCreate: _onCreate,
             onUpgrade: _onUpgrade,
@@ -599,6 +598,12 @@ class DatabaseHelper {
           ) = 1 AND member_id IS NULL
         ''');
       }
+    }
+    // v24: drop `sync_state`, the cross-isolate sync lock. Bank sync only
+    // ever ran on the UI isolate, so an in-process lock replaced it
+    // (`bankDataLockProvider`). Its rows were transient lock state.
+    if (oldVersion < 24) {
+      await db.execute('DROP TABLE IF EXISTS sync_state');
     }
   }
 
@@ -1085,24 +1090,6 @@ class DatabaseHelper {
         last_sync_error TEXT,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (user_institution_id, user_id),
-        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-      )
-    ''');
-
-    // ────── sync_state ──────
-    //
-    // Cross-isolate advisory lock. Foreground `SyncRepository.acquire()`
-    // and the WorkManager dispatcher both gate on this row before calling
-    // `BankSyncEngine.run()`. The holder bumps `heartbeat_at` as it makes
-    // progress; a lock whose heartbeat has gone stale (older than the
-    // liveness window) is treated as dead and stealable, so a crashed run
-    // can't strand the table while a healthy long run is never stolen.
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS sync_state (
-        user_id TEXT PRIMARY KEY,
-        acquired_at INTEGER NOT NULL,
-        heartbeat_at INTEGER NOT NULL,
-        holder TEXT NOT NULL,
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
       )
     ''');

@@ -5,12 +5,9 @@ import 'package:sqflite/sqflite.dart';
 
 import 'database_helper.dart';
 
-/// Owns the small ops tables that aren't really "data" but coordinate
-/// sync runs and per-service circuit breakers across foreground +
-/// background isolates:
+/// Owns the small ops tables that aren't really "data": sync run history and
+/// per-service circuit breakers.
 ///
-/// - `sync_state` — per-user advisory lock so foreground and WorkManager
-///   can't race the engine.
 /// - `sync_runs` — per-run timing + outcome rows powering diagnostics.
 /// - `api_circuit_breakers` — cross-isolate breaker state for external
 ///   APIs (Google Places, Sophtron, etc.).
@@ -21,133 +18,13 @@ class SyncStateRepository {
   SyncStateRepository(this._dbHelper);
   final DatabaseHelper _dbHelper;
 
-  // ───────────── sync mutex ─────────────
-
-  /// Liveness window for a held lock. The holder bumps `heartbeat_at` as
-  /// it makes progress; once the last heartbeat is older than this, the
-  /// lock is considered dead and [acquireSyncLock] will steal it. Sized
-  /// generously above the per-bank fetch cadence so a healthy multi-bank
-  /// sync never trips it, but short enough that a crashed run is
-  /// recoverable on the next pull-to-refresh.
-  static const Duration syncLockLiveness = Duration(seconds: 60);
-
-  /// Hard backstop on total hold time. Even if a wedged run keeps
-  /// heartbeating in a tight retry loop, the lock becomes stealable once
-  /// it has been held this long.
-  static const Duration syncLockTtl = Duration(minutes: 15);
-
-  /// A held lock's coordinates. [isStale] is the steal predicate shared
-  /// by the acquire path and the foreground coalesce/recover decision.
-  bool _isStale(int acquiredAtMs, int heartbeatAtMs, int nowMs) =>
-      nowMs - heartbeatAtMs >= syncLockLiveness.inMilliseconds ||
-      nowMs - acquiredAtMs >= syncLockTtl.inMilliseconds;
-
-  /// Tries to take the per-user sync mutex. Returns the fencing token (the
-  /// acquire timestamp, ms-epoch) when acquired — either the lock was free
-  /// or the previous holder's heartbeat went stale (a crashed run) and we
-  /// stole it. Returns null when a live holder is still beating inside
-  /// [syncLockLiveness]. Pass the token to [heartbeatSyncLock] /
-  /// [releaseSyncLock] so a stolen-out run can't touch the new holder's row.
-  Future<int?> acquireSyncLock(
-    String userId, {
-    required String holder,
-    DateTime? now,
-  }) async {
-    final db = await _dbHelper.database;
-    final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
-    return db.transaction((txn) async {
-      final existing = await txn.query(
-        'sync_state',
-        where: 'user_id = ?',
-        whereArgs: [userId],
-        limit: 1,
-      );
-      if (existing.isNotEmpty) {
-        final acquiredAt = (existing.first['acquired_at'] as num).toInt();
-        final heartbeatAt =
-            (existing.first['heartbeat_at'] as num?)?.toInt() ?? acquiredAt;
-        if (!_isStale(acquiredAt, heartbeatAt, nowMs)) return null;
-      }
-      // acquired_at doubles as the holder's fencing token: heartbeats and
-      // release only touch the row while it still carries this value, so a
-      // run whose lock was stolen out from under it can't resurrect or
-      // delete the new holder's lock.
-      await txn.insert('sync_state', {
-        'user_id': userId,
-        'acquired_at': nowMs,
-        'heartbeat_at': nowMs,
-        'holder': holder,
-      }, conflictAlgorithm: ConflictAlgorithm.replace);
-      return nowMs;
-    });
-  }
-
-  /// Bumps `heartbeat_at` to keep a held lock alive while a run is making
-  /// progress. No-op if the lock has since been stolen (the row no longer
-  /// carries this holder's [acquiredAtToken]).
-  Future<void> heartbeatSyncLock(
-    String userId, {
-    required int acquiredAtToken,
-    DateTime? now,
-  }) async {
-    final db = await _dbHelper.database;
-    final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
-    await db.update(
-      'sync_state',
-      {'heartbeat_at': nowMs},
-      where: 'user_id = ? AND acquired_at = ?',
-      whereArgs: [userId, acquiredAtToken],
-    );
-  }
-
-  /// Current lock holder for [userId], or null if the lock is free.
-  /// `isStale` reflects whether a fresh [acquireSyncLock] would steal it
-  /// (heartbeat lapsed or hard-cap exceeded) — i.e. the run looks dead.
-  Future<({String holder, int acquiredAt, int heartbeatAt, bool isStale})?>
-  readSyncLock(String userId, {DateTime? now}) async {
-    final db = await _dbHelper.database;
-    final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
-    final rows = await db.query(
-      'sync_state',
-      where: 'user_id = ?',
-      whereArgs: [userId],
-      limit: 1,
-    );
-    if (rows.isEmpty) return null;
-    final acquiredAt = (rows.first['acquired_at'] as num).toInt();
-    final heartbeatAt =
-        (rows.first['heartbeat_at'] as num?)?.toInt() ?? acquiredAt;
-    return (
-      holder: rows.first['holder'] as String,
-      acquiredAt: acquiredAt,
-      heartbeatAt: heartbeatAt,
-      isStale: _isStale(acquiredAt, heartbeatAt, nowMs),
-    );
-  }
-
-  /// Releases the lock. Scoped to [acquiredAtToken] when provided so a run
-  /// whose lock was already stolen doesn't delete the new holder's row;
-  /// pass null to force-clear regardless of holder.
-  Future<void> releaseSyncLock(String userId, {int? acquiredAtToken}) async {
-    final db = await _dbHelper.database;
-    if (acquiredAtToken == null) {
-      await db.delete('sync_state', where: 'user_id = ?', whereArgs: [userId]);
-    } else {
-      await db.delete(
-        'sync_state',
-        where: 'user_id = ? AND acquired_at = ?',
-        whereArgs: [userId, acquiredAtToken],
-      );
-    }
-  }
-
   // ───────────── sync_runs ─────────────
 
   /// Records the start of a sync run. Returns the `run_id` the caller
   /// passes to [finishSyncRun].
   Future<String> startSyncRun({
     required String userId,
-    required String trigger, // 'foreground' | 'background' | 'reconnect'
+    required String trigger, // 'foreground'
   }) async {
     final db = await _dbHelper.database;
     final runId = sha1

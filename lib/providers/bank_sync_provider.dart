@@ -11,6 +11,7 @@ import '../api/settings_repository.dart';
 import '../api/sophtron_auth_service.dart';
 import '../sync/bank_sync_engine.dart';
 import '../sync/sync_progress_event.dart';
+import '../util/async_mutex.dart';
 import '../util/link_progress_notifier.dart';
 import '../util/logger.dart';
 
@@ -160,51 +161,14 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
     // Everything after `loading` is inside the try: any throw below (the lock,
     // a settings read, starting the run record) must end in an error state and
     // release the lock, never leave the UI spinning behind a held lock.
-    int? lockToken;
+    void Function()? release;
     String? runId;
     final ownsLinkNotification = waitForMemberId != null;
     try {
-      // Cross-isolate mutex: blocks background WorkManager from racing this
-      // call. Returns a fencing token, or null when a *live* sync already
-      // owns the lock (acquire only fails on a still-heartbeating holder;
-      // a crashed run's stale lock is stolen here transparently).
-      lockToken = await _repo.acquireSyncLock(userId, holder: 'foreground');
-      if (lockToken == null) {
-        // A live sync is already running for this user. Don't fake success
-        // and leave the list stale (the old bug) — follow that run to the
-        // finish line so the pull-to-refresh spinner stays up honestly,
-        // then pull its freshly-written data into the UI. If it stops
-        // heartbeating we treat it as crashed and take over.
-        Log.i('bank-sync', 'lock held by a live sync; coalescing');
-        final outcome = await _followRunningSync(userId);
-        if (outcome == _CoalesceOutcome.finished) {
-          Log.i('bank-sync', 'in-flight sync finished; refreshing data');
-          for (final p in syncInvalidatedProviders) {
-            ref.invalidate(p);
-          }
-          // That run (another isolate) may have re-hydrated the catalog; we
-          // can't tell from here, so refresh the snapshot so rankings aren't
-          // stale. See the own-run path below for the full rationale.
-          ref.invalidate(catalogSnapshotProvider);
-          state = const AsyncValue.data(BankSyncState());
-          return;
-        }
-        // The run stopped heartbeating — it crashed. Steal the now-stale
-        // lock and run ourselves so the user's pull actually recovers.
-        Log.w('bank-sync', 'in-flight sync went stale; stealing lock');
-        lockToken = await _repo.acquireSyncLock(userId, holder: 'foreground');
-        if (lockToken == null) {
-          // Another foreground waiter stole it first; let their run own the
-          // refresh and just surface its eventual data.
-          for (final p in syncInvalidatedProviders) {
-            ref.invalidate(p);
-          }
-          ref.invalidate(catalogSnapshotProvider);
-          state = const AsyncValue.data(BankSyncState());
-          return;
-        }
-      }
-      final token = lockToken;
+      // Serializes this run against a reconnect's wipe of the same bank's
+      // rows (see AddBankV2Screen). Another sync can't be holding it: runSync
+      // coalesces concurrent calls through `_inFlight`.
+      release = await ref.read(bankDataLockProvider).acquire();
 
       final includeDebit = await _settings.getIncludeDebitAccounts(userId);
       final t0 = DateTime.now();
@@ -247,11 +211,6 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
         forceRefresh: forceRefresh,
         waitForMemberId: waitForMemberId,
         onProgress: (event) {
-          // Keep the lock's heartbeat fresh so a concurrent pull or the
-          // background tick recognises this run as alive and coalesces
-          // rather than stealing the lock mid-sync.
-          // ignore: unawaited_futures
-          _repo.heartbeatSyncLock(userId, acquiredAtToken: token);
           if (event is MemberCompleted) {
             bankStatuses[event.memberId] = event;
           }
@@ -370,72 +329,32 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
         Log.w('bank-sync', 'could not record the failed run', reportError);
       }
     } finally {
-      try {
-        // Token-scoped: if our lock was stolen mid-run (we stalled past the
-        // liveness window and another sync took over), this is a no-op so we
-        // don't yank the new holder's lock out from under it.
-        if (lockToken != null) {
-          await _repo.releaseSyncLock(userId, acquiredAtToken: lockToken);
-        }
-      } finally {
-        if (ownsLinkNotification) {
-          // ignore: unawaited_futures
-          LinkProgressNotifier.dismiss();
-        }
+      release?.call();
+      if (ownsLinkNotification) {
+        // ignore: unawaited_futures
+        LinkProgressNotifier.dismiss();
       }
     }
   }
-
-  /// Watches a sync that another isolate (background tick) or a previous
-  /// foreground call is already running, while our own pull-to-refresh
-  /// spinner stays up. Resolves [_CoalesceOutcome.finished] when that run
-  /// releases the lock (its writes are committed — caller refreshes the
-  /// data providers), or [_CoalesceOutcome.stale] when its heartbeat
-  /// lapses (it crashed — caller steals the lock and runs itself).
-  Future<_CoalesceOutcome> _followRunningSync(String userId) async {
-    const pollInterval = Duration(seconds: 2);
-    // Backstop so a wedged-but-heartbeating run can't pin the spinner
-    // forever. Comfortably above a normal multi-bank sync; a genuinely
-    // dead run is caught far sooner by the liveness check below.
-    const maxWait = Duration(minutes: 3);
-    final deadline = DateTime.now().add(maxWait);
-    while (DateTime.now().isBefore(deadline)) {
-      final lock = await _repo.readSyncLock(userId);
-      if (lock == null) return _CoalesceOutcome.finished;
-      if (lock.isStale) return _CoalesceOutcome.stale;
-      await Future<void>.delayed(pollInterval);
-    }
-    // Hit the backstop without a verdict — treat as finished and let the
-    // caller refresh whatever's been written so far.
-    return _CoalesceOutcome.finished;
-  }
-}
-
-/// Result of [BankSyncNotifier._followRunningSync].
-enum _CoalesceOutcome {
-  /// The in-flight sync released the lock cleanly; its data is committed.
-  finished,
-
-  /// The in-flight sync stopped heartbeating; it looks crashed and the
-  /// caller should steal the lock and run itself.
-  stale,
 }
 
 /// True on the transition that means a sync really finished: the engine's
-/// completion event, or following another isolate's run to the end (data with
-/// no progress, straight after loading). Progress events and a logout reset
-/// are not completions, and an error never is.
+/// completion event. Progress events and a logout reset are not completions,
+/// and an error never is.
 bool bankSyncJustSucceeded(
   AsyncValue<BankSyncState>? prev,
   AsyncValue<BankSyncState> next,
 ) {
   if (next is! AsyncData<BankSyncState>) return false;
-  final progress = next.value.lastProgress;
-  if (progress is SyncCompleted) {
-    return prev?.value?.lastProgress is! SyncCompleted;
-  }
-  return progress == null && prev is AsyncLoading;
+  return next.value.lastProgress is SyncCompleted &&
+      prev?.value?.lastProgress is! SyncCompleted;
 }
+
+/// Held by a bank sync and by a reconnect's wipe of the replaced login's
+/// rows, so the two never interleave writes to the same bank's rows. Both run
+/// on the UI isolate (there is no background bank sync), so an in-process
+/// lock is enough.
+final bankDataLockProvider = Provider<AsyncMutex>((_) => AsyncMutex());
 
 final bankSyncProvider =
     NotifierProvider<BankSyncNotifier, AsyncValue<BankSyncState>>(

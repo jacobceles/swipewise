@@ -188,11 +188,10 @@ class AuthNotifier extends Notifier<AuthState> {
   /// the row and this never runs again.
   Future<void> _createLocalIdentity(Database db) async {
     await db.transaction((txn) async {
-      // Re-checked inside the write transaction. Both background isolates —
-      // the WorkManager sync dispatcher and the geofence re-register
-      // entrypoint — only ever *read* `users`, so nothing races us to create
-      // one today. This keeps that a fact rather than an assumption if one of
-      // them ever gains a write.
+      // Re-checked inside the write transaction. The background isolate —
+      // the geofence re-register entrypoint — only ever *reads* `users`, so
+      // nothing races us to create one today. This keeps that a fact rather
+      // than an assumption if it ever gains a write.
       final existing = await txn.query('users', limit: 1);
       if (existing.isNotEmpty) return;
       await txn.insert('users', {

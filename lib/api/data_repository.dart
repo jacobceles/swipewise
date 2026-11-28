@@ -26,8 +26,8 @@ import '../util/logger.dart';
 /// audit (§A1) called for the split; the facade keeps the migration
 /// reviewable instead of forcing every screen to update in the same PR.
 ///
-/// **Singleton (A4)**: a single instance is shared across foreground,
-/// the WorkManager dispatcher, and the geofence-reregister isolate via
+/// **Singleton (A4)**: a single instance is shared across foreground and
+/// the geofence-reregister isolate via
 /// the cached factory constructor. The underlying `DatabaseHelper` is
 /// already singleton, so the previous "fresh DataRepository per
 /// instantiation" pattern was functionally fine — but a single instance
@@ -468,32 +468,6 @@ class DataRepository {
   );
 
   // ── sync state / runs / circuit breaker ──
-
-  static Duration get syncLockTtl => SyncStateRepository.syncLockTtl;
-  static Duration get syncLockLiveness => SyncStateRepository.syncLockLiveness;
-
-  Future<int?> acquireSyncLock(
-    String userId, {
-    required String holder,
-    DateTime? now,
-  }) => syncState.acquireSyncLock(userId, holder: holder, now: now);
-
-  Future<void> heartbeatSyncLock(
-    String userId, {
-    required int acquiredAtToken,
-    DateTime? now,
-  }) => syncState.heartbeatSyncLock(
-    userId,
-    acquiredAtToken: acquiredAtToken,
-    now: now,
-  );
-
-  Future<({String holder, int acquiredAt, int heartbeatAt, bool isStale})?>
-  readSyncLock(String userId, {DateTime? now}) =>
-      syncState.readSyncLock(userId, now: now);
-
-  Future<void> releaseSyncLock(String userId, {int? acquiredAtToken}) =>
-      syncState.releaseSyncLock(userId, acquiredAtToken: acquiredAtToken);
 
   Future<String> startSyncRun({
     required String userId,

@@ -26,9 +26,10 @@ void main() {
 
   // Real upgrade path: build a database exactly as an old release's _onCreate
   // left it (fixtures dumped from git history: v13 = oldest commit, v21 = the
-  // release before v22, v22 = the release before v23), run the real _onUpgrade, and require the end state to
+  // release before v22, v22 = the release before v23, v23 = the release
+  // before v24), run the real _onUpgrade, and require the end state to
   // equal a fresh install's schema.
-  const currentVersion = 23;
+  const currentVersion = 24;
 
   Future<Map<String, String>> schemaOf(Database db) async {
     final rows = await db.rawQuery(
@@ -64,7 +65,7 @@ void main() {
     return out;
   }
 
-  for (final from in [13, 21, 22]) {
+  for (final from in [13, 21, 22, 23]) {
     test(
       'real upgrade from v$from lands on the fresh-install schema',
       () async {
