@@ -80,7 +80,8 @@ What leaves your phone, and what doesn't:
   don't attach wallet or location data.
 - **Store-alert diagnostics are optional.** Setup asks; once on it works automatically, and
   Profile → Improve store alerts turns it off. Reports carry alert
-  timing, coarse location-quality buckets, motion-derived outcomes and Android capability states,
+  timing (including how many minutes apart visits were, never a clock time), coarse
+  location-quality buckets, motion-derived outcomes and Android capability states,
   with no coordinates, stores, routes, account IDs, cards or raw logs, and aren't linked to your
   account. Pending data stays on your phone up to 48 h; sent reports expire after 90 days, and you
   can request deletion. See [docs/nearby.md](docs/nearby.md#store-alert-diagnostics).

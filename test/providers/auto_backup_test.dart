@@ -380,10 +380,17 @@ void main() {
               'disclosureRequired': call.method == 'diagnostics.setSharing',
               'effectiveCollection': false,
               'blockedReason': 'off',
+              'pendingAttempts': 0,
               'pendingReports': 0,
               'deletionReceipts': 0,
-              'uploadStatus': 'idle',
               'deletionStatus': 'idle',
+              'budgetRemaining': 8,
+              'nextAvailableAt': null,
+              'lastUpload': {
+                'state': 'idle',
+                'finishedAt': null,
+                'failureReason': null,
+              },
             };
           });
     });
