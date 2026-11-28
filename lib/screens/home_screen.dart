@@ -530,11 +530,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       if (_userPicked != null) setState(() => _userPicked = null);
     });
 
+    // A pick for a tab the new entitlement doesn't have (Pro lapsed on the
+    // Transactions tab) is dropped, so it can't return if Pro comes back.
+    ref.listen<bool>(proEntitlementProvider, (prev, next) {
+      if (_userPicked != null && !shellTabs(next).contains(_userPicked)) {
+        setState(() => _userPicked = null);
+      }
+    });
+
     final isPro = ref.watch(proEntitlementProvider);
     final tabs = shellTabs(isPro);
-    final active =
-        _userPicked ??
-        _shellTabFromDefault(ref.watch(defaultScreenProvider), tabs);
+    final active = resolveActiveTab(
+      _userPicked,
+      tabs,
+      _shellTabFromDefault(ref.watch(defaultScreenProvider), tabs),
+    );
 
     // Sync-outcome UI: a "Synced" toast, a failure toast, and the orphan-
     // transaction reconciliation sheet — all of which talk about banks. Free
@@ -600,3 +610,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     );
   }
 }
+
+/// The tab to show: the user's pick if this build still has it, else
+/// [fallback]. A pick for a tab that has gone (Pro lapsed) would index -1 into
+/// the stack and leave a blank, focus-blocked screen.
+@visibleForTesting
+ShellTab resolveActiveTab(
+  ShellTab? picked,
+  List<ShellTab> tabs,
+  ShellTab fallback,
+) => picked != null && tabs.contains(picked) ? picked : fallback;

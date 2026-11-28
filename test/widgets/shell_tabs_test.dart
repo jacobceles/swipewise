@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swipewise/api/settings_repository.dart';
 
+import 'package:swipewise/screens/home_screen.dart';
 import 'package:swipewise/widgets/app_tab_bar.dart';
 
 /// `HomeScreen` indexes its `IndexedStack` by position in [kShellTabs], and
@@ -76,5 +77,24 @@ void main() {
         reason: '$s exists without Pro',
       );
     }
+  });
+
+  test('a picked tab the build no longer has falls back instead of -1', () {
+    expect(
+      resolveActiveTab(
+        ShellTab.transactions,
+        shellTabs(false),
+        ShellTab.advisor,
+      ),
+      ShellTab.advisor,
+    );
+    expect(
+      resolveActiveTab(ShellTab.cards, shellTabs(false), ShellTab.advisor),
+      ShellTab.cards,
+    );
+    expect(
+      resolveActiveTab(null, shellTabs(true), ShellTab.advisor),
+      ShellTab.advisor,
+    );
   });
 }
