@@ -218,6 +218,35 @@ class EpisodeTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(smoke.SmokeFailure):
                 self.check(native, listener, False)
 
+    def test_verification_bounds_are_exact(self):
+        # Each change breaks exactly one bound; the unmodified example passes (control below).
+        def run(edit, muted=False):
+            native, listener = example(muted)
+            request = next(e for e in native if e['stage'] == 'verification_request')
+            fix = next(e for e in native if e['stage'] == 'verification_sample')['data']['sample']
+            edit(request, fix)
+            return self.check(native, listener, muted)
+        self.assertEqual(run(lambda r, f: None)['status'], 'PASS')
+        # 0.002 degrees of latitude is ~222 m, outside the 100 m geofence but not "wrong place".
+        # Exactly 15 s old is still fresh; one nanosecond older is stale.
+        self.assertEqual(run(lambda r, f: f.update(elapsed_realtime_ns=f['observed_elapsed_ns'] - 15_000_000_000))['status'], 'PASS')
+        self.assertEqual(run(lambda r, f: f.update(accuracy_m=50))['status'], 'PASS')
+        self.assertEqual(run(lambda r, f: f.update(speed_mps=2))['status'], 'PASS')
+        for name, edit in {
+            'outside_100m': lambda r, f: f.update(lat=f['lat'] + 0.002),
+            'future_fix': lambda r, f: f.update(elapsed_realtime_ns=f['observed_elapsed_ns'] + 1),
+            'stale_by_1ns': lambda r, f: f.update(elapsed_realtime_ns=f['observed_elapsed_ns'] - 15_000_000_001),
+            'accuracy_51m': lambda r, f: f.update(accuracy_m=51),
+            'accuracy_zero': lambda r, f: f.update(accuracy_m=0),
+            'speed_over_2': lambda r, f: f.update(speed_mps=2.1),
+            'negative_speed': lambda r, f: f.update(speed_mps=-1),
+            'short_duration': lambda r, f: r['data'].update(duration_ms=7999),
+            'wrong_max_age': lambda r, f: r['data'].update(max_age_ms=14999),
+            'premature_request': lambda r, f: r.update(elapsed_ns=r['elapsed_ns'] - 1_000_000_001),
+        }.items():
+            with self.subTest(change=name), self.assertRaises(smoke.SmokeFailure):
+                run(edit)
+
     def test_signed_long_limits_are_valid_zero_bool_and_overflow_are_not(self):
         for token in (-(1 << 63), -42, (1 << 63) - 1, 0, True, 1 << 63):
             native, listener = example(True)
@@ -233,6 +262,41 @@ class EpisodeTests(unittest.TestCase):
             else:
                 with self.subTest(token=token), self.assertRaisesRegex(smoke.SmokeFailure, 'SIGNED_ATTEMPT_TOKEN'):
                     self.check(native, listener, True)
+
+
+class WaitNativeTests(unittest.TestCase):
+    """wait_native must stop at its deadline and must not stop before the predicate holds."""
+
+    def clock(self, timeout):
+        state = {'now': 1000.0}
+
+        def sleep(seconds):
+            state['now'] += seconds
+            if state['now'] > 1000.0 + timeout + 10:
+                raise AssertionError('wait_native ran past its deadline')
+        return state, mock.patch.object(smoke.time, 'monotonic', lambda: state['now']), \
+            mock.patch.object(smoke.time, 'sleep', sleep)
+
+    def test_times_out_with_infrastructure_error_at_the_deadline(self):
+        state, mono, sleep = self.clock(5)
+        with mono, sleep, mock.patch.object(smoke, 'read_native', return_value=[]), \
+                self.assertRaisesRegex(owned_avd.InfrastructureError, 'NATIVE_STAGE_TIMEOUT'):
+            smoke.wait_native(object(), lambda events: False, 5)
+        self.assertGreaterEqual(state['now'], 1005.0)
+
+    def test_returns_events_once_predicate_holds_and_retries_partial_json(self):
+        state, mono, sleep = self.clock(30)
+        reads = [json.JSONDecodeError('partial', '', 0), [], [{'stage': 'done'}]]
+
+        def read(owner):
+            item = reads.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+        with mono, sleep, mock.patch.object(smoke, 'read_native', side_effect=read):
+            events = smoke.wait_native(object(), lambda e: bool(e), 30)
+        self.assertEqual(events, [{'stage': 'done'}])
+        self.assertEqual(reads, [])
 
 
 class HostTests(unittest.TestCase):

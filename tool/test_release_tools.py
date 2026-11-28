@@ -60,10 +60,12 @@ class PrepareReleaseTest(unittest.TestCase):
                     archive.writestr("classes2.dex", dex)
                 self.assertEqual(prepare.has_play_licensing(apk), expected)
 
-    def test_find_build_tools_locates_sdk(self):
-        tools = prepare.find_build_tools()
-        if tools:
-            self.assertTrue((tools / "apksigner").exists())
+    def test_find_build_tools_picks_newest_version_under_sdk_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for version in ("33.0.2", "34.0.0"):
+                (Path(directory) / "build-tools" / version).mkdir(parents=True)
+            with patch.dict(os.environ, {"ANDROID_HOME": directory}):
+                self.assertEqual(prepare.find_build_tools(), Path(directory) / "build-tools" / "34.0.0")
 
 
 class NotesOnlyPublicationTest(unittest.TestCase):
@@ -140,6 +142,24 @@ class NotesOnlyPublicationTest(unittest.TestCase):
         self.assertEqual(len(writes), 3)
         self.assertTrue(all(checks[0] < i for i in writes))
 
+    def test_refuses_mismatched_version_code_and_output_inside_checkout(self):
+        root = Path(prepare.__file__).resolve().parents[1]
+        outputs = []
+        self.addCleanup(lambda: [__import__("shutil").rmtree(o, ignore_errors=True) for o in outputs])
+        for extra in (["--version-code", "99"],
+                      ["--output", str(root / "release-output-inside-checkout")]):
+            with self.subTest(extra=extra):
+                outputs.append(root / "release-output-inside-checkout")
+                argv = ["prepare_github_release.py", "--no-apk", *extra]
+                if "--output" not in extra:
+                    argv += ["--output", str(Path(tempfile.gettempdir()) / "swipewise-test-never-created")]
+                with patch.object(sys, "argv", argv), \
+                        patch.object(prepare, "run", side_effect=self.run_command), \
+                        self.assertRaises(ValueError):
+                    prepare.main()
+                self.assert_no_publication()
+        self.assertFalse(outputs[0].exists())
+
     def test_notes_only_preview_needs_no_provider_or_publication(self):
         self.assertEqual(self.invoke(publish=False), 0)
         self.assertFalse(any(call[0] == "gplay" for call in self.calls))
@@ -201,7 +221,7 @@ class PlayApkScanUsesSourceRefTest(unittest.TestCase):
 
 
 class ReleaseGateTest(unittest.TestCase):
-    def run_gate(self, directory, overrides=None, blobs=None, input_only=False):
+    def run_gate(self, directory, overrides=None, blobs=None, input_only=False, declared=()):
         keys = Path(directory) / "keys.json"
         keys.write_text(json.dumps({"PLACES_PROXY_URL": "https://example.com/places",
                                     "R2_BASE_URL": "https://example.com", **(overrides or {})}))
@@ -212,7 +232,7 @@ class ReleaseGateTest(unittest.TestCase):
         argv = ["verify_release_apk.py", str(keys), "--apk", str(apk)]
         if input_only:
             argv.append("--input-only")
-        with patch.object(sys, "argv", argv), patch.object(gate, "google_services_keys", return_value=set()), \
+        with patch.object(sys, "argv", argv), patch.object(gate, "google_services_keys", return_value=set(declared)), \
                 patch.object(gate, "EXPECTED_KEYSET_SHA256", gate.keyset_digest(set())), \
                 patch.object(gate.os.path, "exists", side_effect=lambda p: p != "keys.pro.json" and _orig_exists(p)), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -236,6 +256,17 @@ class ReleaseGateTest(unittest.TestCase):
                 with self.subTest(key=key):
                     self.assertEqual(self.run_gate(directory, {key: "true"}, input_only=True), 1)
             self.assertEqual(self.run_gate(directory, {"SWIPEWISE_PRO": "false"}, input_only=True), 0)
+
+    def test_missing_required_config_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for key in gate.REQUIRED_KEYS:
+                with self.subTest(key=key):
+                    self.assertEqual(self.run_gate(directory, {key: ""}, input_only=True), 1)
+
+    def test_changed_firebase_key_set_fails_even_when_the_apk_is_clean(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(self.run_gate(directory, input_only=True, declared={"AIza" + "y" * 35}), 1)
+            self.assertEqual(self.run_gate(directory, input_only=True), 0)
 
     def test_utf16_strings_are_scanned(self):
         with tempfile.TemporaryDirectory() as directory:

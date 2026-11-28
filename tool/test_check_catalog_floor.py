@@ -104,6 +104,7 @@ class CatalogFloorTest(unittest.TestCase):
             {"R2_BASE_URL": ""},
             {"R2_BASE_URL": None},
             {"R2_BASE_URL": "file:///secret"},
+            {"R2_BASE_URL": "http://assets.example"},
             {"R2_BASE_URL": "https:///catalog"},
             [],
         ):
