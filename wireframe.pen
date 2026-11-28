@@ -85268,7 +85268,7 @@
               "fill": "$--muted-foreground",
               "textGrowth": "fixed-width",
               "width": "fill_container",
-              "content": "Implemented in diagnostics_page.dart. Profile row “Improve store alerts” shows On or Off. The page is the “Share alert reports” switch with one status line: a green dot when reports send, an amber dot and the reason when sharing is on but paused. Below it, What's in a report and Report a problem each open a sheet with a Close button. Send reports now (shown only while sharing is on) sends waiting reports at once with no confirm and shows a snackbar; it adds no feedback label and still counts toward the daily limit of 8 reports. Delete sent reports asks to confirm. If the phone's report recorder can't be reached, the switch row is hidden and a red error line sits under the card.",
+              "content": "Implemented in diagnostics_page.dart. Profile row “Improve store alerts” shows On or Off. The page is the “Share alert reports” switch with one status line counting every waiting alert check. Send reports now (while sharing is on) sends everything waiting in one run with no confirm: Sending…, then a green “All reports sent” row + toast only after the server confirms, or a red “Couldn't send: <reason>” with tap to retry; disabled when paused or nothing is waiting. There is no daily upload limit. What's in a report and Report a problem open sheets with Close. Delete sent reports shows the sent count, asks to confirm and says unsent reports are discarded too. If the recorder can't be reached, the switch row is hidden and a red error line sits under the card.",
               "lineHeight": 1.4,
               "fontFamily": "$--font-primary",
               "fontSize": 15,
@@ -88312,15 +88312,15 @@
                 },
                 {
                   "type": "frame",
-                  "id": "lb0IK",
-                  "name": "State SEND REPORTS NOW (SNACKBAR)",
+                  "id": "T1mkUz",
+                  "name": "State SEND REPORTS NOW · SENDING",
                   "width": "fill_container",
                   "layout": "vertical",
                   "gap": 8,
                   "children": [
                     {
                       "type": "frame",
-                      "id": "xFvJL",
+                      "id": "d2c7L0",
                       "name": "Label",
                       "width": "fill_container",
                       "padding": [
@@ -88330,10 +88330,12 @@
                       "children": [
                         {
                           "type": "text",
-                          "id": "zyhEy",
+                          "id": "l46eyh",
                           "name": "Label",
                           "fill": "$--muted-foreground",
-                          "content": "SEND REPORTS NOW (NO CONFIRM)",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "SEND REPORTS NOW · SENDING",
                           "fontFamily": "$--font-primary",
                           "fontSize": 12,
                           "fontWeight": "600",
@@ -88343,39 +88345,519 @@
                     },
                     {
                       "type": "frame",
-                      "id": "Zh373",
-                      "name": "Snackbar",
+                      "id": "ymI9i",
+                      "name": "Card",
+                      "clip": true,
                       "width": "fill_container",
-                      "fill": "$--secondary",
+                      "fill": "$--card",
+                      "cornerRadius": 16,
+                      "layout": "vertical",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "LYR6m",
+                          "name": "Row Send reports now",
+                          "width": "fill_container",
+                          "gap": 12,
+                          "padding": [
+                            12,
+                            16
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "q0uIu",
+                              "name": "Icon Tile",
+                              "width": 32,
+                              "height": 32,
+                              "fill": "$--secondary",
+                              "cornerRadius": 10,
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "jdNgI",
+                                  "name": "Icon loader",
+                                  "width": 18,
+                                  "height": 18,
+                                  "icon": "loader",
+                                  "library": "lucide",
+                                  "fill": "$--foreground"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "K8ZEoq",
+                              "name": "Text",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "JE389",
+                                  "name": "Title",
+                                  "fill": "$--foreground",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "Send reports now",
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 16,
+                                  "fontWeight": "500"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "jT8O4",
+                                  "name": "Subtitle",
+                                  "fill": "$--muted-foreground",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "Sending… continues in the background",
+                                  "lineHeight": 1.35,
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 13,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "N1sZ40",
+                  "name": "State SEND REPORTS NOW · ALL SENT (CONFIRMED BY SERVER)",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 8,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "Kw7f3",
+                      "name": "Label",
+                      "width": "fill_container",
+                      "padding": [
+                        0,
+                        16
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "IVI6w",
+                          "name": "Label",
+                          "fill": "$--muted-foreground",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "SEND REPORTS NOW · ALL SENT (CONFIRMED BY SERVER)",
+                          "fontFamily": "$--font-primary",
+                          "fontSize": 12,
+                          "fontWeight": "600",
+                          "letterSpacing": 0.6
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "w14D6j",
+                      "name": "Card",
+                      "clip": true,
+                      "width": "fill_container",
+                      "fill": "$--card",
+                      "cornerRadius": 16,
+                      "layout": "vertical",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "FG398",
+                          "name": "Row Send reports now",
+                          "width": "fill_container",
+                          "gap": 12,
+                          "padding": [
+                            12,
+                            16
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "WmxtH",
+                              "name": "Icon Tile",
+                              "width": 32,
+                              "height": 32,
+                              "fill": "$--green-bg",
+                              "cornerRadius": 10,
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "ToIQO",
+                                  "name": "Icon check",
+                                  "width": 18,
+                                  "height": 18,
+                                  "icon": "check",
+                                  "library": "lucide",
+                                  "fill": "$--green"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "VQh63",
+                              "name": "Text",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "AXdDz",
+                                  "name": "Title",
+                                  "fill": "$--foreground",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "Send reports now",
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 16,
+                                  "fontWeight": "500"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "pa61i",
+                                  "name": "Subtitle",
+                                  "fill": "$--green",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "All reports sent · just now",
+                                  "lineHeight": 1.35,
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 13,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "qADE7",
+                      "name": "Toast",
+                      "width": "fill_container",
+                      "fill": "$--green-bg",
                       "cornerRadius": 12,
                       "gap": 10,
                       "padding": [
-                        14,
+                        12,
                         16
                       ],
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "icon",
-                          "id": "W5nzi",
-                          "name": "Send Icon",
+                          "id": "lunog",
+                          "name": "Toast Icon",
                           "width": 20,
                           "height": 20,
-                          "icon": "send",
+                          "icon": "circle-check",
                           "library": "lucide",
-                          "fill": "$--foreground"
+                          "fill": "$--green"
                         },
                         {
                           "type": "text",
-                          "id": "HkD14",
+                          "id": "OfSnK",
                           "name": "Message",
-                          "fill": "$--foreground",
+                          "fill": "$--green",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "content": "Sending reports. They go out once you're online.",
+                          "content": "All reports sent",
                           "fontFamily": "$--font-primary",
                           "fontSize": 14,
                           "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "bl2JU",
+                  "name": "State SEND REPORTS NOW · COULDN'T SEND",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 8,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "I3eADm",
+                      "name": "Label",
+                      "width": "fill_container",
+                      "padding": [
+                        0,
+                        16
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "HNpRz",
+                          "name": "Label",
+                          "fill": "$--muted-foreground",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "SEND REPORTS NOW · COULDN'T SEND",
+                          "fontFamily": "$--font-primary",
+                          "fontSize": 12,
+                          "fontWeight": "600",
+                          "letterSpacing": 0.6
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "OIYHw",
+                      "name": "Card",
+                      "clip": true,
+                      "width": "fill_container",
+                      "fill": "$--card",
+                      "cornerRadius": 16,
+                      "layout": "vertical",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "muqvi",
+                          "name": "Row Send reports now",
+                          "width": "fill_container",
+                          "gap": 12,
+                          "padding": [
+                            12,
+                            16
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "czplj",
+                              "name": "Icon Tile",
+                              "width": 32,
+                              "height": 32,
+                              "fill": "$--red-bg",
+                              "cornerRadius": 10,
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "askil",
+                                  "name": "Icon triangle-alert",
+                                  "width": 18,
+                                  "height": 18,
+                                  "icon": "triangle-alert",
+                                  "library": "lucide",
+                                  "fill": "$--red"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "dkIbJ",
+                              "name": "Text",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "rOEge",
+                                  "name": "Title",
+                                  "fill": "$--foreground",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "Send reports now",
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 16,
+                                  "fontWeight": "500"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "QzPcV",
+                                  "name": "Subtitle",
+                                  "fill": "$--red",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "Couldn't send: no internet connection. Tap to try again.",
+                                  "lineHeight": 1.35,
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 13,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "unmGW",
+                      "name": "Toast",
+                      "width": "fill_container",
+                      "fill": "$--red-bg",
+                      "cornerRadius": 12,
+                      "gap": 10,
+                      "padding": [
+                        12,
+                        16
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "VJg8s",
+                          "name": "Toast Icon",
+                          "width": 20,
+                          "height": 20,
+                          "icon": "triangle-alert",
+                          "library": "lucide",
+                          "fill": "$--red"
+                        },
+                        {
+                          "type": "text",
+                          "id": "Q0YeO",
+                          "name": "Message",
+                          "fill": "$--red",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "Couldn't send reports. Try again when online.",
+                          "fontFamily": "$--font-primary",
+                          "fontSize": 14,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "QFYhm",
+                  "name": "State SEND REPORTS NOW · PAUSED (DISABLED)",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 8,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "vSVoq",
+                      "name": "Label",
+                      "width": "fill_container",
+                      "padding": [
+                        0,
+                        16
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "D5bCr",
+                          "name": "Label",
+                          "fill": "$--muted-foreground",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "SEND REPORTS NOW · PAUSED / NOTHING WAITING (DISABLED)",
+                          "fontFamily": "$--font-primary",
+                          "fontSize": 12,
+                          "fontWeight": "600",
+                          "letterSpacing": 0.6
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "owoB5",
+                      "name": "Card",
+                      "clip": true,
+                      "width": "fill_container",
+                      "fill": "$--card",
+                      "cornerRadius": 16,
+                      "layout": "vertical",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "Dmkx8",
+                          "name": "Row Send reports now",
+                          "opacity": 0.5,
+                          "width": "fill_container",
+                          "gap": 12,
+                          "padding": [
+                            12,
+                            16
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "xU5lu",
+                              "name": "Icon Tile",
+                              "width": 32,
+                              "height": 32,
+                              "fill": "$--secondary",
+                              "cornerRadius": 10,
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "oNXVr",
+                                  "name": "Icon send",
+                                  "width": 18,
+                                  "height": 18,
+                                  "icon": "send",
+                                  "library": "lucide",
+                                  "fill": "$--muted-foreground"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "GKoO4",
+                              "name": "Text",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "mXg6D",
+                                  "name": "Title",
+                                  "fill": "$--foreground",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "Send reports now",
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 16,
+                                  "fontWeight": "500"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "U7fNBb",
+                                  "name": "Subtitle",
+                                  "fill": "$--muted-foreground",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "Paused while signed out",
+                                  "lineHeight": 1.35,
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 13,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            }
+                          ]
                         }
                       ]
                     }
@@ -88384,6 +88866,1599 @@
               ]
             }
           ]
+        }
+      ]
+    },
+    {
+      "type": "frame",
+      "id": "RoYZE",
+      "x": 1940,
+      "y": 100,
+      "name": "Cards — linked and manual cards at one bank",
+      "clip": true,
+      "width": 390,
+      "fill": "$--background",
+      "layout": "vertical",
+      "children": [
+        {
+          "id": "O8Ypm",
+          "type": "ref",
+          "ref": "Elmkk",
+          "name": "Status Bar",
+          "width": "fill_container"
+        },
+        {
+          "type": "frame",
+          "id": "BfTTX",
+          "name": "Content",
+          "width": "fill_container",
+          "layout": "vertical",
+          "gap": 24,
+          "padding": [
+            0,
+            20
+          ],
+          "children": [
+            {
+              "type": "frame",
+              "id": "uahG7",
+              "name": "Top Bar",
+              "width": "fill_container",
+              "padding": [
+                16,
+                0,
+                0,
+                0
+              ],
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "mls5j",
+                  "name": "Title",
+                  "fill": "$--foreground",
+                  "content": "Cards",
+                  "fontFamily": "Inter",
+                  "fontSize": 28,
+                  "fontWeight": "700"
+                },
+                {
+                  "type": "frame",
+                  "id": "OGOdb",
+                  "name": "Add Button",
+                  "width": 36,
+                  "height": 36,
+                  "fill": "$--secondary",
+                  "cornerRadius": 18,
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "sUTFj",
+                      "name": "Add Icon",
+                      "width": 20,
+                      "height": 20,
+                      "icon": "plus",
+                      "library": "lucide",
+                      "fill": "$--foreground"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "Rpvov",
+              "name": "Stats Row",
+              "width": "fill_container",
+              "gap": 10,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "G1ABv",
+                  "name": "Balance Card",
+                  "width": "fill_container",
+                  "fill": "$--card",
+                  "cornerRadius": "$--radius-m",
+                  "layout": "vertical",
+                  "gap": 4,
+                  "padding": 14,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "mpAlf",
+                      "name": "Balance Label",
+                      "fill": "$--muted-foreground",
+                      "content": "Used",
+                      "fontFamily": "Inter",
+                      "fontSize": 11,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "KqFHK",
+                      "name": "Balance Value",
+                      "fill": "$--foreground",
+                      "content": "$4,230",
+                      "fontFamily": "Inter",
+                      "fontSize": 18,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "wvKIl",
+                  "name": "Limit Card",
+                  "width": "fill_container",
+                  "fill": "$--card",
+                  "cornerRadius": "$--radius-m",
+                  "layout": "vertical",
+                  "gap": 4,
+                  "padding": 14,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "blQWa",
+                      "name": "Limit Label",
+                      "fill": "$--muted-foreground",
+                      "content": "Limit",
+                      "fontFamily": "Inter",
+                      "fontSize": 11,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "R0W05B",
+                      "name": "Limit Value",
+                      "fill": "$--foreground",
+                      "content": "$18,500",
+                      "fontFamily": "Inter",
+                      "fontSize": 18,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "Sfd7C",
+                  "name": "Available Card",
+                  "width": "fill_container",
+                  "fill": "$--card",
+                  "cornerRadius": "$--radius-m",
+                  "layout": "vertical",
+                  "gap": 4,
+                  "padding": 14,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "O8P4H",
+                      "name": "Available Label",
+                      "fill": "$--muted-foreground",
+                      "content": "Available",
+                      "fontFamily": "Inter",
+                      "fontSize": 11,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "tYI8x",
+                      "name": "Available Value",
+                      "fill": "$--green",
+                      "content": "$14,270",
+                      "fontFamily": "Inter",
+                      "fontSize": 18,
+                      "fontWeight": "700"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "nGtW8",
+              "name": "Search Bar",
+              "width": "fill_container",
+              "height": 44,
+              "fill": "$--secondary",
+              "cornerRadius": 22,
+              "gap": 10,
+              "padding": [
+                0,
+                16
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "icon",
+                  "id": "I7BWCg",
+                  "name": "Search Icon",
+                  "width": 18,
+                  "height": 18,
+                  "icon": "search",
+                  "library": "lucide",
+                  "fill": "$--muted-foreground"
+                },
+                {
+                  "type": "text",
+                  "id": "EpNhx",
+                  "name": "Search Placeholder",
+                  "fill": "$--muted-foreground",
+                  "content": "Search cards...",
+                  "fontFamily": "Inter",
+                  "fontSize": 15,
+                  "fontWeight": "normal"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "e7uaQJ",
+              "name": "Chase Section",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 12,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "ASgQS",
+                  "name": "Chase Header",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "yUJGX",
+                      "name": "Left",
+                      "width": "fill_container",
+                      "gap": 12,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "ALUD9",
+                          "name": "Logo",
+                          "width": 36,
+                          "height": 36,
+                          "fill": "#F0F0F0",
+                          "cornerRadius": 18,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "N9OWZ",
+                              "name": "Bank Icon",
+                              "width": 18,
+                              "height": 18,
+                              "icon": "landmark",
+                              "library": "lucide",
+                              "fill": "#117ACA"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "cOx2d",
+                          "name": "Info",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "elSSA",
+                              "name": "Bank Name",
+                              "fill": "$--foreground",
+                              "content": "Chase",
+                              "fontFamily": "Inter",
+                              "fontSize": 16,
+                              "fontWeight": "600"
+                            },
+                            {
+                              "type": "text",
+                              "id": "ju1ah",
+                              "name": "Card Count",
+                              "fill": "$--muted-foreground",
+                              "content": "Automatic · 2 cards",
+                              "fontFamily": "Inter",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "G9xKtI",
+                      "name": "Right Controls",
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "ZcCBV",
+                          "name": "Chevron Button",
+                          "width": 36,
+                          "height": 36,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "x5k8bd",
+                              "name": "Chevron",
+                              "width": 24,
+                              "height": 24,
+                              "icon": "chevron-up",
+                              "library": "lucide",
+                              "fill": "$--muted-foreground"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "fgaeZ",
+                  "name": "Chase Stats",
+                  "width": "fill_container",
+                  "gap": 8,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "R07oH",
+                      "name": "Balance Tile",
+                      "width": "fill_container",
+                      "fill": "$--accent",
+                      "cornerRadius": "$--radius-s",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": [
+                        8,
+                        10
+                      ],
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "BhRPt",
+                          "name": "Balance Tile Header",
+                          "gap": 4,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "O3AvV",
+                              "name": "Balance Tile Label",
+                              "fill": "$--muted-foreground",
+                              "content": "Used",
+                              "fontFamily": "Inter",
+                              "fontSize": 10,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "bZOgG",
+                          "name": "Balance Tile Value",
+                          "fill": "$--foreground",
+                          "content": "$2,130",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "XFFV7",
+                      "name": "Limit Tile",
+                      "width": "fill_container",
+                      "fill": "$--accent",
+                      "cornerRadius": "$--radius-s",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": [
+                        8,
+                        10
+                      ],
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "sbCF9",
+                          "name": "Limit Tile Header",
+                          "gap": 4,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "pHqcO",
+                              "name": "Limit Tile Label",
+                              "fill": "$--muted-foreground",
+                              "content": "Limit",
+                              "fontFamily": "Inter",
+                              "fontSize": 10,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "FcV6f",
+                          "name": "Limit Tile Value",
+                          "fill": "$--foreground",
+                          "content": "$8,500",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "P06zO",
+                      "name": "Available Tile",
+                      "width": "fill_container",
+                      "fill": "$--accent",
+                      "cornerRadius": "$--radius-s",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": [
+                        8,
+                        10
+                      ],
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "JtJqt",
+                          "name": "Available Tile Header",
+                          "gap": 4,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "gmSuG",
+                              "name": "Available Tile Label",
+                              "fill": "$--muted-foreground",
+                              "content": "Available",
+                              "fontFamily": "Inter",
+                              "fontSize": 10,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "jvJu8",
+                          "name": "Available Tile Value",
+                          "fill": "$--foreground",
+                          "content": "$6,370",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "NYnL9",
+                  "name": "Sapphire Card",
+                  "width": "fill_container",
+                  "fill": "$--card",
+                  "cornerRadius": "$--radius-m",
+                  "layout": "vertical",
+                  "gap": 10,
+                  "padding": 14,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "bPLrM",
+                      "name": "Card Top",
+                      "width": "fill_container",
+                      "gap": 12,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "XQhln",
+                          "name": "Card Art",
+                          "width": 48,
+                          "height": 32,
+                          "fill": {
+                            "type": "gradient",
+                            "gradientType": "linear",
+                            "enabled": true,
+                            "rotation": 135,
+                            "size": {
+                              "height": 1
+                            },
+                            "colors": [
+                              {
+                                "color": "#1A3A6B",
+                                "position": 0
+                              },
+                              {
+                                "color": "#2D5FA0",
+                                "position": 1
+                              }
+                            ]
+                          },
+                          "cornerRadius": 6,
+                          "layout": "none"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "iozeJ",
+                          "name": "Card Info",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "P4KX5",
+                              "name": "Name Row",
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "jhFXn",
+                                  "name": "Card Name",
+                                  "fill": "$--foreground",
+                                  "content": "Sapphire Preferred",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 14,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "N3oLYw",
+                                  "name": "Rename Icon",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "pencil",
+                                  "library": "lucide",
+                                  "fill": "$--muted-foreground"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "mlJJ5",
+                              "name": "Card Number",
+                              "fill": "$--muted-foreground",
+                              "content": "**** 4321",
+                              "fontFamily": "Inter",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "M1f1Mz",
+                      "name": "Card Stats",
+                      "width": "fill_container",
+                      "gap": 8,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "eVfVX",
+                          "name": "Balance Tile",
+                          "width": "fill_container",
+                          "fill": "$--accent",
+                          "cornerRadius": "$--radius-s",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "padding": [
+                            8,
+                            10
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "B40zE",
+                              "name": "Balance Tile Header",
+                              "gap": 4,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "aPISQ",
+                                  "name": "Balance Tile Label",
+                                  "fill": "$--muted-foreground",
+                                  "content": "Used",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 10,
+                                  "fontWeight": "500"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "T1EQt",
+                              "name": "Balance Tile Value",
+                              "fill": "$--foreground",
+                              "content": "$1,240",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "Qxlds",
+                          "name": "Limit Tile",
+                          "width": "fill_container",
+                          "fill": "$--accent",
+                          "cornerRadius": "$--radius-s",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "padding": [
+                            8,
+                            10
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "J4HyIi",
+                              "name": "Limit Tile Header",
+                              "gap": 4,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "ldKf6",
+                                  "name": "Limit Tile Label",
+                                  "fill": "$--muted-foreground",
+                                  "content": "Limit",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 10,
+                                  "fontWeight": "500"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "KDLUp",
+                              "name": "Limit Tile Value",
+                              "fill": "$--foreground",
+                              "content": "$5,000",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "NCS1n",
+                          "name": "Available Tile",
+                          "width": "fill_container",
+                          "fill": "$--accent",
+                          "cornerRadius": "$--radius-s",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "padding": [
+                            8,
+                            10
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "GKijl",
+                              "name": "Available Tile Header",
+                              "gap": 4,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "EFWuN",
+                                  "name": "Available Tile Label",
+                                  "fill": "$--muted-foreground",
+                                  "content": "Available",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 10,
+                                  "fontWeight": "500"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "zPnUf",
+                              "name": "Available Tile Value",
+                              "fill": "$--foreground",
+                              "content": "$3,760",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Y5tlj",
+                      "name": "Util Bar",
+                      "clip": true,
+                      "width": "fill_container",
+                      "height": 6,
+                      "fill": "$--secondary",
+                      "cornerRadius": 3,
+                      "layout": "none",
+                      "children": [
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 3,
+                          "id": "RogQj",
+                          "x": 0,
+                          "y": 0,
+                          "name": "Util Fill",
+                          "fill": "$--green",
+                          "width": 80,
+                          "height": 6
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "N1DdSd",
+                  "name": "Freedom Card",
+                  "width": "fill_container",
+                  "fill": "$--card",
+                  "cornerRadius": "$--radius-m",
+                  "layout": "vertical",
+                  "gap": 10,
+                  "padding": 14,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "CyxXS",
+                      "name": "Card Top",
+                      "width": "fill_container",
+                      "gap": 12,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "Meni4",
+                          "name": "Card Art",
+                          "width": 48,
+                          "height": 32,
+                          "fill": {
+                            "type": "gradient",
+                            "gradientType": "linear",
+                            "enabled": true,
+                            "rotation": 135,
+                            "size": {
+                              "height": 1
+                            },
+                            "colors": [
+                              {
+                                "color": "#0A4D3E",
+                                "position": 0
+                              },
+                              {
+                                "color": "#1A8A6E",
+                                "position": 1
+                              }
+                            ]
+                          },
+                          "cornerRadius": 6,
+                          "layout": "none"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "ZUWFp",
+                          "name": "Card Info",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "A1ZXHY",
+                              "name": "Name Row",
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "c3d7v",
+                                  "name": "Card Name",
+                                  "fill": "$--foreground",
+                                  "content": "Freedom Unlimited",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 14,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "ZIGPx",
+                                  "name": "Rename Icon",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "pencil",
+                                  "library": "lucide",
+                                  "fill": "$--muted-foreground"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "usJtf",
+                                  "name": "Unused Pill",
+                                  "fill": "$--amber-bg",
+                                  "cornerRadius": "$--radius-pill",
+                                  "padding": [
+                                    3,
+                                    8
+                                  ],
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "kQWPL",
+                                      "name": "Unused Text",
+                                      "fill": "$--amber",
+                                      "content": "unused 90d+",
+                                      "fontFamily": "Inter",
+                                      "fontSize": 10,
+                                      "fontWeight": "600"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "p0WNjZ",
+                              "name": "Card Number",
+                              "fill": "$--muted-foreground",
+                              "content": "**** 8765",
+                              "fontFamily": "Inter",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "ckL8G",
+                      "name": "Card Stats",
+                      "width": "fill_container",
+                      "gap": 8,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "HQW1B",
+                          "name": "Balance Tile",
+                          "width": "fill_container",
+                          "fill": "$--accent",
+                          "cornerRadius": "$--radius-s",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "padding": [
+                            8,
+                            10
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "INSNT",
+                              "name": "Balance Tile Header",
+                              "gap": 4,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "KHcaR",
+                                  "name": "Balance Tile Label",
+                                  "fill": "$--muted-foreground",
+                                  "content": "Used",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 10,
+                                  "fontWeight": "500"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "Lg8Fe",
+                              "name": "Balance Tile Value",
+                              "fill": "$--foreground",
+                              "content": "$890",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "GmRvm",
+                          "name": "Limit Tile",
+                          "width": "fill_container",
+                          "fill": "$--accent",
+                          "cornerRadius": "$--radius-s",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "padding": [
+                            8,
+                            10
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "jns2D",
+                              "name": "Limit Tile Header",
+                              "gap": 4,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "q0KcsX",
+                                  "name": "Limit Tile Label",
+                                  "fill": "$--muted-foreground",
+                                  "content": "Limit",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 10,
+                                  "fontWeight": "500"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "CJGVG",
+                                  "name": "Edit Icon",
+                                  "width": 10,
+                                  "height": 10,
+                                  "icon": "pencil",
+                                  "library": "lucide",
+                                  "fill": "$--muted-foreground"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "Fe0en",
+                              "name": "Limit Tile Value",
+                              "fill": "$--foreground",
+                              "content": "$3,500",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "s0iVBP",
+                          "name": "Available Tile",
+                          "width": "fill_container",
+                          "fill": "$--accent",
+                          "cornerRadius": "$--radius-s",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "padding": [
+                            8,
+                            10
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "dV99T",
+                              "name": "Available Tile Header",
+                              "gap": 4,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "UoGJJ",
+                                  "name": "Available Tile Label",
+                                  "fill": "$--muted-foreground",
+                                  "content": "Available",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 10,
+                                  "fontWeight": "500"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "vJ4m7",
+                              "name": "Available Tile Value",
+                              "fill": "$--foreground",
+                              "content": "$2,610",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rFwKF",
+                      "name": "Util Bar",
+                      "clip": true,
+                      "width": "fill_container",
+                      "height": 6,
+                      "fill": "$--secondary",
+                      "cornerRadius": 3,
+                      "layout": "none",
+                      "children": [
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 3,
+                          "id": "uafO6",
+                          "x": 0,
+                          "y": 0,
+                          "name": "Util Fill",
+                          "fill": "$--green",
+                          "width": 82,
+                          "height": 6
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "j6Kxp2",
+              "name": "Chase Section (manual)",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 12,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "i5BpVh",
+                  "name": "Chase Header",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rHsk5",
+                      "name": "Left",
+                      "width": "fill_container",
+                      "gap": 12,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "MFJ1A",
+                          "name": "Logo",
+                          "width": 36,
+                          "height": 36,
+                          "fill": "#F0F0F0",
+                          "cornerRadius": 18,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "nbVtS",
+                              "name": "Bank Icon",
+                              "width": 18,
+                              "height": 18,
+                              "icon": "landmark",
+                              "library": "lucide",
+                              "fill": "#117ACA"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "L5Cixn",
+                          "name": "Info",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "kZuS0",
+                              "name": "Bank Name",
+                              "fill": "$--foreground",
+                              "content": "Chase",
+                              "fontFamily": "Inter",
+                              "fontSize": 16,
+                              "fontWeight": "600"
+                            },
+                            {
+                              "type": "text",
+                              "id": "v3dtFB",
+                              "name": "Card Count",
+                              "fill": "$--muted-foreground",
+                              "content": "Manual · 1 card",
+                              "fontFamily": "Inter",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "nYGWU",
+                      "name": "Right Controls",
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "mKLKt",
+                          "name": "Chevron Button",
+                          "width": 36,
+                          "height": 36,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "upMxi",
+                              "name": "Chevron",
+                              "width": 24,
+                              "height": 24,
+                              "icon": "chevron-up",
+                              "library": "lucide",
+                              "fill": "$--muted-foreground"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "XTpRg",
+                  "name": "Chase Stats",
+                  "width": "fill_container",
+                  "gap": 8,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "z3nsB",
+                      "name": "Balance Tile",
+                      "width": "fill_container",
+                      "fill": "$--accent",
+                      "cornerRadius": "$--radius-s",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": [
+                        8,
+                        10
+                      ],
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "E9atf",
+                          "name": "Balance Tile Header",
+                          "gap": 4,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "mjwoE",
+                              "name": "Balance Tile Label",
+                              "fill": "$--muted-foreground",
+                              "content": "Used",
+                              "fontFamily": "Inter",
+                              "fontSize": 10,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "FmIpR",
+                          "name": "Balance Tile Value",
+                          "fill": "$--foreground",
+                          "content": "$2,130",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "WAfzY",
+                      "name": "Limit Tile",
+                      "width": "fill_container",
+                      "fill": "$--accent",
+                      "cornerRadius": "$--radius-s",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": [
+                        8,
+                        10
+                      ],
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "XTyfQ",
+                          "name": "Limit Tile Header",
+                          "gap": 4,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "w9Theq",
+                              "name": "Limit Tile Label",
+                              "fill": "$--muted-foreground",
+                              "content": "Limit",
+                              "fontFamily": "Inter",
+                              "fontSize": 10,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "XNMVb",
+                          "name": "Limit Tile Value",
+                          "fill": "$--foreground",
+                          "content": "$8,500",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "C9rMh",
+                      "name": "Available Tile",
+                      "width": "fill_container",
+                      "fill": "$--accent",
+                      "cornerRadius": "$--radius-s",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": [
+                        8,
+                        10
+                      ],
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "SwZJs",
+                          "name": "Available Tile Header",
+                          "gap": 4,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "w1qkT",
+                              "name": "Available Tile Label",
+                              "fill": "$--muted-foreground",
+                              "content": "Available",
+                              "fontFamily": "Inter",
+                              "fontSize": 10,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "o2ZijU",
+                          "name": "Available Tile Value",
+                          "fill": "$--foreground",
+                          "content": "$6,370",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "Mtx63",
+                  "name": "Sapphire Card",
+                  "width": "fill_container",
+                  "fill": "$--card",
+                  "cornerRadius": "$--radius-m",
+                  "layout": "vertical",
+                  "gap": 10,
+                  "padding": 14,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "fpqPI",
+                      "name": "Card Top",
+                      "width": "fill_container",
+                      "gap": 12,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "jNFHe",
+                          "name": "Card Art",
+                          "width": 48,
+                          "height": 32,
+                          "fill": {
+                            "type": "gradient",
+                            "gradientType": "linear",
+                            "enabled": true,
+                            "rotation": 135,
+                            "size": {
+                              "height": 1
+                            },
+                            "colors": [
+                              {
+                                "color": "#1A3A6B",
+                                "position": 0
+                              },
+                              {
+                                "color": "#2D5FA0",
+                                "position": 1
+                              }
+                            ]
+                          },
+                          "cornerRadius": 6,
+                          "layout": "none"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "yFjU1",
+                          "name": "Card Info",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "a5CYZ",
+                              "name": "Name Row",
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "RLMjz",
+                                  "name": "Card Name",
+                                  "fill": "$--foreground",
+                                  "content": "Ink Business Cash",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 14,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "cxwli",
+                                  "name": "Rename Icon",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "pencil",
+                                  "library": "lucide",
+                                  "fill": "$--muted-foreground"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "i4bSf",
+                              "name": "Card Number",
+                              "fill": "$--muted-foreground",
+                              "content": "**** 8765",
+                              "fontFamily": "Inter",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "ihT26",
+                      "name": "Card Stats",
+                      "width": "fill_container",
+                      "gap": 8,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "mx1u4",
+                          "name": "Balance Tile",
+                          "width": "fill_container",
+                          "fill": "$--accent",
+                          "cornerRadius": "$--radius-s",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "padding": [
+                            8,
+                            10
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "lT7f2",
+                              "name": "Balance Tile Header",
+                              "gap": 4,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "zcJXw",
+                                  "name": "Balance Tile Label",
+                                  "fill": "$--muted-foreground",
+                                  "content": "Used",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 10,
+                                  "fontWeight": "500"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "MQ1lS",
+                              "name": "Balance Tile Value",
+                              "fill": "$--foreground",
+                              "content": "$1,240",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "p9WQ7",
+                          "name": "Limit Tile",
+                          "width": "fill_container",
+                          "fill": "$--accent",
+                          "cornerRadius": "$--radius-s",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "padding": [
+                            8,
+                            10
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "ZHRlx",
+                              "name": "Limit Tile Header",
+                              "gap": 4,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "bgZw8",
+                                  "name": "Limit Tile Label",
+                                  "fill": "$--muted-foreground",
+                                  "content": "Limit",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 10,
+                                  "fontWeight": "500"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "vVjwe",
+                              "name": "Limit Tile Value",
+                              "fill": "$--foreground",
+                              "content": "$5,000",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "F1GhdJ",
+                          "name": "Available Tile",
+                          "width": "fill_container",
+                          "fill": "$--accent",
+                          "cornerRadius": "$--radius-s",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "padding": [
+                            8,
+                            10
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "fEJqr",
+                              "name": "Available Tile Header",
+                              "gap": 4,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "rnZqU",
+                                  "name": "Available Tile Label",
+                                  "fill": "$--muted-foreground",
+                                  "content": "Available",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 10,
+                                  "fontWeight": "500"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "GCvBw",
+                              "name": "Available Tile Value",
+                              "fill": "$--foreground",
+                              "content": "$3,760",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "WUl4H",
+                      "name": "Util Bar",
+                      "clip": true,
+                      "width": "fill_container",
+                      "height": 6,
+                      "fill": "$--secondary",
+                      "cornerRadius": 3,
+                      "layout": "none",
+                      "children": [
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 3,
+                          "id": "dN6Sn",
+                          "x": 0,
+                          "y": 0,
+                          "name": "Util Fill",
+                          "fill": "$--green",
+                          "width": 80,
+                          "height": 6
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "KRaqu",
+          "type": "ref",
+          "ref": "kr0AR",
+          "name": "Tab Bar",
+          "width": "fill_container",
+          "descendants": {
+            "QX4kC": {
+              "fill": "#FF840026"
+            },
+            "H6BYFy": {
+              "fill": "$--primary"
+            },
+            "n2Qto": {
+              "fill": "$--primary"
+            }
+          }
         }
       ]
     }
