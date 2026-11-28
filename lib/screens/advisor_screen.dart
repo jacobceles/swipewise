@@ -4,9 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../models/insights.dart';
 import '../models/reward_category.dart';
-import '../nearby/google_places_provider.dart';
 import '../nearby/merchant.dart';
-import '../nearby/tile_cache.dart';
 import '../providers/data_providers.dart';
 import '../providers/nearby_providers.dart';
 import '../providers/settings_provider.dart';
@@ -48,8 +46,8 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
       case AdvisorView.stores:
         // Pull-to-refresh is an explicit user retry - bust the cache and
         // bypass the circuit breaker so we genuinely hit Google Places again.
-        await GooglePlacesProvider().resetCircuitBreaker();
-        await TileCache().clearAll();
+        await ref.read(merchantSearchProvider).resetCircuitBreaker();
+        await ref.read(tileCacheProvider).clearAll();
         try {
           final newFuture = ref.refresh(nearbyMerchantsProvider.future);
           await newFuture;

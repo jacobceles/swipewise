@@ -12,7 +12,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../api/data_repository.dart';
 import '../api/sophtron_auth_service.dart';
 import '../api/bank_client.dart';
 import '../providers/auth_provider.dart';
@@ -151,7 +150,7 @@ class _AddBankV2ScreenState extends ConsumerState<AddBankV2Screen> {
       if (!SophtronConfig.isConfigured) {
         throw MissingSophtronCreds();
       }
-      final client = BankClient();
+      final client = ref.read(bankClientProvider);
       final flow = BankConnectionFlow(client: client);
       _stateSub = flow.state.listen((s) {
         if (!mounted) return;
@@ -177,7 +176,9 @@ class _AddBankV2ScreenState extends ConsumerState<AddBankV2Screen> {
       if (widget.isReconnect) {
         final userId = ref.read(authProvider).userId;
         if (userId != null) {
-          final existing = await DataRepository().queryBankConnections(userId);
+          final existing = await ref
+              .read(dataRepositoryProvider)
+              .queryBankConnections(userId);
           for (final row in existing) {
             if (row.institutionId == widget.institutionId &&
                 (widget.memberId == null ||
@@ -231,6 +232,8 @@ class _AddBankV2ScreenState extends ConsumerState<AddBankV2Screen> {
     // lookup fails - avoiding phantom "Manual" cards on transient blips.
     final userId = ref.read(authProvider).userId;
     final bankDataLock = ref.read(bankDataLockProvider);
+    final repo = ref.read(dataRepositoryProvider);
+    final bankClient = ref.read(bankClientProvider);
     final picked = _picked;
     if (userId != null && picked != null) {
       final iid = picked['InstitutionID']?.toString();
@@ -239,7 +242,7 @@ class _AddBankV2ScreenState extends ConsumerState<AddBankV2Screen> {
       final ilogo = (picked['Logo'] ?? picked['logo'])?.toString().trim();
       if (iid != null && iid.isNotEmpty) {
         try {
-          await DataRepository().upsertConnection(
+          await repo.upsertConnection(
             userId: userId,
             userInstitutionId: s.memberId,
             memberId: s.memberId,
@@ -277,7 +280,7 @@ class _AddBankV2ScreenState extends ConsumerState<AddBankV2Screen> {
         final release = userId == null ? null : await bankDataLock.acquire();
         try {
           try {
-            await BankClient().deleteMember(
+            await bankClient.deleteMember(
               customerId: s.customerId,
               memberId: oldMemberId,
             );
@@ -292,7 +295,7 @@ class _AddBankV2ScreenState extends ConsumerState<AddBankV2Screen> {
           }
           if (userId != null) {
             try {
-              await DataRepository().deleteMemberData(
+              await repo.deleteMemberData(
                 userId: userId,
                 userInstitutionId: oldMemberId,
               );
@@ -497,10 +500,9 @@ class _AddBankV2ScreenState extends ConsumerState<AddBankV2Screen> {
     final customerId = _flow?.inFlightCustomerId ?? _customerId;
     if (memberId == null || customerId == null) return; // nothing created yet
     try {
-      await BankClient().deleteMember(
-        customerId: customerId,
-        memberId: memberId,
-      );
+      await ref
+          .read(bankClientProvider)
+          .deleteMember(customerId: customerId, memberId: memberId);
       Log.i('add-bank-v2', 'cancel: deleted abandoned member $memberId');
     } catch (e) {
       Log.w('add-bank-v2', 'cancel: deleteMember($memberId) failed', e);

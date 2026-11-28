@@ -8,8 +8,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../models/card.dart';
 import '../models/insights.dart';
 import '../models/reward_category.dart';
-import '../api/data_repository.dart';
-import '../api/bank_client.dart';
 import '../api/catalog_repository.dart';
 import '../api/reward_engine.dart';
 import '../api/types.dart';
@@ -798,10 +796,12 @@ Future<void> _confirmRemoveOrphan({
   final userId = ref.read(authProvider).userId;
   if (userId == null) return;
   try {
-    final txCount = await DataRepository().deleteOrphanCardsByInstitution(
-      userId: userId,
-      institutionId: institutionId,
-    );
+    final txCount = await container
+        .read(dataRepositoryProvider)
+        .deleteOrphanCardsByInstitution(
+          userId: userId,
+          institutionId: institutionId,
+        );
     container.read(walletGenerationProvider.notifier).bump();
     messenger.showSnackBar(
       SnackBar(
@@ -1275,16 +1275,13 @@ Future<void> _runDisconnect({
     // sheet (they have no bank connections): the call would fail at the
     // aggregator anyway, and failing here keeps the reason legible.
     if (ref.read(proEntitlementProvider)) {
-      final customerId = await BankClient().resolveCustomerId();
-      await BankClient().deleteMember(
-        customerId: customerId,
-        memberId: memberId,
-      );
+      final client = container.read(bankClientProvider);
+      final customerId = await client.resolveCustomerId();
+      await client.deleteMember(customerId: customerId, memberId: memberId);
     }
-    await DataRepository().deleteMemberData(
-      userId: userId,
-      userInstitutionId: memberId,
-    );
+    await container
+        .read(dataRepositoryProvider)
+        .deleteMemberData(userId: userId, userInstitutionId: memberId);
     // Refresh sync-derived providers so the Cards screen drops the
     // disconnected bank without waiting for the next sync. Use the
     // captured container, not `ref` — the sheet pop below unmounts it.

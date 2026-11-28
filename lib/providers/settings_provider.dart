@@ -392,7 +392,7 @@ class IncludeDebitAccountsNotifier extends Notifier<bool> {
       // Cheap local-only prune so deposit txs / accounts disappear
       // immediately. Future syncs already skip them because the engine
       // reads the setting at run start.
-      await DataRepository().pruneDebitBankData(userId);
+      await ref.read(dataRepositoryProvider).pruneDebitBankData(userId);
       ref.read(walletGenerationProvider.notifier).bump();
     }
   }

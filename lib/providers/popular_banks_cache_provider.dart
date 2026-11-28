@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/data_repository.dart';
 import '../api/settings_repository.dart';
 import '../api/sophtron_auth_service.dart';
-import '../api/bank_client.dart';
+import 'data_providers.dart';
 import '../util/logger.dart';
 import '../util/popular_banks.dart';
 import 'auth_provider.dart';
@@ -63,7 +63,7 @@ class PopularBanksCacheNotifier
 
     _refreshing = true;
     try {
-      final client = BankClient();
+      final client = ref.read(bankClientProvider);
       final next = Map<String, Map<String, dynamic>>.from(state);
       await Future.wait(
         kPopularBanks.map((bank) async {
