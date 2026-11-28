@@ -263,7 +263,7 @@ final monthlyTrendProvider =
       );
     });
 
-// sync: opt-out — icon taxonomy, doesn't change per-user on sync.
+// Doesn't watch walletGenerationProvider: icon taxonomy, doesn't change per-user on sync.
 final categoryIconMapProvider = FutureProvider<Map<String, String?>>((
   ref,
 ) async {
@@ -303,7 +303,7 @@ final earliestTransactionDateProvider = FutureProvider<DateTime?>((ref) async {
 /// to owning a card rather than something derived from what is owned. It does
 /// wait on `catalogReadyProvider`, because on a first launch the tables are
 /// still being filled and an unguarded read returns an empty picker.
-// sync: opt-out — derived from the global catalog tables, not user sync data;
+// Doesn't watch walletGenerationProvider: derived from the global catalog tables, not user sync data;
 // a bank sync cannot add or remove an issuer.
 final catalogIssuersProvider = FutureProvider<List<CatalogIssuer>>((ref) async {
   final repo = ref.watch(dataRepositoryProvider);
@@ -407,7 +407,8 @@ class RecurringSwitchTip {
 /// Best-card nudges keyed by recurring-payment id. A payment appears only when
 /// a card the user owns earns strictly more than the card it's charged to.
 /// The dismissed set is applied by the UI, not here — this is the live signal.
-// sync: opt-out — cascades via recurringPaymentsProvider + engineRankerProvider (both listed).
+// Doesn't watch walletGenerationProvider: cascades via
+// recurringPaymentsProvider + engineRankerProvider, which both do.
 final recurringSwitchTipsProvider =
     FutureProvider<Map<String, RecurringSwitchTip>>((ref) async {
       final summary = await ref.watch(recurringPaymentsProvider.future);
@@ -493,7 +494,7 @@ class DismissedRecurringTipsNotifier extends Notifier<Set<String>> {
   }
 }
 
-// sync: opt-out — user-set dismissals (a settings KV), not sync data.
+// Doesn't watch walletGenerationProvider: user-set dismissals (a settings KV), not sync data.
 final dismissedRecurringTipsProvider =
     NotifierProvider<DismissedRecurringTipsNotifier, Set<String>>(
       DismissedRecurringTipsNotifier.new,
@@ -566,13 +567,13 @@ class CatalogGenerationNotifier extends Notifier<int> {
   void bump() => state++;
 }
 
-// sync: opt-out — the global catalog, not user sync data.
+// Doesn't watch walletGenerationProvider: the global catalog, not user sync data.
 final catalogGenerationProvider =
     NotifierProvider<CatalogGenerationNotifier, int>(
       CatalogGenerationNotifier.new,
     );
 
-// sync: opt-out — global catalog, hydrated at boot; changes only on a bundle
+// Doesn't watch walletGenerationProvider: global catalog, hydrated at boot; changes only on a bundle
 // dataVersion bump, never on a bank sync.
 final catalogReadyProvider = FutureProvider<CatalogLoadResult>((ref) async {
   final auth = ref.watch(sessionProvider);
@@ -611,7 +612,7 @@ final catalogReadyProvider = FutureProvider<CatalogLoadResult>((ref) async {
   return result;
 });
 
-// sync: opt-out — derived from the global catalog tables, not user sync data;
+// Doesn't watch walletGenerationProvider: derived from the global catalog tables, not user sync data;
 // cascades off catalogReadyProvider when the bundle changes.
 final catalogSnapshotProvider = FutureProvider<CatalogSnapshot>((ref) async {
   final auth = ref.watch(sessionProvider);
@@ -668,7 +669,7 @@ final travelIsForeignProvider = FutureProvider<bool>((ref) async {
   }
 });
 
-// sync: opt-out — OS country lookup keyed by coordinate, not bank sync data.
+// Doesn't watch walletGenerationProvider: OS country lookup keyed by coordinate, not bank sync data.
 final _geocodedCountryProvider = FutureProvider.autoDispose
     .family<String?, (double, double)>((ref, point) {
       return geocodedCountryForCoordinate(point.$1, point.$2);
@@ -679,7 +680,7 @@ final _geocodedCountryProvider = FutureProvider.autoDispose
 /// only credited to a recommendation on the category they actually chose.
 ///
 /// Invalidate this after writing a selection — the ranker rebuilds off it.
-// sync: opt-out — the user's own picks, in a table no bank sync writes.
+// Doesn't watch walletGenerationProvider: the user's own picks, in a table no bank sync writes.
 final bonusSelectionsProvider =
     FutureProvider<Map<String, Set<RewardCategory>>>((ref) async {
       final repo = ref.watch(dataRepositoryProvider);
@@ -689,7 +690,7 @@ final bonusSelectionsProvider =
 /// The selectable-bonus groups a card product carries (N17), in catalog
 /// order. Almost always empty — see [BonusSelectionGroup]. Drives the Cards
 /// screen's Rewards-tab bonus row and the category picker it opens.
-// sync: opt-out — derived from the global catalog tables, not user sync data.
+// Doesn't watch walletGenerationProvider: derived from the global catalog tables, not user sync data.
 final bonusSelectionGroupsProvider =
     FutureProvider.family<List<BonusSelectionGroup>, String>((
       ref,
@@ -730,7 +731,7 @@ final engineRankerProvider = FutureProvider<EngineRanker?>((ref) async {
 /// abroad" list for foreign-travel mode (N7). A card whose product is missing
 /// (or defaults its fee to 0) is treated the same as the engine treats it, so
 /// this list stays consistent with the FX-aware ranking.
-// sync: opt-out — cascades via cardLinksProvider + the global catalog snapshot.
+// Doesn't watch walletGenerationProvider: cascades via cardLinksProvider + the global catalog snapshot.
 final noForeignFeeCardsProvider = FutureProvider<List<LinkedCard>>((ref) async {
   final links = await ref.watch(cardLinksProvider.future);
   final snapshot = await ref.watch(catalogSnapshotProvider.future);
@@ -770,7 +771,7 @@ class RotatingCardStatus {
   final bool activated;
 }
 
-// sync: opt-out — derived from card_links + the global catalog; cascades via
+// Doesn't watch walletGenerationProvider: derived from card_links + the global catalog; cascades via
 // cardLinksProvider rather than reading a sync-replaced table directly.
 final rotatingCardsProvider = FutureProvider<List<RotatingCardStatus>>((
   ref,
@@ -925,7 +926,7 @@ final rewardRankingProvider =
       return ranker.rewardRanking(effectiveCategory, brandFilter: brandId);
     });
 
-// sync: opt-out — debug diagnostic counts, manually refreshed via the
+// Doesn't watch walletGenerationProvider: debug diagnostic counts, manually refreshed via the
 // dev surface; not part of the live UI invalidation chain.
 final dataDiagnosticsProvider = FutureProvider<Map<String, int>>((ref) async {
   final auth = ref.watch(sessionProvider);
@@ -954,7 +955,7 @@ class PendingReconciliationNotifier extends Notifier<Set<String>> {
   }
 }
 
-// sync: opt-out — in-memory reconciliation queue, not database-derived.
+// Doesn't watch walletGenerationProvider: in-memory reconciliation queue, not database-derived.
 final pendingReconciliationProvider =
     NotifierProvider<PendingReconciliationNotifier, Set<String>>(
       PendingReconciliationNotifier.new,

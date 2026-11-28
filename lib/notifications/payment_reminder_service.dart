@@ -14,7 +14,8 @@ import 'activation_reminder_service.dart';
 ///
 /// Scheduling is calendar-based, which the app had no mechanism for before this:
 /// the only pre-existing alarms are dwell timers on `ELAPSED_REALTIME_WAKEUP`
-/// (relative seconds), and WorkManager only runs a fixed 8-hourly sync.
+/// (relative seconds), and WorkManager only runs geofence re-registration and
+/// diagnostics uploads.
 class PaymentReminderService {
   PaymentReminderService._();
   static final PaymentReminderService instance = PaymentReminderService._();
