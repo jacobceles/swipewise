@@ -41,7 +41,7 @@ class BankClient {
   static const Duration _kBaseBackoff = Duration(milliseconds: 400);
   static const Duration _kMaxBackoff = Duration(seconds: 4);
 
-  // ---- HTTP plumbing (same HMAC scheme as v1) ----
+  // ---- HTTP plumbing (proxied through the account service) ----
 
   Future<dynamic> _request(
     String method,
@@ -60,11 +60,9 @@ class BankClient {
     Object? lastError;
     for (var attempt = 1; attempt <= _kMaxAttempts; attempt++) {
       try {
-        // Auth header is rebuilt every attempt — the HMAC has no nonce, so
-        // re-signing is just paranoia, but it's cheap and ensures we
-        // re-derive after any future clock-bound auth scheme change.
-        // Two proofs, no signature. The app cannot sign anything any more —
-        // it says who it is and lets the service decide.
+        // Headers are rebuilt every attempt so a retry picks up a refreshed
+        // ID token. Two proofs, no signature: the app says who it is and lets
+        // the service decide.
         final idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
         if (idToken == null || idToken.isEmpty) throw MissingSophtronCreds();
         final headers = {
@@ -223,14 +221,11 @@ class BankClient {
   ///
   /// Always the `~me` placeholder. Customer lookup and creation moved to the
   /// account service, which resolves it from the verified token — so the app
-  /// never learns its own Customer id and cannot name anyone else's. The
-  /// `uniqueId` argument is ignored and kept only so callers did not have to
-  /// change; it used to be `sha256(email | salt)` and no longer exists.
+  /// never learns its own Customer id and cannot name anyone else's.
   ///
   /// This is what makes tampering structurally impossible rather than a check
   /// somebody has to remember: there is no customer field in any request.
-  Future<String> resolveCustomerId(String uniqueId) async =>
-      SophtronConfig.meToken;
+  Future<String> resolveCustomerId() async => SophtronConfig.meToken;
 
   // ---- Member (the linked bank) ----
 

@@ -128,12 +128,12 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
       Log.w('bank-sync', 'runSync called without auth; skipping');
       return;
     }
-    final uniqueId = auth.bankCustomerId;
-    if (uniqueId == null || uniqueId.isEmpty) {
+    // Bank sync is tied to a Google account: the account service resolves
+    // the aggregator Customer from its token. A local identity has none.
+    if (auth.email == null) {
       Log.w(
         'bank-sync',
-        'runSync called without a per-user Customer uniqueId on AuthState; '
-            'onboarding should have populated this',
+        'runSync called without a signed-in account; skipping',
       );
       return;
     }
@@ -205,7 +205,6 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
 
       final result = await _engine.run(
         userId: userId,
-        bankCustomerId: uniqueId,
         firstSyncCompleted: firstSyncCompleted,
         includeDebitAccounts: includeDebit,
         forceRefresh: forceRefresh,

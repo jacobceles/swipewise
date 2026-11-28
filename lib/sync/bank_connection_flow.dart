@@ -62,9 +62,9 @@ class BankConnectionFlow {
   }
 
   /// Step 1: create a Customer (idempotent - resolves existing).
-  Future<String> ensureCustomer(String uniqueId) async {
+  Future<String> ensureCustomer() async {
     _emit(const SophtronV2ConnectionState.resolvingCustomer());
-    final cid = await client.resolveCustomerId(uniqueId);
+    final cid = await client.resolveCustomerId();
     _customerId = cid;
     Log.i('v2-flow', 'customer resolved: $cid');
     return cid;

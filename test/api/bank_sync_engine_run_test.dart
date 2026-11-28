@@ -89,7 +89,7 @@ void main() {
   Future<void> run(_FakeBankClient client) => BankSyncEngine(
     DataRepository(),
     client,
-  ).run(userId: userId, bankCustomerId: 'c', firstSyncCompleted: true);
+  ).run(userId: userId, firstSyncCompleted: true);
 
   // Old enough that orphan cleanup (2h window) never targets it.
   Map<String, String> member(String mid, String iid, {String? modified}) => {
@@ -275,7 +275,7 @@ class _FakeBankClient extends BankClient {
   }
 
   @override
-  Future<String> resolveCustomerId(String uniqueId) async => 'c';
+  Future<String> resolveCustomerId() async => 'c';
 
   @override
   Future<List<dynamic>> getMembersV2(String customerId) async => members;

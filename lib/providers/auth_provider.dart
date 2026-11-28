@@ -10,7 +10,6 @@ import 'package:sqflite/sqflite.dart';
 import '../api/account_delete_client.dart';
 import '../api/database_helper.dart';
 import '../util/logger.dart';
-import '../api/sophtron_auth_service.dart';
 import '../nearby/geofence_channel.dart';
 import 'backup_provider.dart';
 import 'bank_sync_provider.dart';
@@ -22,15 +21,10 @@ class AuthState {
   final String? userId;
   final String? identifier;
 
-  /// The user's Google account email — drives Sophtron Customer uniqueId
-  /// derivation so the same email always resolves to the same Customer.
+  /// The user's Google account email. Non-null exactly when signed in with
+  /// Google, which is what bank linking and sync require: the account service
+  /// maps the verified token to the aggregator Customer.
   final String? email;
-
-  /// Per-install Sophtron Customer uniqueId — `sha256(email + salt)` —
-  /// passed to `client.resolveCustomerId(...)` so each install resolves
-  /// to its own Customer rather than the legacy single-tenant Customer
-  /// that every install used to share.
-  final String? bankCustomerId;
   final int? authTime;
   final bool isLoading;
   final String? error;
@@ -40,7 +34,6 @@ class AuthState {
     this.userId,
     this.identifier,
     this.email,
-    this.bankCustomerId,
     this.authTime,
     this.isLoading = false,
     this.error,
@@ -51,7 +44,6 @@ class AuthState {
     String? userId,
     String? identifier,
     String? email,
-    String? bankCustomerId,
     int? authTime,
     bool? isLoading,
     String? error,
@@ -62,7 +54,6 @@ class AuthState {
       userId: userId ?? this.userId,
       identifier: identifier ?? this.identifier,
       email: email ?? this.email,
-      bankCustomerId: bankCustomerId ?? this.bankCustomerId,
       authTime: authTime ?? this.authTime,
       isLoading: isLoading ?? this.isLoading,
       error: clearError ? null : (error ?? this.error),
@@ -94,8 +85,8 @@ const String kLocalUserIdPrefix = 'local:';
 /// Identity for the two tiers.
 ///
 /// **Pro** signs in with Firebase + Google: `users.id` = Firebase UID (stable
-/// across reinstalls for the same Google account), and `bankCustomerId` =
-/// `sha256(email + salt)` via [SophtronConfig.deriveCustomerUniqueId].
+/// across reinstalls for the same Google account). The aggregator Customer is
+/// resolved server-side from the verified token; the app never holds its id.
 ///
 /// **Free** has no accounts at all. There is no server to authenticate
 /// against — the catalog it reads is public — so identity is a UUID minted on
@@ -174,7 +165,6 @@ class AuthNotifier extends Notifier<AuthState> {
         userId: user['id'] as String,
         identifier: user['identifier'] as String,
         email: user['email'] as String?,
-        bankCustomerId: user['bank_customer_id'] as String?,
         authTime: (user['auth_time'] as num?)?.toInt(),
         isLoading: false,
       );
@@ -229,19 +219,6 @@ class AuthNotifier extends Notifier<AuthState> {
       );
       final firebaseUser = userCredential.user!;
       final email = firebaseUser.email!;
-      // The Sophtron Customer id is meaningless without bank sync, so it is
-      // only derived when the user actually has Pro. Left null otherwise,
-      // which is what makes `runSync` bail early for everyone else.
-      // Marks "this account exists server-side"; whether it may link a bank
-      // is the account service's call, not ours. It used to be
-      // sha256(email + salt) — the value the aggregator keyed the Customer on,
-      // which made the salt unrotatable forever. The service stores the real
-      // mapping now, so this only has to be non-null, and the uid is the
-      // stable, non-secret way to say so.
-      //
-      // No longer conditional on entitlement: reading it here would recreate
-      // the auth -> entitlement -> auth cycle.
-      final uniqueId = firebaseUser.uid;
       final db = await _dbHelper.database;
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
@@ -264,7 +241,6 @@ class AuthNotifier extends Notifier<AuthState> {
       final values = {
         'identifier': firebaseUser.displayName ?? email,
         'email': email,
-        'bank_customer_id': uniqueId,
         'auth_time': now,
       };
       // Update-then-insert rather than `ConflictAlgorithm.replace`: with
@@ -547,24 +523,17 @@ class Session {
     : isLoggedIn = false,
       userId = null,
       identifier = null,
-      bankCustomerId = null,
       authTime = null;
 
   Session.from(AuthState s)
     : isLoggedIn = s.isLoggedIn,
       userId = s.userId,
       identifier = s.identifier,
-      bankCustomerId = s.bankCustomerId,
       authTime = s.authTime;
 
   final bool isLoggedIn;
   final String? userId;
   final String? identifier;
-
-  /// Per-install Sophtron Customer uniqueId. Downstream sync /
-  /// link code should read this rather than `SophtronConfig.userId`
-  /// when calling `resolveCustomerId(...)`.
-  final String? bankCustomerId;
   final int? authTime;
 
   @override
@@ -574,13 +543,11 @@ class Session {
     return isLoggedIn == other.isLoggedIn &&
         userId == other.userId &&
         identifier == other.identifier &&
-        bankCustomerId == other.bankCustomerId &&
         authTime == other.authTime;
   }
 
   @override
-  int get hashCode =>
-      Object.hash(isLoggedIn, userId, identifier, bankCustomerId, authTime);
+  int get hashCode => Object.hash(isLoggedIn, userId, identifier, authTime);
 }
 
 /// Stable session identity. Downstream code should prefer this over

@@ -89,6 +89,24 @@ void main() {
     expect(c.read(bankDataLockProvider).isLocked, isFalse);
   });
 
+  test('without a Google sign-in, sync does not start', () async {
+    final c = ProviderContainer(
+      overrides: [
+        authProvider.overrideWith(_LocalAuth.new),
+        proEntitlementProvider.overrideWith(_Pro.new),
+      ],
+    );
+    addTearDown(c.dispose);
+    final sub = c.listen(bankSyncProvider, (_, _) {});
+    addTearDown(sub.close);
+
+    await c.read(bankSyncProvider.notifier).runSync();
+
+    final db = await DatabaseHelper().database;
+    expect(await db.query('sync_runs'), isEmpty);
+    expect(c.read(bankSyncProvider).hasValue, isTrue);
+  });
+
   group('bankSyncJustSucceeded', () {
     const result = BankSyncResult(cardCount: 0, txCount: 0, errors: []);
     final done = AsyncValue.data(
@@ -134,7 +152,12 @@ void main() {
 class _Auth extends AuthNotifier {
   @override
   AuthState build() =>
-      AuthState(isLoggedIn: true, userId: 'u1', bankCustomerId: 'c1');
+      AuthState(isLoggedIn: true, userId: 'u1', email: 'u1@example.com');
+}
+
+class _LocalAuth extends AuthNotifier {
+  @override
+  AuthState build() => AuthState(isLoggedIn: true, userId: 'u1');
 }
 
 class _Pro extends ProEntitlementNotifier {

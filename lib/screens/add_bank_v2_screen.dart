@@ -182,19 +182,13 @@ class _AddBankV2ScreenState extends ConsumerState<AddBankV2Screen> {
         }
       }
 
-      // Per-user Sophtron Customer uniqueId — derived from the user's
-      // onboarding email so a reinstall (same email) retrieves the
-      // existing Customer with all its Members. `SophtronConfig.userId`
-      // here would be the legacy single-tenant path where every install
-      // collapsed to one Customer.
-      final uniqueId = ref.read(authProvider).bankCustomerId;
-      if (uniqueId == null) {
-        throw StateError(
-          'Customer uniqueId missing on AuthState — onboarding should '
-          'have set this. Sign out and sign back in.',
-        );
+      // The account service resolves the Customer from the signed-in
+      // account's token, so linking needs a Google sign-in. The entry points
+      // check this first (`_canLinkBank`); this is the backstop.
+      if (ref.read(authProvider).email == null) {
+        throw StateError('Not signed in. Sign in from Profile first.');
       }
-      final cid = await flow.ensureCustomer(uniqueId);
+      final cid = await flow.ensureCustomer();
       if (!mounted) return;
       setState(() {
         _customerId = cid;

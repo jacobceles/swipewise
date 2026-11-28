@@ -6,7 +6,6 @@ import 'package:pool/pool.dart';
 import '../api/brand_resolver.dart';
 import '../api/data_repository.dart';
 import '../api/settings_repository.dart';
-import '../api/sophtron_auth_service.dart';
 import '../api/bank_client.dart';
 import '../api/bank_fdx_mapper.dart';
 import '../api/bank_write_repository.dart';
@@ -128,13 +127,6 @@ class BankSyncEngine {
   Future<BankSyncResult> run({
     required String userId,
 
-    /// Per-install Sophtron Customer uniqueId (the hashed-email value
-    /// derived at onboarding via [SophtronConfig.deriveCustomerUniqueId]).
-    /// Determines *which* Sophtron Customer this sync targets — each
-    /// install resolves to its own, so two people sharing the APK don't
-    /// share each other's bank data.
-    required String bankCustomerId,
-
     /// True once this user has completed at least one full sync. When
     /// false, the engine treats the orphan-Member cleanup pass as unsafe
     /// (the local DB is empty by design — fresh install or post-reinstall
@@ -228,7 +220,7 @@ class BankSyncEngine {
 
     final String customerId;
     try {
-      customerId = await client.resolveCustomerId(bankCustomerId);
+      customerId = await client.resolveCustomerId();
       Log.i('bank-sync', 'customer resolved: $customerId');
       await _repo.resetCircuitBreaker(_sophtronService);
       onProgress?.call(const CustomerResolved());

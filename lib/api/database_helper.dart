@@ -744,16 +744,16 @@ class DatabaseHelper {
   }
 
   Future _onCreate(Database db, int version) async {
-    // Single-row users table. `id` and `identifier` both hold the display
-    // name the user entered at first launch — Sophtron HMAC creds live in
-    // `--dart-define` (SophtronConfig), not here.
+    // Single-row users table: `id` is the local UUID or the Firebase UID,
+    // `identifier` the display name. No aggregator credentials live here.
     //
-    // `email` is the recovery key: re-entering the same email on a fresh
-    // install yields the same `bank_customer_id` (because both
-    // are derived from `sha256(email.toLowerCase().trimmed + APP_SALT)`),
-    // which Sophtron uses to retrieve the existing Customer. That's how
-    // a reinstall (or a second device) gets the user's prior banks back
-    // without any backup-side machinery. See [SophtronConfig.deriveCustomerUniqueId].
+    // `email` is set exactly when signed in with Google. The account service
+    // maps that account to its aggregator Customer, which is how a reinstall
+    // (or a second device) gets the user's prior banks back.
+    //
+    // `bank_customer_id` is unused and no longer written. It stays because
+    // SQLite before 3.35 (Android < 14) has no DROP COLUMN, and rebuilding
+    // `users` would cascade-delete every user-scoped row.
     //
     // `first_sync_completed_at` gates the orphan-Member cleanup pass in
     // the sync engine: on a fresh-install / post-reinstall sync the
