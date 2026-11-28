@@ -43,6 +43,12 @@ class TimingCouplingTest {
             isRecheck = true, nowElapsedNanos = recheck.elapsedRealtimeNanos, dense = true).verdict)
     }
 
+    /** docs/nearby.md: a typical dense alert takes ~3.5 min (150 s wait + 60 s recheck). */
+    @Test fun `typical dense alert lands about three and a half minutes after ENTER`() {
+        val dense = meta(true, ArrivalPolicy.DENSE_MIN_DWELL_SECONDS)
+        assertEquals(210, dense.dwellSeconds + DwellCheckReceiver.recheckSeconds(dense, ordinary()))
+    }
+
     /** The oldest usable ENTER support must still be usable when the default dwell's first check falls back. */
     @Test fun `fallback support age covers the default dwell first check`() {
         val oldestFirstCheck = ArrivalEvidence.ENTRY_SUPPORT_AGE_NANOS +

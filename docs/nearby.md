@@ -217,6 +217,13 @@ coordinates excepted).
 | Dense first check | ≤ 15 s | One fresh recheck, never uncertain advice |
 | Dense recheck | ≤ 15 s | No alert |
 
+**Dense timing.** Dense fences wait 150 s (owner decision, unchanged), and a typical dense
+alert arrives about **3.5 minutes** after ENTER: the 150 s wait plus a 60 s recheck. A
+dense precise alert needs a fresh STILL stop or two independently timed samples at most
+150 s apart. By the first check the ENTER fix is already more than 150 s old, so it cannot
+pair with the first check's fix. Without a fresh STILL stop, the recheck supplies the
+second sample. `TimingCouplingTest` pins these numbers.
+
 **Uncertain** ("location uncertain") advice is used only without a usable fix (none, timed
 out, stale as above, or coarse on the recheck). It is never used on dense fences, on
 next-door checks or while known to be driving, and it needs support: a fix at most 60 s
