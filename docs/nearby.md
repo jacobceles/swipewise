@@ -168,9 +168,9 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    evidence before posting. Tokens, phase, account epoch, metadata
    revision, boot count and in-flight process ownership guard late callbacks and retries.
    Replayed initial intents cannot trigger a recheck early. An overdue episode is discarded.
-3. A location request has an eight-second budget and explicit maximum cached age of 15 s.
-   A fresh usable result refines the advice; an older SDK result is not used to claim current
-   coordinates. The delayed recheck uses higher accuracy. There is no immediate stale-result
+3. A location request has an eight-second budget and asks for a cached age of at most 15 s;
+   the policy still judges each fix by its own age (see **Fix age** below), because the
+   balanced provider can return an older fix. The delayed recheck uses higher accuracy. There is no immediate stale-result
    retry: on the field-tested phone it returned another stale result within milliseconds.
    Overlapping requests with identical bounds share one in-flight SDK request; cancelling
    one consumer cannot cancel another, and the shared fix never counts as two timed samples.
@@ -200,6 +200,30 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    matches. Only a counter with the same brand, card, rate and currency can fold into a
    matching main store; unrelated restaurants or standalone stores do not disappear.
    Remembered picks reorder ambiguity, not proof of presence.
+
+### Fix age
+
+Age is measured from the fix's own timestamp to the decision. Every precise path also needs
+accuracy ≤ 50 m, a position within fence radius + accuracy + 50 m (next-door: at least
+250 m + accuracy), and a store resolved within 60 m + accuracy (legacy options without
+coordinates excepted).
+
+| Check | Fix accepted for a **precise** alert | Older fix |
+|---|---|---|
+| Sparse first check (balanced request) | ≤ 120 s, evaluated as if fresh; a fix > 15 s old reporting speed > 2 m/s is rejected | Uncertain advice if eligible (none while driving) |
+| Sparse next-door check | ≤ 120 s | No alert (a confirmation rechecks once) |
+| Sparse recheck | ≤ 15 s (fresh high-accuracy request) | Uncertain advice if eligible |
+| Any check after an uncertain EXIT | ≤ 15 s and newer than that EXIT | One more recheck, never uncertain advice |
+| Dense first check | ≤ 15 s | One fresh recheck, never uncertain advice |
+| Dense recheck | ≤ 15 s | No alert |
+
+**Uncertain** ("location uncertain") advice is used only without a usable fix (none, timed
+out, stale as above, or coarse on the recheck). It is never used on dense fences, on
+next-door checks or while known to be driving, and it needs support: a fix at most 60 s
+old when an ENTER delivered it (or a later fresh in-fence fix), accuracy ≤ 75 m, compatible
+with the fence, and at most 120 s old when the advice is posted, with no motion since. With the 30 s default wait this covers the
+first check; a long wait or a recheck can outlive the support, which then ends the attempt
+without an alert.
 
 Temporary baseline records are removed on completion/invalidation and pruned on lifecycle
 access after expiry; removed fences or changed geometry/dwell purge associated attempts.

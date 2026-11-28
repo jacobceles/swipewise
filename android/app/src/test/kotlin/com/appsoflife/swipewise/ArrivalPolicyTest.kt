@@ -454,4 +454,19 @@ class ArrivalPolicyTest {
         assertEquals(ArrivalVerdict.RECHECK, coarse.verdict)
         assertEquals(false, coarse.motionRecheck)
     }
+
+    /** Pins current behaviour (docs/nearby.md "Fix age"); changing it is an owner decision. */
+    @Test
+    fun `fix age rule sparse accepts in fence fixes up to 120 s dense only 15 s`() {
+        fun age(seconds: Long, dense: Boolean = false, nextDoor: Boolean = false, recheck: Boolean = false) =
+            ArrivalPolicy.evaluate(fix(elapsedNanos = baseNanos - seconds * 1_000_000_000L), null, fence, null,
+                recheck, nextDoor, baseNanos, dense)
+        assertEquals(ArrivalVerdict.VERIFIED, age(15).verdict)
+        assertEquals(ArrivalVerdict.VERIFIED, age(120).verdict)
+        assertEquals(ArrivalVerdict.VERIFIED, age(120, nextDoor = true).verdict)
+        assertEquals(ArrivalVerdict.FALLBACK, age(121).verdict)
+        assertEquals(ArrivalVerdict.REJECT, age(121, nextDoor = true).verdict)
+        assertEquals(ArrivalVerdict.RECHECK, age(16, dense = true).verdict)
+        assertEquals(ArrivalVerdict.REJECT, age(16, dense = true, recheck = true).verdict)
+    }
 }

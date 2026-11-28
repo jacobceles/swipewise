@@ -149,31 +149,29 @@ object ArrivalPolicy {
         if (currentFix.speedMps != null && currentFix.speedMps > MOVING_SPEED_MPS && ageNanos > MAX_FIX_AGE_NANOS) {
             return decision(ArrivalVerdict.REJECT, DwellOutcome.MOVING_RECHECK, "stale_moving_fix", distance, maxReach)
         }
-        if (ageNanos > MAX_FIX_AGE_NANOS) {
-            if (!dense && ageNanos <= MAX_IN_FENCE_FIX_AGE_NANOS && distance <= maxReach) {
-                // FusedLocationProvider with BALANCED_POWER_ACCURACY returns the 30-60s old entry fix
-                // when stationary inside the store: proceed with normal evaluation using this in-fence fix!
+        // Sparse fences evaluate an in-reach fix up to MAX_IN_FENCE_FIX_AGE_NANOS old as if
+        // fresh: BALANCED_POWER_ACCURACY returns the 30-60 s old entry fix while the user is
+        // stationary in the store. Dense fences, and anything older, take the stale path.
+        if (ageNanos > MAX_FIX_AGE_NANOS && (dense || ageNanos > MAX_IN_FENCE_FIX_AGE_NANOS)) {
+            val driving = activity != null && activity.type == DetectedActivity.IN_VEHICLE &&
+                activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
+                nowElapsedNanos - activity.elapsedRealtimeNanos in 0 until AR_DRIVE_LONG_WINDOW_NANOS
+            return if (driving || isNextDoor || dense) {
+                decision(
+                    if (dense && !isRecheck && !driving) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT,
+                    if (driving) DwellOutcome.MOVING_RECHECK else DwellOutcome.STALE_FIX,
+                    if (driving) "stale_fix_while_driving" else if (dense) "stale_fix_dense" else "stale_fix_next_door",
+                    distance,
+                    maxReach,
+                )
             } else {
-                val driving = activity != null && activity.type == DetectedActivity.IN_VEHICLE &&
-                    activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
-                    nowElapsedNanos - activity.elapsedRealtimeNanos in 0 until AR_DRIVE_LONG_WINDOW_NANOS
-                return if (driving || isNextDoor || dense) {
-                    decision(
-                        if (dense && !isRecheck && !driving) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT,
-                        if (driving) DwellOutcome.MOVING_RECHECK else DwellOutcome.STALE_FIX,
-                        if (driving) "stale_fix_while_driving" else if (dense) "stale_fix_dense" else "stale_fix_next_door",
-                        distance,
-                        maxReach,
-                    )
-                } else {
-                    decision(
-                        ArrivalVerdict.FALLBACK,
-                        DwellOutcome.STALE_FIX,
-                        "fence_advice_stale_fix_${ageNanos / 1_000_000}ms",
-                        distance,
-                        maxReach,
-                    )
-                }
+                decision(
+                    ArrivalVerdict.FALLBACK,
+                    DwellOutcome.STALE_FIX,
+                    "fence_advice_stale_fix_${ageNanos / 1_000_000}ms",
+                    distance,
+                    maxReach,
+                )
             }
         }
 
