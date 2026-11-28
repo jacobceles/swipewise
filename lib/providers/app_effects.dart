@@ -45,7 +45,6 @@ typedef NearbyBootstrapInputs = ({
   String? userId,
   bool enabled,
   int radius,
-  Map<String, int> dwell,
   List<String> cardOrder,
   Set<String> placeTypeIds,
   bool hasCards,
@@ -60,14 +59,13 @@ final nearbyBootstrapInputsProvider = Provider<NearbyBootstrapInputs>((ref) {
     userId: auth.userId,
     enabled: ref.watch(nearbyEnabledProvider),
     radius: ref.watch(nearbyRadiusProvider),
-    dwell: ref.watch(nearbyDwellProvider),
     cardOrder: ref.watch(cardPreferenceOrderProvider).value ?? const [],
     placeTypeIds: ref.watch(nearbyPlaceTypesProvider),
   );
 });
 
 String _signature(NearbyBootstrapInputs i) =>
-    '${i.userId}|${i.enabled}|${i.radius}|${i.dwell.entries.map((e) => '${e.key}:${e.value}').join(',')}|${i.cardOrder.join(',')}|${i.placeTypeIds.join(',')}|${i.hasCards}';
+    '${i.userId}|${i.enabled}|${i.radius}|${i.cardOrder.join(',')}|${i.placeTypeIds.join(',')}|${i.hasCards}';
 
 /// Re-registers native geofences when auth or nearby settings change, and
 /// after a successful sync (so dwell notifications use the fresh best card
@@ -93,7 +91,6 @@ final geofenceBootstrapProvider = Provider<void>((ref) {
             userId: inputs.userId!,
             enabled: inputs.enabled,
             radiusMi: inputs.radius,
-            dwellByCategory: inputs.dwell,
             cardPreferenceOrder: inputs.cardOrder,
             categoryIds: inputs.placeTypeIds,
             trigger: trigger,

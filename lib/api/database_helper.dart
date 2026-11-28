@@ -719,6 +719,13 @@ class DatabaseHelper {
           where: 'key = ?',
           whereArgs: ['catalog_data_version'],
         );
+        // The per-category dwell waits were never user-settable; the
+        // stored copy was unread.
+        await db.delete(
+          'settings',
+          where: 'key = ?',
+          whereArgs: ['nearby_dwell_by_category'],
+        );
       }
     }
   }

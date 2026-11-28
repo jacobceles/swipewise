@@ -144,7 +144,6 @@ void main() {
     userId: userId,
     enabled: true,
     radiusMi: 1,
-    dwellByCategory: const {},
     categoryIds: categories,
     trigger: 'background',
   );

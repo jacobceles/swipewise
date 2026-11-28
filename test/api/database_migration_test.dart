@@ -865,6 +865,11 @@ void main() {
         'key': 'default_screen',
         'value': 'advisor',
       });
+      await db.insert('settings', {
+        'user_id': 'u1',
+        'key': 'nearby_dwell_by_category',
+        'value': '{"Dining":60}',
+      });
 
       await DatabaseHelper.runUpgrade(db, 23, 24);
       await DatabaseHelper.runUpgrade(db, 23, 24); // re-runnable

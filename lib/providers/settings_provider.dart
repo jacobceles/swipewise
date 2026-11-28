@@ -123,38 +123,6 @@ class NearbyRadiusNotifier extends Notifier<int> {
   }
 }
 
-class NearbyDwellNotifier extends Notifier<Map<String, int>> {
-  @override
-  Map<String, int> build() {
-    final auth = ref.watch(sessionProvider);
-    if (auth.userId != null) {
-      Future.microtask(() async {
-        final loaded = await _settings.getDwellSecondsByCategory(auth.userId!);
-        if (ref.mounted) state = loaded;
-      });
-    }
-    return Map.of(SettingsRepository.defaultDwellSeconds);
-  }
-
-  Future<void> setSeconds(String category, int seconds) async {
-    final userId = ref.read(authProvider).userId;
-    final next = Map<String, int>.of(state)..[category] = seconds;
-    state = next;
-    if (userId != null) {
-      await _settings.setDwellSecondsByCategory(userId, next);
-    }
-  }
-
-  Future<void> resetToDefault() async {
-    final userId = ref.read(authProvider).userId;
-    final next = Map<String, int>.of(SettingsRepository.defaultDwellSeconds);
-    state = next;
-    if (userId != null) {
-      await _settings.setDwellSecondsByCategory(userId, next);
-    }
-  }
-}
-
 final nearbyEnabledProvider = NotifierProvider<NearbyEnabledNotifier, bool>(
   NearbyEnabledNotifier.new,
 );
@@ -162,11 +130,6 @@ final nearbyEnabledProvider = NotifierProvider<NearbyEnabledNotifier, bool>(
 final nearbyRadiusProvider = NotifierProvider<NearbyRadiusNotifier, int>(
   NearbyRadiusNotifier.new,
 );
-
-final nearbyDwellProvider =
-    NotifierProvider<NearbyDwellNotifier, Map<String, int>>(
-      NearbyDwellNotifier.new,
-    );
 
 class NearbyPlaceTypesNotifier extends Notifier<Set<String>> {
   @override

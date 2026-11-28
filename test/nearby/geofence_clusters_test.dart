@@ -67,7 +67,6 @@ void main() {
     List<Map<String, dynamic>> payload(bool? dense) => buildPayloadForTest(
       merchants: const [dining, gas],
       lookup: const BestCardLookup(byCategory: {}, byBrand: {}),
-      dwellByCategory: const {'Dining': 900, 'Gas': 900},
       dense: dense,
     );
     final sparse = payload(false);
@@ -264,13 +263,11 @@ void main() {
       final payload = buildPayloadForTest(
         merchants: const [burlingtonClothing, burlingtonDiscount, marshalls],
         lookup: lookup,
-        dwellByCategory: const {'Big-box': 90, 'Shopping': 10},
       );
 
       expect(payload.length, 3);
       for (final fence in payload) {
         expect(fence['radius_m'], 180);
-        // Legacy per-category UI values no longer override automatic defaults.
         expect(fence['dwell_seconds'], 30);
         final options = (fence['options'] as List).cast<Map>();
         expect(options.single['footprint_m'], 80);

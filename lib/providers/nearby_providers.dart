@@ -63,7 +63,6 @@ Future<void> reregisterAfterMuteChange(WidgetRef ref) async {
         userId: userId,
         enabled: true,
         radiusMi: ref.read(nearbyRadiusProvider),
-        dwellByCategory: ref.read(nearbyDwellProvider),
         cardPreferenceOrder:
             ref.read(cardPreferenceOrderProvider).value ?? const [],
         categoryIds: ref.read(nearbyPlaceTypesProvider),

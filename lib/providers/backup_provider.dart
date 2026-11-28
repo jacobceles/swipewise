@@ -371,7 +371,6 @@ class WalletBackupController {
       advisorViewProvider,
       nearbyEnabledProvider,
       nearbyRadiusProvider,
-      nearbyDwellProvider,
       nearbyPlaceTypesProvider,
       cardPreferenceOrderProvider,
       dismissedRecurringTipsProvider,

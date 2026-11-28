@@ -271,7 +271,6 @@ void main() {
         userId: 'u',
         enabled: true,
         radiusMi: 1,
-        dwellByCategory: {},
         trigger: 'background',
       );
       expect(await run(), isTrue);
@@ -401,7 +400,6 @@ void main() {
         userId: 'u2',
         enabled: true,
         radiusMi: 1,
-        dwellByCategory: {},
         trigger: 'background',
       );
 

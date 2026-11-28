@@ -91,7 +91,6 @@ class GeofenceManager {
     required String userId,
     required bool enabled,
     required int radiusMi,
-    required Map<String, int> dwellByCategory,
     List<String> cardPreferenceOrder = const [],
     Set<String>? categoryIds,
     String trigger = 'app',
@@ -103,7 +102,6 @@ class GeofenceManager {
         userId: userId,
         enabled: enabled,
         radiusMi: radiusMi,
-        dwellByCategory: dwellByCategory,
         cardPreferenceOrder: cardPreferenceOrder,
         categoryIds: categoryIds,
         trigger: trigger,
@@ -139,7 +137,6 @@ class GeofenceManager {
     required String userId,
     required bool enabled,
     required int radiusMi,
-    required Map<String, int> dwellByCategory,
     required List<String> cardPreferenceOrder,
     required Set<String>? categoryIds,
     required String trigger,
@@ -262,7 +259,6 @@ class GeofenceManager {
         cappedClusters,
         lookup,
         catchAll,
-        dwellByCategory,
         brandResolver,
         mutedIds: mutedIds,
         merchantContext: resolveArrivalContext(
@@ -515,7 +511,6 @@ class GeofenceManager {
     List<_MerchantCluster> clusters,
     BestCardLookup lookup,
     CardPick? catchAll,
-    Map<String, int> dwellByCategory,
     BrandResolver brandResolver, {
     Set<String> mutedIds = const {},
     bool? dense = false,
@@ -562,8 +557,7 @@ class GeofenceManager {
         final effectiveLabel = bigBoxCategories.contains(category)
             ? category.label
             : label;
-        // Automatic timing uses the proven category defaults, not legacy UI
-        // preferences. Keep those preferences stored for backwards compatibility.
+        // The per-category waits are fixed; there is no user setting.
         final wait = dwellSecondsFor(
           effectiveLabel,
           SettingsRepository.defaultDwellSeconds,
@@ -685,7 +679,6 @@ List<Map<String, dynamic>> buildPayloadForTest({
   required List<NearbyMerchant> merchants,
   required BestCardLookup lookup,
   CardPick? catchAll,
-  Map<String, int> dwellByCategory = const {},
   BrandResolver? brandResolver,
   bool? dense = false,
 }) {
@@ -701,7 +694,6 @@ List<Map<String, dynamic>> buildPayloadForTest({
     clusters,
     lookup,
     catchAll,
-    dwellByCategory,
     brandResolver ?? BrandResolver.fromDefaultRegistry(),
     dense: dense,
   );

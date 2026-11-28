@@ -1,6 +1,3 @@
-import 'dart:convert';
-
-import '../util/logger.dart';
 import 'data_repository.dart';
 
 /// Typed accessors over the `settings` key/value table. Each setting has
@@ -24,7 +21,6 @@ class SettingsRepository {
   static const _kLastSyncAt = 'last_sync_at';
   static const _kNearbyEnabled = 'nearby_enabled';
   static const _kNearbyRadiusMi = 'nearby_radius_mi';
-  static const _kNearbyDwellSecondsByCategory = 'nearby_dwell_by_category';
   static const _kNearbyPlaceTypeIds = 'nearby_place_type_ids';
   static const _kPermissionsAsked = 'permissions_asked';
   static const _kOnboardingSeen = 'onboarding_seen';
@@ -78,7 +74,6 @@ class SettingsRepository {
     _kDefaultAdvisorView,
     _kNearbyEnabled,
     _kNearbyRadiusMi,
-    _kNearbyDwellSecondsByCategory,
     _kNearbyPlaceTypeIds,
     _kCardPreferenceOrder,
     _kDismissedRecurringTips,
@@ -238,8 +233,8 @@ class SettingsRepository {
   Future<void> setNearbyRadiusMi(String userId, int miles) =>
       _repo.setSetting(userId, _kNearbyRadiusMi, miles.toString());
 
-  // Per-category dwell seconds. Stored as a CSV "<category>:<seconds>,..." to
-  // keep the settings table value column simple. Defaults are baked in here.
+  /// How long the user must stay at a store before its alert, by kind. Fixed;
+  /// read by `GeofenceManager` for each fence.
   static const Map<String, int> defaultDwellSeconds = {
     'Dining': 30,
     'Coffee': 30,
@@ -248,55 +243,6 @@ class SettingsRepository {
     'Grocery': 30,
     'Gas': 10,
   };
-
-  /// Stored as JSON now: `{"Dining": 60, "Coffee": 60, ...}`. Replaced
-  /// the prior CSV `Dining:60,Coffee:60,...` because any future category
-  /// label containing `:` or `,` would silently break the parser. On
-  /// read, legacy CSV values are still accepted so users who upgraded
-  /// without re-saving don't see defaults reappear.
-  Future<Map<String, int>> getDwellSecondsByCategory(String userId) async {
-    final raw = await _repo.getSetting(userId, _kNearbyDwellSecondsByCategory);
-    if (raw == null || raw.isEmpty) return Map.of(defaultDwellSeconds);
-    final out = Map<String, int>.of(defaultDwellSeconds);
-    if (raw.startsWith('{')) {
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map) {
-          for (final entry in decoded.entries) {
-            final key = entry.key.toString();
-            final v = entry.value;
-            final secs = v is num ? v.toInt() : int.tryParse('$v');
-            if (key.isEmpty || secs == null) continue;
-            out[key] = secs;
-          }
-          return out;
-        }
-      } catch (e) {
-        Log.w('settings', 'failed to decode dwell JSON; falling through', e);
-      }
-    }
-    // Legacy CSV fallback.
-    for (final pair in raw.split(',')) {
-      final i = pair.indexOf(':');
-      if (i <= 0) continue;
-      final key = pair.substring(0, i).trim();
-      final secs = int.tryParse(pair.substring(i + 1).trim());
-      if (key.isEmpty || secs == null) continue;
-      out[key] = secs;
-    }
-    return out;
-  }
-
-  Future<void> setDwellSecondsByCategory(
-    String userId,
-    Map<String, int> values,
-  ) {
-    return _repo.setSetting(
-      userId,
-      _kNearbyDwellSecondsByCategory,
-      jsonEncode(values),
-    );
-  }
 
   /// Google Places root group IDs the user wants included in Nearby Stores
   /// (e.g. `{'dining', 'retail', 'travel'}`). Stored as comma-separated.

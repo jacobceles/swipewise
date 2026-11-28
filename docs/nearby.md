@@ -137,7 +137,8 @@ searches if needed, ranks merchants and calls native `registerSet`.
   are registered. Each option retains its own position and mute flag.
 - Merchant fences default to 100 m; big-box footprints add 80 m. Resolution measures to the
   estimated footprint edge rather than blindly comparing pins. The cluster uses the shortest
-  configured wait; Department Stores/Wholesale use the Big-box setting.
+  wait among its stores. Waits are fixed per kind (`SettingsRepository.defaultDwellSeconds`:
+  30 s, Gas 10 s; Department Stores/Wholesale take the Big-box entry); there is no user setting.
 - A boundary tripwire is clamped to 300 m–10 km. The minimum is for practical geofencing,
   **not a claim of 300 m search completeness**. Coverage is checked at the rounded boundary
   centre and against the merchant cap. Inadequate coverage explicitly leaves recovery owed.
@@ -170,9 +171,8 @@ register an empty merchant set **with a current boundary**, avoiding a stranded 
 [`DwellAlarms.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/DwellAlarms.kt)
 and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
 
-1. ENTER arms the configured dwell (30 s by default). Settings offer 10 s–15 min in
-   10-second steps; saved custom waits are preserved. Android detection/delivery may be
-   later than the physical arrival. A repeated ENTER preserves the
+1. ENTER arms the fence's dwell (30 s; 10 s for gas; at least 150 s when dense). Android
+   detection/delivery may be later than the physical arrival. A repeated ENTER preserves the
    token/deadline, including while a location request is in flight. A fresh ENTER location
    may seed a baseline observation.
 2. A reliable EXIT (a fresh fix whose accuracy circle lies wholly outside the fence, newer than the entry

@@ -227,7 +227,6 @@ Future<bool> _runGeofenceReregister() async {
   final settings = SettingsRepository(repo);
   final enabled = await settings.getNearbyEnabled(userId);
   final radius = await settings.getNearbyRadiusMi(userId);
-  final dwell = await settings.getDwellSecondsByCategory(userId);
   final cardOrder = await settings.getCardPreferenceOrder(userId);
   final placeTypeIds = await settings.getNearbyPlaceTypeIds(userId);
 
@@ -241,7 +240,6 @@ Future<bool> _runGeofenceReregister() async {
     userId: userId,
     enabled: enabled,
     radiusMi: radius,
-    dwellByCategory: dwell,
     cardPreferenceOrder: cardOrder,
     categoryIds: placeTypeIds ?? const {},
     trigger: 'background',

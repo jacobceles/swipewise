@@ -268,6 +268,34 @@ void main() {
     expect(stored, {'default_screen': 'cards'});
   });
 
+  test(
+    'a backup from a build with custom dwell waits still restores',
+    () async {
+      // Older builds synced `nearby_dwell_by_category`. The key is gone; its
+      // value is skipped and everything else lands.
+      final snapshot = WalletSnapshot(
+        schemaVersion: WalletSnapshot.currentSchemaVersion,
+        capturedAt: DateTime.utc(2026),
+        cards: const [],
+        cardOverrides: const [],
+        cardLinks: const [],
+        settings: const {
+          'default_screen': 'cards',
+          'nearby_dwell_by_category': '{"Dining":60,"Gas":10}',
+        },
+      );
+
+      await WalletBackupRepository().apply(snapshot, userId: userId);
+
+      final db = await DatabaseHelper().database;
+      final stored = {
+        for (final row in await db.query('settings'))
+          row['key'] as String: row['value'],
+      };
+      expect(stored, {'default_screen': 'cards'});
+    },
+  );
+
   test('apply drops columns this build has never heard of', () async {
     final repo = WalletBackupRepository();
     final snapshot = WalletSnapshot(

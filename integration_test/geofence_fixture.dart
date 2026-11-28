@@ -133,13 +133,12 @@ Future<void> main() async {
         userId: _user,
         enabled: false,
         radiusMi: 10,
-        dwellByCategory: await settings.getDwellSecondsByCategory(_user),
       );
       await repo.unmuteMerchant(_merchant);
     } else {
       throw UnsupportedError('fixture command');
     }
-    final dwell = await settings.getDwellSecondsByCategory(_user);
+    const dwell = SettingsRepository.defaultDwellSeconds;
     final ranked = await repo.queryBestCardByCategory(_user);
     final pick = ranked.byCategory[RewardCategory.dining];
     await _channel.invokeMethod<void>('record', {
@@ -165,7 +164,6 @@ Future<void> main() async {
       userId: _user,
       enabled: await settings.getNearbyEnabled(_user),
       radiusMi: await settings.getNearbyRadiusMi(_user),
-      dwellByCategory: dwell,
       categoryIds: await settings.getNearbyPlaceTypeIds(_user),
       trigger: 'qualification',
     );

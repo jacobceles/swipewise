@@ -59,7 +59,6 @@ Travels (`syncableSettingsKeys`):
 - `default_advisor_view` (default Advisor tab)
 - `nearby_enabled` (arrival alerts master switch)
 - `nearby_radius_mi` (nearby search radius)
-- `nearby_dwell_by_category` (dwell time per category)
 - `nearby_place_type_ids` (enabled nearby place types)
 - `card_preference_order` (preferred card tie-break order)
 - `dismissed_recurring_tips` (dismissed recurring-payment tips)

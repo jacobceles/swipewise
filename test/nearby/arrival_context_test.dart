@@ -104,7 +104,6 @@ void main() {
         userId: 'u',
         enabled: true,
         radiusMi: 1,
-        dwellByCategory: {},
         trigger: 'background',
       ),
       isTrue,

@@ -100,12 +100,7 @@ void main() {
             search: search,
             location: _Location(),
             repo: DataRepository(),
-          ).ensureRegistered(
-            userId: 'local:guest',
-            enabled: true,
-            radiusMi: 1,
-            dwellByCategory: const {},
-          ),
+          ).ensureRegistered(userId: 'local:guest', enabled: true, radiusMi: 1),
           isTrue,
         );
         expect(search.calls, cached ? 0 : 1);
