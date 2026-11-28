@@ -773,6 +773,24 @@ class WalkinReliabilityR2RegressionTest {
         return DwellAlarms.getAttempt(context, fence)!!.also { assertTrue(it.confirmation) }
     }
 
+    @Test fun `confirmation persisted before visit ids still spends its candidate after upgrade`() {
+        val confirmation = pendingConfirmation()
+        val visit = VisitLock.read(context)!!
+        // Pre-id format: no "id" on the visit; the attempt copied the anchor's fields.
+        context.getSharedPreferences("swipewise_visit_lock", Context.MODE_PRIVATE).edit().remove("id").commit()
+        val legacy = org.json.JSONObject(confirmation.toJson()).apply {
+            remove("confirmationOf")
+            put("confirmationCandidateId", "neighbor")
+            put("confirmationCandidateSampleNanos", visit.candidateSampleNanos)
+            put("confirmationAnchorCreatedAtMillis", visit.createdAtMillis)
+            put("confirmationAnchorMerchantIds", org.json.JSONArray(visit.merchantIds))
+        }
+        context.getSharedPreferences("swipewise_dwell_attempts", Context.MODE_PRIVATE).edit()
+            .putString(fence, legacy.toString()).commit()
+        DwellAlarms.reject(context, fence, confirmation.token)
+        assertTrue("neighbor" in VisitLock.read(context)!!.consumedCandidates)
+    }
+
     // Expiry, metadata rewrites and missing fixes are not evidence the user is not next door.
     @Test fun `expired confirmation leaves its candidate unspent`() {
         val confirmation = pendingConfirmation()
