@@ -38,7 +38,8 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
                 eligible_version INTEGER NOT NULL DEFAULT 0,
                 origin TEXT,
                 signed_out INTEGER NOT NULL DEFAULT 0,
-                generation INTEGER NOT NULL DEFAULT 1
+                generation INTEGER NOT NULL DEFAULT 1,
+                reconfirm INTEGER NOT NULL DEFAULT 0
             )""",
         )
         db.execSQL("INSERT INTO authorization (id) VALUES (1)")
@@ -134,6 +135,7 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE authorization ADD COLUMN reconfirm INTEGER NOT NULL DEFAULT 0")
             db.execSQL("DROP TABLE feedback")
             db.execSQL("DROP TABLE retention_clock")
             db.execSQL("DROP TABLE transmission_budget")

@@ -19,6 +19,7 @@ void main() {
   var pending = 0;
   var pendingReports = 0;
   var upload = 'idle';
+  var reconfirm = false;
   String? reason;
   late _FakeRepo repo;
   Map<String, Object?> state() => {
@@ -35,6 +36,7 @@ void main() {
     'budgetRemaining': 8,
     'nextAvailableAt': null,
     'lastUpload': {'state': upload, 'finishedAt': null, 'failureReason': null},
+    'reconfirmRequired': reconfirm && sharing,
   };
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
   setUp(() {
@@ -45,6 +47,7 @@ void main() {
     pending = 0;
     pendingReports = 0;
     upload = 'idle';
+    reconfirm = false;
     reason = null;
     repo = _FakeRepo();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -53,6 +56,11 @@ void main() {
           if (unavailable) throw PlatformException(code: 'unavailable');
           if (call.method == 'diagnostics.setSharing') {
             sharing = call.arguments['enabled'] as bool;
+            if (!sharing) reconfirm = false;
+          }
+          if (call.method == 'diagnostics.configure' &&
+              call.arguments['disclosureAction'] != 'none') {
+            reconfirm = false;
           }
           return state();
         });
@@ -87,6 +95,67 @@ void main() {
     // Off: no status line, and never a raw native reason.
     expect(find.textContaining('off.'), findsNothing);
     expect(find.text('Paused for now'), findsNothing);
+  });
+
+  testWidgets('the current disclosure version is configured', (tester) async {
+    await openPage(tester);
+    expect(diagnosticsDisclosureVersion, 2);
+    expect(calls.first.arguments['disclosureVersion'], 2);
+  });
+
+  group('after a disclosure update', () {
+    testWidgets(
+      'a user who had confirmed is asked once, and keeping confirms',
+      (tester) async {
+        sharing = true;
+        reconfirm = true;
+        await openPage(tester);
+        expect(find.text(diagnosticsUpdateTitle), findsOneWidget);
+        expect(
+          calls.where(
+            (c) => c.arguments?['disclosureAction'] == 'continue_with',
+          ),
+          isEmpty,
+        );
+        calls.clear();
+        await tester.tap(find.text('Keep sharing'));
+        await tester.pumpAndSettle();
+        expect(calls.map((c) => c.method), [
+          'diagnostics.setSharing',
+          'diagnostics.configure',
+        ]);
+        expect(calls.last.arguments['disclosureAction'], 'continue_with');
+        expect(repo.values['diagnostics_sharing'], 'on');
+        expect(find.text(diagnosticsUpdateTitle), findsNothing);
+        expect(find.text('On · sent automatically'), findsOneWidget);
+      },
+    );
+
+    testWidgets('turning off from the prompt is an explicit off', (
+      tester,
+    ) async {
+      sharing = true;
+      reconfirm = true;
+      await openPage(tester);
+      await tester.tap(find.text('Turn off'));
+      await tester.pumpAndSettle();
+      expect(calls.last.method, 'diagnostics.setSharing');
+      expect(calls.last.arguments, {'enabled': false});
+      expect(repo.values['diagnostics_sharing'], 'off');
+      expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    });
+
+    test('no start or restore confirms it silently', () async {
+      sharing = true;
+      reconfirm = true;
+      final state = await startDiagnostics(SettingsRepository(repo), 'u1');
+      expect(state.reconfirmRequired, isTrue);
+      await applyDiagnosticsSharing(true);
+      expect(
+        calls.where((c) => c.arguments?['disclosureAction'] == 'continue_with'),
+        isEmpty,
+      );
+    });
   });
 
   testWidgets(
@@ -308,6 +377,10 @@ void main() {
     );
     expect(
       find.text('App version, phone maker and Android version'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Rough timing of each alert check (minutes, not dates)'),
       findsOneWidget,
     );
     expect(find.text('Never included'), findsOneWidget);

@@ -78,7 +78,8 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
   `manual_card_flow_screen.dart`.
 - **Store-alert diagnostics are inside the Diagnostics row.** Optional: setup asks new users (*Share
   alert reports* / *Not now*), installs from before that question default on, and Settings turns
-  it off. Reports hold alert timing, coarse location-quality buckets, motion-derived outcomes,
+  it off. Reports hold alert timing (each check's rough offset in minutes within one report,
+  never dates), coarse location-quality buckets, motion-derived outcomes,
   Android capability states, app build, manufacturer category and Android version, plus optional
   fixed-choice feedback — no coordinates, store names/IDs, routes, account/install/advertising IDs,
   cards, free text or raw logs. Not linked to the user (App Check attestation, not identity);

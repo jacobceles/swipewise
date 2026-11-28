@@ -12,7 +12,9 @@ import '../../providers/data_providers.dart';
 import '../../theme/app_theme.dart';
 import 'profile_ui.dart';
 
-const diagnosticsDisclosureVersion = 1;
+/// 2 added each attempt's rough timing (startedOffsetSeconds). A bump makes
+/// users who confirmed an older version confirm once again.
+const diagnosticsDisclosureVersion = 2;
 const diagnosticsOrigin = String.fromEnvironment('R2_BASE_URL');
 const diagnosticsRetention =
     'Reports wait on your phone up to 48 hours until sent. We delete them 90 '
@@ -72,17 +74,54 @@ Future<DiagnosticsState> startDiagnostics(
       await settings.getDiagnosticsSharing(userId) == false) {
     return GeofenceChannel.diagnosticsSetSharing(false);
   }
-  if (!state.sharingPreference || !state.disclosureRequired) return state;
+  // Confirmed an older disclosure: [askDiagnosticsUpdate] asks; never silently.
+  if (!state.sharingPreference ||
+      !state.disclosureRequired ||
+      state.reconfirmRequired) {
+    return state;
+  }
   return configureDiagnostics(action: DiagnosticsDisclosureAction.continueWith);
 }
 
 /// What the Settings switch does natively: off is an explicit off, on is
-/// confirmed at once. Also how a restored backup's choice is applied.
-Future<DiagnosticsState> applyDiagnosticsSharing(bool on) async {
+/// confirmed at once. Also how a restored backup's choice is applied; a
+/// restore is not [explicit], so it never answers a pending update prompt.
+Future<DiagnosticsState> applyDiagnosticsSharing(
+  bool on, {
+  bool explicit = false,
+}) async {
   final state = await GeofenceChannel.diagnosticsSetSharing(on);
   if (!on || !state.disclosureRequired) return state;
+  if (state.reconfirmRequired && !explicit) return state;
   return configureDiagnostics(action: DiagnosticsDisclosureAction.continueWith);
 }
+
+const diagnosticsUpdateTitle = 'Store alert reports changed';
+
+/// The one-time prompt after a disclosure update, for someone who had sharing
+/// on: true keeps sharing, false turns it off, null (dismissed) asks again on
+/// the next start. Pass the answer to [chooseDiagnostics].
+Future<bool?> askDiagnosticsUpdate(BuildContext context) => showDialog<bool>(
+  context: context,
+  builder: (context) => AlertDialog(
+    title: const Text(diagnosticsUpdateTitle),
+    content: const Text(
+      'Reports now also include rough timing of each alert check, in '
+      'minutes, never dates. Still no location, store names or IDs. Keep '
+      'sharing?',
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context, false),
+        child: const Text('Turn off'),
+      ),
+      TextButton(
+        onPressed: () => Navigator.pop(context, true),
+        child: const Text('Keep sharing'),
+      ),
+    ],
+  ),
+);
 
 /// An explicit choice (the setup question or the switch). Applied natively
 /// first and kept for the wallet backup only once native has it, so a failed
@@ -95,7 +134,7 @@ Future<DiagnosticsState> chooseDiagnostics(
 ) async {
   final DiagnosticsState state;
   try {
-    state = await applyDiagnosticsSharing(on);
+    state = await applyDiagnosticsSharing(on, explicit: true);
   } catch (_) {
     if (!on && userId != null) {
       await settings.setDiagnosticsSharing(userId, false);
@@ -172,7 +211,15 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _perform(_load);
+    _perform(_load).then((_) {
+      if (mounted && _state?.reconfirmRequired == true) _askUpdate();
+    });
+  }
+
+  Future<void> _askUpdate() async {
+    final keep = await askDiagnosticsUpdate(context);
+    if (keep == null || !mounted) return;
+    await _setSharing(keep);
   }
 
   @override
@@ -502,6 +549,7 @@ class _ReportContentsSheet extends StatelessWidget {
     'Phone settings that affect alerts (notifications, location permission, '
         'battery)',
     'App version, phone maker and Android version',
+    'Rough timing of each alert check (minutes, not dates)',
   ];
 
   static const _never = [

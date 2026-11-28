@@ -71,7 +71,9 @@ only to fix and improve store alerts. Setup asks new users (**Share alert report
 now**); installations set up before that question default on with no prompt. While on, it
 records and uploads automatically; switching it off stops new recording and uploads. The
 explicit on/off choice travels in the wallet backup. Signing out clears pending content; an off
-choice survives. Store alerts work with diagnostics on or off.
+choice survives. Store alerts work with diagnostics on or off. When what a report holds
+changes (disclosure version 2 added each check's rough timing), someone who had sharing on
+is asked once to keep sharing or turn it off. Nothing is recorded until they answer.
 
 - **Collected:** alert timing, coarse location-quality buckets, motion-derived outcomes,
   Android capability states (notifications, permissions, battery/background restrictions),

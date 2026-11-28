@@ -58,7 +58,7 @@ class DiagnosticsChannelTest {
         val state = call("diagnostics.getState") as Map<*, *>
         assertEquals(setOf("sharingPreference", "disclosureRequired", "effectiveCollection", "blockedReason",
             "pendingAttempts", "pendingReports", "deletionReceipts", "deletionStatus", "budgetRemaining",
-            "nextAvailableAt", "lastUpload"), state.keys)
+            "nextAvailableAt", "lastUpload", "reconfirmRequired"), state.keys)
         assertEquals(true, state["effectiveCollection"])
         assertEquals(setOf("state", "finishedAt", "failureReason"), (state["lastUpload"] as Map<*, *>).keys)
     }
