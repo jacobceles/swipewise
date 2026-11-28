@@ -10,6 +10,8 @@ import '../theme/app_theme.dart';
 import '../widgets/connect_bank_app_bar.dart';
 import '../widgets/country_filter.dart';
 import 'manual_card_flow_screen.dart';
+import '../util/logger.dart';
+import '../widgets/error_state.dart';
 
 /// Lowercase card product names grouped by normalized issuer slug so typing a
 /// card name ("Sapphire", "Cobalt") on the issuer screen filters to the
@@ -108,7 +110,13 @@ class _AddCardsScreenState extends ConsumerState<AddCardsScreen> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
           child: switch (issuers) {
-            AsyncError(:final error) => _LoadFailure(error: '$error'),
+            AsyncError(:final error, :final stackTrace) => () {
+              Log.e('add-cards', 'catalog failed to load', error, stackTrace);
+              return ErrorState(
+                title: "Couldn't load the card catalog",
+                onRetry: () => ref.invalidate(catalogIssuersProvider),
+              );
+            }(),
             AsyncData(:final value) => _IssuerList(
               issuers: _visible(value, productsByIssuer),
               counts: counts,
@@ -395,21 +403,6 @@ class _NoIssuers extends StatelessWidget {
           child: const Text('Card missing? Tell us'),
         ),
       ],
-    ),
-  );
-}
-
-class _LoadFailure extends StatelessWidget {
-  const _LoadFailure({required this.error});
-
-  final String error;
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Text(
-      "Couldn't load the card catalog.\n$error",
-      textAlign: TextAlign.center,
-      style: AppText.bodyMd(color: AppColors.mutedFg),
     ),
   );
 }

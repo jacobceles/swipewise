@@ -14,6 +14,8 @@ import '../providers/data_providers.dart';
 import '../theme/app_theme.dart';
 import '../widgets/connect_bank_app_bar.dart';
 import '../widgets/country_filter.dart';
+import '../util/logger.dart';
+import '../widgets/error_state.dart';
 
 /// Products the user already holds — a `card_links` row for the product,
 /// from any source (a heuristically-matched bank card or a prior manual
@@ -79,7 +81,7 @@ enum _ManualStep { select, details, result }
 
 class _ManualCardFlowScreenState extends ConsumerState<ManualCardFlowScreen> {
   _ManualStep _step = _ManualStep.select;
-  late final Future<_ProductCatalog> _catalog;
+  late Future<_ProductCatalog> _catalog;
   final Set<String> _selected = {};
   final Map<String, _CardDetails> _details = {};
   List<_AddOutcome> _outcomes = const [];
@@ -193,7 +195,16 @@ class _ManualCardFlowScreenState extends ConsumerState<ManualCardFlowScreen> {
           future: _catalog,
           builder: (context, snapshot) {
             if (snapshot.hasError) {
-              return _LoadFailure(error: '${snapshot.error}');
+              Log.e(
+                'manual-card',
+                'catalog failed to load',
+                snapshot.error!,
+                snapshot.stackTrace,
+              );
+              return ErrorState(
+                title: 'Could not load cards',
+                onRetry: () => setState(() => _catalog = _loadCatalog()),
+              );
             }
             if (!snapshot.hasData) {
               return const Center(child: CircularProgressIndicator());
@@ -851,18 +862,6 @@ class _EmptyProducts extends StatelessWidget {
           child: const Text('Card missing? Tell us'),
         ),
       ],
-    ),
-  );
-}
-
-class _LoadFailure extends StatelessWidget {
-  const _LoadFailure({required this.error});
-  final String error;
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Text('Unable to load cards.\n$error', textAlign: TextAlign.center),
     ),
   );
 }

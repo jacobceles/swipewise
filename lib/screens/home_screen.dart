@@ -382,11 +382,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       final only = pending.options.single;
       final cat = only.category;
       if (cat == null || cat.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text("We don't have reward info for ${only.name} yet."),
-          ),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(noRewardInfoMessage(only.name))));
         return;
       }
       await showRewardRankingSheetForLabel(
@@ -492,12 +490,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     required IconData icon,
     required Color iconColor,
     Duration duration = const Duration(seconds: 3),
+    SnackBarAction? action,
   }) {
     final palette = AppPalette.of(context);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
+          action: action,
           duration: duration,
           backgroundColor: palette.sheet,
           behavior: SnackBarBehavior.floating,
@@ -568,10 +568,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         } else if (next is AsyncError<BankSyncState> && prev is! AsyncError) {
           Log.e('ui', 'sync failed', next.error, next.stackTrace);
           _showSnack(
-            message: "Sync didn't complete. Pull down to try again.",
+            message: syncFailedMessage,
             icon: LucideIcons.triangleAlert,
             iconColor: AppPalette.of(context).red,
             duration: const Duration(seconds: 6),
+            // Not every screen can pull to refresh, so the retry travels
+            // with the message.
+            action: SnackBarAction(
+              label: 'Retry',
+              onPressed: () =>
+                  ref.read(bankSyncProvider.notifier).runSync().ignore(),
+            ),
           );
         }
       });
@@ -622,3 +629,10 @@ ShellTab resolveActiveTab(
   List<ShellTab> tabs,
   ShellTab fallback,
 ) => picked != null && tabs.contains(picked) ? picked : fallback;
+
+/// Shown when a sync fails. The Retry action beside it re-runs the sync.
+const syncFailedMessage = "Sync didn't complete.";
+
+/// Shown when a tapped store has no category, so no ranking can be built.
+String noRewardInfoMessage(String merchant) =>
+    "We don't have reward info for $merchant yet.";

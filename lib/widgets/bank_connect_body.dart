@@ -6,6 +6,18 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../sync/bank_connection_flow.dart';
 import '../theme/app_theme.dart';
 
+/// Tips rotated while a bank connects.
+@visibleForTesting
+const bankConnectTips = <String>[
+  'Your password is sent directly to the aggregator and is never '
+      'stored on this device',
+  "Some banks take 30+ seconds to respond - feel free to minimize, "
+      "we'll notify you when it's ready",
+  'We only read your transactions - SwipeWise can never move money',
+  'You can disconnect any bank anytime from the Cards screen',
+  'After the first sync we recommend the best card for every purchase',
+];
+
 /// Rich "connecting…" view shown while the Sophtron v2 flow is in any of
 /// its non-interactive busy states (SubmittingCredentials, Polling,
 /// SubmittingChallenge). Modeled on `FirstSyncBody` - synthesized step
@@ -31,15 +43,7 @@ class BankConnectBody extends StatefulWidget {
 }
 
 class _BankConnectBodyState extends State<BankConnectBody> {
-  static const _tips = <String>[
-    'Your password is sent directly to the aggregator and is never '
-        'stored on this device',
-    "Some banks take 30+ seconds to respond - feel free to minimize, "
-        "we'll notify you when it's ready",
-    'We only read your transactions - SwipeWise can never move money',
-    'You can disconnect any bank anytime from the Cards screen',
-    'After the first sync we recommend the best card for every purchase',
-  ];
+  static const _tips = bankConnectTips;
 
   late final Timer _tipTimer;
   late final PageController _pageController;

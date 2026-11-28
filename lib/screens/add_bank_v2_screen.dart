@@ -200,9 +200,10 @@ class _AddBankV2ScreenState extends ConsumerState<AddBankV2Screen> {
         _customerId = cid;
         _state = const SophtronV2ConnectionState.idle();
       });
-    } catch (e) {
+    } catch (e, st) {
+      Log.e('add-bank-v2', 'bootstrap failed', e, st);
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      setState(() => _error = "Couldn't set up bank linking. Try again.");
     }
   }
 
@@ -806,11 +807,12 @@ class _InstitutionPickerState extends ConsumerState<_InstitutionPicker> {
         return;
       }
       widget.onPick(sorted.first as Map<String, dynamic>);
-    } catch (e) {
+    } catch (e, st) {
+      Log.e('add-bank-v2', 'popular bank search failed', e, st);
       if (!mounted) return;
       setState(() {
         _pickingPopularName = null;
-        _error = e.toString();
+        _error = "Couldn't search for banks. Try again.";
       });
     }
   }
@@ -859,10 +861,11 @@ class _InstitutionPickerState extends ConsumerState<_InstitutionPicker> {
         _results = sorted.take(10).toList();
         _loading = false;
       });
-    } catch (e) {
+    } catch (e, st) {
+      Log.e('add-bank-v2', 'bank search failed', e, st);
       if (!mounted) return;
       setState(() {
-        _error = e.toString();
+        _error = "Couldn't search for banks. Try again.";
         _loading = false;
       });
     }
@@ -1437,8 +1440,9 @@ class _CaptchaViewState extends State<_CaptchaView> {
       final raw = widget.challenge.imageBase64;
       final clean = raw.contains(',') ? raw.split(',').last : raw;
       _bytes = base64Decode(clean);
-    } catch (e) {
-      _decodeError = e.toString();
+    } catch (e, st) {
+      Log.e('add-bank-v2', 'captcha image decode failed', e, st);
+      _decodeError = "Couldn't load the code image.";
       _bytes = Uint8List(0);
     }
   }
@@ -1461,10 +1465,7 @@ class _CaptchaViewState extends State<_CaptchaView> {
           Text('Enter the code shown', style: AppText.titleLg()),
           const SizedBox(height: 16),
           if (_decodeError != null)
-            Text(
-              'Failed to load captcha: $_decodeError',
-              style: AppText.bodySm(color: palette.red),
-            )
+            Text(_decodeError!, style: AppText.bodySm(color: palette.red))
           else
             Container(
               padding: const EdgeInsets.all(12),

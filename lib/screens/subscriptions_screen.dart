@@ -6,6 +6,8 @@ import '../models/insights.dart';
 import '../providers/data_providers.dart';
 import '../theme/app_theme.dart';
 import '../util/category_icons.dart';
+import '../util/logger.dart';
+import '../widgets/error_state.dart';
 
 /// Wireframe `EvRft` - Recurring/subscription charges with a 3-up summary
 /// card and per-row "Active" pill.
@@ -14,7 +16,6 @@ class SubscriptionsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final palette = AppPalette.of(context);
     final summaryAsync = ref.watch(recurringPaymentsProvider);
 
     return Scaffold(
@@ -28,16 +29,13 @@ class SubscriptionsScreen extends ConsumerWidget {
       ),
       body: summaryAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(
-              '$e',
-              style: AppText.bodySm(color: palette.muted),
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ),
+        error: (e, st) {
+          Log.e('subscriptions', 'recurring payments failed to load', e, st);
+          return ErrorState(
+            title: 'Could not load recurring transactions',
+            onRetry: () => ref.invalidate(recurringPaymentsProvider),
+          );
+        },
         data: (summary) {
           if (summary.items.isEmpty) return const _EmptyState();
           final tips = ref.watch(recurringSwitchTipsProvider).value ?? const {};

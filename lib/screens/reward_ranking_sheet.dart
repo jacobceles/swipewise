@@ -9,6 +9,8 @@ import '../models/insights.dart';
 import '../models/reward_category.dart';
 import '../providers/data_providers.dart';
 import '../theme/app_theme.dart';
+import '../util/logger.dart';
+import '../widgets/error_state.dart';
 
 /// Where the user entered the sheet from. Determines which section
 /// renders on top:
@@ -163,16 +165,22 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
                 padding: EdgeInsets.all(40),
                 child: Center(child: CircularProgressIndicator()),
               ),
-              error: (e, _) => Padding(
-                padding: const EdgeInsets.all(24),
-                child: Center(
-                  child: Text(
-                    '$e',
-                    style: AppText.bodySm(color: palette.red),
-                    textAlign: TextAlign.center,
+              error: (e, st) {
+                Log.e('ranking', 'ranking failed to load', e, st);
+                return Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: ErrorState(
+                    title: 'Could not load card advice',
+                    onRetry: () => ref.invalidate(
+                      rewardRankingProvider((
+                        category: category,
+                        merchantName: merchantName,
+                        brandId: widget.brandId,
+                      )),
+                    ),
                   ),
-                ),
-              ),
+                );
+              },
               data: (result) {
                 if (result.isEmpty) {
                   return Padding(

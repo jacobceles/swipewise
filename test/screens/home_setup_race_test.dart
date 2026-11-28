@@ -12,6 +12,7 @@ import 'package:swipewise/models/card.dart';
 import 'package:swipewise/providers/activation_reminder_provider.dart';
 import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/backup_provider.dart';
+import 'package:swipewise/providers/bank_sync_provider.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/entitlement_provider.dart';
 import 'package:swipewise/providers/nearby_providers.dart';
@@ -193,6 +194,70 @@ void main() {
     }
     expect(find.text('Update the app to restore this backup.'), findsOneWidget);
   });
+
+  testWidgets('a failed sync offers Retry, which runs the sync again', (
+    tester,
+  ) async {
+    final sync = _FakeSync();
+    final container = ProviderContainer(
+      overrides: [
+        authProvider.overrideWith(_Guest.new),
+        proEntitlementProvider.overrideWith(_Pro.new),
+        bankSyncProvider.overrideWith(() => sync),
+        backupSupportedProvider.overrideWithValue(false),
+        walletBackupControllerProvider.overrideWithValue(_NoBackup()),
+        paymentReminderControllerProvider.overrideWithValue(
+          _NoPaymentReminders(),
+        ),
+        activationReminderControllerProvider.overrideWithValue(
+          _NoActivationReminders(),
+        ),
+        catalogReadyProvider.overrideWith(
+          (_) async => CatalogLoadResult.upToDate,
+        ),
+        categoryTilesProvider.overrideWith((_) async => []),
+        brandTilesProvider.overrideWith((_) async => []),
+        nearbyMerchantsProvider.overrideWith((_) async => []),
+        alertChecksProvider.overrideWith((_) async => {}),
+        locationReducedAccuracyProvider.overrideWith((_) async => false),
+        cardsProvider.overrideWith((ref) async => []),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(theme: darkTheme(), home: const HomeScreen()),
+      ),
+    );
+    for (
+      var i = 0;
+      i < 30 && !container.read(permissionGateCompleteProvider);
+      i++
+    ) {
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      await tester.pump();
+    }
+
+    sync.fail();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text("Sync didn't complete."), findsOneWidget);
+    expect(find.textContaining('Pull down'), findsNothing);
+
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    expect(sync.runs, 1);
+
+    // Drain the 10 s sqflite timers the Pro screens' DB reads armed.
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 30));
+  });
 }
 
 class _Guest extends AuthNotifier {
@@ -226,4 +291,26 @@ class _NoActivationReminders implements ActivationReminderController {
   Future<void> reschedule() async {}
   @override
   Future<void> waitUntilIdle() async {}
+}
+
+class _Pro extends ProEntitlementNotifier {
+  @override
+  bool build() => true;
+}
+
+class _FakeSync extends BankSyncNotifier {
+  int runs = 0;
+
+  @override
+  AsyncValue<BankSyncState> build() => const AsyncValue.data(BankSyncState());
+
+  void fail() => state = AsyncValue.error('boom', StackTrace.empty);
+
+  @override
+  Future<void> runSync({
+    String? waitForMemberId,
+    bool forceRefresh = true,
+  }) async {
+    runs++;
+  }
 }

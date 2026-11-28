@@ -20,6 +20,7 @@ import 'profile/diagnostics_page.dart';
 import 'profile/profile_ui.dart';
 import 'profile/reminders_page.dart';
 import 'profile/store_alerts_card.dart';
+import '../util/logger.dart';
 
 /// Wireframe `HPtUB` (Settings v4): a short first screen. Who you are and
 /// whether your wallet is backed up, store alerts (quiet unless something
@@ -395,8 +396,11 @@ class _DeveloperBlock extends StatelessWidget {
       messenger.showSnackBar(
         const SnackBar(content: Text('Test alert fired — pull down to see it')),
       );
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Failed: $e')));
+    } catch (e, st) {
+      Log.e('profile', 'test alert failed', e, st);
+      messenger.showSnackBar(
+        const SnackBar(content: Text("Couldn't send the test alert.")),
+      );
     }
   }
 

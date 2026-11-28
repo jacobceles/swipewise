@@ -100,7 +100,11 @@ class BankConnectionFlow {
       );
     } catch (e, st) {
       Log.e('v2-flow', 'createMember failed', e, st);
-      _emit(SophtronV2ConnectionState.failed('Could not connect: $e'));
+      _emit(
+        SophtronV2ConnectionState.failed(
+          "Couldn't connect. Check your connection and try again.",
+        ),
+      );
       return;
     }
     _memberId = (res['MemberID'] ?? res['memberID'])?.toString();
@@ -109,9 +113,14 @@ class BankConnectionFlow {
         ?.toString();
     Log.i('v2-flow', 'member created: $_memberId job: $_jobId');
     if (_jobId == null) {
+      Log.e(
+        'v2-flow',
+        'createMember returned no JobID: ${jsonEncode(res)}',
+        'no job id',
+      );
       _emit(
         SophtronV2ConnectionState.failed(
-          'createMember returned no JobID: ${jsonEncode(res)}',
+          "Couldn't finish linking this bank. Try again.",
         ),
       );
       return;
@@ -160,7 +169,11 @@ class BankConnectionFlow {
         DateTime.now().difference(started) > _maxFlowDuration) {
       _poller?.cancel();
       _poller = null;
-      _emit(const SophtronV2ConnectionState.failed('flow timed out'));
+      _emit(
+        const SophtronV2ConnectionState.failed(
+          'Linking took too long. Try again.',
+        ),
+      );
       return;
     }
     try {
@@ -292,7 +305,11 @@ class BankConnectionFlow {
       );
     } catch (e, st) {
       Log.e('v2-flow', 'answerJobMfa failed', e, st);
-      _emit(SophtronV2ConnectionState.failed('Challenge answer rejected: $e'));
+      _emit(
+        SophtronV2ConnectionState.failed(
+          "That answer wasn't accepted. Try again.",
+        ),
+      );
       return;
     }
     _startPolling();
