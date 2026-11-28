@@ -594,8 +594,11 @@ class WalkinReliabilityR2RegressionTest {
         fire(enter(null), fix(atLat = neighbor))
         val confirmation = DwellAlarms.getAttempt(context, fence)!!
         val old = VisitLock.read(context)!!
-        VisitLock.write(context, old.copy(merchantIds = listOf("new_anchor")))
-        VisitLock.consumeConfirmation(context, confirmation)
+        // A new anchor posted in the same millisecond, carrying the old candidate's fields.
+        VisitLock.write(context, VisitLock.Visit(lat, lng, old.atMillis, fence, listOf("new_anchor"),
+            createdAtMillis = old.createdAtMillis, nextDoorCandidateId = old.nextDoorCandidateId,
+            candidateSampleNanos = old.candidateSampleNanos))
+        DwellAlarms.reject(context, fence, confirmation.token)
         assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
     }
 

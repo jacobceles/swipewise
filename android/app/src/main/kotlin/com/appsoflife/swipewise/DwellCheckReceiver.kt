@@ -590,93 +590,32 @@ class DwellCheckReceiver : BroadcastReceiver() {
         val primary = meta.primary
         val visitLat = atLat ?: meta.lat
         val visitLng = atLng ?: meta.lng
-        val lastVisit = VisitLock.read(context)
-        val resolved = if (byFix) meta.options else null
-        val candidate = lastVisit?.let { VisitLock.nextDoorCandidate(it, resolved) }
-        if (attempt.confirmation && attempt.confirmationCandidateId != null &&
-            (lastVisit == null || lastVisit.createdAtMillis != attempt.confirmationAnchorCreatedAtMillis ||
-                lastVisit.merchantIds != attempt.confirmationAnchorMerchantIds ||
-                lastVisit.nextDoorCandidateId != attempt.confirmationCandidateId ||
-                lastVisit.candidateSampleNanos != attempt.confirmationCandidateSampleNanos ||
-                candidate != attempt.confirmationCandidateId)) {
-            DwellAlarms.reject(context, attempt.geofenceId, attempt.token)
-            done(context, attempt, meta, DwellOutcome.SAME_VISIT, fix)
-            return
-        }
-        if (VisitLock.holdsSpentCandidates(lastVisit, now) && candidate != null &&
-            (candidate in lastVisit.consumedCandidates || lastVisit.consumedCandidates.size >= VisitLock.MAX_CONSUMED_CANDIDATES)) {
-            DwellAlarms.reject(context, attempt.geofenceId, attempt.token)
-            done(context, attempt, meta, DwellOutcome.SAME_VISIT, fix)
-            return
-        }
-        val candidateInVisit = lastVisit != null && visitLat != null && visitLng != null &&
-            (VisitLock.isActive(lastVisit, now, visitLat, visitLng) ||
-                (VisitLock.holdsSpentCandidates(lastVisit, now) &&
-                    distanceM(lastVisit.lat, lastVisit.lng, visitLat, visitLng) < VisitLock.RADIUS_M)) && candidate != null
-        if (candidateInVisit && lastVisit != null && candidate != null) {
-            if (observation != null && lastVisit.anchorObservation != null &&
-                observation.elapsedRealtimeNanos <= lastVisit.anchorObservation.elapsedRealtimeNanos) {
-                DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
+        val decision = VisitLock.decide(VisitLock.read(context), VisitLock.Check(
+            attempt = attempt, fenceId = meta.geofenceId, lat = visitLat, lng = visitLng,
+            resolved = if (byFix) meta.options else null, approximate = meta.approximate,
+            observation = observation, sampleNanos = sampleNanos,
+            latestMotionNanos = RecentMotionStore.latest(context),
+        ), now)
+        when (decision) {
+            VisitDecision.NewVisit -> Unit
+            VisitDecision.RecheckCandidate -> {
+                val rearmed = DwellAlarms.armRecheck(context, attempt.geofenceId,
+                    recheckSeconds(meta, currentAttempt), currentAttempt, observation)
+                if (rearmed == null) DwellAlarms.reject(context, attempt.geofenceId, attempt.token)
                 done(context, attempt, meta, DwellOutcome.SAME_VISIT, fix)
                 return
             }
-            if (lastVisit.nextDoorCandidateId != null && candidate != lastVisit.nextDoorCandidateId) {
-                DwellAlarms.reject(context, attempt.geofenceId, attempt.token)
-                done(context, attempt, meta, DwellOutcome.SAME_VISIT, fix)
-                return
-            }
-            val first = lastVisit.candidateObservation
-            val motion = RecentMotionStore.latest(context)
-            val stable = candidate == lastVisit.nextDoorCandidateId &&
-                candidate !in lastVisit.consumedCandidates && observation != null &&
-                ArrivalPolicy.independentlyStable(first, observation) &&
-                (motion == 0L || first != null && motion < first.elapsedRealtimeNanos)
-            if (!stable && (candidate == lastVisit.nextDoorCandidateId || candidate in lastVisit.consumedCandidates ||
-                    lastVisit.consumedCandidates.size >= VisitLock.MAX_CONSUMED_CANDIDATES)) {
-                val interval = sampleNanos - lastVisit.candidateSampleNanos
-                if (attempt.confirmation && !attempt.isRecheck && candidate !in lastVisit.consumedCandidates &&
-                    lastVisit.candidateObservation != null &&
-                    interval in 0..ArrivalPolicy.MAX_BASELINE_INTERVAL_NANOS) {
-                    val rearmed = DwellAlarms.armRecheck(context, attempt.geofenceId,
-                        recheckSeconds(meta, currentAttempt), currentAttempt, observation)
-                    if (rearmed != null) {
-                        done(context, attempt, meta, DwellOutcome.SAME_VISIT, fix)
-                        return
-                    }
+            is VisitDecision.Held -> {
+                WalkinLog.w(context, "visit ${attempt.geofenceId}: held ${decision.rule}")
+                decision.update?.let { VisitLock.write(context, it) }
+                if (decision.rule.spendsCandidate) DwellAlarms.reject(context, attempt.geofenceId, attempt.token)
+                else DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
+                if (decision.confirmNextDoor && !DwellAlarms.isArmed(context, meta.geofenceId)) {
+                    DwellAlarms.arm(context, meta.geofenceId, confirmationSeconds(meta), nextDoor = true, confirmation = true)
                 }
-                DwellAlarms.reject(context, attempt.geofenceId, attempt.token)
                 done(context, attempt, meta, DwellOutcome.SAME_VISIT, fix)
                 return
             }
-        }
-
-        // An uncertain neighbour isn't evidence of a new visit. Retain the
-        // confirmed anchor even if a raw EXIT shortened its normal lock.
-        if (meta.approximate && lastVisit != null && lastVisit.confirmed && !lastVisit.departed &&
-            now - lastVisit.atMillis in 0 until (VisitLock.WINDOW_MS + VisitLock.LINGER_MS) &&
-            visitLat != null && visitLng != null &&
-            distanceM(lastVisit.lat, lastVisit.lng, visitLat, visitLng) < VisitLock.RADIUS_M
-        ) {
-            DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
-            done(context, attempt, meta, DwellOutcome.SAME_VISIT, fix)
-            return
-        }
-
-        if (visitLat != null && visitLng != null &&
-            VisitLock.isSameVisit(lastVisit, visitLat, visitLng, now, resolved, sampleNanos)
-        ) {
-            val refreshed = VisitLock.refresh(lastVisit!!, now, resolved, meta.geofenceId, sampleNanos,
-                visitLat, visitLng, observation, RecentMotionStore.latest(context))
-            VisitLock.write(context, refreshed)
-            DwellAlarms.reject(context, attempt.geofenceId, attempt.token)
-            if (refreshed.nextDoorCandidateId != null &&
-                refreshed.nextDoorCandidateId !in refreshed.consumedCandidates &&
-                !attempt.confirmation &&
-                !DwellAlarms.isArmed(context, meta.geofenceId)) {
-                DwellAlarms.arm(context, meta.geofenceId, confirmationSeconds(meta), nextDoor = true, confirmation = true)
-            }
-            done(context, attempt, meta, DwellOutcome.SAME_VISIT, fix)
-            return
         }
         val lastMerchant = cooldown.lastMerchantNotified(primary.merchantId)
         if (lastMerchant != null && now - lastMerchant < MERCHANT_COOLDOWN_MS) {
@@ -694,21 +633,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             return
         }
         if (visitLat != null && visitLng != null) {
-            val notifiedOptions = meta.options
-            VisitLock.write(
-                context,
-                VisitLock.Visit(
-                    visitLat,
-                    visitLng,
-                    now,
-                    meta.geofenceId,
-                    notifiedOptions.map { it.merchantId },
-                    notifiedOptions.map { VisitLock.adviceOf(it) },
-                    confirmed = true,
-                    brandIds = notifiedOptions.mapNotNull { it.brandId },
-                    anchorObservation = observation,
-                ),
-            )
+            VisitLock.write(context, VisitLock.anchored(visitLat, visitLng, now, meta.geofenceId, meta.options, observation))
         }
         cooldown.markNotified(primary, now)
         DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
