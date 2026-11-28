@@ -668,6 +668,37 @@ class DwellReceiverLifecycleTest {
     }
 
     @Test
+    fun `minute old fix on recheck restores only uncertain advice`() {
+        val attempt = DwellAlarms.arm(context, testGid, 60, triggeringLocation = mockLocation())!!
+        DwellAlarms.updatePhase(context, testGid, attempt.token, AttemptPhase.RECHECK_ARMED)
+        SystemClock.sleep(60_000L)
+        // The recheck demands a fresh sample; a cached one is not current coordinates.
+        fakeLocationProvider.nextFix = mockLocation(elapsedNanos = SystemClock.elapsedRealtimeNanos() - 60_000_000_000L)
+
+        DwellCheckReceiver().receive(context, dwellIntent(attempt.token, recheck = true), fakeLocationProvider)
+
+        assertTrue(fakeNotificationPoster.postedMetas.single().approximate)
+        assertFalse(DwellAlarms.isArmed(context, testGid))
+    }
+
+    @Test
+    fun `dense coarse first check is recorded as coarse and rechecks once`() {
+        ArrivalDiagnostics.clear(context)
+        val store = GeofenceMetadataStore(context)
+        store.write(store.read(testGid)!!.copy(dense = true))
+        val attempt = DwellAlarms.arm(context, testGid, 60)!!
+        SystemClock.sleep(60_000L)
+        fakeLocationProvider.nextFix = mockLocation(accuracy = 80f)
+
+        DwellCheckReceiver().receive(context, dwellIntent(attempt.token), fakeLocationProvider)
+
+        assertEquals(AttemptPhase.RECHECK_ARMED, DwellAlarms.getAttempt(context, testGid)!!.phase)
+        val diagnostic = ArrivalDiagnostics.read(context)
+        assertTrue(diagnostic, diagnostic.contains("OUTCOME_COARSE_RECHECK"))
+        assertFalse("a coarse sample is not motion evidence", diagnostic.contains("OUTCOME_MOVING_RECHECK"))
+    }
+
+    @Test
     fun `repeated moving fix on recheck fails closed without notification`() {
         val attempt = DwellAlarms.arm(context, testGid, 60)!!
         DwellAlarms.updatePhase(context, testGid, attempt.token, AttemptPhase.RECHECK_ARMED)
