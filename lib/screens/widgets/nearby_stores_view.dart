@@ -19,10 +19,7 @@ import '../../util/units.dart';
 /// with their best reward card / rate, or a state card explaining why
 /// the list is empty.
 class NearbyStoresView extends ConsumerStatefulWidget {
-  const NearbyStoresView({super.key, this.query = ''});
-
-  /// Free-text filter applied to the merchant list. Case-insensitive.
-  final String query;
+  const NearbyStoresView({super.key});
 
   @override
   ConsumerState<NearbyStoresView> createState() => _NearbyStoresViewState();
@@ -163,17 +160,8 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
           subtitle: "We couldn't find stores near you. Check back later.",
         );
       }
-      final filtered = _applyQuery(merchants, widget.query);
-      if (filtered.isEmpty) {
-        return _StateCard(
-          icon: LucideIcons.searchX,
-          title: 'No matching stores',
-          subtitle:
-              'No nearby stores match "${widget.query.trim()}". Try a different term.',
-        );
-      }
       return Column(
-        children: [for (final m in filtered) _StoreRow(merchant: m)],
+        children: [for (final m in merchants) _StoreRow(merchant: m)],
       );
     }
     if (async.hasError) {
@@ -207,20 +195,6 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
       padding: EdgeInsets.symmetric(vertical: 32),
       child: Center(child: CircularProgressIndicator()),
     );
-  }
-
-  List<NearbyMerchantWithReward> _applyQuery(
-    List<NearbyMerchantWithReward> merchants,
-    String query,
-  ) {
-    final q = query.trim().toLowerCase();
-    if (q.isEmpty) return merchants;
-    return merchants.where((m) {
-      final name = m.name.toLowerCase();
-      final label = (m.merchant.category ?? '').toLowerCase();
-      final resolved = (m.resolvedLabel ?? '').toLowerCase();
-      return name.contains(q) || label.contains(q) || resolved.contains(q);
-    }).toList();
   }
 
   Future<void> _allowLocation(LocationDenied e) async {

@@ -134,7 +134,7 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
                           children: [
                             _StoresCaption(),
                             const SizedBox(height: 12),
-                            NearbyStoresView(query: _query),
+                            const NearbyStoresView(),
                           ],
                         ),
                         AdvisorView.categories => ListView(
@@ -156,8 +156,7 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
                                       ref.invalidate(categoryTilesProvider),
                                 );
                               },
-                              data: (tiles) =>
-                                  _CategoryGrid(tiles: tiles, query: _query),
+                              data: (tiles) => _CategoryGrid(tiles: tiles),
                             ),
                           ],
                         ),
@@ -309,15 +308,13 @@ class _StoresCaption extends ConsumerWidget {
 }
 
 class _CategoryGrid extends ConsumerWidget {
-  const _CategoryGrid({required this.tiles, this.query = ''});
+  const _CategoryGrid({required this.tiles});
 
   final List<CategoryTileData> tiles;
-  final String query;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final palette = AppPalette.of(context);
-    final q = query.trim().toLowerCase();
     // The grid shows EVERY category once the wallet can price one of them.
     // Filtering to bonus-only categories made a wallet with no travel card look
     // like SwipeWise had never heard of travel; the honest answer is "nothing
@@ -376,13 +373,7 @@ class _CategoryGrid extends ConsumerWidget {
       );
     }
 
-    final matching = q.isEmpty
-        ? [...tiles]
-        : tiles.where((t) {
-            final label = t.category.label.toLowerCase();
-            final card = (t.bestCardName ?? '').toLowerCase();
-            return label.contains(q) || card.contains(q);
-          }).toList();
+    final matching = [...tiles];
     // Wins first, then everyday rates, then the unpriced tail — the same
     // ordering the Brands tab uses. Enum order alone would bury a wallet's
     // three bonus categories among 29 baseline ones. `List.sort` is NOT
@@ -396,33 +387,20 @@ class _CategoryGrid extends ConsumerWidget {
       if (a.earnsNothing != b.earnsNothing) return a.earnsNothing ? 1 : -1;
       return order[a.category]!.compareTo(order[b.category]!);
     });
-    final filtered = matching;
-    if (filtered.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 32),
-        child: Center(
-          child: Text(
-            'No categories match "${query.trim()}"',
-            textAlign: TextAlign.center,
-            style: AppText.bodySm(color: palette.muted),
-          ),
-        ),
-      );
-    }
     return Column(
       children: [
-        for (var i = 0; i < filtered.length; i += 2)
+        for (var i = 0; i < matching.length; i += 2)
           Padding(
             padding: EdgeInsets.only(top: i == 0 ? 0 : 12),
             child: IntrinsicHeight(
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(child: _CategoryTile(tile: filtered[i])),
+                  Expanded(child: _CategoryTile(tile: matching[i])),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: i + 1 < filtered.length
-                        ? _CategoryTile(tile: filtered[i + 1])
+                    child: i + 1 < matching.length
+                        ? _CategoryTile(tile: matching[i + 1])
                         : const SizedBox.shrink(),
                   ),
                 ],

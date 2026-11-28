@@ -23,13 +23,12 @@ class AppColors {
   static const ring = Color(0xFF666666); // --ring
   static const sheet = Color(0xFF1C1C1E); // --sheet
   static const overlay = Color(0x66000000); // --overlay
-  static const destructive = Color(0xFFFF3B30); // --destructive
 
   static const green = Color(0xFF34C759); // --green
   static const greenBg = Color(0xFF0A3A1A); // --green-bg
   static const amber = Color(0xFFFF9500); // --amber
   static const amberBg = Color(0xFF3A2A0A); // --amber-bg
-  static const red = Color(0xFFFF3B30); // --red
+  static const red = Color(0xFFFF3B30); // --red, --destructive
   static const redBg = Color(0xFF3A0A0A); // --red-bg
 
   // Onboarding accents (`ob-*`).

@@ -76,12 +76,7 @@ class AppTabBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        0,
-        16,
-        12 + MediaQuery.of(context).padding.bottom * 0.0,
-      ),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       child: Container(
         height: 56,
         // Horizontal only: the vertical 6 dp sits inside each segment, so
