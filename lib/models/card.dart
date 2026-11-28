@@ -29,6 +29,10 @@ class CardSummary {
   // reconciliation flow at link time to detect orphan transactions that
   // should be re-attached.
   final String? institutionId;
+  // The bank login (Sophtron member) whose sync wrote this card. Null for
+  // manual cards and for bank cards not yet claimed by a login. Two logins
+  // at one institution share `institutionId` and differ here.
+  final String? memberId;
   // Card network (Visa / Mastercard / Amex / Discover) when Sophtron
   // returns it. Used by some UI affordances (e.g. routing card-art
   // fallbacks when the catalog has no image).
@@ -69,6 +73,7 @@ class CardSummary {
     this.identificationSource,
     this.lastFour,
     this.institutionId,
+    this.memberId,
     this.network,
     required this.txCount,
     required this.balance,

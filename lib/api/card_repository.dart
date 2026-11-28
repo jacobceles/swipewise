@@ -154,6 +154,7 @@ class CardRepository {
           identificationSource: m['o_identification_source'] as String?,
           lastFour: m['last_four'] as String?,
           institutionId: m['institution_id'] as String?,
+          memberId: m['member_id'] as String?,
           network: m['network'] as String?,
           creditLimit: effectiveLimit,
           creditAvailable: effectiveAvailable,

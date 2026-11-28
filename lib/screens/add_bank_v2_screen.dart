@@ -38,6 +38,7 @@ class AddBankV2Screen extends ConsumerStatefulWidget {
     this.institutionId,
     this.institutionName,
     this.institutionLogo,
+    this.memberId,
     this.wasBroken = false,
   });
 
@@ -52,6 +53,10 @@ class AddBankV2Screen extends ConsumerStatefulWidget {
   final String? institutionId;
   final String? institutionName;
   final String? institutionLogo;
+
+  /// Reconnect mode only: which login to replace when the institution has
+  /// several. Null = the institution's only (or oldest) connection.
+  final String? memberId;
 
   /// True only when the user entered the reconnect flow from a
   /// connection that's actually flagged `last_sync_status='failed'`.
@@ -174,7 +179,9 @@ class _AddBankV2ScreenState extends ConsumerState<AddBankV2Screen> {
         if (userId != null) {
           final existing = await DataRepository().queryBankConnections(userId);
           for (final row in existing) {
-            if (row.institutionId == widget.institutionId) {
+            if (row.institutionId == widget.institutionId &&
+                (widget.memberId == null ||
+                    row.userInstitutionId == widget.memberId)) {
               _oldMemberId = row.userInstitutionId;
               break;
             }

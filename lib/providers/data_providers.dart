@@ -206,24 +206,35 @@ final cardsProvider = FutureProvider<List<CardSummary>>((ref) async {
   return await repo.queryAllCards(auth.userId!);
 });
 
-/// Sophtron connection rows keyed by stable `institution_id`. The Cards
-/// screen groups its bank sections by `institution_id` too, so the
-/// lookup is unambiguous - no more smart-case fuzzy matching against
-/// `institution_name`, no broken-state mismatches for multi-word banks.
+/// Sophtron connection rows grouped by stable `institution_id`, oldest
+/// connection first. One institution can hold several logins (each its own
+/// `bank_connections` row and its own cards); the Cards screen shows one
+/// section per login and looks each up here.
 ///
-/// Map value contains all columns of `bank_connections` - most
-/// importantly `last_sync_status` ('ok' | 'stale' | 'failed' | null) and
+/// Each row holds all columns of `bank_connections` - most importantly
+/// `last_sync_status` ('ok' | 'stale' | 'failed' | null) and
 /// `institution_logo` (link-time URL preferred over the v1 lookup).
 final bankConnectionsByInstitutionIdProvider =
-    FutureProvider<Map<String, BankConnectionRow>>((ref) async {
+    FutureProvider<Map<String, List<BankConnectionRow>>>((ref) async {
       final auth = ref.watch(sessionProvider);
       if (!auth.isLoggedIn) return const {};
       final repo = ref.watch(dataRepositoryProvider);
       final rows = await repo.queryBankConnections(auth.userId!);
-      return {
-        for (final r in rows)
-          if (r.institutionId != null) r.institutionId!: r,
-      };
+      final byInstitution = <String, List<BankConnectionRow>>{};
+      for (final r in rows) {
+        if (r.institutionId != null) {
+          byInstitution.putIfAbsent(r.institutionId!, () => []).add(r);
+        }
+      }
+      for (final list in byInstitution.values) {
+        list.sort((a, b) {
+          final byAge = (a.createdAt ?? '').compareTo(b.createdAt ?? '');
+          return byAge != 0
+              ? byAge
+              : a.userInstitutionId.compareTo(b.userInstitutionId);
+        });
+      }
+      return byInstitution;
     });
 
 final monthlyTrendProvider =

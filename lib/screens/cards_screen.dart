@@ -208,46 +208,79 @@ class _Body extends ConsumerWidget {
     // grouping existed (no institution at all). Manual cards added since
     // carry a synthetic `CardRepository.manualInstitutionId` per issuer
     // (e.g. "manual:chase") — never a real Sophtron id — so they group
-    // together under their own "<Issuer> (Manual)" section instead of a
-    // single flat "Manual" bucket, and never merge into a live bank
-    // connection's section for the same issuer. The display label per
-    // group falls back through: live connection's `institution_name` →
-    // first card's `provider` → "Previous link".
-    final connByInstId =
+    // together under their own issuer section instead of a single flat
+    // "Manual" bucket, and never merge into a live bank connection's
+    // section for the same issuer. Two logins at one bank are two
+    // sections (see [sectionKeyFor]). The display label per group falls
+    // back through: live connection's `institution_name` → first card's
+    // `provider` → "Previous link".
+    final connsByInst =
         ref.watch(bankConnectionsByInstitutionIdProvider).value ??
-        const <String, BankConnectionRow>{};
-    const manualKey = '__manual__';
+        const <String, List<BankConnectionRow>>{};
     final groups = <String, List<CardSummary>>{};
     for (final c in filtered) {
-      final key = c.institutionId ?? manualKey;
-      groups.putIfAbsent(key, () => []).add(c);
+      groups
+          .putIfAbsent(sectionKeyFor(c, connsByInst[c.institutionId]), () => [])
+          .add(c);
+    }
+    // "Automatic 2" is a login's place among its bank's logins that have
+    // cards, taken before search filtering so it never changes while typing.
+    final loginsWithCards = <String, List<String>>{};
+    for (final c in cards) {
+      final conns = connsByInst[c.institutionId] ?? const [];
+      if (conns.length > 1 && sectionKeyFor(c, conns).contains('#')) {
+        final id = sectionKeyFor(c, conns).split('#').last;
+        final list = loginsWithCards.putIfAbsent(c.institutionId!, () => []);
+        if (!list.contains(id)) list.add(id);
+      }
+    }
+    BankConnectionRow? connOf(String key) {
+      final inst = key.split('#').first;
+      final conns = connsByInst[inst];
+      if (conns == null || conns.isEmpty) return null;
+      if (!key.contains('#')) return conns.length == 1 ? conns.single : null;
+      final id = key.split('#').last;
+      return conns.where((c) => c.userInstitutionId == id).firstOrNull;
     }
 
     bool isManualGroup(List<CardSummary> groupCards) =>
         groupCards.isNotEmpty && groupCards.every((c) => c.source == 'manual');
 
     String labelFor(String key, List<CardSummary> groupCards) {
-      if (key == manualKey) return 'Manual';
+      if (key == manualSectionKey) return 'Manual';
       if (isManualGroup(groupCards)) {
         final cardProvider = groupCards.first.provider;
         // `provider` is the catalog's issuer key ("Capitalone", "Amex").
-        final issuer = (cardProvider != null && cardProvider.isNotEmpty)
+        return (cardProvider != null && cardProvider.isNotEmpty)
             ? issuerDisplayName(cardProvider)
             : 'Manual';
-        return '$issuer (Manual)';
       }
-      final connName = connByInstId[key]?.institutionName;
+      final connName = connOf(key)?.institutionName;
       if (connName != null && connName.isNotEmpty) return connName;
       final cardProvider = groupCards.firstOrNull?.provider;
       if (cardProvider != null && cardProvider.isNotEmpty) return cardProvider;
       return 'Previous link';
     }
 
+    String subtitleFor(String key, List<CardSummary> groupCards) {
+      final count = groupCards.length == 1
+          ? '1 card'
+          : '${groupCards.length} cards';
+      if (key == manualSectionKey || isManualGroup(groupCards)) {
+        return 'Manual · $count';
+      }
+      final logins = loginsWithCards[key.split('#').first];
+      final n = logins == null || !key.contains('#')
+          ? 1
+          : logins.indexOf(key.split('#').last) + 1;
+      return n <= 1 ? 'Automatic · $count' : 'Automatic $n · $count';
+    }
+
     // Sort: broken (last_sync_status='failed') → orphan (no connection)
-    // → normal, then alphabetical inside each band.
+    // → normal, then alphabetical inside each band, then oldest login first.
     int sortBand(String key) {
-      if (key == manualKey) return 2; // always at the end
-      final conn = connByInstId[key];
+      if (key == manualSectionKey) return 2; // always at the end
+      final conn = connOf(key);
       if (conn == null) return 1; // orphan
       if (conn.lastSyncStatus == 'failed') return 0; // broken first
       return 1;
@@ -257,10 +290,14 @@ class _Body extends ConsumerWidget {
       ..sort((a, b) {
         final byBand = sortBand(a).compareTo(sortBand(b));
         if (byBand != 0) return byBand;
-        return labelFor(
+        final byLabel = labelFor(
           a,
           groups[a]!,
         ).toLowerCase().compareTo(labelFor(b, groups[b]!).toLowerCase());
+        if (byLabel != 0) return byLabel;
+        return (connOf(a)?.createdAt ?? '').compareTo(
+          connOf(b)?.createdAt ?? '',
+        );
       });
 
     // Free has no bank data: Used is always $0 and Available would repeat
@@ -336,7 +373,11 @@ class _Body extends ConsumerWidget {
             _BankSection(
               groupKey: keys[i],
               label: labelFor(keys[i], groups[keys[i]]!),
-              institutionId: keys[i] == manualKey ? null : keys[i],
+              subtitle: subtitleFor(keys[i], groups[keys[i]]!),
+              institutionId: keys[i] == manualSectionKey
+                  ? null
+                  : keys[i].split('#').first,
+              connection: connOf(keys[i]),
               cards: groups[keys[i]]!,
               autoExpand: keys.length == 1,
             ),
@@ -345,6 +386,26 @@ class _Body extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Group key of the legacy flat "Manual" bucket (cards with no institution).
+@visibleForTesting
+const manualSectionKey = '__manual__';
+
+/// The Cards-screen section a card belongs to: its `institution_id`, plus
+/// `#<member>` when that bank has several logins, so each login is its own
+/// section. A card not yet claimed by a login joins the oldest one, and so
+/// does one whose login is gone (its re-link rewrites it) — neither may
+/// become an "orphan" section whose Remove would wipe the whole bank.
+@visibleForTesting
+String sectionKeyFor(CardSummary c, List<BankConnectionRow>? conns) {
+  final inst = c.institutionId;
+  if (inst == null) return manualSectionKey;
+  if (c.source == 'manual' || conns == null || conns.length < 2) return inst;
+  final owner = conns.any((x) => x.userInstitutionId == c.memberId)
+      ? c.memberId!
+      : conns.first.userInstitutionId;
+  return '$inst#$owner';
 }
 
 class _RollupTile extends StatelessWidget {
@@ -393,7 +454,9 @@ class _BankSection extends ConsumerStatefulWidget {
   const _BankSection({
     required this.groupKey,
     required this.label,
+    required this.subtitle,
     required this.institutionId,
+    required this.connection,
     required this.cards,
     required this.autoExpand,
   });
@@ -405,6 +468,13 @@ class _BankSection extends ConsumerStatefulWidget {
 
   /// Human-visible bank name in the section header.
   final String label;
+
+  /// "Automatic · 3 cards", "Automatic 2 · 1 card", "Manual · 2 cards".
+  final String subtitle;
+
+  /// The one login this section is (status, Reconnect, Disconnect act on
+  /// it alone). Null for manual groups and for a bank with no live login.
+  final BankConnectionRow? connection;
 
   /// `null` for the Manual group; the Sophtron `InstitutionID` otherwise.
   final String? institutionId;
@@ -422,12 +492,7 @@ class _BankSectionState extends ConsumerState<_BankSection> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final connByInstId =
-        ref.watch(bankConnectionsByInstitutionIdProvider).value ??
-        const <String, BankConnectionRow>{};
-    final conn = widget.institutionId == null
-        ? null
-        : connByInstId[widget.institutionId!];
+    final conn = widget.connection;
     // A manual group is either the legacy bucket (no institution at all) or
     // one whose cards are all `source='manual'`. The second half matters:
     // manually-added cards carry a synthetic `manual:<issuer>` institution id,
@@ -526,12 +591,7 @@ class _BankSectionState extends ConsumerState<_BankSection> {
                           children: [
                             Text(widget.label, style: AppText.titleMd()),
                             const SizedBox(height: 2),
-                            Text(
-                              widget.cards.length == 1
-                                  ? '1 card'
-                                  : '${widget.cards.length} cards',
-                              style: AppText.bodySm(),
-                            ),
+                            Text(widget.subtitle, style: AppText.bodySm()),
                           ],
                         ),
                       ),
@@ -595,6 +655,7 @@ class _BankSectionState extends ConsumerState<_BankSection> {
           _ReconnectButton(
             bank: widget.label,
             institutionId: widget.institutionId,
+            memberId: memberId,
             logoUrl: logoUrl,
           ),
           if (lastSyncedAt != null) ...[
@@ -795,10 +856,12 @@ class _ReconnectButton extends StatelessWidget {
   const _ReconnectButton({
     required this.bank,
     required this.institutionId,
+    required this.memberId,
     required this.logoUrl,
   });
   final String bank;
   final String? institutionId;
+  final String? memberId;
   final String? logoUrl;
 
   @override
@@ -813,6 +876,7 @@ class _ReconnectButton extends StatelessWidget {
                 context: context,
                 bank: bank,
                 institutionId: institutionId!,
+                memberId: memberId,
                 logoUrl: logoUrl,
                 // Broken-section button only renders when
                 // last_sync_status='failed' - the "credentials expired"
@@ -875,6 +939,7 @@ void _navigateToReconnect({
   required BuildContext context,
   required String bank,
   required String institutionId,
+  required String? memberId,
   required String? logoUrl,
   required bool wasBroken,
 }) {
@@ -884,6 +949,8 @@ void _navigateToReconnect({
       'mode': 'reconnect',
       'institutionId': institutionId,
       'institutionName': bank,
+      // Which login, when the bank has several; the flow replaces only it.
+      'memberId': ?memberId,
       if (logoUrl != null && logoUrl.isNotEmpty) 'institutionLogo': logoUrl,
       if (wasBroken) 'wasBroken': '1',
     },
@@ -1076,6 +1143,7 @@ class _BankInfoSheetState extends ConsumerState<_BankInfoSheet> {
                           context: context,
                           bank: bank,
                           institutionId: institutionId,
+                          memberId: memberId,
                           logoUrl: logoUrl,
                           // Sheet is reached from a working bank header -
                           // user is re-linking proactively, not because

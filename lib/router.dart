@@ -49,6 +49,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           institutionId: state.uri.queryParameters['institutionId'],
           institutionName: state.uri.queryParameters['institutionName'],
           institutionLogo: state.uri.queryParameters['institutionLogo'],
+          memberId: state.uri.queryParameters['memberId'],
           wasBroken: state.uri.queryParameters['wasBroken'] == '1',
         ),
       ),
