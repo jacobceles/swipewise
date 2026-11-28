@@ -383,7 +383,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       final cat = only.category;
       if (cat == null || cat.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Tap on ${only.name} - no category data")),
+          SnackBar(content: Text("We don't have reward info for ${only.name} yet.")),
         );
         return;
       }

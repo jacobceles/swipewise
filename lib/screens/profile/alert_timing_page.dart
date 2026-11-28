@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../providers/data_providers.dart';
 import '../../providers/nearby_providers.dart';
 import '../../theme/app_theme.dart';
+import '../../util/logger.dart';
 import 'profile_ui.dart';
 import 'store_filter_sheet.dart';
 
@@ -18,7 +19,16 @@ class AlertTimingPage extends ConsumerStatefulWidget {
 
 class _AlertTimingPageState extends ConsumerState<AlertTimingPage> {
   Future<void> _unmute(String merchantId) async {
-    await ref.read(dataRepositoryProvider).unmuteMerchant(merchantId);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(dataRepositoryProvider).unmuteMerchant(merchantId);
+    } catch (e, st) {
+      Log.e('alert-timing', 'unmute failed for $merchantId', e, st);
+      messenger.showSnackBar(
+        const SnackBar(content: Text("Couldn't unmute. Try again.")),
+      );
+      return;
+    }
     ref.invalidate(mutedMerchantsListProvider);
     ref.invalidate(mutedMerchantIdsProvider);
     // ignore: unawaited_futures
@@ -39,7 +49,10 @@ class _AlertTimingPageState extends ConsumerState<AlertTimingPage> {
         const SizedBox(height: kGroupGap),
         const SectionHeader('Muted stores'),
         muted.when(
-          loading: () => const SizedBox.shrink(),
+          loading: () => const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Center(child: CircularProgressIndicator()),
+          ),
           error: (_, _) => const GroupCaption("Couldn't load muted stores."),
           data: (rows) => SettingsGroup(
             children: rows.isEmpty

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,9 +17,13 @@ class _SignedOut extends AuthNotifier {
 
 class _FakeRepo implements DataRepository {
   final unmuted = <String>[];
+  bool fail = false;
   @override
-  Future<void> unmuteMerchant(String merchantId) async =>
-      unmuted.add(merchantId);
+  Future<void> unmuteMerchant(String merchantId) async {
+    if (fail) throw StateError('db locked');
+    unmuted.add(merchantId);
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -79,5 +85,35 @@ void main() {
     await tester.tap(find.text('Unmute'));
     await tester.pumpAndSettle();
     expect(repo.unmuted, ['shop']);
+  });
+
+  testWidgets('a failed unmute says so and keeps the store listed', (
+    tester,
+  ) async {
+    final repo = _FakeRepo()..fail = true;
+    await pump(tester, muted: true, repo: repo);
+    await tester.tap(find.text('Unmute'));
+    await tester.pumpAndSettle();
+    expect(find.text("Couldn't unmute. Try again."), findsOneWidget);
+    expect(find.textContaining('locked'), findsNothing);
+    expect(find.text('Muted Coffee'), findsOneWidget);
+  });
+
+  testWidgets('while muted stores load, a spinner shows, not a blank list', (
+    tester,
+  ) async {
+    final never = Completer<List<Map<String, Object?>>>();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authProvider.overrideWith(_SignedOut.new),
+          mutedMerchantsListProvider.overrideWith((_) => never.future),
+        ],
+        child: MaterialApp(theme: darkTheme(), home: const AlertTimingPage()),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('None muted'), findsNothing);
   });
 }

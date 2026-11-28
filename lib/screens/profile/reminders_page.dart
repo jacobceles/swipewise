@@ -11,6 +11,7 @@ import '../../providers/data_providers.dart';
 import '../../providers/nearby_providers.dart';
 import '../../providers/payment_reminder_provider.dart';
 import '../../theme/app_theme.dart';
+import '../../util/logger.dart';
 import 'profile_ui.dart';
 
 /// Wireframes `QRg80` / `O5WdC` — payment-due and rotating-category reminders.
@@ -20,39 +21,81 @@ class RemindersPage extends ConsumerWidget {
   SettingsRepository _settings(WidgetRef ref) =>
       SettingsRepository(ref.read(dataRepositoryProvider));
 
-  Future<void> _setPayment(WidgetRef ref, bool on) async {
+  /// Runs a settings write; on failure says so and re-reads the switch so it
+  /// shows what is actually stored, not what was tapped.
+  Future<void> _save(
+    BuildContext context,
+    WidgetRef ref,
+    Future<void> Function(String userId) write,
+    VoidCallback refresh,
+  ) async {
     final userId = ref.read(authProvider).userId;
     if (userId == null) return;
-    await _settings(ref).setPaymentRemindersEnabled(userId, on);
-    ref.invalidate(paymentRemindersEnabledProvider);
-    await ref.read(paymentReminderControllerProvider).reschedule();
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await write(userId);
+    } catch (e, st) {
+      Log.e('reminders', 'saving a reminder setting failed', e, st);
+      messenger.showSnackBar(
+        const SnackBar(content: Text("Couldn't save that. Try again.")),
+      );
+    } finally {
+      refresh();
+    }
   }
 
-  Future<void> _setLeadDays(WidgetRef ref, int days) async {
-    final userId = ref.read(authProvider).userId;
-    if (userId == null) return;
-    await _settings(ref).setPaymentReminderLeadDays(userId, days);
-    ref.invalidate(paymentReminderLeadDaysProvider);
-    await ref.read(paymentReminderControllerProvider).reschedule();
-  }
+  Future<void> _setPayment(BuildContext context, WidgetRef ref, bool on) =>
+      _save(context, ref, (userId) async {
+        await _settings(ref).setPaymentRemindersEnabled(userId, on);
+        ref.invalidate(paymentRemindersEnabledProvider);
+        await ref.read(paymentReminderControllerProvider).reschedule();
+      }, () => ref.invalidate(paymentRemindersEnabledProvider));
 
-  Future<void> _setActivation(WidgetRef ref, bool on) async {
-    final userId = ref.read(authProvider).userId;
-    if (userId == null) return;
-    await _settings(ref).setActivationRemindersEnabled(userId, on);
-    ref.invalidate(activationRemindersEnabledProvider);
-    await ref.read(activationReminderControllerProvider).reschedule();
-  }
+  Future<void> _setLeadDays(BuildContext context, WidgetRef ref, int days) =>
+      _save(context, ref, (userId) async {
+        await _settings(ref).setPaymentReminderLeadDays(userId, days);
+        ref.invalidate(paymentReminderLeadDaysProvider);
+        await ref.read(paymentReminderControllerProvider).reschedule();
+      }, () => ref.invalidate(paymentReminderLeadDaysProvider));
+
+  Future<void> _setActivation(BuildContext context, WidgetRef ref, bool on) =>
+      _save(context, ref, (userId) async {
+        await _settings(ref).setActivationRemindersEnabled(userId, on);
+        ref.invalidate(activationRemindersEnabledProvider);
+        await ref.read(activationReminderControllerProvider).reschedule();
+      }, () => ref.invalidate(activationRemindersEnabledProvider));
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final palette = AppPalette.of(context);
     final notificationsOk =
         ref.watch(alertChecksProvider).value?[AlertCheck.notifications] ?? true;
-    final paymentOn = ref.watch(paymentRemindersEnabledProvider).value ?? false;
-    final leadDays = ref.watch(paymentReminderLeadDaysProvider).value ?? 3;
-    final activationOn =
-        ref.watch(activationRemindersEnabledProvider).value ?? true;
+    final paymentAsync = ref.watch(paymentRemindersEnabledProvider);
+    final leadAsync = ref.watch(paymentReminderLeadDaysProvider);
+    final activationAsync = ref.watch(activationRemindersEnabledProvider);
+    final stored = [paymentAsync, leadAsync, activationAsync];
+    // Until the stored values arrive, a switch would show a default that may
+    // not be what is saved. Show that we're loading instead.
+    if (stored.any((a) => a.hasError)) {
+      return const SettingsPage(
+        title: 'Reminders',
+        children: [GroupCaption("Couldn't load your reminder settings.")],
+      );
+    }
+    if (stored.any((a) => !a.hasValue)) {
+      return const SettingsPage(
+        title: 'Reminders',
+        children: [
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: 40),
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        ],
+      );
+    }
+    final paymentOn = paymentAsync.requireValue;
+    final leadDays = leadAsync.requireValue;
+    final activationOn = activationAsync.requireValue;
     final cards = ref.watch(cardsProvider).value ?? const <CardSummary>[];
     final withDue = cards.where((c) => c.dueDay != null).length;
 
@@ -95,13 +138,15 @@ class RemindersPage extends ConsumerWidget {
               enabled: withDue > 0,
               trailing: Switch.adaptive(
                 value: paymentOn && withDue > 0,
-                onChanged: withDue > 0 ? (v) => _setPayment(ref, v) : null,
+                onChanged: withDue > 0
+                    ? (v) => _setPayment(context, ref, v)
+                    : null,
               ),
             ),
             if (paymentOn && withDue > 0)
               PopupMenuButton<int>(
                 initialValue: leadDays,
-                onSelected: (d) => _setLeadDays(ref, d),
+                onSelected: (d) => _setLeadDays(context, ref, d),
                 color: AppColors.sheet,
                 itemBuilder: (_) => [
                   for (final d in const [1, 3, 5, 7])
@@ -132,7 +177,7 @@ class RemindersPage extends ConsumerWidget {
               subtitle: 'When a new quarter starts',
               trailing: Switch.adaptive(
                 value: activationOn,
-                onChanged: (v) => _setActivation(ref, v),
+                onChanged: (v) => _setActivation(context, ref, v),
               ),
             ),
           ],
