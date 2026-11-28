@@ -9,9 +9,10 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * Native side of the frozen `diagnostics.*` channel methods. All controller calls do disk I/O,
- * so they run on one background thread; replies go back on the main thread. Only the frozen
- * categorical State map crosses to Dart: no IDs, capabilities, generations or timestamps.
+ * Native side of the `diagnostics.*` channel methods. All controller calls do disk I/O,
+ * so they run on one background thread; replies go back on the main thread. Only the State map
+ * crosses to Dart (v2 README): counts, categories and local display times; no IDs,
+ * capabilities, generations or content.
  */
 internal object DiagnosticsChannel {
     private val io = Executors.newSingleThreadExecutor()
@@ -66,10 +67,12 @@ internal object DiagnosticsChannel {
                 val label = enumArg<DiagnosticsReport.FeedbackLabel>(call, "label")
                 val offset = call.argument<String>("arrivalOffsetBucket")?.let { enumValue<DiagnosticsReport.Offset>(it) }
                 val oneShot = call.argument<Boolean>("authorizeOneShot") ?: throw IllegalArgumentException()
-                controller.reportIssue(label, offset, oneShot).also { DiagnosticsWorker.requestNow(context) }.toMap()
+                val ref = call.argument<Any>("attemptRef")?.let { (it as? Number)?.toLong() ?: throw IllegalArgumentException() }
+                controller.reportIssue(label, offset, oneShot, ref).also { DiagnosticsWorker.requestNow(context) }.toMap()
             }
             "diagnostics.deleteSent" -> controller.deleteSent().also { DiagnosticsWorker.requestNow(context) }.toMap()
-            "diagnostics.sendNow" -> controller.sendNow().also { DiagnosticsWorker.requestNow(context) }.toMap()
+            // Only queues the serialized run; nothing is persisted and no budget is spent here.
+            "diagnostics.sendNow" -> controller.getState().also { DiagnosticsWorker.requestNow(context) }.toMap()
             "diagnostics.observeHealth" -> {
                 controller.observeHealth(
                     wire(DiagnosticsController.Discovery.entries, call, "discovery") { it.wire },

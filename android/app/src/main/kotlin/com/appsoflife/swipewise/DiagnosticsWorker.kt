@@ -2,6 +2,7 @@ package com.appsoflife.swipewise
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -11,6 +12,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
@@ -60,57 +62,109 @@ internal class FirebaseAppCheckTokens(
     }
 }
 
-/** Sends deletions, freezes pending observations, then sends a bounded number of reports. */
+/**
+ * All diagnostics network work runs as one unique one-time work chain, so two runs
+ * never overlap. A run sends deletions, freezes everything pending (normally one
+ * report) and sends what the daily budget allows. The periodic request and any
+ * request without [KEY_RUN] (also those queued by older versions) only enqueue that
+ * chain.
+ */
 class DiagnosticsWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
-        try {
+        if (!inputData.getBoolean(KEY_RUN, false)) {
+            requestNow(applicationContext)
+            return Result.success()
+        }
+        val retry = try {
             val controller = DiagnosticsController.get(applicationContext)
             val uploader = DiagnosticsUploader(controller, FirebaseAppCheckTokens(applicationContext), client)
             run(controller, uploader, { DiagnosticsEnvironment.capture(applicationContext) }) { isStopped }
         } catch (_: Exception) {
             // Diagnostics failures never affect arrivals; the periodic run tries again.
+            false
         }
-        return Result.success()
+        // Bounded: after MAX_ATTEMPTS the periodic run takes over, so a later Send now is not stuck behind backoff.
+        return if (retry && runAttemptCount + 1 < MAX_ATTEMPTS) Result.retry() else Result.success()
     }
 
     companion object {
+        /** Returns true when a transient failure (offline, server, no token, deletion) should retry. */
         internal fun run(
             controller: DiagnosticsController,
             uploader: DiagnosticsUploader,
             header: () -> DiagnosticsController.ReportHeader,
             stopped: () -> Boolean,
-        ) {
+        ): Boolean {
             // Deletions first and isolated: a failing freeze or upload must never block them.
-            try { uploader.sendDeletions() } catch (_: Exception) {}
+            var retry = try { !sendDeletions(uploader, stopped) } catch (_: Exception) { true }
             controller.getState() // restores eligibility on a cold, worker-first start
             // Isolated too: a freeze that keeps failing must not stop already-frozen reports.
-            try { controller.freezePendingReport(header()) } catch (_: Exception) {}
-            repeat(MAX_REPORTS_PER_RUN) {
-                if (stopped() || uploader.sendNextReport() != DiagnosticsUploader.Result.ACKNOWLEDGED) return
+            try { controller.freezePendingReports(header()) } catch (_: Exception) {}
+            controller.setSending(true)
+            var failure: DiagnosticsController.FailureReason? = null
+            var tried = false
+            try {
+                while (!stopped()) {
+                    val result = uploader.sendNextReport()
+                    if (result == DiagnosticsUploader.Result.NOTHING) break
+                    tried = true
+                    when (result) {
+                        DiagnosticsUploader.Result.ACKNOWLEDGED -> continue
+                        // The report is gone; carry on with the rest.
+                        DiagnosticsUploader.Result.TERMINAL -> { failure = DiagnosticsController.FailureReason.SERVER; continue }
+                        DiagnosticsUploader.Result.LIMITED -> failure = DiagnosticsController.FailureReason.LIMIT
+                        DiagnosticsUploader.Result.PAUSED -> failure = DiagnosticsController.FailureReason.PAUSED
+                        DiagnosticsUploader.Result.NO_TOKEN -> { failure = DiagnosticsController.FailureReason.UNAVAILABLE; retry = true }
+                        DiagnosticsUploader.Result.OFFLINE -> { failure = DiagnosticsController.FailureReason.OFFLINE; retry = true }
+                        else -> { failure = DiagnosticsController.FailureReason.SERVER; retry = true }
+                    }
+                    break
+                }
+            } finally {
+                controller.setSending(false)
             }
+            if (tried) controller.recordUpload(failure)
+            return retry
+        }
+
+        /** True when every queued deletion was acknowledged. */
+        private fun sendDeletions(uploader: DiagnosticsUploader, stopped: () -> Boolean): Boolean {
+            while (!stopped()) {
+                when (uploader.sendDeletions()) {
+                    DiagnosticsUploader.Result.NOTHING -> return true
+                    DiagnosticsUploader.Result.ACKNOWLEDGED -> continue
+                    else -> return false
+                }
+            }
+            return false
         }
 
         private const val PERIODIC = "swipewise.diagnostics.periodic"
-        private const val NOW = "swipewise.diagnostics.now"
-        private const val MAX_REPORTS_PER_RUN = 4
+        private const val WORK = "swipewise.diagnostics"
+        internal const val KEY_RUN = "run"
+        private const val MAX_ATTEMPTS = 5
         // One client per process: shared connection pool and dispatcher across runs.
         private val client by lazy { OkHttpClient() }
         private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
-        /** Idempotent; the daily transmission budget is enforced by the controller. */
+        /** Idempotent: every 6 h, enqueue the serialized run. */
         fun schedule(context: Context) = enqueue {
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 PERIODIC, ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<DiagnosticsWorker>(6, TimeUnit.HOURS).setConstraints(network).build(),
+                PeriodicWorkRequestBuilder<DiagnosticsWorker>(6, TimeUnit.HOURS).build(),
             )
         }
 
-        /** For Send now and Delete sent; still bounded by the same budget. */
+        /** Appends one run to the serialized chain; still bounded by the daily budget. */
         fun requestNow(context: Context) = enqueue {
             WorkManager.getInstance(context).enqueueUniqueWork(
-                // KEEP could drop a Delete sent request made while a NOW run is in flight.
-                NOW, ExistingWorkPolicy.APPEND_OR_REPLACE,
-                OneTimeWorkRequestBuilder<DiagnosticsWorker>().setConstraints(network).build(),
+                // APPEND keeps runs strictly sequential; OR_REPLACE restarts a failed or cancelled chain.
+                WORK, ExistingWorkPolicy.APPEND_OR_REPLACE,
+                OneTimeWorkRequestBuilder<DiagnosticsWorker>()
+                    .setInputData(workDataOf(KEY_RUN to true))
+                    .setConstraints(network)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+                    .build(),
             )
         }
 

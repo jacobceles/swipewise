@@ -21,6 +21,8 @@ import org.json.JSONObject
 /**
  * Synchronous control methods perform disk I/O and must run off the main thread.
  * All authorization changes and observer commits share this instance's lock.
+ * Upload work is serialized by [DiagnosticsWorker] (one unique work name), so
+ * claims never race each other; only revocation and deletion run concurrently.
  */
 internal class DiagnosticsController internal constructor(
     private val database: DiagnosticsDatabase,
@@ -30,42 +32,53 @@ internal class DiagnosticsController internal constructor(
         override fun wall() = System.currentTimeMillis()
         override fun elapsed() = SystemClock.elapsedRealtime()
         override fun boot() = BootIdentity.getBootCount(database.appContext)
-        override fun process() = PROCESS_ID
-        override fun processStartElapsed() = PROCESS_START_ELAPSED
     },
     private val headerSource: () -> ReportHeader = { DiagnosticsEnvironment.capture(database.appContext) },
 ) {
+    /** Wall clock for every retention, budget and outcome time; boot/elapsed only end dead attempts. */
     internal interface ClaimClock {
         fun wall(): Long
         fun elapsed(): Long
         fun boot(): Int
-        fun process(): String
-        fun processStartElapsed(): Long
     }
     enum class DisclosureAction { NONE, CONTINUE_WITH, CONTINUE_WITHOUT }
     enum class Discovery(val wire: String) { UNKNOWN("unknown"), AVAILABLE("available"), CACHE_ONLY("cache_only"), UNAVAILABLE("unavailable") }
     enum class Registration(val wire: String) { UNKNOWN("unknown"), REGISTERED("registered"), PARTIAL("partial"), UNAVAILABLE("unavailable") }
     enum class Cache(val wire: String) { UNKNOWN("unknown"), HIT("hit"), MISS("miss"), EXPIRED("expired") }
+    enum class FailureReason { OFFLINE, SERVER, LIMIT, PAUSED, UNAVAILABLE }
+
+    /** The last upload run that tried to send; [state] is idle, sending, sent or failed. */
+    data class LastUpload(val state: String, val finishedAt: Long?, val failureReason: FailureReason?)
 
     data class State(
         val sharingPreference: Boolean,
         val disclosureRequired: Boolean,
         val effectiveCollection: Boolean,
         val blockedReason: String,
+        val pendingAttempts: Int,
         val pendingReports: Int,
         val deletionReceipts: Int,
-        val uploadStatus: String,
         val deletionStatus: String,
+        val budgetRemaining: Int,
+        val nextAvailableAt: Long?,
+        val lastUpload: LastUpload,
     ) {
-        fun toMap(): Map<String, Any> = mapOf(
+        fun toMap(): Map<String, Any?> = mapOf(
             "sharingPreference" to sharingPreference,
             "disclosureRequired" to disclosureRequired,
             "effectiveCollection" to effectiveCollection,
             "blockedReason" to blockedReason,
+            "pendingAttempts" to pendingAttempts,
             "pendingReports" to pendingReports,
             "deletionReceipts" to deletionReceipts,
-            "uploadStatus" to uploadStatus,
             "deletionStatus" to deletionStatus,
+            "budgetRemaining" to budgetRemaining,
+            "nextAvailableAt" to nextAvailableAt,
+            "lastUpload" to mapOf(
+                "state" to lastUpload.state,
+                "finishedAt" to lastUpload.finishedAt,
+                "failureReason" to lastUpload.failureReason?.name?.lowercase(java.util.Locale.ROOT),
+            ),
         )
     }
 
@@ -80,6 +93,7 @@ internal class DiagnosticsController internal constructor(
 
     private val lock = Any()
     private val activeCalls = mutableMapOf<String, () -> Unit>()
+    @Volatile private var sending = false
     // DISABLED drops observations; UNKNOWN (not yet read from disk) queues them for the
     // writer to judge. Callers never wait for database access.
     private val activeGeneration = AtomicLong(UNKNOWN)
@@ -196,34 +210,33 @@ internal class DiagnosticsController internal constructor(
             bootGeneration = resolved
             rejected.updateAndGet { if (it.generation == UNKNOWN) it.copy(generation = resolved) else it }
         }
-        fun count(table: String, where: String = ""): Int =
-            db.rawQuery("SELECT COUNT(*) FROM $table $where", null).use { c -> c.moveToFirst(); c.getInt(0) }
-        val pending = count("outbox")
-        val receipts = count("receipts")
-        val deletes = count("receipts", "WHERE delete_requested=1")
-        val sending = db.rawQuery(
-            "SELECT 1 FROM outbox WHERE lease_id IS NOT NULL AND lease_process=? AND lease_boot=? " +
-                "AND lease_until_elapsed>? AND lease_until_wall>? LIMIT 1",
-            arrayOf(clock.process(), clock.boot().toString(), clock.elapsed().toString(), clock.wall().toString()),
-        ).use { it.moveToFirst() }
-        val budgetBlocked = db.rawQuery(
-            "SELECT window_start,high_wall,count,boot,boot_start_elapsed FROM transmission_budget WHERE id=1", null,
-        ).use { c ->
-            if (!c.moveToFirst()) false else {
-                val now = clock.wall()
-                val elapsed = clock.elapsed()
-                val boot = clock.boot()
-                val canReset = boot >= 0 && boot == c.getInt(3) && now >= c.getLong(1) &&
-                    now - c.getLong(0) >= DAY_MS && elapsed - c.getLong(4) >= DAY_MS
-                now < c.getLong(1) || (c.getInt(2) >= 8 && !canReset)
-            }
+        fun count(sql: String): Int =
+            db.rawQuery(sql, null).use { c -> c.moveToFirst(); c.getLong(0).coerceIn(0, 65535).toInt() }
+        val now = clock.wall()
+        val claims = claimTimes(db, now)
+        val remaining = (BUDGET - claims.size).coerceAtLeast(0)
+        val last = db.rawQuery("SELECT state, finished_at, failure_reason FROM upload_outcome WHERE id=1", null).use { c ->
+            if (!c.moveToFirst()) LastUpload("idle", null, null)
+            else LastUpload(c.getString(0), c.getLong(1), c.getString(2)?.let { FailureReason.valueOf(it) })
         }
+        val deletes = count("SELECT COUNT(*) FROM receipts WHERE delete_requested=1")
         return State(
-            auth.preference != false, disclosureRequired, effective, reason, pending, receipts,
-            if (pending == 0) "idle" else if (sending) "sending" else if (budgetBlocked) "budget_exhausted" else "queued",
+            auth.preference != false, disclosureRequired, effective, reason,
+            count("SELECT (SELECT COUNT(*) FROM attempts) + (SELECT COALESCE(SUM(attempt_count),0) FROM outbox)"),
+            count("SELECT COUNT(*) FROM outbox"),
+            count("SELECT COUNT(*) FROM receipts"),
             if (deletes == 0) "idle" else "queued",
+            remaining,
+            if (remaining == 0) claims.min() + DAY_MS else null,
+            if (sending) LastUpload("sending", last.finishedAt, null) else last,
         )
     }
+
+    /** Wall-clock times of distinct reports claimed in the trailing 24 h; >1 h in the future is ignored. */
+    private fun claimTimes(db: SQLiteDatabase, now: Long): List<Long> = db.rawQuery(
+        "SELECT claimed_at FROM budget_claims WHERE claimed_at>? AND claimed_at<=?",
+        arrayOf((now - DAY_MS).toString(), (now + CLOCK_SKEW_MS).toString()),
+    ).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
 
     /**
      * Only revoke() disables collection mid-mutation. The writer rechecks committed
@@ -250,11 +263,23 @@ internal class DiagnosticsController internal constructor(
         }
     }
 
-    private fun revoke(db: SQLiteDatabase, clearDisclosure: Boolean = false, signedOut: Boolean = false) {
+    /**
+     * Advances the generation and discards pending content. Receipts of reports that
+     * were never transmitted go too: nothing exists server-side to delete. With
+     * [keepOneShot] (turning sharing back on), explicitly sent problem reports stay queued.
+     */
+    private fun revoke(
+        db: SQLiteDatabase,
+        clearDisclosure: Boolean = false,
+        signedOut: Boolean = false,
+        keepOneShot: Boolean = false,
+    ) {
         activeGeneration.set(DISABLED)
         rejected.set(Drops(-1))
-        activeCalls.values.toList().forEach { try { it() } catch (_: Exception) {} }
-        activeCalls.clear()
+        if (!keepOneShot) {
+            activeCalls.values.toList().forEach { try { it() } catch (_: Exception) {} }
+            activeCalls.clear()
+        }
         db.execSQL(
             "UPDATE authorization SET generation=generation+1, eligible_version=CASE WHEN ? THEN 0 ELSE eligible_version END, signed_out=? WHERE id=1",
             arrayOf(if (clearDisclosure) 1 else 0, if (signedOut) 1 else 0),
@@ -262,8 +287,8 @@ internal class DiagnosticsController internal constructor(
         db.delete("health_events", null, null)
         db.delete("attempts", null, null)
         db.delete("attempt_counts", null, null)
-        db.delete("feedback", null, null)
-        db.delete("outbox", null, null)
+        db.delete("outbox", if (keepOneShot) "one_shot=0" else null, null)
+        db.execSQL("DELETE FROM receipts WHERE sent=0 AND report_id NOT IN (SELECT report_id FROM outbox)")
     }
 
     /** Cheap hot-path hint: false only when collection is known to be off (UNKNOWN still records). */
@@ -273,8 +298,9 @@ internal class DiagnosticsController internal constructor(
         val db = database.writableDatabase
         db.beginTransaction()
         try {
-            pruneOutbox(db, System.currentTimeMillis())
-            pruneReceipts(db)
+            val now = clock.wall()
+            pruneOutbox(db, now)
+            pruneReceipts(db, now)
             state(db).also { db.setTransactionSuccessful() }
         } finally {
             db.endTransaction()
@@ -312,7 +338,9 @@ internal class DiagnosticsController internal constructor(
 
     fun setSharing(enabled: Boolean): State = mutate { db ->
         val old = authorization(db)
-        if (!enabled || old.preference == false) revoke(db, signedOut = old.signedOut)
+        // Off revokes. On after off starts a fresh generation, keeping queued problem reports.
+        if (!enabled) revoke(db, signedOut = old.signedOut)
+        else if (old.preference == false) revoke(db, signedOut = old.signedOut, keepOneShot = true)
         db.execSQL("UPDATE authorization SET preference=? WHERE id=1", arrayOf(if (enabled) 1 else 0))
     }
 
@@ -327,72 +355,44 @@ internal class DiagnosticsController internal constructor(
         db.execSQL("UPDATE receipts SET delete_requested=1")
         // A report queued for deletion must not subsequently be transmitted.
         db.execSQL("DELETE FROM outbox WHERE report_id IN (SELECT report_id FROM receipts WHERE delete_requested=1)")
-        // Never claimed means never transmitted: nothing exists server-side, so asking
-        // would only spend the server's unknown-report tombstone budget.
-        db.execSQL("DELETE FROM receipts WHERE delete_requested=1 AND last_claim IS NULL")
+        // Never transmitted means nothing exists server-side.
+        db.execSQL("DELETE FROM receipts WHERE delete_requested=1 AND sent=0")
     }
 
     /**
-     * An explicit one-shot authorizes only this feedback report, never stored history
-     * or an automatic-collection generation. Runs off-main.
+     * With automatic sharing on, the problem report carries every finished pending
+     * attempt, and [attemptRef] (a local attempt row) links the feedback to one of
+     * them. With sharing off, an explicit one-shot authorizes only this report: no
+     * history, no attempts, no collection generation. Runs off-main.
      */
     fun reportIssue(
         label: DiagnosticsReport.FeedbackLabel,
         offset: DiagnosticsReport.Offset?,
         authorizeOneShot: Boolean,
+        attemptRef: Long? = null,
     ): State = mutate { db ->
         val auth = authorization(db)
         val effective = state(db).effectiveCollection
         require(effective || authorizeOneShot)
         require(!auth.signedOut && auth.disclosure in 1..65535 && auth.origin != null && validOrigin(auth.origin))
-        val oneShot = !effective
-        val now = System.currentTimeMillis()
+        val feedback = DiagnosticsReport.Feedback(label, arrivalOffset = offset)
+        if (effective) {
+            checkNotNull(freeze(db, auth, headerSource(), feedback, attemptRef))
+            return@mutate
+        }
+        val now = clock.wall()
         pruneOutbox(db, now)
-        pruneReceipts(db)
-        val receiptCount = db.rawQuery("SELECT COUNT(*) FROM receipts", null).use { it.moveToFirst(); it.getInt(0) }
-        check(receiptCount < DiagnosticsDatabase.MAX_RECEIPTS)
+        pruneReceipts(db, now)
+        check(receiptCount(db) < DiagnosticsDatabase.MAX_RECEIPTS)
         val header = headerSource()
         val health = DiagnosticsReport.Health(Discovery.UNKNOWN, Registration.UNKNOWN, Cache.UNKNOWN, 0, 0, 0, false)
         val content = DiagnosticsReport.Content(
             auth.disclosure, header.appBuild, header.arrivalPolicyVersion, header.manufacturer,
-            header.androidApi, header.capabilities, health, emptyList(),
-            DiagnosticsReport.Feedback(label, arrivalOffset = offset),
+            header.androidApi, header.capabilities, health, emptyList(), feedback,
         )
-        val reportId = UUID.randomUUID().toString()
-        val capability = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        val encoded = Base64.encodeToString(capability, Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE)
-        val payload = DiagnosticsReport.serialize(reportId, encoded, content)
-        check(contentHasRoom(db, payload.size + 1024))
-        db.insertOrThrow("outbox", null, ContentValues().apply {
-            put("report_id", reportId); put("generation", auth.generation); put("captured_at", now)
-            put("expires_at", now + RETENTION_MS); put("payload", payload)
-            put("one_shot", if (oneShot) 1 else 0)
-            if (oneShot) put("one_shot_disclosure", auth.disclosure)
-            put("send_requested", 1)
-        })
-        db.insertOrThrow("receipts", null, ContentValues().apply {
-            put("report_id", reportId); put("capability", capability)
-            put("retain_until", now + RETENTION_MS + SERVER_EXPIRY_MS + 60 * 60 * 1000 + 60_000)
-            put("created_wall", now); put("created_elapsed", clock.elapsed()); put("created_boot", clock.boot())
-            retentionCredit(db)?.let { put("created_credit", it) }
-        })
+        insertReport(db, auth, now, now + RETENTION_MS, content, oneShot = true)
     }
 
-    /** Persist an immediate-work request; this never spends budget or claims delivery. */
-    fun sendNow(): State = mutate { db ->
-        val auth = authorization(db)
-        val effective = state(db).effectiveCollection
-        pruneOutbox(db, System.currentTimeMillis())
-        if (!auth.signedOut && auth.origin != null && validOrigin(auth.origin) && auth.disclosure > 0) {
-            db.execSQL(
-                "UPDATE outbox SET send_requested=1 WHERE generation=? AND " +
-                    "((one_shot=1 AND one_shot_disclosure=?) OR (one_shot=0 AND ?=1))",
-                arrayOf<Any>(auth.generation, auth.disclosure, if (effective) 1 else 0),
-            )
-        }
-    }
-
-    /** Private transport input; callers must never log or return its capabilities to Flutter. */
     /** Private request body for at most 32 capability pairs; never shown to Dart or logged. */
     internal class DeletionBatch(val reportIds: List<String>, private val body: ByteArray) {
         fun bytes(): ByteArray = body.clone()
@@ -524,72 +524,19 @@ internal class DiagnosticsController internal constructor(
     }
 
     private fun pruneOutbox(db: SQLiteDatabase, now: Long) {
-        db.delete("outbox", "expires_at IS NOT NULL AND (expires_at<=? OR captured_at>?)",
-            arrayOf(now.toString(), now.toString()))
+        db.delete("outbox", "expires_at<=? OR captured_at>?", arrayOf(now.toString(), now.toString()))
     }
 
-    /** A forward wall-clock jump alone can never establish receipt expiry. */
-    private fun pruneReceipts(db: SQLiteDatabase) {
-        val now = clock.wall()
-        val elapsed = clock.elapsed()
-        val boot = clock.boot()
-        if (now <= 0 || elapsed < 0) return
-        var high = now
-        var storedBoot = boot
-        var lastElapsed = elapsed
-        var total = 0L
-        var existing = false
-        db.rawQuery("SELECT high_wall,boot,last_elapsed,total_elapsed FROM retention_clock WHERE id=1", null).use {
-            if (it.moveToFirst()) {
-                existing = true
-                high = it.getLong(0); storedBoot = it.getInt(1); lastElapsed = it.getLong(2); total = it.getLong(3)
-            }
-        }
-        if (now < high) return
-        if (total < 0 || total > Long.MAX_VALUE / 2) return
-        if (boot >= 0 && existing) {
-            if (boot == storedBoot && elapsed >= lastElapsed) {
-                total += minOf(elapsed - lastElapsed, Long.MAX_VALUE / 2 - total)
-                lastElapsed = elapsed
-            } else if (storedBoot >= 0 && boot > storedBoot) {
-                total += minOf(elapsed, Long.MAX_VALUE / 2 - total)
-                storedBoot = boot
-                lastElapsed = elapsed
-            } else if (storedBoot < 0) {
-                storedBoot = boot
-                lastElapsed = elapsed
-            }
-        }
-        db.execSQL("INSERT OR REPLACE INTO retention_clock VALUES (1,?,?,?,?,?)",
-            arrayOf<Any>(now, storedBoot, lastElapsed, lastElapsed, total))
-        if (boot < 0) return
-        if (boot != storedBoot || elapsed < lastElapsed) return
-        // Legacy receipts or receipts created while the clock was uncertain start
-        // a fresh conservative retention interval from this first trusted reading.
-        db.execSQL("UPDATE receipts SET created_credit=? WHERE created_credit IS NULL", arrayOf(total))
-        val minLifetime = RETENTION_MS + SERVER_EXPIRY_MS + 60L * 60 * 1000 + 60_000
-        val expired = mutableListOf<String>()
-        db.rawQuery(
-            "SELECT r.report_id,r.retain_until,r.created_wall,r.created_credit FROM receipts r " +
-                "WHERE r.retain_until<=? AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.report_id=r.report_id)",
-            arrayOf(now.toString()),
-        ).use { c ->
-            while (c.moveToNext()) {
-                val createdWall = if (c.isNull(2)) 0L else c.getLong(2)
-                val duration = if (createdWall > 0 && c.getLong(1) >= createdWall)
-                    maxOf(minLifetime, c.getLong(1) - createdWall) else minLifetime
-                val since = c.getLong(3)
-                if (total >= since && total - since >= duration) expired.add(c.getString(0))
-            }
-        }
-        expired.forEach { db.delete("receipts", "report_id=?", arrayOf(it)) }
+    /**
+     * Wall clock only. A receipt goes once its report is no longer pending and either
+     * was never transmitted (nothing to delete server-side) or outlived the server copy.
+     */
+    private fun pruneReceipts(db: SQLiteDatabase, now: Long) {
+        db.execSQL(
+            "DELETE FROM receipts WHERE report_id NOT IN (SELECT report_id FROM outbox) AND (sent=0 OR retain_until<=?)",
+            arrayOf<Any>(now),
+        )
     }
-
-    private fun retentionCredit(db: SQLiteDatabase): Long? =
-        db.rawQuery("SELECT high_wall,boot,last_elapsed,total_elapsed FROM retention_clock WHERE id=1", null).use {
-            if (!it.moveToFirst() || clock.boot() < 0 || clock.boot() != it.getInt(1) ||
-                clock.wall() < it.getLong(0) || clock.elapsed() < it.getLong(2)) null else it.getLong(3)
-        }
 
     private fun pendingBytes(db: SQLiteDatabase): Long = db.rawQuery(
         "SELECT COALESCE((SELECT SUM(length(CAST(summary AS BLOB))+128) FROM attempts),0) + " +
@@ -614,7 +561,7 @@ internal class DiagnosticsController internal constructor(
     fun beginAttempt(token: Long, start: AttemptStart) {
         val sequence = queuedBegins.incrementAndGet()
         enqueueObservation(DropKind.ATTEMPT) { db, generation ->
-            val now = System.currentTimeMillis()
+            val now = clock.wall()
             pruneAttempts(db, now)
             val exists = db.rawQuery("SELECT 1 FROM attempts WHERE token=? AND generation=?",
                 arrayOf(token.toString(), generation.toString())).use { it.moveToFirst() }
@@ -652,7 +599,7 @@ internal class DiagnosticsController internal constructor(
 
     fun observeAttemptEvent(token: Long, event: DiagnosticsReport.Event) {
         enqueueObservation(DropKind.EVENT) { db, generation ->
-            pruneAttempts(db, System.currentTimeMillis())
+            pruneAttempts(db, clock.wall())
             db.rawQuery(
                 "SELECT id, finished FROM attempts WHERE token=? AND generation=?",
                 arrayOf(token.toString(), generation.toString()),
@@ -679,7 +626,7 @@ internal class DiagnosticsController internal constructor(
 
     fun finishAttempt(token: Long, outcome: DiagnosticsReport.Outcome, notification: DiagnosticsReport.Notification) {
         enqueueObservation(DropKind.EVENT) { db, generation ->
-            pruneAttempts(db, System.currentTimeMillis())
+            pruneAttempts(db, clock.wall())
             db.update("attempts", ContentValues().apply {
                 put("outcome", outcome.name.lowercase(java.util.Locale.ROOT))
                 put("notification", notification.name.lowercase(java.util.Locale.ROOT))
@@ -687,64 +634,6 @@ internal class DiagnosticsController internal constructor(
             }, "token=? AND generation=? AND finished=0", arrayOf(token.toString(), generation.toString()))
         }
     }
-
-    data class AttemptBatch(
-        val attempts: JSONArray,
-        val observedAttempts: Int,
-        val droppedAttempts: Int,
-        val droppedEvents: Int,
-        val incomplete: Boolean,
-    )
-
-    /** Caller must be off the main thread. Each projection receives new report-scoped IDs. */
-    fun selectAttemptBatch(finishedOnly: Boolean = false): AttemptBatch = synchronized(lock) {
-        val db = database.readableDatabase
-        val auth = authorization(db)
-        if (!state(db).effectiveCollection) return@synchronized AttemptBatch(JSONArray(), 0, 0, 0, false)
-        val now = System.currentTimeMillis()
-        val result = JSONArray()
-        var droppedEvents = 0
-        var incomplete = false
-        db.rawQuery(
-            "SELECT id, summary, outcome, notification, incomplete, finished, dropped_events FROM attempts " +
-                "WHERE generation=? AND captured_at>=? AND captured_at<=? " +
-                (if (finishedOnly) "AND finished=1 " else "") + "ORDER BY id LIMIT 32",
-            arrayOf(auth.generation.toString(), (now - RETENTION_MS).toString(), now.toString()),
-        ).use { rows ->
-            while (rows.moveToNext()) {
-                val id = rows.getLong(0)
-                val item = JSONObject(rows.getString(1))
-                    .put("attemptId", UUID.randomUUID().toString())
-                    .put("outcome", rows.getString(2)).put("notification", rows.getString(3))
-                    .put("incomplete", rows.getInt(4) != 0 || rows.getInt(5) == 0)
-                incomplete = incomplete || item.getBoolean("incomplete")
-                droppedEvents = (droppedEvents + rows.getInt(6)).coerceAtMost(65535)
-                val events = JSONArray()
-                db.rawQuery("SELECT payload FROM attempt_events WHERE attempt_id=? ORDER BY seq", arrayOf(id.toString())).use { cursor ->
-                    while (cursor.moveToNext()) events.put(JSONObject(cursor.getString(0)))
-                }
-                result.put(item.put("events", events))
-            }
-        }
-        var observed = result.length()
-        var dropped = 0
-        db.rawQuery(
-            "SELECT MIN(65535,SUM(observed)), MIN(65535,SUM(dropped)), MIN(65535,SUM(dropped_events)), MAX(incomplete) " +
-                "FROM attempt_counts WHERE generation=? AND captured_at>=? AND captured_at<=?",
-            arrayOf(auth.generation.toString(), (now - RETENTION_MS).toString(), now.toString()),
-        ).use {
-            if (it.moveToFirst() && !it.isNull(0)) {
-                observed = it.getInt(0)
-                dropped = it.getInt(1)
-                droppedEvents = (droppedEvents + it.getInt(2)).coerceAtMost(65535)
-                incomplete = incomplete || it.getInt(3) != 0
-            }
-        }
-        AttemptBatch(result, maxOf(observed, (result.length() + dropped).coerceAtMost(65535)),
-            dropped, droppedEvents, incomplete || dropped > 0 || droppedEvents > 0)
-    }
-
-    fun selectAttempts(): JSONArray = selectAttemptBatch().attempts
 
     data class ReportHeader(
         val appBuild: Int,
@@ -754,11 +643,170 @@ internal class DiagnosticsController internal constructor(
         val capabilities: DiagnosticsReport.Capabilities,
     )
 
+    private fun receiptCount(db: SQLiteDatabase): Int =
+        db.rawQuery("SELECT COUNT(*) FROM receipts", null).use { it.moveToFirst(); it.getInt(0) }
+
+    private fun encode(capability: ByteArray): String =
+        Base64.encodeToString(capability, Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE)
+
+    /** Immutable payload and its privacy receipt commit together. */
+    private fun insertReport(
+        db: SQLiteDatabase,
+        auth: Authorization,
+        now: Long,
+        expiresAt: Long,
+        content: DiagnosticsReport.Content,
+        oneShot: Boolean = false,
+        reportId: String = UUID.randomUUID().toString(),
+        capability: ByteArray = ByteArray(32).also { SecureRandom().nextBytes(it) },
+    ): String {
+        val payload = DiagnosticsReport.serialize(reportId, encode(capability), content)
+        check(contentHasRoom(db, payload.size + 1024))
+        db.insertOrThrow("outbox", null, ContentValues().apply {
+            put("report_id", reportId); put("generation", auth.generation); put("captured_at", now)
+            put("expires_at", expiresAt); put("payload", payload); put("attempt_count", content.attempts.size)
+            put("one_shot", if (oneShot) 1 else 0)
+            if (oneShot) put("one_shot_disclosure", auth.disclosure)
+        })
+        db.insertOrThrow("receipts", null, ContentValues().apply {
+            put("report_id", reportId); put("capability", capability); put("retain_until", now + RECEIPT_MS)
+        })
+        return reportId
+    }
+
+    private class Selected(val id: Long, val capturedAt: Long, val attempt: DiagnosticsReport.Attempt, val droppedEvents: Int)
+
     /**
-     * Runs off-main. Selection, immutable payload, receipt and observation consumption
-     * commit together; no sender or claim is implemented here.
+     * Packages every finished pending attempt, the latest health and the drop counters
+     * into one report; a second report holds what did not fit in 1 MiB. Each call gets
+     * new report-scoped IDs. Returns null when there is nothing to report or no
+     * receipt capacity. Caller holds the lock and a transaction.
      */
-    fun freezePendingReport(header: ReportHeader): String? = synchronized(lock) {
+    private fun freeze(
+        db: SQLiteDatabase,
+        auth: Authorization,
+        header: ReportHeader,
+        feedback: DiagnosticsReport.Feedback? = null,
+        attemptRef: Long? = null,
+    ): String? {
+        val now = clock.wall()
+        val boot = clock.boot()
+        val elapsed = clock.elapsed()
+        if (boot >= 0 && elapsed >= 0) {
+            db.execSQL(
+                "UPDATE attempts SET finished=1,incomplete=1,outcome='incomplete' " +
+                    "WHERE generation=? AND finished=0 AND boot>=0 AND " +
+                    "(boot<>? OR (boot=? AND deadline_elapsed IS NOT NULL AND deadline_elapsed<=?))",
+                arrayOf<Any>(auth.generation, boot, boot, elapsed),
+            )
+        }
+        pruneAttempts(db, now)
+        db.delete("health_events", "captured_at < ? OR captured_at > ?",
+            arrayOf((now - RETENTION_MS).toString(), now.toString()))
+        pruneOutbox(db, now)
+        pruneReceipts(db, now)
+        if (receiptCount(db) >= DiagnosticsDatabase.MAX_RECEIPTS) return null
+
+        val generation = auth.generation.toString()
+        val window = arrayOf(generation, (now - RETENTION_MS).toString(), now.toString())
+        val rows = mutableListOf<Selected>()
+        db.rawQuery(
+            "SELECT id, captured_at, summary, outcome, notification, incomplete, dropped_events FROM attempts " +
+                "WHERE generation=? AND captured_at>=? AND captured_at<=? AND finished=1 " +
+                "ORDER BY id LIMIT ${DiagnosticsReport.MAX_ATTEMPTS}",
+            window,
+        ).use { c ->
+            while (c.moveToNext()) {
+                val events = JSONArray()
+                db.rawQuery("SELECT payload FROM attempt_events WHERE attempt_id=? ORDER BY seq", arrayOf(c.getLong(0).toString()))
+                    .use { e -> while (e.moveToNext()) events.put(JSONObject(e.getString(0))) }
+                val stored = JSONObject(c.getString(2)).put("outcome", c.getString(3))
+                    .put("notification", c.getString(4)).put("incomplete", c.getInt(5) != 0).put("events", events)
+                val attempt = DiagnosticsReport.attemptFromStored(
+                    stored, UUID.randomUUID().toString(), DiagnosticsReport.startedOffsetSeconds(now, c.getLong(1)),
+                )
+                rows.add(Selected(c.getLong(0), c.getLong(1), attempt, c.getInt(6)))
+            }
+        }
+        var earliest = rows.minOfOrNull { it.capturedAt } ?: now
+        var countedDrops = 0
+        var countedDroppedEvents = 0
+        var countedIncomplete = false
+        db.rawQuery(
+            "SELECT MIN(65535,COALESCE(SUM(dropped),0)), MIN(65535,COALESCE(SUM(dropped_events),0)), " +
+                "COALESCE(MAX(incomplete),0), MIN(captured_at) FROM attempt_counts " +
+                "WHERE generation=? AND captured_at>=? AND captured_at<=?",
+            window,
+        ).use {
+            it.moveToFirst()
+            countedDrops = it.getInt(0)
+            countedDroppedEvents = it.getInt(1)
+            countedIncomplete = it.getInt(2) != 0
+            if (!it.isNull(3)) earliest = minOf(earliest, it.getLong(3))
+        }
+        val health = db.rawQuery(
+            "SELECT discovery, registration, cache, incomplete, captured_at FROM health_events " +
+                "WHERE generation=? AND legacy_code IS NULL ORDER BY id DESC LIMIT 1",
+            arrayOf(generation),
+        ).use { c ->
+            if (!c.moveToFirst()) null else {
+                earliest = minOf(earliest, c.getLong(4))
+                listOf(c.getString(0), c.getString(1), c.getString(2)) to (c.getInt(3) != 0)
+            }
+        }
+        if (rows.isEmpty() && health == null && feedback == null && !countedIncomplete &&
+            countedDrops == 0 && countedDroppedEvents == 0
+        ) return null
+
+        val reportId = UUID.randomUUID().toString()
+        val capability = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        var included = rows.size
+        var content: DiagnosticsReport.Content
+        while (true) {
+            val selected = rows.take(included)
+            val droppedEvents = (countedDroppedEvents + selected.sumOf { it.droppedEvents }).coerceAtMost(65535)
+            val linked = attemptRef?.let { ref -> selected.firstOrNull { it.id == ref }?.attempt?.attemptId }
+            content = DiagnosticsReport.Content(
+                auth.disclosure, header.appBuild, header.arrivalPolicyVersion, header.manufacturer,
+                header.androidApi, header.capabilities,
+                DiagnosticsReport.Health(
+                    health?.let { Discovery.entries.first { d -> d.wire == it.first[0] } } ?: Discovery.UNKNOWN,
+                    health?.let { Registration.entries.first { r -> r.wire == it.first[1] } } ?: Registration.UNKNOWN,
+                    health?.let { Cache.entries.first { c -> c.wire == it.first[2] } } ?: Cache.UNKNOWN,
+                    (included + countedDrops).coerceAtMost(65535), countedDrops, droppedEvents,
+                    countedIncomplete || countedDrops > 0 || droppedEvents > 0 || health?.second == true ||
+                        selected.any { it.attempt.incomplete } || included < rows.size,
+                ),
+                selected.map { it.attempt },
+                feedback?.copy(attemptId = linked),
+            )
+            try {
+                DiagnosticsReport.serialize(reportId, encode(capability), content)
+                break
+            } catch (e: IllegalArgumentException) {
+                // Over 1 MiB: what does not fit stays for the next report.
+                if (included == 0) throw e
+                included--
+            }
+        }
+        rows.take(included).forEach { db.delete("attempts", "id=?", arrayOf(it.id.toString())) }
+        db.delete("health_events", "generation=?", arrayOf(generation))
+        db.delete("attempt_counts", "generation=?", arrayOf(generation))
+        return insertReport(db, auth, now, minOf(now, earliest) + RETENTION_MS, content,
+            reportId = reportId, capability = capability)
+    }
+
+    /**
+     * Runs off-main. Freezes everything pending, one transaction per report, and
+     * returns how many reports it made: one, unless 1 MiB forced a split.
+     */
+    fun freezePendingReports(header: ReportHeader): Int {
+        var count = 0
+        while (freezeOne(header) != null) count++
+        return count
+    }
+
+    private fun freezeOne(header: ReportHeader): String? = synchronized(lock) {
         val db = database.writableDatabase
         db.beginTransaction()
         var flushed: Drops? = null
@@ -767,310 +815,98 @@ internal class DiagnosticsController internal constructor(
             val auth = authorization(db)
             if (!state(db).effectiveCollection) return@synchronized null
             flushed = flushDrops(db, auth.generation)
-            val now = System.currentTimeMillis()
-            val boot = clock.boot()
-            val elapsed = clock.elapsed()
-            if (boot >= 0 && elapsed >= 0) {
-                db.execSQL(
-                    "UPDATE attempts SET finished=1,incomplete=1,outcome='incomplete' " +
-                        "WHERE generation=? AND finished=0 AND boot>=0 AND " +
-                        "(boot<>? OR (boot=? AND deadline_elapsed IS NOT NULL AND deadline_elapsed<=?))",
-                    arrayOf<Any>(auth.generation, boot, boot, elapsed),
-                )
+            freeze(db, auth, header).also {
+                db.setTransactionSuccessful()
+                committed = true
             }
-            pruneAttempts(db, now)
-            db.delete("health_events", "captured_at < ? OR captured_at > ?",
-                arrayOf((now - RETENTION_MS).toString(), now.toString()))
-            pruneOutbox(db, now)
-            pruneReceipts(db)
-            val receiptCount = db.rawQuery("SELECT COUNT(*) FROM receipts", null).use { it.moveToFirst(); it.getInt(0) }
-            if (receiptCount >= DiagnosticsDatabase.MAX_RECEIPTS) return@synchronized null
-
-            val args = arrayOf(auth.generation.toString(), (now - RETENTION_MS).toString(), now.toString())
-            val ids = mutableListOf<Long>()
-            var earliest = now
-            db.rawQuery(
-                "SELECT id, captured_at FROM attempts WHERE generation=? AND captured_at>=? AND captured_at<=? AND finished=1 ORDER BY id LIMIT 32",
-                args,
-            ).use { c -> while (c.moveToNext()) { ids.add(c.getLong(0)); earliest = minOf(earliest, c.getLong(1)) } }
-            val batch = selectAttemptBatch(finishedOnly = true)
-            db.rawQuery(
-                "SELECT MIN(captured_at) FROM attempt_counts WHERE generation=? AND captured_at>=? AND captured_at<=?",
-                args,
-            ).use { if (it.moveToFirst() && !it.isNull(0)) earliest = minOf(earliest, it.getLong(0)) }
-            val attempts = (0 until batch.attempts.length()).map {
-                DiagnosticsReport.attemptFromStored(batch.attempts.getJSONObject(it))
-            }.toMutableList()
-            check(ids.size == attempts.size)
-            val latestHealth = db.rawQuery(
-                "SELECT discovery, registration, cache, incomplete, captured_at FROM health_events WHERE generation=? ORDER BY id DESC LIMIT 1",
-                arrayOf(auth.generation.toString()),
-            ).use { c ->
-                if (!c.moveToFirst()) null else {
-                    earliest = minOf(earliest, c.getLong(4))
-                    listOf(c.getString(0), c.getString(1), c.getString(2), c.getInt(3).toString())
-                }
-            }
-            if (attempts.isEmpty() && latestHealth == null && !batch.incomplete) return@synchronized null
-            val hadIncompleteHealth = db.rawQuery(
-                "SELECT MIN(captured_at), MAX(incomplete) FROM health_events WHERE generation=?",
-                arrayOf(auth.generation.toString()),
-            ).use {
-                it.moveToFirst()
-                if (!it.isNull(0)) earliest = minOf(earliest, it.getLong(0))
-                !it.isNull(1) && it.getInt(1) != 0
-            }
-            val reportId = UUID.randomUUID().toString()
-            val capability = ByteArray(32).also { SecureRandom().nextBytes(it) }
-            val encodedCapability = Base64.encodeToString(capability, Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE)
-            var trimmed = false
-            var payload: ByteArray
-            while (true) {
-                var selectedDroppedEvents = db.rawQuery(
-                    "SELECT MIN(65535,COALESCE(SUM(dropped_events),0)) FROM attempt_counts WHERE generation=? AND captured_at>=? AND captured_at<=?", args,
-                ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
-                ids.take(attempts.size).forEach { id ->
-                    db.rawQuery("SELECT dropped_events FROM attempts WHERE id=?", arrayOf(id.toString())).use {
-                        check(it.moveToFirst())
-                        selectedDroppedEvents = (selectedDroppedEvents + it.getInt(0)).coerceAtMost(65535)
-                    }
-                }
-                val health = DiagnosticsReport.Health(
-                    latestHealth?.let { Discovery.valueOf(it[0].uppercase(java.util.Locale.ROOT)) } ?: Discovery.UNKNOWN,
-                    latestHealth?.let { Registration.valueOf(it[1].uppercase(java.util.Locale.ROOT)) } ?: Registration.UNKNOWN,
-                    latestHealth?.let { Cache.valueOf(it[2].uppercase(java.util.Locale.ROOT)) } ?: Cache.UNKNOWN,
-                    (attempts.size + batch.droppedAttempts).coerceAtMost(65535),
-                    batch.droppedAttempts, selectedDroppedEvents,
-                    batch.incomplete || hadIncompleteHealth || trimmed,
-                )
-                val content = DiagnosticsReport.Content(
-                    auth.disclosure, header.appBuild, header.arrivalPolicyVersion, header.manufacturer,
-                    header.androidApi, header.capabilities, health, attempts,
-                )
-                try {
-                    payload = DiagnosticsReport.serialize(reportId, encodedCapability, content)
-                    break
-                } catch (e: IllegalArgumentException) {
-                    if (attempts.isEmpty()) throw e
-                    attempts.removeAt(attempts.lastIndex)
-                    trimmed = true
-                }
-            }
-            // Retain trimmed attempts for a later report; no outcome-specific sampling.
-            ids.take(attempts.size).forEach { db.delete("attempts", "id=?", arrayOf(it.toString())) }
-            db.delete("health_events", "generation=?", arrayOf(auth.generation.toString()))
-            db.delete("attempt_counts", "generation=?", arrayOf(auth.generation.toString()))
-            if (!contentHasRoom(db, payload.size + 1024)) return@synchronized null
-            db.insertOrThrow("outbox", null, ContentValues().apply {
-                put("report_id", reportId); put("generation", auth.generation); put("captured_at", now)
-                put("expires_at", minOf(now + RETENTION_MS, earliest + RETENTION_MS)); put("payload", payload)
-            })
-            db.insertOrThrow("receipts", null, ContentValues().apply {
-                put("report_id", reportId); put("capability", capability)
-                put("retain_until", now + RETENTION_MS + SERVER_EXPIRY_MS + 60 * 60 * 1000 + 60_000)
-                put("created_wall", now); put("created_elapsed", clock.elapsed()); put("created_boot", clock.boot())
-                retentionCredit(db)?.let { put("created_credit", it) }
-            })
-            db.setTransactionSuccessful()
-            committed = true
-            reportId
         } finally {
             db.endTransaction()
             if (committed) consumeDrops(flushed)
         }
     }
 
-    /** A defensive copy of unexpired frozen bytes, for a future serialized claim implementation. */
-    internal fun pendingReportBytes(reportId: String): ByteArray? = synchronized(lock) {
-        val now = System.currentTimeMillis()
-        val db = database.writableDatabase
-        pruneOutbox(db, now)
-        db.rawQuery(
-            "SELECT payload FROM outbox WHERE report_id=? AND captured_at<=? AND expires_at>?",
-            arrayOf(reportId, now.toString(), now.toString()),
-        ).use { if (it.moveToFirst()) it.getBlob(0)?.clone() else null }
-    }
-
-    internal class ReportClaim(
-        val reportId: String,
-        internal val leaseId: String,
-        internal val issuedWallMillis: Long,
-        internal val issuedElapsedMillis: Long,
-        internal val boot: Int,
-        internal val process: String,
-        val deadlineWallMillis: Long,
-        val deadlineElapsedMillis: Long,
-        private val frozenBytes: ByteArray,
-    ) {
+    internal class ReportClaim(val reportId: String, private val frozenBytes: ByteArray) {
         fun bytes(): ByteArray = frozenBytes.clone()
     }
 
-    internal enum class ClaimResult { RETRY, TERMINAL }
+    enum class Sendable { NONE, PAUSED, LIMITED, READY }
+
+    private class Candidate(val reportId: String, val payload: ByteArray, val counted: Boolean)
+
+    private fun claimableArgs(auth: Authorization, effective: Boolean, now: Long) = arrayOf(
+        now.toString(), now.toString(), auth.disclosure.toString(), auth.generation.toString(), if (effective) "1" else "0",
+    )
+
+    /** Read-only. The first sendable report, oldest first; a report already counted needs no budget. */
+    private fun next(db: SQLiteDatabase, now: Long): Pair<Sendable, Candidate?> {
+        val auth = authorization(db)
+        val effective = state(db).effectiveCollection
+        val pending = db.rawQuery("SELECT 1 FROM outbox LIMIT 1", null).use { it.moveToFirst() }
+        if (auth.signedOut || auth.disclosure == 0 || auth.origin == null || !validOrigin(auth.origin)) {
+            return (if (pending) Sendable.PAUSED else Sendable.NONE) to null
+        }
+        val free = claimTimes(db, now).size < BUDGET
+        var any = false
+        db.rawQuery(
+            "SELECT o.report_id, o.payload, EXISTS (SELECT 1 FROM budget_claims b WHERE b.report_id=o.report_id) " +
+                "$CLAIMABLE ORDER BY o.captured_at, o.rowid",
+            claimableArgs(auth, effective, now),
+        ).use { c ->
+            while (c.moveToNext()) {
+                any = true
+                val counted = c.getInt(2) != 0
+                if (counted || free) return Sendable.READY to Candidate(c.getString(0), c.getBlob(1), counted)
+            }
+        }
+        return when {
+            any -> Sendable.LIMITED
+            pending -> Sendable.PAUSED
+            else -> Sendable.NONE
+        } to null
+    }
+
+    /** Lets the uploader skip App Check (Play Integrity) when nothing could be claimed. */
+    internal fun sendable(): Sendable = synchronized(lock) { next(database.readableDatabase, clock.wall()).first }
 
     /**
-     * Grant exactly one prospective HTTP transmission. Token acquisition must happen
-     * before this call. Each retry, including an auth refresh retry, needs a new claim.
+     * Grant one prospective HTTP transmission and mark the receipt as possibly sent.
+     * A new report spends one unit of the 24 h budget; claiming it again does not.
+     * Token acquisition must happen before this call.
      */
-    internal fun claimNextReport(onlyReportId: String? = null): ReportClaim? = synchronized(lock) {
+    internal fun claimNextReport(): ReportClaim? = synchronized(lock) {
         val db = database.writableDatabase
         db.beginTransaction()
         try {
-            val auth = authorization(db)
-            val effective = state(db).effectiveCollection
-            if (auth.signedOut || auth.disclosure == 0 || auth.origin == null || !validOrigin(auth.origin)) return@synchronized null
-            if (!effective) {
-                val hasOneShot = db.rawQuery(
-                    "SELECT 1 FROM outbox WHERE generation=? AND one_shot=1 AND one_shot_disclosure=? LIMIT 1",
-                    arrayOf(auth.generation.toString(), auth.disclosure.toString()),
-                ).use { it.moveToFirst() }
-                if (!hasOneShot) return@synchronized null
-            }
             val now = clock.wall()
-            val elapsed = clock.elapsed()
-            val boot = clock.boot()
-            val process = clock.process()
-            val processStart = clock.processStartElapsed()
-            if (now <= 0 || elapsed < 0) return@synchronized null
-
-            var window = now
-            var high = now
-            var count = 0
-            var baselineBoot = boot
-            var baselineElapsed = elapsed
-            var hasBudget = false
-            db.rawQuery("SELECT window_start, high_wall, count, boot, boot_start_elapsed FROM transmission_budget WHERE id=1", null).use {
-                if (it.moveToFirst()) {
-                    hasBudget = true
-                    window = it.getLong(0); high = it.getLong(1); count = it.getInt(2)
-                    baselineBoot = it.getInt(3); baselineElapsed = it.getLong(4)
-                }
-            }
-            // A backwards wall clock cannot reopen a budget or reclaim an old claim.
-            if (now < high) return@synchronized null
-            if (boot != baselineBoot) {
-                baselineBoot = boot
-                baselineElapsed = elapsed
-            } else if (elapsed < baselineElapsed) {
-                // Unknown reboot or invalid monotonic clock: start a new conservative baseline.
-                baselineElapsed = elapsed
-            }
-            if (boot >= 0 && now - window >= DAY_MS &&
-                elapsed - baselineElapsed >= DAY_MS
-            ) {
-                window = now
-                count = 0
-                baselineElapsed = elapsed
-            }
-            high = now
-            val budget = ContentValues().apply {
-                put("id", 1); put("window_start", window); put("high_wall", high); put("count", count)
-                put("boot", baselineBoot); put("boot_start_elapsed", baselineElapsed)
-            }
-            if (hasBudget) db.update("transmission_budget", budget, "id=1", null)
-            else db.insertOrThrow("transmission_budget", null, budget)
-            if (count >= 8) {
-                db.setTransactionSuccessful()
-                return@synchronized null
-            }
-
             pruneOutbox(db, now)
-            val candidates = db.rawQuery(
-                """SELECT o.report_id, o.payload, o.expires_at, o.lease_id, o.lease_boot,
-                    o.lease_until_elapsed, o.lease_until_wall, o.lease_process $CLAIMABLE """ +
-                    (if (onlyReportId == null) "" else "AND o.report_id=? ") +
-                    "ORDER BY o.captured_at, o.rowid",
-                claimableArgs(auth, effective, now) +
-                    (if (onlyReportId == null) emptyArray() else arrayOf(onlyReportId)),
-            )
-            var reportId: String? = null
-            var bytes: ByteArray? = null
-            var expiry = 0L
-            candidates.use { c ->
-                while (c.moveToNext()) {
-                    val available = c.isNull(3) ||
-                        (!c.isNull(4) && boot >= 0 && c.getInt(4) >= 0 && boot != c.getInt(4)) ||
-                        ((c.isNull(7) || c.getString(7) != process) && processStart >= 0 &&
-                            elapsed >= processStart && elapsed - processStart >= HTTP_DEADLINE_MS) ||
-                        (!c.isNull(5) && !c.isNull(6) && elapsed >= c.getLong(5) && now >= c.getLong(6))
-                    if (available) {
-                        reportId = c.getString(0); bytes = c.getBlob(1); expiry = c.getLong(2)
-                        break
-                    }
+            pruneReceipts(db, now)
+            db.delete("budget_claims", "claimed_at<=? OR claimed_at>?",
+                arrayOf((now - DAY_MS).toString(), (now + CLOCK_SKEW_MS).toString()))
+            val candidate = next(db, now).second
+            if (candidate != null) {
+                if (!candidate.counted) {
+                    db.insertOrThrow("budget_claims", null, ContentValues().apply {
+                        put("report_id", candidate.reportId); put("claimed_at", now)
+                    })
                 }
+                check(db.update("receipts", ContentValues().apply { put("sent", 1) },
+                    "report_id=? AND delete_requested=0", arrayOf(candidate.reportId)) == 1)
             }
-            if (reportId == null || bytes == null) {
-                db.setTransactionSuccessful()
-                return@synchronized null
-            }
-            val wallDeadline = minOf(now + HTTP_DEADLINE_MS, expiry)
-            val elapsedDeadline = elapsed + (wallDeadline - now)
-            if (wallDeadline <= now) {
-                db.setTransactionSuccessful()
-                return@synchronized null
-            }
-            val lease = UUID.randomUUID().toString()
-            db.execSQL(
-                "UPDATE outbox SET lease_id=?, lease_boot=?, lease_until_elapsed=?, lease_until_wall=?, lease_process=? WHERE report_id=?",
-                arrayOf<Any?>(lease, boot, elapsedDeadline, wallDeadline, process, reportId),
-            )
-            check(db.update("receipts", ContentValues().apply { put("last_claim", lease) },
-                "report_id=? AND delete_requested=0", arrayOf(reportId)) == 1)
-            // Anchoring the window to the latest transmission is deliberately more
-            // conservative than a calendar-day reset and prevents boundary bursts.
-            db.execSQL("UPDATE transmission_budget SET count=count+1, window_start=?, boot=?, boot_start_elapsed=? WHERE id=1",
-                arrayOf<Any>(now, boot, elapsed))
             db.setTransactionSuccessful()
-            ReportClaim(reportId!!, lease, now, elapsed, boot, process, wallDeadline, elapsedDeadline, bytes!!.clone())
+            candidate?.let { ReportClaim(it.reportId, it.payload) }
         } finally {
             db.endTransaction()
         }
     }
 
-    private fun claimableArgs(auth: Authorization, effective: Boolean, now: Long) = arrayOf(
-        auth.generation.toString(), now.toString(), now.toString(),
-        (now + SERVER_EXPIRY_MS + 60 * 60 * 1000 + 60_000).toString(),
-        auth.disclosure.toString(), if (effective) "1" else "0",
-    )
-
-    /**
-     * Read-only: no lease, budget or pruning. Lets the uploader skip App Check (Play
-     * Integrity) entirely when nothing could be claimed, e.g. while sharing is off.
-     */
-    internal fun hasClaimableReport(): Boolean = synchronized(lock) {
-        val db = database.readableDatabase
-        val auth = authorization(db)
-        val effective = state(db).effectiveCollection
-        val now = clock.wall()
-        if (auth.signedOut || auth.disclosure == 0 || auth.origin == null || !validOrigin(auth.origin) || now <= 0) {
-            return@synchronized false
-        }
-        db.rawQuery("SELECT 1 $CLAIMABLE LIMIT 1", claimableArgs(auth, effective, now)).use { it.moveToFirst() }
-    }
-
     /** Check immediately before opening the socket; revocation and expiry fail closed. */
-    internal fun canStartClaim(claim: ReportClaim): Boolean = synchronized(lock) {
+    private fun canStartClaim(claim: ReportClaim): Boolean {
         val db = database.readableDatabase
-        val wall = clock.wall()
-        val elapsed = clock.elapsed()
-        val boot = clock.boot()
         val auth = authorization(db)
         val effective = state(db).effectiveCollection
-        if (auth.signedOut || auth.disclosure == 0 || auth.origin == null || !validOrigin(auth.origin) ||
-            wall < claim.issuedWallMillis || wall >= claim.deadlineWallMillis ||
-            elapsed < claim.issuedElapsedMillis || elapsed >= claim.deadlineElapsedMillis ||
-            clock.process() != claim.process ||
-            (claim.boot >= 0 && boot != claim.boot)
-        ) return@synchronized false
-        val highWall = db.rawQuery("SELECT high_wall FROM transmission_budget WHERE id=1", null)
-            .use { if (it.moveToFirst()) it.getLong(0) else return@synchronized false }
-        if (wall < highWall) return@synchronized false
-        db.rawQuery(
-            "SELECT 1 FROM outbox o JOIN receipts r ON r.report_id=o.report_id " +
-                "WHERE o.report_id=? AND o.lease_id=? AND r.delete_requested=0 AND o.generation=? " +
-                "AND ((o.one_shot=1 AND o.one_shot_disclosure=?) OR (o.one_shot=0 AND CAST(? AS INTEGER)=1))",
-            arrayOf(claim.reportId, claim.leaseId, auth.generation.toString(), auth.disclosure.toString(),
-                if (effective) "1" else "0"),
-        ).use { it.moveToFirst() }
+        if (auth.signedOut || auth.disclosure == 0 || auth.origin == null || !validOrigin(auth.origin)) return false
+        return db.rawQuery("SELECT 1 $CLAIMABLE AND o.report_id=?",
+            claimableArgs(auth, effective, clock.wall()) + claim.reportId).use { it.moveToFirst() }
     }
 
     /** Build-time public origin; independent of sign-in, consent or Dart configuration. */
@@ -1084,27 +920,18 @@ internal class DiagnosticsController internal constructor(
     /** Register before the final authorization check, so revocation can cancel even before execute. */
     internal fun attachClaimCall(claim: ReportClaim, cancel: () -> Unit): Boolean = synchronized(lock) {
         if (!canStartClaim(claim)) return@synchronized false
-        activeCalls[claim.leaseId] = cancel
+        activeCalls[claim.reportId] = cancel
         true
     }
 
     internal fun detachClaimCall(claim: ReportClaim) = synchronized(lock) {
-        activeCalls.remove(claim.leaseId)
+        activeCalls.remove(claim.reportId)
         Unit
     }
 
-    /** Call only after the HTTP call has ended; a retry always requires another claim. */
-    internal fun completeClaim(claim: ReportClaim, result: ClaimResult): Unit = synchronized(lock) {
-        val db = database.writableDatabase
-        if (result == ClaimResult.TERMINAL) {
-            db.delete("outbox", "report_id=? AND lease_id=?", arrayOf(claim.reportId, claim.leaseId))
-        } else {
-            db.execSQL(
-                "UPDATE outbox SET lease_id=NULL, lease_boot=NULL, lease_until_elapsed=NULL, lease_until_wall=NULL, lease_process=NULL WHERE report_id=? AND lease_id=?",
-                arrayOf(claim.reportId, claim.leaseId),
-            )
-        }
-        Unit
+    /** Invalid, oversized or conflicting content: drop the upload, keep the receipt. */
+    internal fun dropClaim(claim: ReportClaim): Unit = synchronized(lock) {
+        database.writableDatabase.delete("outbox", "report_id=?", arrayOf(claim.reportId))
     }
 
     /** The transport must verify the ACK schema before calling this method. */
@@ -1113,28 +940,39 @@ internal class DiagnosticsController internal constructor(
         val db = database.writableDatabase
         db.beginTransaction()
         try {
-            val receipt = ContentValues().apply { put("server_expiry_seconds", expiryEpochSeconds) }
-            if (db.update("receipts", receipt, "report_id=? AND last_claim=?", arrayOf(reportId, claim.leaseId)) != 1) {
-                return@synchronized false
-            }
-            // Preserve the larger lost-ACK horizon and avoid shortening deletion capability retention.
+            val sent = db.rawQuery("SELECT 1 FROM receipts WHERE report_id=? AND sent=1", arrayOf(reportId))
+                .use { it.moveToFirst() }
+            if (!sent) return@synchronized false
+            // Keep the capability until the server's own expiry plus its cleanup hour.
             db.execSQL(
                 "UPDATE receipts SET retain_until=MAX(retain_until, ?) WHERE report_id=?",
                 arrayOf<Any>(expiryEpochSeconds * 1000 + 60L * 60 * 1000, reportId),
             )
-            db.delete("outbox", "report_id=? AND lease_id=?", arrayOf(reportId, claim.leaseId))
+            db.delete("outbox", "report_id=?", arrayOf(reportId))
             db.setTransactionSuccessful()
             true
         } finally {
             db.endTransaction()
         }
     }
+
+    /** Shown as `sending` while a run is transmitting in this process. */
+    internal fun setSending(value: Boolean) { sending = value }
+
+    /** Persists how the last upload run ended; null [failure] means everything sent. */
+    internal fun recordUpload(failure: FailureReason?): Unit = synchronized(lock) {
+        database.writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO upload_outcome (id, state, finished_at, failure_reason) VALUES (1,?,?,?)",
+            arrayOf<Any?>(if (failure == null) "sent" else "failed", clock.wall(), failure?.name),
+        )
+    }
+
     fun observeLegacy(event: ArrivalDiagnostics.Event) = recordLegacy(event.name)
     fun observeLegacy(outcome: DwellOutcome) = recordLegacy("OUTCOME_${outcome.name}")
 
     private fun recordLegacy(code: String) {
         enqueueObservation(DropKind.HEALTH) { db, generation ->
-            val now = System.currentTimeMillis()
+            val now = clock.wall()
             db.delete("health_events", "captured_at < ? OR captured_at > ?",
                 arrayOf((now - RETENTION_MS).toString(), now.toString()))
             if (!contentHasRoom(db, 256)) {
@@ -1153,7 +991,7 @@ internal class DiagnosticsController internal constructor(
     fun inspectLegacy(): String = synchronized(lock) {
         val db = database.readableDatabase
         if (!state(db).effectiveCollection) return@synchronized ""
-        val now = System.currentTimeMillis()
+        val now = clock.wall()
         db.rawQuery(
             "SELECT legacy_code FROM health_events WHERE legacy_code IS NOT NULL AND captured_at>=? AND captured_at<=? ORDER BY id",
             arrayOf((now - RETENTION_MS).toString(), now.toString()),
@@ -1166,24 +1004,31 @@ internal class DiagnosticsController internal constructor(
         enqueueObservation(DropKind.NONE) { db, _ -> db.delete("health_events", null, null) }
     }
 
-    /** Categorical observations are queued without disk or network work on the caller. */
+    /**
+     * Categorical observations are queued without disk or network work on the caller.
+     * A report carries one health summary, so only the latest is kept; an earlier
+     * incomplete observation still marks it incomplete.
+     */
     fun observeHealth(discovery: Discovery, registration: Registration, cache: Cache, incomplete: Boolean) {
         enqueueObservation(DropKind.HEALTH) { db, generation ->
-            val now = System.currentTimeMillis()
+            val now = clock.wall()
             db.delete("health_events", "captured_at < ? OR captured_at > ?", arrayOf((now - RETENTION_MS).toString(), now.toString()))
             if (!contentHasRoom(db, 256)) {
                 noteDrop(generation, DropKind.HEALTH)
                 return@enqueueObservation
             }
+            val wasIncomplete = db.rawQuery(
+                "SELECT 1 FROM health_events WHERE legacy_code IS NULL AND incomplete=1 LIMIT 1", null,
+            ).use { it.moveToFirst() }
+            db.delete("health_events", "legacy_code IS NULL", null)
             db.insertOrThrow("health_events", null, ContentValues().apply {
                 put("generation", generation)
                 put("captured_at", now)
                 put("discovery", discovery.wire)
                 put("registration", registration.wire)
                 put("cache", cache.wire)
-                put("incomplete", if (incomplete) 1 else 0)
+                put("incomplete", if (incomplete || wasIncomplete) 1 else 0)
             })
-            db.execSQL("DELETE FROM health_events WHERE id NOT IN (SELECT id FROM health_events ORDER BY id DESC LIMIT 500)")
         }
     }
 
@@ -1194,17 +1039,20 @@ internal class DiagnosticsController internal constructor(
         private const val DAY_MS = 24L * 60 * 60 * 1000
         // Server keeps a report 90 days after first receipt (diagnostics-store.ts).
         private const val SERVER_EXPIRY_MS = 90L * DAY_MS
-        private const val HTTP_DEADLINE_MS = 30_000L
+        // Local content life + server life + its cleanup hour + its 60 s acceptance window.
+        private const val RECEIPT_MS = RETENTION_MS + SERVER_EXPIRY_MS + 60 * 60 * 1000 + 60_000
+        // Distinct reports transmitted per trailing 24 h.
+        internal const val BUDGET = 8
+        // Claims recorded further ahead than this are a wrong clock: not counted, pruned.
+        private const val CLOCK_SKEW_MS = 60L * 60 * 1000
         private const val DISABLED = -1L
         private const val UNKNOWN = -2L
-        // Shared by claimNextReport and hasClaimableReport; args from claimableArgs.
+        // Shared by next() and canStartClaim; args from claimableArgs. One-shot reports
+        // outlive a generation change (turning sharing on); automatic ones do not.
         private const val CLAIMABLE = """FROM outbox o JOIN receipts r ON r.report_id=o.report_id
-            WHERE o.generation=? AND o.payload IS NOT NULL AND o.captured_at<=?
-            AND o.expires_at>? AND r.delete_requested=0 AND length(r.capability)=32
-            AND r.retain_until>=?
-            AND ((o.one_shot=1 AND o.one_shot_disclosure=?) OR (o.one_shot=0 AND CAST(? AS INTEGER)=1))"""
-        private val PROCESS_ID = UUID.randomUUID().toString()
-        private val PROCESS_START_ELAPSED = SystemClock.elapsedRealtime()
+            WHERE o.captured_at<=? AND o.expires_at>? AND r.delete_requested=0 AND length(r.capability)=32
+            AND ((o.one_shot=1 AND o.one_shot_disclosure=?) OR
+                 (o.one_shot=0 AND o.generation=? AND CAST(? AS INTEGER)=1))"""
         @Volatile private var instance: DiagnosticsController? = null
 
         fun get(context: Context): DiagnosticsController = instance ?: synchronized(this) {

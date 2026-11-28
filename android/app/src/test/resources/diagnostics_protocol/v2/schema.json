@@ -1,0 +1,454 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SwipeWise diagnostics v2 report",
+  "$ref": "#/$defs/reportRequest",
+  "$defs": {
+    "reportId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "deletionCapability": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535
+    },
+    "relativeMs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3600000
+    },
+    "availability": {
+      "enum": [
+        "enabled",
+        "disabled",
+        "unknown"
+      ]
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "notifications",
+        "notificationChannel",
+        "locationPermission",
+        "activityPermission",
+        "exactAlarm",
+        "batterySaver",
+        "backgroundRestricted",
+        "ignoresBatteryOptimizations"
+      ],
+      "properties": {
+        "notifications": {
+          "$ref": "#/$defs/availability"
+        },
+        "notificationChannel": {
+          "$ref": "#/$defs/availability"
+        },
+        "locationPermission": {
+          "enum": [
+            "none",
+            "foreground_coarse",
+            "foreground_precise",
+            "background_coarse",
+            "background_precise",
+            "unknown"
+          ]
+        },
+        "activityPermission": {
+          "$ref": "#/$defs/availability"
+        },
+        "exactAlarm": {
+          "$ref": "#/$defs/availability"
+        },
+        "batterySaver": {
+          "$ref": "#/$defs/availability"
+        },
+        "backgroundRestricted": {
+          "$ref": "#/$defs/availability"
+        },
+        "ignoresBatteryOptimizations": {
+          "$ref": "#/$defs/availability"
+        }
+      }
+    },
+    "health": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "discovery",
+        "registration",
+        "cache",
+        "observedAttempts",
+        "droppedAttempts",
+        "droppedEvents",
+        "incomplete"
+      ],
+      "properties": {
+        "discovery": {
+          "enum": [
+            "available",
+            "cache_only",
+            "unavailable",
+            "unknown"
+          ]
+        },
+        "registration": {
+          "enum": [
+            "registered",
+            "partial",
+            "unavailable",
+            "unknown"
+          ]
+        },
+        "cache": {
+          "enum": [
+            "hit",
+            "miss",
+            "expired",
+            "unknown"
+          ]
+        },
+        "observedAttempts": {
+          "$ref": "#/$defs/count"
+        },
+        "droppedAttempts": {
+          "$ref": "#/$defs/count"
+        },
+        "droppedEvents": {
+          "$ref": "#/$defs/count"
+        },
+        "incomplete": {
+          "type": "boolean"
+        }
+      }
+    },
+    "outcome": {
+      "enum": [
+        "armed",
+        "recheck_scheduled",
+        "verified",
+        "approximate",
+        "rejected_no_support",
+        "rejected_motion",
+        "exit_quarantined",
+        "cancelled_exit",
+        "cancelled_invalidated",
+        "expired",
+        "suppressed_same_visit",
+        "suppressed_muted",
+        "suppressed_cooldown",
+        "rejected_no_fix",
+        "rejected_stale",
+        "rejected_coarse",
+        "rejected_invalid",
+        "rejected_outside",
+        "rejected_security",
+        "next_door_held",
+        "next_door_consumed",
+        "notification_submitted",
+        "notifications_disabled",
+        "notification_failed",
+        "incomplete"
+      ]
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "stage",
+        "elapsedMs"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 19
+        },
+        "stage": {
+          "enum": [
+            "enter",
+            "arm",
+            "alarm",
+            "acquisition_start",
+            "acquisition_result",
+            "decision",
+            "fallback",
+            "cancellation",
+            "next_door",
+            "notification_submission"
+          ]
+        },
+        "check": {
+          "enum": [
+            "initial",
+            "recheck",
+            "next_door"
+          ]
+        },
+        "elapsedMs": {
+          "$ref": "#/$defs/relativeMs"
+        },
+        "scheduledDelayMs": {
+          "$ref": "#/$defs/relativeMs"
+        },
+        "acquisitionMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8000
+        },
+        "fixAgeBucket": {
+          "enum": [
+            "missing",
+            "invalid",
+            "future",
+            "s0_15",
+            "s15_60",
+            "s60_120",
+            "over120",
+            "unknown"
+          ]
+        },
+        "fixAccuracyBucket": {
+          "enum": [
+            "missing",
+            "invalid",
+            "m0_25",
+            "m25_50",
+            "over50",
+            "unknown"
+          ]
+        },
+        "acquisitionCompletion": {
+          "enum": [
+            "current",
+            "active_update",
+            "null",
+            "timeout",
+            "active_unavailable",
+            "security",
+            "api_error",
+            "cancelled"
+          ]
+        },
+        "outcome": {
+          "$ref": "#/$defs/outcome"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/capabilities"
+        }
+      }
+    },
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attemptId",
+        "startedOffsetSeconds",
+        "context",
+        "effectiveDwellSeconds",
+        "verificationMode",
+        "entryQuality",
+        "capabilities",
+        "outcome",
+        "notification",
+        "incomplete",
+        "events"
+      ],
+      "properties": {
+        "attemptId": {
+          "$ref": "#/$defs/reportId"
+        },
+        "startedOffsetSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 172800,
+          "multipleOf": 60
+        },
+        "context": {
+          "enum": [
+            "baseline",
+            "dense",
+            "gas",
+            "unknown"
+          ]
+        },
+        "effectiveDwellSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "verificationMode": {
+          "enum": [
+            "balanced",
+            "fresh_required",
+            "none",
+            "unknown"
+          ]
+        },
+        "entryQuality": {
+          "enum": [
+            "compatible",
+            "missing",
+            "invalid",
+            "future",
+            "stale",
+            "coarse",
+            "unknown"
+          ]
+        },
+        "capabilities": {
+          "$ref": "#/$defs/capabilities"
+        },
+        "outcome": {
+          "$ref": "#/$defs/outcome"
+        },
+        "notification": {
+          "enum": [
+            "not_attempted",
+            "submitted",
+            "disabled",
+            "failed",
+            "unknown"
+          ]
+        },
+        "incomplete": {
+          "type": "boolean"
+        },
+        "events": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/event"
+          }
+        }
+      }
+    },
+    "feedback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label"
+      ],
+      "properties": {
+        "label": {
+          "enum": [
+            "helpful_correct",
+            "late",
+            "missed",
+            "unwanted_wrong_place",
+            "duplicate",
+            "unknown"
+          ]
+        },
+        "attemptId": {
+          "$ref": "#/$defs/reportId"
+        },
+        "arrivalOffsetBucket": {
+          "enum": [
+            "under1m",
+            "m1_5",
+            "m5_15",
+            "over15m",
+            "unknown"
+          ]
+        }
+      }
+    },
+    "content": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "disclosureVersion",
+        "appBuild",
+        "arrivalPolicyVersion",
+        "manufacturer",
+        "androidApi",
+        "capabilities",
+        "health",
+        "attempts"
+      ],
+      "properties": {
+        "disclosureVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "appBuild": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "arrivalPolicyVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "manufacturer": {
+          "enum": [
+            "google",
+            "samsung",
+            "oneplus",
+            "oppo",
+            "vivo",
+            "xiaomi",
+            "motorola",
+            "sony",
+            "nothing",
+            "other",
+            "unknown"
+          ]
+        },
+        "androidApi": {
+          "type": "integer",
+          "minimum": 23,
+          "maximum": 99
+        },
+        "capabilities": {
+          "$ref": "#/$defs/capabilities"
+        },
+        "health": {
+          "$ref": "#/$defs/health"
+        },
+        "attempts": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "$ref": "#/$defs/attempt"
+          }
+        },
+        "feedback": {
+          "$ref": "#/$defs/feedback"
+        }
+      }
+    },
+    "reportRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "reportId",
+        "deletionCapability",
+        "content"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "reportId": {
+          "$ref": "#/$defs/reportId"
+        },
+        "deletionCapability": {
+          "$ref": "#/$defs/deletionCapability"
+        },
+        "content": {
+          "$ref": "#/$defs/content"
+        }
+      }
+    }
+  }
+}

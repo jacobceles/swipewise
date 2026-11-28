@@ -1,6 +1,5 @@
 package com.appsoflife.swipewise
 
-import android.os.SystemClock
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import okhttp3.MediaType.Companion.toMediaType
@@ -10,6 +9,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
  * Sends one immutable report per call. Synchronous: call off the main thread.
+ * Callers are serialized by [DiagnosticsWorker]'s unique work.
  * Never logs bodies, tokens, report IDs, capabilities or exception text.
  */
 internal class DiagnosticsUploader(
@@ -17,14 +17,14 @@ internal class DiagnosticsUploader(
     private val tokens: TokenProvider,
     client: OkHttpClient = OkHttpClient(),
     private val deadlineMs: Long = DEADLINE_MS,
-    private val elapsed: () -> Long = { SystemClock.elapsedRealtime() },
 ) {
     /** App Check only; implementations bound their own wait and return null on failure. */
     fun interface TokenProvider {
         fun token(forceRefresh: Boolean): String?
     }
 
-    enum class Result { NOTHING, NO_TOKEN, ACKNOWLEDGED, TERMINAL, RETRY }
+    /** OFFLINE, SERVER and NO_TOKEN are transient; TERMINAL dropped the report. */
+    enum class Result { NOTHING, PAUSED, LIMITED, NO_TOKEN, ACKNOWLEDGED, TERMINAL, OFFLINE, SERVER }
 
     /** [body] is null unless the status is 200 and the body fits the bound. */
     private class Response(val code: Int, val body: ByteArray?)
@@ -36,16 +36,20 @@ internal class DiagnosticsUploader(
         .build()
 
     fun sendNextReport(): Result {
-        // No App Check (Play Integrity) call when nothing could be claimed, e.g. sharing off.
-        if (!controller.hasClaimableReport()) return Result.NOTHING
+        // No App Check (Play Integrity) call when nothing could be claimed.
+        when (controller.sendable()) {
+            DiagnosticsController.Sendable.NONE -> return Result.NOTHING
+            DiagnosticsController.Sendable.PAUSED -> return Result.PAUSED
+            DiagnosticsController.Sendable.LIMITED -> return Result.LIMITED
+            DiagnosticsController.Sendable.READY -> {}
+        }
         val token = tokens.token(false) ?: return Result.NO_TOKEN
         val claim = controller.claimNextReport() ?: return Result.NOTHING
         val response = send(claim, token)
         if (response?.code != 401) return finish(claim, response)
-        // One forced refresh; the retry is a new claim and spends another transmission.
-        controller.completeClaim(claim, DiagnosticsController.ClaimResult.RETRY)
-        val fresh = tokens.token(true) ?: return Result.RETRY
-        val retry = controller.claimNextReport(claim.reportId) ?: return Result.RETRY
+        // One forced refresh; claiming the same report again spends no budget.
+        val fresh = tokens.token(true) ?: return Result.NO_TOKEN
+        val retry = controller.claimNextReport()?.takeIf { it.reportId == claim.reportId } ?: return Result.SERVER
         return finish(retry, send(retry, fresh))
     }
 
@@ -55,7 +59,7 @@ internal class DiagnosticsUploader(
      */
     fun sendDeletions(): Result {
         val batch = controller.nextDeletionBatch() ?: return Result.NOTHING
-        val origin = controller.deletionOrigin() ?: return Result.RETRY
+        val origin = controller.deletionOrigin() ?: return Result.SERVER
         val call = client.newCall(Request.Builder()
             .url("$origin$DELETE_PATH")
             .post(batch.bytes().toRequestBody(JSON))
@@ -68,28 +72,27 @@ internal class DiagnosticsUploader(
                 }
             }
         } catch (_: IOException) {
-            false
+            return Result.OFFLINE
         }
-        if (!verified) return Result.RETRY
+        if (!verified) return Result.SERVER
         controller.completeDeletion(batch)
         return Result.ACKNOWLEDGED
     }
 
-    /** Null when no response was received (not started, cancelled, network or timeout). */
+    /** [NOT_STARTED] when revoked or unconfigured; null when no response came (cancelled, network, timeout). */
     private fun send(claim: DiagnosticsController.ReportClaim, token: String): Response? {
-        val origin = controller.trustedReportOrigin() ?: return null
+        val origin = controller.trustedReportOrigin() ?: return NOT_STARTED
         val request = Request.Builder()
             .url("$origin$REPORTS_PATH")
             .header("X-Firebase-AppCheck", token)
             .post(claim.bytes().toRequestBody(JSON))
             .build()
         val call = client.newCall(request)
-        // Absolute deadline covering DNS, connect, write and read, never past the claim's lease.
-        val remaining = claim.deadlineElapsedMillis - elapsed()
-        call.timeout().timeout(minOf(deadlineMs, remaining).coerceAtLeast(1), TimeUnit.MILLISECONDS)
+        // Absolute deadline covering DNS, connect, write and read.
+        call.timeout().timeout(deadlineMs, TimeUnit.MILLISECONDS)
         // attachClaimCall rechecks the claim under the controller lock and registers the
         // cancel, so a revocation from then on cancels the call (even before execute).
-        if (!controller.attachClaimCall(claim) { call.cancel() }) return null
+        if (!controller.attachClaimCall(claim) { call.cancel() }) return NOT_STARTED
         return try {
             call.execute().use { response ->
                 val body = if (response.code != 200) null else response.body.source().let { source ->
@@ -105,7 +108,9 @@ internal class DiagnosticsUploader(
     }
 
     private fun finish(claim: DiagnosticsController.ReportClaim, response: Response?): Result {
-        if (response?.code == 200 && response.body != null) {
+        if (response == null) return Result.OFFLINE
+        if (response === NOT_STARTED) return Result.PAUSED
+        if (response.code == 200 && response.body != null) {
             val ack = DiagnosticsResponse.reportAck(response.body, claim.reportId)
             if (ack != null && controller.acknowledgeClaim(claim, ack.reportId, ack.expiry)) {
                 return Result.ACKNOWLEDGED
@@ -113,13 +118,11 @@ internal class DiagnosticsUploader(
         }
         // Invalid, oversized or conflicting content is terminal for this upload; the
         // deletion receipt is retained. Everything else (incl. a second 401) retries later.
-        return if (response?.code == 400 || response?.code == 409 || response?.code == 413) {
-            controller.completeClaim(claim, DiagnosticsController.ClaimResult.TERMINAL)
-            Result.TERMINAL
-        } else {
-            controller.completeClaim(claim, DiagnosticsController.ClaimResult.RETRY)
-            Result.RETRY
+        if (response.code == 400 || response.code == 409 || response.code == 413) {
+            controller.dropClaim(claim)
+            return Result.TERMINAL
         }
+        return Result.SERVER
     }
 
     companion object {
@@ -128,5 +131,6 @@ internal class DiagnosticsUploader(
         const val DEADLINE_MS = 30_000L
         private const val MAX_BODY = 4096
         private val JSON = "application/json".toMediaType()
+        private val NOT_STARTED = Response(0, null)
     }
 }
