@@ -37,7 +37,7 @@ catalog build fetched from the catalog API. A user's synced `cards` reach them t
 |---|---|---|
 | `users` | account root; email is recovery key | `id` PK, `identifier`, `email`, `bank_customer_id`, `first_sync_completed_at` |
 | `bank_connections` | one row per linked bank (Sophtron Member) | PK `(user_institution_id, user_id)`, `member_id`, `institution_id`, `last_sync_status` |
-| `institutions_cache` | bank name/logo, **never wiped** (orphan tx keep their label) | `institution_id` PK, `name`, `logo` |
+| `institutions_cache` | bank name/logo, never wiped by sync (orphan tx keep their label); cleared on sign-out | `institution_id` PK, `name`, `logo` |
 | `sync_state` | cross-isolate sync mutex (heartbeat-based liveness) | `user_id` PK, `acquired_at`, `heartbeat_at`, `holder` |
 | `sync_runs` | per-run diagnostics (pruned to last 100) | `run_id` PK, `trigger`, counts, `outcome` |
 | `api_circuit_breakers` | breaker state for external APIs | `service` PK, `failure_count`, `opened_until` |
