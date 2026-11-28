@@ -10,6 +10,7 @@ import '../nearby/geofence_manager.dart';
 import '../nearby/location_service.dart';
 import '../nearby/merchant.dart';
 import '../nearby/merchant_search_provider.dart';
+import '../nearby/nearby_permission_gate.dart';
 import '../nearby/tile_cache.dart';
 import 'auth_provider.dart';
 import 'data_providers.dart';
@@ -113,26 +114,14 @@ final locationReducedAccuracyProvider = FutureProvider<bool>((ref) async {
 /// Granted state of each [AlertCheck]. Re-fetched on demand (Profile
 /// invalidates it when the app resumes from system settings).
 final alertChecksProvider = FutureProvider<Map<AlertCheck, bool>>((ref) async {
-  final always = (await Permission.locationAlways.status).isGranted;
-  var precise = true;
-  if (always) {
-    try {
-      precise =
-          await Geolocator.getLocationAccuracy() !=
-          LocationAccuracyStatus.reduced;
-    } catch (_) {
-      precise = true;
-    }
-  }
+  final p = await Perms.read();
   return {
-    AlertCheck.notifications: (await Permission.notification.status).isGranted,
+    AlertCheck.notifications: p.notifications,
     // "All the time" + precise: geofence transitions only reach the app with both.
-    AlertCheck.location: always && precise,
-    AlertCheck.activity:
-        (await Permission.activityRecognition.status).isGranted,
-    AlertCheck.battery:
-        (await Permission.ignoreBatteryOptimizations.status).isGranted,
-    AlertCheck.alarms: (await Permission.scheduleExactAlarm.status).isGranted,
+    AlertCheck.location: p.always,
+    AlertCheck.activity: p.activity,
+    AlertCheck.battery: p.battery,
+    AlertCheck.alarms: p.alarms,
   };
 });
 

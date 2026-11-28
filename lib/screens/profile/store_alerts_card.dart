@@ -1,8 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import '../../nearby/nearby_permission_gate.dart';
 import '../../providers/nearby_providers.dart';
@@ -220,42 +218,13 @@ String fineLine(List<AlertCheck> fine) {
   return '$head and ${names.last} are fine';
 }
 
-/// Takes the user to the one place that grants [check].
-///
-/// Background location goes through [NearbyPermissionGate] on purpose: Play
-/// requires its prominent disclosure before every background-location request,
-/// so there must be exactly one path that asks.
-Future<void> fixAlertCheck(BuildContext context, AlertCheck check) async {
-  switch (check) {
-    case AlertCheck.notifications:
-      final status = await Permission.notification.request();
-      if (!status.isGranted) await openAppSettings();
-    case AlertCheck.location:
-      var fg = await Geolocator.checkPermission();
-      if (fg == LocationPermission.denied) {
-        fg = await Geolocator.requestPermission();
-      }
-      if (fg == LocationPermission.denied ||
-          fg == LocationPermission.deniedForever ||
-          fg == LocationPermission.unableToDetermine) {
-        await openAppSettings();
-        return;
-      }
-      try {
-        if (await Geolocator.getLocationAccuracy() ==
-            LocationAccuracyStatus.reduced) {
-          await openAppSettings();
-          return;
-        }
-      } catch (_) {}
-      if (context.mounted) {
-        await NearbyPermissionGate.requestBackgroundLocation(context);
-      }
-    case AlertCheck.activity:
-      await NearbyPermissionGate.askActivity();
-    case AlertCheck.battery:
-      await Permission.ignoreBatteryOptimizations.request();
-    case AlertCheck.alarms:
-      await Permission.scheduleExactAlarm.request();
-  }
-}
+/// Takes the user to the one place that grants [check]: Android's dialog
+/// while it will still show one, Settings once it won't.
+Future<void> fixAlertCheck(BuildContext context, AlertCheck check) =>
+    switch (check) {
+      AlertCheck.notifications => NearbyPermissionGate.allowNotifications(),
+      AlertCheck.location => NearbyPermissionGate.allowLocation(context),
+      AlertCheck.activity => NearbyPermissionGate.askActivity(),
+      AlertCheck.battery => NearbyPermissionGate.askBattery(),
+      AlertCheck.alarms => NearbyPermissionGate.askExactAlarms(),
+    };
