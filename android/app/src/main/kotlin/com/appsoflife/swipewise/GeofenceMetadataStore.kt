@@ -312,10 +312,12 @@ class CooldownStore(private val context: Context) {
             openDb().use { db ->
                 writeRow(db, MERCHANT_TABLE, MERCHANT_KEY, option.merchantId, atMillis)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // DB may not exist yet on a brand-new install (sqflite hasn't
-            // run onCreate). Receiver swallows so a notification doesn't
-            // get suppressed by a transient open failure.
+            // run onCreate). The posted notification stands, but a missing
+            // cooldown row is visible rather than silently swallowed.
+            WalkinLog.w(context, "cooldown write failed ${e.javaClass.simpleName}")
+            ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.COOLDOWN_WRITE_FAILED)
         }
     }
 

@@ -8,6 +8,7 @@ object ArrivalDiagnostics {
         BOOT, ACTIVITY_ACTIVE, ACTIVITY_FAILED, REGISTRATION_OK, REGISTRATION_FAILED,
         FRESH_RETRY,
         FALLBACK_STALE, FALLBACK_COARSE, FALLBACK_NO_FIX,
+        COOLDOWN_WRITE_FAILED,
     }
 
     internal class Adapter(private val controller: DiagnosticsController) {
