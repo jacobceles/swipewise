@@ -1,38 +1,81 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-/// Single dark theme. Tokens mirror the names used in the Pencil wireframe so
-/// screen code can read them by intent (`palette.green`, `palette.sheet`)
-/// rather than by raw hex. Light mode and any theme switching are gone - the
-/// app commits to dark only.
+/// The app's one colour source: the `wireframe.pen` variables, one for one
+/// (named by intent, `--muted-foreground` → [mutedFg]), including the
+/// onboarding's `ob-*` accents. Single dark theme; no light mode.
+///
+/// A value not drawn in the wireframe is marked as such. Change a design
+/// colour in the wireframe first, then here.
 class AppColors {
-  static const primary = Color(0xFFFF8400);
-  static const onPrimary = Color(0xFF111111);
+  AppColors._();
 
-  static const background = Color(0xFF111111);
-  static const foreground = Color(0xFFFFFFFF);
-  static const card = Color(0xFF1A1A1A);
-  static const mutedFg = Color(0xFFB8B9B6);
-  static const border = Color(0xFF2E2E2E);
-  static const secondary = Color(0xFF2E2E2E);
-  static const accent = Color(0xFFFFB266);
-  static const sheet = Color(0xFF161616);
-  static const overlay = Color(0x99000000);
+  static const background = Color(0xFF111111); // --background
+  static const foreground = Color(0xFFFFFFFF); // --foreground
+  static const card = Color(0xFF1A1A1A); // --card, --popover
+  static const primary = Color(0xFFFF8400); // --primary
+  static const onPrimary = Color(0xFF111111); // --primary-foreground
+  static const secondary = Color(0xFF2E2E2E); // --secondary, --muted
+  static const mutedFg = Color(0xFF8E8E93); // --muted-foreground
+  static const accent = Color(0xFF1C1C1E); // --accent
+  static const accentFg = Color(0xFFF2F3F0); // --accent-foreground
+  static const border = Color(0xFF2A2A2A); // --border, --input
+  static const ring = Color(0xFF666666); // --ring
+  static const sheet = Color(0xFF1C1C1E); // --sheet
+  static const overlay = Color(0x66000000); // --overlay
+  static const destructive = Color(0xFFFF3B30); // --destructive
 
-  // Bank-logo tile background. Sophtron's institution logos vary in style
-  // and the dark `secondary` tile made dark-on-transparent logos look
-  // shadowed/illegible — this light tile reads cleanly for any of them.
-  // Used everywhere a real bank logo image renders in a circular/rounded
-  // avatar (institution picker, popular banks grid, BankStepHeader).
+  static const green = Color(0xFF34C759); // --green
+  static const greenBg = Color(0xFF0A3A1A); // --green-bg
+  static const amber = Color(0xFFFF9500); // --amber
+  static const amberBg = Color(0xFF3A2A0A); // --amber-bg
+  static const red = Color(0xFFFF3B30); // --red
+  static const redBg = Color(0xFF3A0A0A); // --red-bg
+
+  // Onboarding accents (`ob-*`).
+  static const obFlame = Color(0xFFFF5A36);
+  static const obGold = Color(0xFFFFC145);
+  static const obViolet = Color(0xFF8B6CFF);
+  static const obPink = Color(0xFFFF5FA2);
+  static const obTeal = Color(0xFF22D3B4);
+  static const obSky = Color(0xFF4DA8FF);
+  static const obMint = Color(0xFF3EE08F);
+  static const obInkSun = Color(0xFF33170A);
+  static const obInkViolet = Color(0xFF1E1440);
+  static const obInkTeal = Color(0xFF0A2A2C);
+  static const obInkNight = Color(0xFF121538);
+  static const obInkMint = Color(0xFF0B2A1C);
+  static const obGlass = Color(0x14FFFFFF);
+  static const obGlassStrong = Color(0x29FFFFFF);
+  static const obCardFlexA = Color(0xFF2E6BFF);
+  static const obCardFlexB = Color(0xFF7A4DFF);
+  static const obCardSapphireA = Color(0xFF0C2A63);
+  static const obCardSapphireB = Color(0xFF2C83D6);
+  static const obGlowPrimary = Color(0x59FF8400);
+  static const obShadow = Color(0x9E000000);
+
+  // Not in the wireframe.
+
+  /// Bank-logo tile background. Sophtron's institution logos vary in style
+  /// and the dark `secondary` tile made dark-on-transparent logos look
+  /// shadowed/illegible — this light tile reads cleanly for any of them.
+  /// Used everywhere a real bank logo image renders in a circular/rounded
+  /// avatar (institution picker, popular banks grid, BankStepHeader).
   static const bankLogoTile = Color(0xFFF0F0F0);
 
-  static const green = Color(0xFF1F8A4C);
-  static const greenBg = Color(0xFF143E27);
-  static const amber = Color(0xFFF2A93B);
-  static const amberBg = Color(0xFF3D2E12);
-  static const red = Color(0xFFE5484D);
-  static const redBg = Color(0xFF3A1417);
-  static const destructive = Color(0xFFFF5C33);
+  /// The floating tab bar: [card] at 80 %, and its shadow.
+  static const tabBar = Color(0xCC1A1A1A);
+  static const tabBarShadow = Color(0x4D000000);
+
+  /// Card-art fallbacks, by issuer/product, when a card has no image.
+  /// Sapphire is the wireframe's `ob-card-sapphire-*`.
+  static const cardArtPlatinum = [Color(0xFF1E293B), Color(0xFF475569)];
+  static const cardArtSapphire = [obCardSapphireA, obCardSapphireB];
+  static const cardArtGold = [Color(0xFF92400E), Color(0xFFD97706)];
+  static const cardArtVenture = [Color(0xFF7F1D1D), Color(0xFFDC2626)];
+  static const cardArtDiscover = [Color(0xFFC2410C), Color(0xFFFB923C)];
+  static const cardArtFreedom = [Color(0xFF2563EB), Color(0xFF60A5FA)];
+  static const cardArtCostco = [Color(0xFFEA580C), Color(0xFFF97316)];
 }
 
 const double kRadiusXs = 6;
@@ -237,102 +280,25 @@ ThemeData darkTheme() {
       showDragHandle: true,
     ),
     textTheme: base,
-    extensions: const [
-      AppPalette(
-        muted: AppColors.mutedFg,
-        border: AppColors.border,
-        secondary: AppColors.secondary,
-        accent: AppColors.accent,
-        sheet: AppColors.sheet,
-        overlay: AppColors.overlay,
-        green: AppColors.green,
-        greenBg: AppColors.greenBg,
-        amber: AppColors.amber,
-        amberBg: AppColors.amberBg,
-        red: AppColors.red,
-        redBg: AppColors.redBg,
-      ),
-    ],
   );
 }
 
-class AppPalette extends ThemeExtension<AppPalette> {
-  final Color muted;
-  final Color border;
-  final Color secondary;
-  final Color accent;
-  final Color sheet;
-  final Color overlay;
-  final Color green;
-  final Color greenBg;
-  final Color amber;
-  final Color amberBg;
-  final Color red;
-  final Color redBg;
+/// The semantic colours by the names screens use (`palette.muted`), read
+/// straight from [AppColors]; it holds no values of its own. A dark-only app
+/// has nothing for a theme extension to switch.
+class AppPalette {
+  const AppPalette._();
 
-  const AppPalette({
-    required this.muted,
-    required this.border,
-    required this.secondary,
-    required this.accent,
-    required this.sheet,
-    required this.overlay,
-    required this.green,
-    required this.greenBg,
-    required this.amber,
-    required this.amberBg,
-    required this.red,
-    required this.redBg,
-  });
+  static AppPalette of(BuildContext context) => const AppPalette._();
 
-  static AppPalette of(BuildContext context) =>
-      Theme.of(context).extension<AppPalette>()!;
-
-  @override
-  AppPalette copyWith({
-    Color? muted,
-    Color? border,
-    Color? secondary,
-    Color? accent,
-    Color? sheet,
-    Color? overlay,
-    Color? green,
-    Color? greenBg,
-    Color? amber,
-    Color? amberBg,
-    Color? red,
-    Color? redBg,
-  }) => AppPalette(
-    muted: muted ?? this.muted,
-    border: border ?? this.border,
-    secondary: secondary ?? this.secondary,
-    accent: accent ?? this.accent,
-    sheet: sheet ?? this.sheet,
-    overlay: overlay ?? this.overlay,
-    green: green ?? this.green,
-    greenBg: greenBg ?? this.greenBg,
-    amber: amber ?? this.amber,
-    amberBg: amberBg ?? this.amberBg,
-    red: red ?? this.red,
-    redBg: redBg ?? this.redBg,
-  );
-
-  @override
-  AppPalette lerp(ThemeExtension<AppPalette>? other, double t) {
-    if (other is! AppPalette) return this;
-    return AppPalette(
-      muted: Color.lerp(muted, other.muted, t)!,
-      border: Color.lerp(border, other.border, t)!,
-      secondary: Color.lerp(secondary, other.secondary, t)!,
-      accent: Color.lerp(accent, other.accent, t)!,
-      sheet: Color.lerp(sheet, other.sheet, t)!,
-      overlay: Color.lerp(overlay, other.overlay, t)!,
-      green: Color.lerp(green, other.green, t)!,
-      greenBg: Color.lerp(greenBg, other.greenBg, t)!,
-      amber: Color.lerp(amber, other.amber, t)!,
-      amberBg: Color.lerp(amberBg, other.amberBg, t)!,
-      red: Color.lerp(red, other.red, t)!,
-      redBg: Color.lerp(redBg, other.redBg, t)!,
-    );
-  }
+  Color get muted => AppColors.mutedFg;
+  Color get border => AppColors.border;
+  Color get secondary => AppColors.secondary;
+  Color get sheet => AppColors.sheet;
+  Color get green => AppColors.green;
+  Color get greenBg => AppColors.greenBg;
+  Color get amber => AppColors.amber;
+  Color get amberBg => AppColors.amberBg;
+  Color get red => AppColors.red;
+  Color get redBg => AppColors.redBg;
 }

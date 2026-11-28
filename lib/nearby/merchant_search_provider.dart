@@ -156,6 +156,10 @@ abstract class MerchantSearchProvider {
     required int radiusMi,
     Set<String>? categoryIds,
   });
+
+  /// An explicit user retry: stop backing off and query again. No-op for a
+  /// provider without a circuit breaker.
+  Future<void> resetCircuitBreaker() async {}
 }
 
 class MissingPlacesApiKey implements Exception {

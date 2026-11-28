@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../api/data_repository.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/data_providers.dart';
 import '../../theme/app_theme.dart';
@@ -130,10 +129,11 @@ class ReconciliationSheet extends ConsumerWidget {
       Navigator.of(context).pop(false);
       return;
     }
+    final repo = ref.read(dataRepositoryProvider);
     Navigator.of(context).pop(true);
     final outcome = await attachGroups(
       groups,
-      (g) => DataRepository().mergeOrphanTransactionsToCard(
+      (g) => repo.mergeOrphanTransactionsToCard(
         userId: userId,
         orphanCardId: g.orphanCardId,
         newCardId: newCardId,

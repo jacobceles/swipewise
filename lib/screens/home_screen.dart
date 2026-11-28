@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import '../api/data_repository.dart';
 import '../api/settings_repository.dart';
 import '../models/card.dart';
 import '../providers/entitlement_provider.dart';
@@ -20,7 +19,7 @@ import '../util/logger.dart';
 import '../widgets/app_tab_bar.dart';
 import 'dashboard_screen.dart';
 import 'onboarding/setup_flow.dart';
-import 'cards_screen.dart';
+import 'cards/cards_screen.dart';
 import 'advisor_screen.dart';
 import 'disambiguation_sheet.dart';
 import 'profile_screen.dart';
@@ -426,7 +425,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final pending = ref.read(pendingReconciliationProvider);
     if (pending.isEmpty) return;
     final notifier = ref.read(pendingReconciliationProvider.notifier);
-    final repo = DataRepository();
+    final repo = ref.read(dataRepositoryProvider);
     for (final institutionId in pending.toList()) {
       notifier.dequeue(institutionId);
       final cards = await repo.queryCardsByInstitutionId(

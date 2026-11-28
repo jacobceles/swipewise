@@ -8,6 +8,7 @@ import '../models/transaction.dart';
 import '../models/card.dart';
 import '../models/insights.dart';
 import '../models/reward_category.dart';
+import '../api/bank_client.dart';
 import '../api/card_link_service.dart';
 import '../api/catalog_loader.dart';
 import '../api/catalog_repository.dart';
@@ -22,6 +23,10 @@ import '../api/offline_country.dart';
 import '../nearby/location_service.dart';
 
 final dataRepositoryProvider = Provider((ref) => DataRepository());
+
+/// The aggregator client screens call for one-off requests (disconnect,
+/// reconnect cleanup). Stateless apart from its HTTP client; a seam for tests.
+final bankClientProvider = Provider<BankClient>((ref) => BankClient());
 
 /// Bumped whenever the wallet's tables change underneath the UI: a bank sync,
 /// a restore, or a local edit that rewrites synced rows (disconnect, removing

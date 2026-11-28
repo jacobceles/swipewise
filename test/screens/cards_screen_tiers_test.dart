@@ -7,7 +7,7 @@ import 'package:swipewise/api/database_helper.dart';
 import 'package:swipewise/models/card.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/entitlement_provider.dart';
-import 'package:swipewise/screens/cards_screen.dart';
+import 'package:swipewise/screens/cards/cards_screen.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
 /// The Cards tab has two versions (wireframe "Cards — Free tier", z8kQf):

@@ -21,6 +21,65 @@ import 'geofence_channel.dart';
 /// tab and geofence registration stay idle until it is done.
 enum AskResult { granted, denied, blocked }
 
+/// What Android has granted, read fresh whenever the flow needs to decide.
+class Perms {
+  const Perms({
+    this.notifications = false,
+    this.notificationsBlocked = false,
+    this.location = false,
+    this.locationBlocked = false,
+    this.preciseLocation = true,
+    this.always = false,
+    this.activity = false,
+    this.alarms = false,
+    this.battery = false,
+  });
+
+  final bool notifications;
+  final bool notificationsBlocked;
+  final bool location;
+  final bool locationBlocked;
+  final bool preciseLocation;
+  final bool always;
+  final bool activity;
+  final bool alarms;
+  final bool battery;
+
+  /// A store alert can reach the user only with notifications, precise
+  /// location, and background ("all the time") access.
+  bool get alertsOn => notifications && preciseLocation && always;
+
+  static Future<Perms> read() async {
+    final n = await Permission.notification.status;
+    final loc = await Geolocator.checkPermission();
+    final hasLoc =
+        loc == LocationPermission.whileInUse ||
+        loc == LocationPermission.always;
+    var precise = true;
+    if (hasLoc) {
+      try {
+        precise =
+            await Geolocator.getLocationAccuracy() !=
+            LocationAccuracyStatus.reduced;
+      } catch (_) {
+        precise = true;
+      }
+    }
+    return Perms(
+      notifications: n.isGranted,
+      notificationsBlocked: n.isPermanentlyDenied,
+      location: hasLoc && precise,
+      locationBlocked:
+          loc == LocationPermission.deniedForever || (hasLoc && !precise),
+      preciseLocation: precise,
+      always: (await Permission.locationAlways.status).isGranted && precise,
+      activity: (await Permission.activityRecognition.status).isGranted,
+      alarms: (await Permission.scheduleExactAlarm.status).isGranted,
+      battery: (await Permission.ignoreBatteryOptimizations.status).isGranted,
+    );
+  }
+}
+
 class NearbyPermissionGate {
   /// Notifications (POST_NOTIFICATIONS, Android 13+). [AskResult.blocked]
   /// when Android won't show its dialog any more: Settings is the only way.
@@ -32,6 +91,39 @@ class NearbyPermissionGate {
     Log.i('permissions', 'Notifications: before=$before → after=$after');
     if (after.isGranted) return AskResult.granted;
     return after.isPermanentlyDenied ? AskResult.blocked : AskResult.denied;
+  }
+
+  /// What an "Allow" tap outside the setup flow does for notifications.
+  /// Android asks again after a first "Don't allow", so so do we; only once it
+  /// won't show its dialog any more (permanently denied) is Settings the way.
+  static Future<void> allowNotifications() async {
+    if ((await Permission.notification.status).isPermanentlyDenied) {
+      await openAppSettings();
+      return;
+    }
+    await askNotifications();
+  }
+
+  /// The same for location, then precise, then "Allow all the time".
+  /// Background location goes through [requestBackgroundLocation] on purpose:
+  /// Play requires its prominent disclosure before every request, so there
+  /// must be exactly one path that asks.
+  static Future<void> allowLocation(BuildContext context) async {
+    final before = await Geolocator.checkPermission();
+    if (before == LocationPermission.deniedForever) {
+      await openAppSettings();
+      return;
+    }
+    if (await askLocation() != AskResult.granted) return;
+    try {
+      // Approximate is a grant, but only Settings switches it to precise.
+      if (await Geolocator.getLocationAccuracy() ==
+          LocationAccuracyStatus.reduced) {
+        await openAppSettings();
+        return;
+      }
+    } catch (_) {}
+    if (context.mounted) await requestBackgroundLocation(context);
   }
 
   /// Foreground location ("While using the app").

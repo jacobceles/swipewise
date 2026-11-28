@@ -65,9 +65,11 @@ class AccountApi {
 
   /// No connection, or no answer in time. An `http.ClientException` is only
   /// thrown when no response arrived at all — a reply with an error status
-  /// is a response, not an exception.
+  /// is a response, not an exception. Firebase reports its own lost
+  /// connection (e.g. during re-auth) as `network-request-failed`.
   static bool isOffline(Object error) =>
       error is SocketException ||
       error is TimeoutException ||
-      error is http.ClientException;
+      error is http.ClientException ||
+      (error is FirebaseException && error.code == 'network-request-failed');
 }

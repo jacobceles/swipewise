@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -29,65 +28,6 @@ enum FlowStep {
   done, // 6
   alertsOff, // 6b
   noCards, // 6c
-}
-
-/// What Android has granted, read fresh whenever the flow needs to decide.
-class Perms {
-  const Perms({
-    this.notifications = false,
-    this.notificationsBlocked = false,
-    this.location = false,
-    this.locationBlocked = false,
-    this.preciseLocation = true,
-    this.always = false,
-    this.activity = false,
-    this.alarms = false,
-    this.battery = false,
-  });
-
-  final bool notifications;
-  final bool notificationsBlocked;
-  final bool location;
-  final bool locationBlocked;
-  final bool preciseLocation;
-  final bool always;
-  final bool activity;
-  final bool alarms;
-  final bool battery;
-
-  /// A store alert can reach the user only with notifications, precise
-  /// location, and background ("all the time") access.
-  bool get alertsOn => notifications && preciseLocation && always;
-
-  static Future<Perms> read() async {
-    final n = await Permission.notification.status;
-    final loc = await Geolocator.checkPermission();
-    final hasLoc =
-        loc == LocationPermission.whileInUse ||
-        loc == LocationPermission.always;
-    var precise = true;
-    if (hasLoc) {
-      try {
-        precise =
-            await Geolocator.getLocationAccuracy() !=
-            LocationAccuracyStatus.reduced;
-      } catch (_) {
-        precise = true;
-      }
-    }
-    return Perms(
-      notifications: n.isGranted,
-      notificationsBlocked: n.isPermanentlyDenied,
-      location: hasLoc && precise,
-      locationBlocked:
-          loc == LocationPermission.deniedForever || (hasLoc && !precise),
-      preciseLocation: precise,
-      always: (await Permission.locationAlways.status).isGranted && precise,
-      activity: (await Permission.activityRecognition.status).isGranted,
-      alarms: (await Permission.scheduleExactAlarm.status).isGranted,
-      battery: (await Permission.ignoreBatteryOptimizations.status).isGranted,
-    );
-  }
 }
 
 /// The first alert step still to do, or [FlowStep.done]. A step Android
@@ -411,8 +351,8 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
               rows: [
                 ObRow(
                   icon: LucideIcons.pill,
-                  iconColor: Ob.muted,
-                  tileColor: Ob.secondary,
+                  iconColor: AppColors.mutedFg,
+                  tileColor: AppColors.secondary,
                   title: 'Walgreens',
                   subtitle: 'Drugstore',
                   dimTitle: true,
@@ -420,8 +360,8 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
                 ),
                 ObRow(
                   icon: LucideIcons.utensils,
-                  iconColor: Ob.muted,
-                  tileColor: Ob.secondary,
+                  iconColor: AppColors.mutedFg,
+                  tileColor: AppColors.secondary,
                   title: 'Dining',
                   subtitle: 'Category',
                   dimTitle: true,
@@ -468,14 +408,14 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
               rows: [
                 ObRow(
                   icon: LucideIcons.bell,
-                  iconColor: Ob.gold,
-                  tileColor: Ob.inkSun,
+                  iconColor: AppColors.obGold,
+                  tileColor: AppColors.obInkSun,
                   title: 'Store alerts',
                   subtitle: 'Three quick permissions. Optional.',
                   trailing: Icon(
                     LucideIcons.chevronRight,
                     size: 18,
-                    color: Ob.muted,
+                    color: AppColors.mutedFg,
                   ),
                 ),
               ],
@@ -505,15 +445,15 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
               rows: [
                 ObRow(
                   icon: LucideIcons.store,
-                  iconColor: Ob.gold,
-                  tileColor: Ob.inkSun,
+                  iconColor: AppColors.obGold,
+                  tileColor: AppColors.obInkSun,
                   title: 'Store alerts',
                   subtitle: 'Your best card as you walk in',
                 ),
                 ObRow(
                   icon: LucideIcons.calendarClock,
                   iconColor: AppColors.foreground,
-                  tileColor: Ob.secondary,
+                  tileColor: AppColors.secondary,
                   title: 'Payment reminders',
                   subtitle: 'Only if you set a due date',
                 ),
@@ -541,8 +481,8 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
                   'again.',
             ),
             const _SettingsPath(
-              color: Ob.gold,
-              ink: Ob.inkSun,
+              color: AppColors.obGold,
+              ink: AppColors.obInkSun,
               crumbs: ['Notifications'],
               last: 'Allow',
             ),
@@ -572,8 +512,8 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
               rows: [
                 ObRow(
                   icon: LucideIcons.pill,
-                  iconColor: Ob.gold,
-                  tileColor: Ob.inkSun,
+                  iconColor: AppColors.obGold,
+                  tileColor: AppColors.obInkSun,
                   title: 'Walgreens',
                   subtitle: 'Drugstore · ${formatDistanceMi(0.1)}',
                   trailing: drug == null
@@ -582,8 +522,8 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
                 ),
                 ObRow(
                   icon: LucideIcons.utensils,
-                  iconColor: Ob.pink,
-                  tileColor: Ob.inkViolet,
+                  iconColor: AppColors.obPink,
+                  tileColor: AppColors.obInkViolet,
                   title: "Joe's Diner",
                   subtitle: 'Dining · ${formatDistanceMi(0.3)}',
                   trailing: dining == null
@@ -619,7 +559,7 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
                         'location” in Settings.',
             ),
             const DisclosureBox(
-              color: Ob.teal,
+              color: AppColors.obTeal,
               title: NearbyPermissionGate.disclosureTitle,
               paragraphs: [
                 NearbyPermissionGate.disclosureCollect,
@@ -627,8 +567,8 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
               ],
             ),
             const _SettingsPath(
-              color: Ob.teal,
-              ink: Ob.inkTeal,
+              color: AppColors.obTeal,
+              ink: AppColors.obInkTeal,
               crumbs: ['Permissions', 'Location'],
               last: 'Allow all the time',
             ),
@@ -653,7 +593,7 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
                   'next screen, choose “Allow all the time”.',
             ),
             DisclosureBox(
-              color: Ob.violet,
+              color: AppColors.obViolet,
               title: NearbyPermissionGate.disclosureTitle,
               paragraphs: [
                 NearbyPermissionGate.disclosureCollect,
@@ -698,13 +638,13 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
                   ),
                 ],
               ),
-              style: AppText.bodyMd(color: Ob.muted),
+              style: AppText.bodyMd(color: AppColors.mutedFg),
             ),
             Text(
               "Reports aren't linked to you and are only used to fix and "
               'improve alerts. You can turn this off any time in Profile → '
               'Improve store alerts.',
-              style: AppText.bodyMd(color: Ob.muted),
+              style: AppText.bodyMd(color: AppColors.mutedFg),
             ),
           ],
           primary: 'Share alert reports',
@@ -729,7 +669,7 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
                 ObRow(
                   icon: LucideIcons.footprints,
                   iconColor: AppColors.foreground,
-                  tileColor: Ob.secondary,
+                  tileColor: AppColors.secondary,
                   title: 'Physical activity',
                   subtitle: 'Skips stores you drive past',
                   trailing: ObSwitch(
@@ -741,7 +681,7 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
                 ObRow(
                   icon: LucideIcons.alarmClock,
                   iconColor: AppColors.foreground,
-                  tileColor: Ob.secondary,
+                  tileColor: AppColors.secondary,
                   title: 'Exact alarms',
                   subtitle: 'Fires right as you walk in',
                   trailing: ObSwitch(
@@ -753,7 +693,7 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
                 ObRow(
                   icon: LucideIcons.batteryCharging,
                   iconColor: AppColors.foreground,
-                  tileColor: Ob.secondary,
+                  tileColor: AppColors.secondary,
                   title: 'Unrestricted battery',
                   subtitle: 'Never paused · uses a little more',
                   trailing: ObSwitch(
@@ -796,8 +736,8 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
               rows: [
                 ObRow(
                   icon: LucideIcons.lightbulb,
-                  iconColor: Ob.primary,
-                  tileColor: Ob.amberBg,
+                  iconColor: AppColors.primary,
+                  tileColor: AppColors.amberBg,
                   title: 'Best card at any store',
                   subtitle: 'Open the Advisor tab when you pay',
                 ),
@@ -836,9 +776,9 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
 
 /// Icon tile colours for the "where each card wins" rows, in turn.
 const _tileTints = [
-  (Ob.inkSun, Ob.gold),
-  (Ob.inkNight, Ob.sky),
-  (Ob.inkViolet, Ob.pink),
+  (AppColors.obInkSun, AppColors.obGold),
+  (AppColors.obInkNight, AppColors.obSky),
+  (AppColors.obInkViolet, AppColors.obPink),
 ];
 
 /// A card and its rate, ready to show: ("Freedom Flex", "3%").
@@ -900,9 +840,9 @@ class _Placeholder extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        Text('Your best card', style: AppText.bodyMd(color: Ob.muted)),
+        Text('Your best card', style: AppText.bodyMd(color: AppColors.mutedFg)),
         const SizedBox(height: 2),
-        Text('—', style: AppText.monoMd(color: Ob.muted)),
+        Text('—', style: AppText.monoMd(color: AppColors.mutedFg)),
       ],
     );
   }
@@ -925,7 +865,7 @@ class _SettingsPath extends StatelessWidget {
     Widget crumb(String t, {bool end = false}) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: end ? ink : Ob.secondary,
+        color: end ? ink : AppColors.secondary,
         borderRadius: BorderRadius.circular(999),
         border: end ? Border.all(color: color) : null,
       ),
@@ -941,7 +881,11 @@ class _SettingsPath extends StatelessWidget {
       children: [
         for (final c in crumbs) ...[
           crumb(c),
-          const Icon(LucideIcons.chevronRight, size: 14, color: Ob.muted),
+          const Icon(
+            LucideIcons.chevronRight,
+            size: 14,
+            color: AppColors.mutedFg,
+          ),
         ],
         crumb(last, end: true),
       ],
@@ -984,10 +928,10 @@ class _WalletHeroState extends State<_WalletHero>
     );
     return ObHero(
       height: empty ? 210 : 182,
-      top: Ob.inkViolet,
+      top: AppColors.obInkViolet,
       glows: const [
-        Glow(Ob.violet, -40, -20, 220, 200, 0.4),
-        Glow(Ob.pink, 200, 40, 200, 180, 0.25),
+        Glow(AppColors.obViolet, -40, -20, 220, 200, 0.4),
+        Glow(AppColors.obPink, 200, 40, 200, 180, 0.25),
       ],
       child: Stack(
         clipBehavior: Clip.none,
@@ -1058,11 +1002,11 @@ class _WalletHeroState extends State<_WalletHero>
                   width: 46,
                   height: 46,
                   decoration: const BoxDecoration(
-                    color: Ob.mint,
+                    color: AppColors.obMint,
                     shape: BoxShape.circle,
                     boxShadow: [
                       BoxShadow(
-                        color: Ob.shadow,
+                        color: AppColors.obShadow,
                         offset: Offset(0, 6),
                         blurRadius: 16,
                       ),
@@ -1071,7 +1015,7 @@ class _WalletHeroState extends State<_WalletHero>
                   alignment: Alignment.center,
                   child: Text(
                     '+${cards.length}',
-                    style: AppText.monoLg(color: Ob.onPrimary),
+                    style: AppText.monoLg(color: AppColors.onPrimary),
                   ),
                 ),
               ),
@@ -1091,12 +1035,12 @@ class _EmptySlot extends StatelessWidget {
       width: 190,
       height: 120,
       decoration: BoxDecoration(
-        color: Ob.glass,
+        color: AppColors.obGlass,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Ob.glassStrong, width: 1.5),
+        border: Border.all(color: AppColors.obGlassStrong, width: 1.5),
       ),
       alignment: Alignment.center,
-      child: const Icon(LucideIcons.plus, size: 22, color: Ob.pink),
+      child: const Icon(LucideIcons.plus, size: 22, color: AppColors.obPink),
     );
   }
 }
@@ -1115,15 +1059,19 @@ class _Pocket extends StatelessWidget {
         gradient: const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Ob.violet, Ob.inkViolet],
+          colors: [AppColors.obViolet, AppColors.obInkViolet],
         ),
         borderRadius: const BorderRadius.vertical(
           top: Radius.circular(16),
           bottom: Radius.circular(24),
         ),
-        border: Border.all(color: Ob.glassStrong),
+        border: Border.all(color: AppColors.obGlassStrong),
         boxShadow: const [
-          BoxShadow(color: Ob.shadow, offset: Offset(0, -8), blurRadius: 24),
+          BoxShadow(
+            color: AppColors.obShadow,
+            offset: Offset(0, -8),
+            blurRadius: 24,
+          ),
         ],
       ),
       child: Column(
@@ -1133,7 +1081,7 @@ class _Pocket extends StatelessWidget {
             width: 240,
             height: 2,
             decoration: BoxDecoration(
-              color: Ob.glassStrong,
+              color: AppColors.obGlassStrong,
               borderRadius: BorderRadius.circular(1),
             ),
           ),
@@ -1154,8 +1102,8 @@ class _CardArt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (a, b) = front
-        ? (Ob.cardFlexA, Ob.cardFlexB)
-        : (Ob.sapphireA, Ob.sapphireB);
+        ? (AppColors.obCardFlexA, AppColors.obCardFlexB)
+        : (AppColors.obCardSapphireA, AppColors.obCardSapphireB);
     final four = card.lastFour;
     return Container(
       width: 214,
@@ -1168,9 +1116,13 @@ class _CardArt extends StatelessWidget {
           colors: front ? [a, b] : [b, a],
         ),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Ob.glassStrong),
+        border: Border.all(color: AppColors.obGlassStrong),
         boxShadow: const [
-          BoxShadow(color: Ob.shadow, offset: Offset(0, 10), blurRadius: 24),
+          BoxShadow(
+            color: AppColors.obShadow,
+            offset: Offset(0, 10),
+            blurRadius: 24,
+          ),
         ],
       ),
       child: Column(
@@ -1193,7 +1145,7 @@ class _CardArt extends StatelessWidget {
                   width: 24,
                   height: 17,
                   decoration: BoxDecoration(
-                    color: Ob.gold,
+                    color: AppColors.obGold,
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
@@ -1258,13 +1210,21 @@ class _BellHeroState extends State<_BellHero>
   Widget build(BuildContext context) {
     return ObHero(
       height: 200,
-      top: Ob.inkSun,
-      glows: const [Glow(Ob.gold, 40, -40, 280, 200, 0.3)],
+      top: AppColors.obInkSun,
+      glows: const [Glow(AppColors.obGold, 40, -40, 280, 200, 0.3)],
       child: Stack(
         alignment: Alignment.center,
         children: [
-          const Positioned(left: 116, top: -7, child: _Ring(118, Ob.gold, .28)),
-          const Positioned(left: 131, top: 8, child: _Ring(88, Ob.gold, .48)),
+          const Positioned(
+            left: 116,
+            top: -7,
+            child: _Ring(118, AppColors.obGold, .28),
+          ),
+          const Positioned(
+            left: 131,
+            top: 8,
+            child: _Ring(88, AppColors.obGold, .48),
+          ),
           Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -1283,8 +1243,8 @@ class _BellHeroState extends State<_BellHero>
                   icon: widget.blocked
                       ? LucideIcons.bellOff
                       : LucideIcons.bellRing,
-                  from: Ob.gold,
-                  to: Ob.flame,
+                  from: AppColors.obGold,
+                  to: AppColors.obFlame,
                 ),
               ),
               const SizedBox(height: 14),
@@ -1349,7 +1309,7 @@ Widget _map({
             top: t,
             width: w,
             height: h,
-            child: const ColoredBox(color: Ob.glassStrong),
+            child: const ColoredBox(color: AppColors.obGlassStrong),
           ),
         for (final (l, t, w, h) in blocks)
           Positioned(
@@ -1359,7 +1319,7 @@ Widget _map({
             height: h,
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: Ob.glass,
+                color: AppColors.obGlass,
                 borderRadius: BorderRadius.circular(8),
               ),
             ),
@@ -1396,8 +1356,8 @@ class _MapHeroState extends State<_MapHero>
   Widget build(BuildContext context) {
     return ObHero(
       height: 210,
-      top: Ob.inkTeal,
-      glows: const [Glow(Ob.teal, 40, 20, 280, 200, 0.25)],
+      top: AppColors.obInkTeal,
+      glows: const [Glow(AppColors.obTeal, 40, 20, 280, 200, 0.25)],
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -1421,7 +1381,11 @@ class _MapHeroState extends State<_MapHero>
                         top: 119 - size / 2,
                         child: Transform.scale(
                           scale: 0.9 + 0.1 * t,
-                          child: _Ring(size, Ob.teal, base * (1.2 - 0.4 * t)),
+                          child: _Ring(
+                            size,
+                            AppColors.obTeal,
+                            base * (1.2 - 0.4 * t),
+                          ),
                         ),
                       ),
                   ],
@@ -1436,7 +1400,7 @@ class _MapHeroState extends State<_MapHero>
               width: 20,
               height: 20,
               decoration: BoxDecoration(
-                color: Ob.teal,
+                color: AppColors.obTeal,
                 shape: BoxShape.circle,
                 border: Border.all(color: AppColors.foreground, width: 3),
               ),
@@ -1446,9 +1410,9 @@ class _MapHeroState extends State<_MapHero>
             left: 96,
             top: 61,
             child: _Tag(
-              outline: Ob.teal,
+              outline: AppColors.obTeal,
               icon: LucideIcons.store,
-              iconColor: Ob.teal,
+              iconColor: AppColors.obTeal,
               label: 'Walgreens',
               rate: widget.rate,
             ),
@@ -1463,9 +1427,9 @@ class _MapHeroState extends State<_MapHero>
                   vertical: 5,
                 ),
                 decoration: BoxDecoration(
-                  color: Ob.card,
+                  color: AppColors.card,
                   borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: Ob.border),
+                  border: Border.all(color: AppColors.border),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -1474,7 +1438,7 @@ class _MapHeroState extends State<_MapHero>
                       width: 20,
                       height: 13,
                       decoration: BoxDecoration(
-                        color: Ob.cardFlexA,
+                        color: AppColors.obCardFlexA,
                         borderRadius: BorderRadius.circular(3),
                       ),
                     ),
@@ -1517,11 +1481,15 @@ class _Tag extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
       decoration: BoxDecoration(
-        color: Ob.card,
+        color: AppColors.card,
         borderRadius: BorderRadius.circular(999),
         border: Border.all(color: outline, width: 1.5),
         boxShadow: const [
-          BoxShadow(color: Ob.shadow, offset: Offset(0, 6), blurRadius: 16),
+          BoxShadow(
+            color: AppColors.obShadow,
+            offset: Offset(0, 6),
+            blurRadius: 16,
+          ),
         ],
       ),
       child: Row(
@@ -1532,7 +1500,7 @@ class _Tag extends StatelessWidget {
           Text(label, style: AppText.titleMd(color: AppColors.foreground)),
           if (rate != null) ...[
             const SizedBox(width: 8),
-            Text(rate!, style: AppText.monoMd(color: Ob.green)),
+            Text(rate!, style: AppText.monoMd(color: AppColors.green)),
           ],
         ],
       ),
@@ -1548,7 +1516,7 @@ class _BlockedMapHero extends StatelessWidget {
   Widget build(BuildContext context) {
     return ObHero(
       height: 120,
-      top: Ob.inkTeal,
+      top: AppColors.obInkTeal,
       child: Stack(
         children: [
           Positioned.fill(
@@ -1573,9 +1541,9 @@ class _BlockedMapHero extends StatelessWidget {
             left: 96,
             top: 19,
             child: _Tag(
-              outline: Ob.red,
+              outline: AppColors.red,
               icon: LucideIcons.mapPinOff,
-              iconColor: Ob.red,
+              iconColor: AppColors.red,
               label: 'Location blocked',
             ),
           ),
@@ -1598,8 +1566,8 @@ class _NightHero extends StatelessWidget {
         : 'Use $card for ${rate ?? ''}'.trim();
     return ObHero(
       height: 108,
-      top: Ob.inkNight,
-      glows: const [Glow(Ob.violet, 60, -40, 240, 160, 0.35)],
+      top: AppColors.obInkNight,
+      glows: const [Glow(AppColors.obViolet, 60, -40, 240, 160, 0.35)],
       child: Stack(
         children: [
           for (final (l, t, s) in const [
@@ -1632,16 +1600,26 @@ class _NightHero extends StatelessWidget {
                   width: 56,
                   height: 80,
                   decoration: BoxDecoration(
-                    color: Ob.inkNight,
+                    color: AppColors.obInkNight,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Ob.glassStrong, width: 1.5),
+                    border: Border.all(
+                      color: AppColors.obGlassStrong,
+                      width: 1.5,
+                    ),
                   ),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Icon(LucideIcons.lock, size: 14, color: Ob.muted),
+                      const Icon(
+                        LucideIcons.lock,
+                        size: 14,
+                        color: AppColors.mutedFg,
+                      ),
                       const SizedBox(height: 4),
-                      Text('CLOSED', style: AppText.monoXs(color: Ob.muted)),
+                      Text(
+                        'CLOSED',
+                        style: AppText.monoXs(color: AppColors.mutedFg),
+                      ),
                     ],
                   ),
                 ),
@@ -1650,9 +1628,9 @@ class _NightHero extends StatelessWidget {
                   constraints: const BoxConstraints(maxWidth: 236),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: Ob.card,
+                    color: AppColors.card,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Ob.violet),
+                    border: Border.all(color: AppColors.obViolet),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -1661,14 +1639,14 @@ class _NightHero extends StatelessWidget {
                         width: 28,
                         height: 28,
                         decoration: BoxDecoration(
-                          color: Ob.primary,
+                          color: AppColors.primary,
                           borderRadius: BorderRadius.circular(8),
                         ),
                         alignment: Alignment.center,
                         child: const Icon(
                           LucideIcons.sparkles,
                           size: 15,
-                          color: Ob.onPrimary,
+                          color: AppColors.onPrimary,
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -1686,7 +1664,7 @@ class _NightHero extends StatelessWidget {
                             const SizedBox(height: 2),
                             Text(
                               body,
-                              style: AppText.bodySm(color: Ob.muted),
+                              style: AppText.bodySm(color: AppColors.mutedFg),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -1713,10 +1691,14 @@ class _DiagnosticsHero extends StatelessWidget {
   Widget build(BuildContext context) {
     return const ObHero(
       height: 120,
-      top: Ob.inkTeal,
-      glows: [Glow(Ob.teal, 60, -40, 240, 160, 0.3)],
+      top: AppColors.obInkTeal,
+      glows: [Glow(AppColors.obTeal, 60, -40, 240, 160, 0.3)],
       child: Center(
-        child: Medal(icon: LucideIcons.activity, from: Ob.teal, to: Ob.sky),
+        child: Medal(
+          icon: LucideIcons.activity,
+          from: AppColors.obTeal,
+          to: AppColors.obSky,
+        ),
       ),
     );
   }
@@ -1732,8 +1714,8 @@ class _DoneHero extends StatelessWidget {
   Widget build(BuildContext context) {
     return ObHero(
       height: 200,
-      top: Ob.inkMint,
-      glows: const [Glow(Ob.mint, 40, -40, 280, 200, 0.3)],
+      top: AppColors.obInkMint,
+      glows: const [Glow(AppColors.obMint, 40, -40, 280, 200, 0.3)],
       child: Stack(
         children: [
           const Positioned.fill(
@@ -1772,8 +1754,8 @@ class _DoneHero extends StatelessWidget {
                       Transform.scale(scale: s, child: child),
                   child: const Medal(
                     icon: LucideIcons.check,
-                    from: Ob.mint,
-                    to: Ob.teal,
+                    from: AppColors.obMint,
+                    to: AppColors.obTeal,
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -1786,8 +1768,8 @@ class _DoneHero extends StatelessWidget {
             top: 66,
             child: StatusPill(
               label: 'LIVE',
-              color: Ob.mint,
-              background: Ob.inkMint,
+              color: AppColors.obMint,
+              background: AppColors.obInkMint,
             ),
           ),
         ],
@@ -1806,7 +1788,7 @@ class _PausedHero extends StatelessWidget {
   Widget build(BuildContext context) {
     return ObHero(
       height: 190,
-      top: Ob.amberBg,
+      top: AppColors.amberBg,
       child: Stack(
         children: [
           Center(
@@ -1815,8 +1797,8 @@ class _PausedHero extends StatelessWidget {
               children: [
                 const Medal(
                   icon: LucideIcons.bellOff,
-                  from: Ob.amber,
-                  to: Ob.flame,
+                  from: AppColors.amber,
+                  to: AppColors.obFlame,
                   size: 52,
                   iconSize: 24,
                 ),
@@ -1833,8 +1815,8 @@ class _PausedHero extends StatelessWidget {
             top: 70,
             child: StatusPill(
               label: 'PAUSED',
-              color: Ob.amber,
-              background: Ob.amberBg,
+              color: AppColors.amber,
+              background: AppColors.amberBg,
             ),
           ),
         ],
@@ -1851,8 +1833,8 @@ class _NoCardsHero extends StatelessWidget {
   Widget build(BuildContext context) {
     return ObHero(
       height: 264,
-      top: Ob.inkViolet,
-      glows: const [Glow(Ob.violet, -40, -20, 220, 200, 0.35)],
+      top: AppColors.obInkViolet,
+      glows: const [Glow(AppColors.obViolet, -40, -20, 220, 200, 0.35)],
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -1877,14 +1859,14 @@ class _NoCardsHero extends StatelessWidget {
               width: 28,
               height: 28,
               decoration: const BoxDecoration(
-                color: Ob.violet,
+                color: AppColors.obViolet,
                 shape: BoxShape.circle,
               ),
               alignment: Alignment.center,
               child: const Icon(
                 LucideIcons.lock,
                 size: 14,
-                color: Ob.onPrimary,
+                color: AppColors.onPrimary,
               ),
             ),
           ),

@@ -2,7 +2,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../nearby/google_places_provider.dart';
 import '../../nearby/place_roots.dart';
 import '../../providers/nearby_providers.dart';
 import '../../providers/settings_provider.dart';
@@ -30,7 +29,7 @@ class _StoreFilterSheetState extends ConsumerState<StoreFilterSheet> {
 
   Future<void> _reloadStores() async {
     await ref.read(tileCacheProvider).clearAll();
-    await GooglePlacesProvider().resetCircuitBreaker();
+    await ref.read(merchantSearchProvider).resetCircuitBreaker();
     ref.invalidate(nearbyMerchantsProvider);
   }
 

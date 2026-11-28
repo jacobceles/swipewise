@@ -5,55 +5,31 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../theme/app_theme.dart';
 
-/// The first-run screens' own palette, taken one for one from the
-/// `wireframe.pen` section "Onboarding v4 — hybrid" (its `ob-*` variables and
-/// the house tokens it uses). Kept apart from [AppColors] on purpose: the
-/// onboarding is drawn to its design exactly, and its greys and greens are the
-/// design's, not the everyday app's.
-abstract final class Ob {
-  static const background = Color(0xFF111111);
-  static const card = Color(0xFF1A1A1A);
-  static const muted = Color(0xFF8E8E93);
-  static const secondary = Color(0xFF2E2E2E);
-  static const border = Color(0xFF2A2A2A);
-  static const primary = Color(0xFFFF8400);
-  static const onPrimary = Color(0xFF111111);
-  static const green = Color(0xFF34C759);
-  static const greenBg = Color(0xFF0A3A1A);
-  static const amber = Color(0xFFFF9500);
-  static const amberBg = Color(0xFF3A2A0A);
-  static const red = Color(0xFFFF3B30);
-  static const redBg = Color(0xFF3A0A0A);
-
-  static const flame = Color(0xFFFF5A36);
-  static const gold = Color(0xFFFFC145);
-  static const violet = Color(0xFF8B6CFF);
-  static const pink = Color(0xFFFF5FA2);
-  static const teal = Color(0xFF22D3B4);
-  static const sky = Color(0xFF4DA8FF);
-  static const mint = Color(0xFF3EE08F);
-  static const inkSun = Color(0xFF33170A);
-  static const inkViolet = Color(0xFF1E1440);
-  static const inkTeal = Color(0xFF0A2A2C);
-  static const inkNight = Color(0xFF121538);
-  static const inkMint = Color(0xFF0B2A1C);
-  static const glass = Color(0x14FFFFFF);
-  static const glassStrong = Color(0x29FFFFFF);
-  static const glowPrimary = Color(0x59FF8400);
-  static const shadow = Color(0x9E000000);
-  static const cardFlexA = Color(0xFF2E6BFF);
-  static const cardFlexB = Color(0xFF7A4DFF);
-  static const sapphireA = Color(0xFF0C2A63);
-  static const sapphireB = Color(0xFF2C83D6);
-
-  /// Confetti colours, in the design's order.
-  static const confetti = [gold, pink, teal, violet, sky, primary, mint];
-}
+/// Confetti colours, in the `wireframe.pen` onboarding's order.
+const obConfetti = [
+  AppColors.obGold,
+  AppColors.obPink,
+  AppColors.obTeal,
+  AppColors.obViolet,
+  AppColors.obSky,
+  AppColors.primary,
+  AppColors.obMint,
+];
 
 /// The four steps of the tracker across the top.
 enum SetupStep { cards, notifications, location, always }
 
 enum TrackState { todo, now, done, off }
+
+extension TrackStateSpoken on TrackState {
+  /// What a screen reader says for the state.
+  String get spoken => switch (this) {
+    TrackState.todo => 'not set up',
+    TrackState.now => 'current',
+    TrackState.done => 'done',
+    TrackState.off => 'blocked',
+  };
+}
 
 extension SetupStepStyle on SetupStep {
   String get label => switch (this) {
@@ -73,18 +49,18 @@ extension SetupStepStyle on SetupStep {
   /// The step's colour: the node when done, the icon while it is the
   /// current step.
   Color get color => switch (this) {
-    SetupStep.cards => Ob.pink,
-    SetupStep.notifications => Ob.gold,
-    SetupStep.location => Ob.teal,
-    SetupStep.always => Ob.violet,
+    SetupStep.cards => AppColors.obPink,
+    SetupStep.notifications => AppColors.obGold,
+    SetupStep.location => AppColors.obTeal,
+    SetupStep.always => AppColors.obViolet,
   };
 
   /// The node's fill while it is the current step.
   Color get ink => switch (this) {
-    SetupStep.cards => Ob.inkViolet,
-    SetupStep.notifications => Ob.inkSun,
-    SetupStep.location => Ob.inkTeal,
-    SetupStep.always => Ob.inkNight,
+    SetupStep.cards => AppColors.obInkViolet,
+    SetupStep.notifications => AppColors.obInkSun,
+    SetupStep.location => AppColors.obInkTeal,
+    SetupStep.always => AppColors.obInkNight,
   };
 }
 
@@ -131,17 +107,29 @@ class _TrackerStep extends StatelessWidget {
     final (fill, iconColor, icon, label) = switch (state) {
       TrackState.done => (
         step.color,
-        Ob.onPrimary,
+        AppColors.onPrimary,
         LucideIcons.check,
         step.color,
       ),
       TrackState.now => (step.ink, step.color, step.icon, AppColors.foreground),
-      TrackState.off => (Ob.redBg, Ob.red, LucideIcons.x, Ob.red),
-      TrackState.todo => (Ob.secondary, Ob.muted, step.icon, Ob.muted),
+      TrackState.off => (
+        AppColors.redBg,
+        AppColors.red,
+        LucideIcons.x,
+        AppColors.red,
+      ),
+      TrackState.todo => (
+        AppColors.secondary,
+        AppColors.mutedFg,
+        step.icon,
+        AppColors.mutedFg,
+      ),
     };
     return Semantics(
-      label: '${step.label}: ${state.name}',
+      label: '${step.label}: ${state.spoken}',
       button: onTap != null,
+      // The label already names the step; don't read its caption twice.
+      excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
@@ -155,12 +143,17 @@ class _TrackerStep extends StatelessWidget {
                 color: fill,
                 shape: BoxShape.circle,
                 border: switch (state) {
-                  TrackState.off => Border.all(color: Ob.red, width: 2),
+                  TrackState.off => Border.all(color: AppColors.red, width: 2),
                   TrackState.now => Border.all(color: step.color, width: 2),
                   _ => null,
                 },
                 boxShadow: state == TrackState.now
-                    ? const [BoxShadow(color: Ob.glowPrimary, blurRadius: 14)]
+                    ? const [
+                        BoxShadow(
+                          color: AppColors.obGlowPrimary,
+                          blurRadius: 14,
+                        ),
+                      ]
                     : null,
               ),
               alignment: Alignment.center,
@@ -211,7 +204,7 @@ class ObHero extends StatelessWidget {
 
   final double height;
 
-  /// The gradient's top colour; it fades to [Ob.card].
+  /// The gradient's top colour; it fades to [AppColors.card].
   final Color top;
   final List<Glow> glows;
   final Widget child;
@@ -226,7 +219,7 @@ class ObHero extends StatelessWidget {
         child: Container(
           foregroundDecoration: BoxDecoration(
             borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: Ob.border),
+            border: Border.all(color: AppColors.border),
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(24),
@@ -240,7 +233,7 @@ class ObHero extends StatelessWidget {
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [top, Ob.card],
+                      colors: [top, AppColors.card],
                     ),
                   ),
                   child: Stack(
@@ -307,7 +300,7 @@ class Confetti extends StatelessWidget {
                   width: w,
                   height: h,
                   decoration: BoxDecoration(
-                    color: Ob.confetti[i % Ob.confetti.length],
+                    color: obConfetti[i % obConfetti.length],
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -340,11 +333,15 @@ class AlertMock extends StatelessWidget {
       width: 310,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Ob.card,
+        color: AppColors.card,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Ob.glassStrong),
+        border: Border.all(color: AppColors.obGlassStrong),
         boxShadow: const [
-          BoxShadow(color: Ob.shadow, offset: Offset(0, 12), blurRadius: 28),
+          BoxShadow(
+            color: AppColors.obShadow,
+            offset: Offset(0, 12),
+            blurRadius: 28,
+          ),
         ],
       ),
       child: Row(
@@ -353,14 +350,14 @@ class AlertMock extends StatelessWidget {
             width: 36,
             height: 36,
             decoration: BoxDecoration(
-              color: Ob.primary,
+              color: AppColors.primary,
               borderRadius: BorderRadius.circular(10),
             ),
             alignment: Alignment.center,
             child: const Icon(
               LucideIcons.sparkles,
               size: 18,
-              color: Ob.onPrimary,
+              color: AppColors.onPrimary,
             ),
           ),
           const SizedBox(width: 12),
@@ -371,8 +368,14 @@ class AlertMock extends StatelessWidget {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('SWIPEWISE', style: AppText.labelSm(color: Ob.muted)),
-                    Text('now', style: AppText.monoXs(color: Ob.muted)),
+                    Text(
+                      'SWIPEWISE',
+                      style: AppText.labelSm(color: AppColors.mutedFg),
+                    ),
+                    Text(
+                      'now',
+                      style: AppText.monoXs(color: AppColors.mutedFg),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 3),
@@ -426,10 +429,10 @@ class RatePill extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: Ob.greenBg,
+        color: AppColors.greenBg,
         borderRadius: BorderRadius.circular(999),
       ),
-      child: Text(rate, style: AppText.monoMd(color: Ob.green)),
+      child: Text(rate, style: AppText.monoMd(color: AppColors.green)),
     );
   }
 }
@@ -497,11 +500,15 @@ class Medal extends StatelessWidget {
           colors: [from, to],
         ),
         boxShadow: const [
-          BoxShadow(color: Ob.shadow, offset: Offset(0, 8), blurRadius: 22),
+          BoxShadow(
+            color: AppColors.obShadow,
+            offset: Offset(0, 8),
+            blurRadius: 22,
+          ),
         ],
       ),
       alignment: Alignment.center,
-      child: Icon(icon, size: iconSize, color: Ob.onPrimary),
+      child: Icon(icon, size: iconSize, color: AppColors.onPrimary),
     );
   }
 }
@@ -519,7 +526,7 @@ class ObHeading extends StatelessWidget {
       children: [
         Text(title, style: AppText.displayLg(color: AppColors.foreground)),
         const SizedBox(height: 6),
-        Text(body, style: AppText.bodyMd(color: Ob.muted)),
+        Text(body, style: AppText.bodyMd(color: AppColors.mutedFg)),
       ],
     );
   }
@@ -536,18 +543,18 @@ class ObSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(label, style: AppText.labelSm(color: Ob.muted)),
+        Text(label, style: AppText.labelSm(color: AppColors.mutedFg)),
         const SizedBox(height: 8),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
           decoration: BoxDecoration(
-            color: Ob.card,
+            color: AppColors.card,
             borderRadius: BorderRadius.circular(16),
           ),
           child: Column(
             children: [
               for (final (i, r) in rows.indexed) ...[
-                if (i > 0) const Divider(height: 1, color: Ob.border),
+                if (i > 0) const Divider(height: 1, color: AppColors.border),
                 r,
               ],
             ],
@@ -604,11 +611,11 @@ class ObRow extends StatelessWidget {
                 Text(
                   title,
                   style: AppText.titleMd(
-                    color: dimTitle ? Ob.muted : AppColors.foreground,
+                    color: dimTitle ? AppColors.mutedFg : AppColors.foreground,
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text(subtitle, style: AppText.bodyMd(color: Ob.muted)),
+                Text(subtitle, style: AppText.bodyMd(color: AppColors.mutedFg)),
               ],
             ),
           ),
@@ -635,12 +642,12 @@ class BestCardTrailing extends StatelessWidget {
         children: [
           Text(
             card,
-            style: AppText.bodyMd(color: Ob.primary),
+            style: AppText.bodyMd(color: AppColors.primary),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
           const SizedBox(height: 2),
-          Text(rate, style: AppText.monoMd(color: Ob.muted)),
+          Text(rate, style: AppText.monoMd(color: AppColors.mutedFg)),
         ],
       ),
     );
@@ -659,11 +666,11 @@ class ObHint extends StatelessWidget {
       children: [
         const Padding(
           padding: EdgeInsets.only(top: 2),
-          child: Icon(LucideIcons.info, size: 16, color: Ob.muted),
+          child: Icon(LucideIcons.info, size: 16, color: AppColors.mutedFg),
         ),
         const SizedBox(width: 8),
         Expanded(
-          child: Text(text, style: AppText.bodyMd(color: Ob.muted)),
+          child: Text(text, style: AppText.bodyMd(color: AppColors.mutedFg)),
         ),
       ],
     );
@@ -687,7 +694,7 @@ class DisclosureBox extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Ob.card,
+        color: AppColors.card,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: color, width: 1.5),
       ),
@@ -735,7 +742,7 @@ class ObSwitch extends StatelessWidget {
           height: 28,
           padding: const EdgeInsets.all(3),
           decoration: BoxDecoration(
-            color: value ? Ob.primary : Ob.secondary,
+            color: value ? AppColors.primary : AppColors.secondary,
             borderRadius: BorderRadius.circular(14),
           ),
           alignment: value ? Alignment.centerRight : Alignment.centerLeft,
@@ -743,7 +750,7 @@ class ObSwitch extends StatelessWidget {
             width: 22,
             height: 22,
             decoration: BoxDecoration(
-              color: value ? AppColors.foreground : Ob.muted,
+              color: value ? AppColors.foreground : AppColors.mutedFg,
               shape: BoxShape.circle,
             ),
           ),
@@ -794,8 +801,8 @@ class ObScreen extends StatelessWidget {
     final big = MediaQuery.textScalerOf(context).scale(10) > 15;
     final body = <Widget>[if (hero != null && !big) hero!, ...content];
     Widget button(String label, VoidCallback? onPressed, IconData? icon) {
-      final bg = equalButtons ? Ob.secondary : Ob.primary;
-      final fg = equalButtons ? AppColors.foreground : Ob.onPrimary;
+      final bg = equalButtons ? AppColors.secondary : AppColors.primary;
+      final fg = equalButtons ? AppColors.foreground : AppColors.onPrimary;
       return SizedBox(
         height: 52,
         child: ElevatedButton(
@@ -830,7 +837,7 @@ class ObScreen extends StatelessWidget {
     }
 
     return Scaffold(
-      backgroundColor: Ob.background,
+      backgroundColor: AppColors.background,
       body: SafeArea(
         child: Column(
           children: [
@@ -879,7 +886,7 @@ class ObScreen extends StatelessWidget {
                         onPressed: busy ? null : onSecondary,
                         child: Text(
                           secondary!,
-                          style: AppText.titleMd(color: Ob.muted),
+                          style: AppText.titleMd(color: AppColors.mutedFg),
                         ),
                       ),
                     ),

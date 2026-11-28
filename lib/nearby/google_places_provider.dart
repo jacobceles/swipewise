@@ -136,6 +136,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
   static const int maxRefinementRequests = 6;
   static const Duration _cooldown = Duration(minutes: 5);
 
+  @override
   Future<void> resetCircuitBreaker() => _repo.resetCircuitBreaker(_serviceName);
 
   @override

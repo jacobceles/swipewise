@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 // ignore: depend_on_referenced_packages
 import 'package:firebase_core_platform_interface/test.dart';
@@ -25,11 +26,22 @@ void main() {
       const SocketException('Failed host lookup'),
       TimeoutException('no answer'),
       http.ClientException('Connection closed before full header'),
+      FirebaseAuthException(code: 'network-request-failed'),
     ]) {
       AccountApi.reportFailure('test_reason', error, StackTrace.empty);
     }
     await pumpEventQueue();
     expect(crashlytics.errors, isEmpty);
+  });
+
+  test('other Firebase auth failures are still filed', () async {
+    AccountApi.reportFailure(
+      'test_reason',
+      FirebaseAuthException(code: 'internal-error'),
+      StackTrace.empty,
+    );
+    await pumpEventQueue();
+    expect(crashlytics.errors, hasLength(1));
   });
 
   test('anything else is filed as a non-fatal with its reason', () async {

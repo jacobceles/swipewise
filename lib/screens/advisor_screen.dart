@@ -4,16 +4,14 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../models/insights.dart';
 import '../models/reward_category.dart';
-import '../nearby/google_places_provider.dart';
 import '../nearby/merchant.dart';
-import '../nearby/tile_cache.dart';
-import '../providers/bank_sync_provider.dart';
 import '../providers/data_providers.dart';
 import '../providers/nearby_providers.dart';
 import '../providers/settings_provider.dart';
 import '../theme/app_theme.dart';
 import '../util/logger.dart';
 import '../widgets/error_state.dart';
+import '../widgets/round_icon_button.dart';
 import 'profile/store_filter_sheet.dart';
 import 'profile/profile_ui.dart';
 import 'reward_ranking_sheet.dart';
@@ -49,8 +47,8 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
       case AdvisorView.stores:
         // Pull-to-refresh is an explicit user retry - bust the cache and
         // bypass the circuit breaker so we genuinely hit Google Places again.
-        await GooglePlacesProvider().resetCircuitBreaker();
-        await TileCache().clearAll();
+        await ref.read(merchantSearchProvider).resetCircuitBreaker();
+        await ref.read(tileCacheProvider).clearAll();
         try {
           final newFuture = ref.refresh(nearbyMerchantsProvider.future);
           await newFuture;
@@ -71,13 +69,8 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    // Off-screen in the HomeScreen IndexedStack, so this tab is built once and
-    // kept mounted. The tile providers it reads are invalidated at the end of
-    // every sync, but without a sync-coupled dependency `build` never re-runs
-    // to pull the recomputed rankings — it kept showing pre-sync data (e.g. the
-    // old best card for a category) until app relaunch. Watching the sync state
-    // (same pattern as Cards) gives it that rebuild trigger.
-    ref.watch(bankSyncProvider);
+    // Kept mounted off-screen in Home's IndexedStack. No sync watch needed:
+    // the tile providers watch walletGenerationProvider, which a sync bumps.
     final tilesAsync = ref.watch(categoryTilesProvider);
     final AdvisorView view = _viewOverride ?? ref.watch(advisorViewProvider);
 
@@ -194,68 +187,36 @@ class _TopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
+    // 6 dp less on each edge than the design: RoundIconButton's 48 dp target
+    // carries 6 dp of margin around its 36 px circle.
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+      padding: const EdgeInsets.fromLTRB(20, 6, 14, 2),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text('Card Advisor', style: AppText.titleLg()),
           Row(
             children: [
-              if (showTune) ...[
-                _RoundIconButton(
+              if (showTune)
+                RoundIconButton(
                   icon: LucideIcons.slidersHorizontal,
-                  onTap: onTune,
+                  tooltip: 'Store filters',
+                  onPressed: onTune,
                 ),
-                const SizedBox(width: 8),
-              ],
-              GestureDetector(
-                onTap: onToggleSearch,
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: searchOpen ? AppColors.primary : palette.secondary,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    searchOpen ? LucideIcons.x : LucideIcons.search,
-                    size: 18,
-                    color: searchOpen
-                        ? AppColors.onPrimary
-                        : AppColors.foreground,
-                  ),
-                ),
+              RoundIconButton(
+                icon: searchOpen ? LucideIcons.x : LucideIcons.search,
+                tooltip: searchOpen ? 'Close search' : 'Search',
+                onPressed: onToggleSearch,
+                background: searchOpen
+                    ? AppColors.primary
+                    : AppColors.secondary,
+                foreground: searchOpen
+                    ? AppColors.onPrimary
+                    : AppColors.foreground,
               ),
             ],
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _RoundIconButton extends StatelessWidget {
-  const _RoundIconButton({required this.icon, required this.onTap});
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 36,
-        height: 36,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: palette.secondary,
-          shape: BoxShape.circle,
-        ),
-        child: Icon(icon, size: 18, color: AppColors.foreground),
       ),
     );
   }

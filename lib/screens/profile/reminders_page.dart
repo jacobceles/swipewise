@@ -1,10 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import '../../api/settings_repository.dart';
 import '../../models/card.dart';
+import '../../nearby/nearby_permission_gate.dart';
 import '../../providers/activation_reminder_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/data_providers.dart';
@@ -117,8 +117,7 @@ class RemindersPage extends ConsumerWidget {
                 trailing: ActionPill(
                   label: 'Allow',
                   onTap: () async {
-                    final s = await Permission.notification.request();
-                    if (!s.isGranted) await openAppSettings();
+                    await NearbyPermissionGate.allowNotifications();
                     ref.invalidate(alertChecksProvider);
                   },
                 ),

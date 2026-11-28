@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../providers/data_providers.dart';
 import '../theme/app_theme.dart';
 import '../util/logger.dart';
+import '../widgets/empty_state.dart';
 import '../widgets/error_state.dart';
 import '../widgets/stat_tile.dart';
 
@@ -88,7 +89,10 @@ class MerchantDetailScreen extends ConsumerWidget {
         },
         data: (summary) {
           if (summary == null) {
-            return _EmptyBody(palette: palette);
+            return const EmptyState(
+              icon: LucideIcons.store,
+              title: 'No data for this merchant',
+            );
           }
           return ListView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
@@ -254,28 +258,6 @@ class _HistoryRow extends StatelessWidget {
             style: AppText.monoMd(
               color: isCredit ? palette.green : AppColors.foreground,
             ).copyWith(fontWeight: FontWeight.w600),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _EmptyBody extends StatelessWidget {
-  const _EmptyBody({required this.palette});
-  final AppPalette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(LucideIcons.store, size: 48, color: palette.muted),
-          const SizedBox(height: 12),
-          Text(
-            'No data for this merchant',
-            style: AppText.bodyMd(color: palette.muted),
           ),
         ],
       ),

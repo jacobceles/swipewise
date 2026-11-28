@@ -86,11 +86,11 @@ class AppTabBar extends StatelessWidget {
         height: 56,
         padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(
-          color: const Color(0xCC1A1A1A),
+          color: AppColors.tabBar,
           borderRadius: BorderRadius.circular(28),
           boxShadow: const [
             BoxShadow(
-              color: Color(0x4D000000),
+              color: AppColors.tabBarShadow,
               blurRadius: 16,
               offset: Offset(0, -2),
             ),
@@ -131,28 +131,32 @@ class _Segment extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = active ? AppColors.onPrimary : AppColors.mutedFg;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: active ? AppColors.primary : Colors.transparent,
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 22, color: color),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: AppText.bodySm(color: color).copyWith(
-                fontSize: 10,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+    return Semantics(
+      button: true,
+      selected: active,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? AppColors.primary : Colors.transparent,
+            borderRadius: BorderRadius.circular(22),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 22, color: color),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                style: AppText.bodySm(color: color).copyWith(
+                  fontSize: 10,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:swipewise/models/card.dart';
 import 'package:swipewise/models/reward_category.dart';
+import 'package:swipewise/nearby/nearby_permission_gate.dart';
 import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/screens/onboarding/intro_screen.dart';
