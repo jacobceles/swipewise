@@ -189,19 +189,13 @@ class _AddBankV2ScreenState extends ConsumerState<AddBankV2Screen> {
         }
       }
 
-      // Per-user Sophtron Customer uniqueId — derived from the user's
-      // onboarding email so a reinstall (same email) retrieves the
-      // existing Customer with all its Members. `SophtronConfig.userId`
-      // here would be the legacy single-tenant path where every install
-      // collapsed to one Customer.
-      final uniqueId = ref.read(authProvider).bankCustomerId;
-      if (uniqueId == null) {
-        throw StateError(
-          'Customer uniqueId missing on AuthState — onboarding should '
-          'have set this. Sign out and sign back in.',
-        );
+      // The account service resolves the Customer from the signed-in
+      // account's token, so linking needs a Google sign-in. The entry points
+      // check this first (`_canLinkBank`); this is the backstop.
+      if (ref.read(authProvider).email == null) {
+        throw StateError('Not signed in. Sign in from Profile first.');
       }
-      final cid = await flow.ensureCustomer(uniqueId);
+      final cid = await flow.ensureCustomer();
       if (!mounted) return;
       setState(() {
         _customerId = cid;
@@ -236,6 +230,7 @@ class _AddBankV2ScreenState extends ConsumerState<AddBankV2Screen> {
     // and falls back to these values if the per-sync v1 institution
     // lookup fails - avoiding phantom "Manual" cards on transient blips.
     final userId = ref.read(authProvider).userId;
+    final bankDataLock = ref.read(bankDataLockProvider);
     final picked = _picked;
     if (userId != null && picked != null) {
       final iid = picked['InstitutionID']?.toString();
@@ -267,23 +262,19 @@ class _AddBankV2ScreenState extends ConsumerState<AddBankV2Screen> {
     if (widget.isReconnect &&
         oldMemberId != null &&
         oldMemberId != s.memberId) {
-      // Serialize this wipe against sync: a concurrent background tick
-      // rebuilding the same institution could otherwise interleave with the
-      // delete below and lose rows it just wrote. Take the same per-user sync
-      // mutex the engine uses. Best-effort like the deletes: if a live sync
-      // already owns the lock we skip the wipe (its own drop pass reconciles
-      // the dead member next cycle) rather than race it. The lock is keyed by
-      // user, so acquire only when we have a userId — with none there is no
-      // local row to protect, only the remote Member delete.
-      final lockToken = userId == null
-          ? null
-          : await DataRepository().acquireSyncLock(userId, holder: 'reconnect');
-      if (userId != null && lockToken == null) {
+      // Serialize this wipe against sync: a running sync rebuilding the same
+      // institution could otherwise interleave with the delete below and lose
+      // rows it just wrote. Best-effort like the deletes: if a sync holds the
+      // lock we skip the wipe (its own drop pass reconciles the dead member
+      // next cycle) rather than wait on it. With no userId there is no local
+      // row to protect, only the remote Member delete.
+      if (userId != null && bankDataLock.isLocked) {
         Log.i(
           'add-bank-v2',
-          'reconnect: live sync holds lock, skipping wipe for $oldMemberId',
+          'reconnect: sync holds lock, skipping wipe for $oldMemberId',
         );
       } else {
+        final release = userId == null ? null : await bankDataLock.acquire();
         try {
           try {
             await BankClient().deleteMember(
@@ -319,14 +310,9 @@ class _AddBankV2ScreenState extends ConsumerState<AddBankV2Screen> {
             }
           }
         } finally {
-          // Release before the unawaited runSync() below (which takes the
-          // lock itself); token-scoped so a steal mid-wipe is a no-op.
-          if (userId != null && lockToken != null) {
-            await DataRepository().releaseSyncLock(
-              userId,
-              acquiredAtToken: lockToken,
-            );
-          }
+          // Release before the unawaited runSync() below, which takes the
+          // lock itself.
+          release?.call();
         }
       }
     }

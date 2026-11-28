@@ -6,9 +6,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
-import 'package:firebase_auth/firebase_auth.dart';
-
-import 'app_check_service.dart';
+import 'account_api.dart';
 import 'sophtron_auth_service.dart';
 
 /// Dart port of `packages/sophtron-adapter/src/apiClient.v2.ts` in
@@ -41,7 +39,7 @@ class BankClient {
   static const Duration _kBaseBackoff = Duration(milliseconds: 400);
   static const Duration _kMaxBackoff = Duration(seconds: 4);
 
-  // ---- HTTP plumbing (same HMAC scheme as v1) ----
+  // ---- HTTP plumbing (proxied through the account service) ----
 
   Future<dynamic> _request(
     String method,
@@ -51,7 +49,7 @@ class BankClient {
     // Through the account service, never to the aggregator directly. The
     // Worker checks who is asking, checks they are entitled, refuses anything
     // off its allowlist, substitutes the Customer id, and only then signs.
-    final url = '${SophtronConfig.accountBaseUrl}/aggregator/$path';
+    final url = '${AccountApi.baseUrl}/aggregator/$path';
     final encodedBody = body == null ? null : jsonEncode(body);
     final uri = Uri.parse(url);
     final upperMethod = method.toUpperCase();
@@ -60,19 +58,15 @@ class BankClient {
     Object? lastError;
     for (var attempt = 1; attempt <= _kMaxAttempts; attempt++) {
       try {
-        // Auth header is rebuilt every attempt — the HMAC has no nonce, so
-        // re-signing is just paranoia, but it's cheap and ensures we
-        // re-derive after any future clock-bound auth scheme change.
-        // Two proofs, no signature. The app cannot sign anything any more —
-        // it says who it is and lets the service decide.
-        final idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
-        if (idToken == null || idToken.isEmpty) throw MissingSophtronCreds();
+        // Headers are rebuilt every attempt so a retry picks up a refreshed
+        // ID token. Two proofs, no signature: the app says who it is and lets
+        // the service decide.
+        final auth = await AccountApi.authHeaders();
+        if (auth == null) throw MissingSophtronCreds();
         final headers = {
-          'Authorization': 'Bearer $idToken',
+          ...auth,
           if (body != null) 'Content-Type': 'application/json',
         };
-        final appCheck = await AppCheckService.token();
-        if (appCheck != null) headers['X-Firebase-AppCheck'] = appCheck;
         final resp = await switch (upperMethod) {
           'GET' => _http.get(uri, headers: headers).timeout(_kRequestTimeout),
           'POST' =>
@@ -223,14 +217,11 @@ class BankClient {
   ///
   /// Always the `~me` placeholder. Customer lookup and creation moved to the
   /// account service, which resolves it from the verified token — so the app
-  /// never learns its own Customer id and cannot name anyone else's. The
-  /// `uniqueId` argument is ignored and kept only so callers did not have to
-  /// change; it used to be `sha256(email | salt)` and no longer exists.
+  /// never learns its own Customer id and cannot name anyone else's.
   ///
   /// This is what makes tampering structurally impossible rather than a check
   /// somebody has to remember: there is no customer field in any request.
-  Future<String> resolveCustomerId(String uniqueId) async =>
-      SophtronConfig.meToken;
+  Future<String> resolveCustomerId() async => SophtronConfig.meToken;
 
   // ---- Member (the linked bank) ----
 

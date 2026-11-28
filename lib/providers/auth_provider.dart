@@ -3,14 +3,15 @@ import 'dart:math';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:sqflite/sqflite.dart';
+import '../api/account_api.dart';
 import '../api/account_delete_client.dart';
 import '../api/database_helper.dart';
 import '../util/logger.dart';
-import '../api/sophtron_auth_service.dart';
 import '../nearby/geofence_channel.dart';
 import 'backup_provider.dart';
 import 'bank_sync_provider.dart';
@@ -22,15 +23,10 @@ class AuthState {
   final String? userId;
   final String? identifier;
 
-  /// The user's Google account email — drives Sophtron Customer uniqueId
-  /// derivation so the same email always resolves to the same Customer.
+  /// The user's Google account email. Non-null exactly when signed in with
+  /// Google, which is what bank linking and sync require: the account service
+  /// maps the verified token to the aggregator Customer.
   final String? email;
-
-  /// Per-install Sophtron Customer uniqueId — `sha256(email + salt)` —
-  /// passed to `client.resolveCustomerId(...)` so each install resolves
-  /// to its own Customer rather than the legacy single-tenant Customer
-  /// that every install used to share.
-  final String? bankCustomerId;
   final int? authTime;
   final bool isLoading;
   final String? error;
@@ -40,7 +36,6 @@ class AuthState {
     this.userId,
     this.identifier,
     this.email,
-    this.bankCustomerId,
     this.authTime,
     this.isLoading = false,
     this.error,
@@ -51,7 +46,6 @@ class AuthState {
     String? userId,
     String? identifier,
     String? email,
-    String? bankCustomerId,
     int? authTime,
     bool? isLoading,
     String? error,
@@ -62,7 +56,6 @@ class AuthState {
       userId: userId ?? this.userId,
       identifier: identifier ?? this.identifier,
       email: email ?? this.email,
-      bankCustomerId: bankCustomerId ?? this.bankCustomerId,
       authTime: authTime ?? this.authTime,
       isLoading: isLoading ?? this.isLoading,
       error: clearError ? null : (error ?? this.error),
@@ -86,6 +79,23 @@ String friendlyAuthError(Object error) {
   return "Sign-in didn't finish. Please try again.";
 }
 
+/// What a failed re-authentication before account deletion means for the
+/// user. Only Firebase's verdicts on the sign-in itself are "sign in again";
+/// everything else is a fault worth retrying.
+@visibleForTesting
+DeleteFailure reauthFailureFor(Object error) {
+  if (error is FirebaseAuthException) {
+    return switch (error.code) {
+      'user-mismatch' ||
+      'requires-recent-login' ||
+      'invalid-credential' ||
+      'user-token-expired' => DeleteFailure.needsRecentLogin,
+      _ => DeleteFailure.failed,
+    };
+  }
+  return DeleteFailure.failed;
+}
+
 /// Prefix on a device-local identity, so a glance at `users.id` (or a log
 /// line, or the re-key path in [AuthNotifier.signInWithGoogle]) tells you
 /// whether you are looking at a local UUID or a Firebase UID.
@@ -94,8 +104,8 @@ const String kLocalUserIdPrefix = 'local:';
 /// Identity for the two tiers.
 ///
 /// **Pro** signs in with Firebase + Google: `users.id` = Firebase UID (stable
-/// across reinstalls for the same Google account), and `bankCustomerId` =
-/// `sha256(email + salt)` via [SophtronConfig.deriveCustomerUniqueId].
+/// across reinstalls for the same Google account). The aggregator Customer is
+/// resolved server-side from the verified token; the app never holds its id.
 ///
 /// **Free** has no accounts at all. There is no server to authenticate
 /// against — the catalog it reads is public — so identity is a UUID minted on
@@ -174,7 +184,6 @@ class AuthNotifier extends Notifier<AuthState> {
         userId: user['id'] as String,
         identifier: user['identifier'] as String,
         email: user['email'] as String?,
-        bankCustomerId: user['bank_customer_id'] as String?,
         authTime: (user['auth_time'] as num?)?.toInt(),
         isLoading: false,
       );
@@ -188,11 +197,10 @@ class AuthNotifier extends Notifier<AuthState> {
   /// the row and this never runs again.
   Future<void> _createLocalIdentity(Database db) async {
     await db.transaction((txn) async {
-      // Re-checked inside the write transaction. Both background isolates —
-      // the WorkManager sync dispatcher and the geofence re-register
-      // entrypoint — only ever *read* `users`, so nothing races us to create
-      // one today. This keeps that a fact rather than an assumption if one of
-      // them ever gains a write.
+      // Re-checked inside the write transaction. The background isolate —
+      // the geofence re-register entrypoint — only ever *reads* `users`, so
+      // nothing races us to create one today. This keeps that a fact rather
+      // than an assumption if it ever gains a write.
       final existing = await txn.query('users', limit: 1);
       if (existing.isNotEmpty) return;
       await txn.insert('users', {
@@ -230,19 +238,6 @@ class AuthNotifier extends Notifier<AuthState> {
       );
       final firebaseUser = userCredential.user!;
       final email = firebaseUser.email!;
-      // The Sophtron Customer id is meaningless without bank sync, so it is
-      // only derived when the user actually has Pro. Left null otherwise,
-      // which is what makes `runSync` bail early for everyone else.
-      // Marks "this account exists server-side"; whether it may link a bank
-      // is the account service's call, not ours. It used to be
-      // sha256(email + salt) — the value the aggregator keyed the Customer on,
-      // which made the salt unrotatable forever. The service stores the real
-      // mapping now, so this only has to be non-null, and the uid is the
-      // stable, non-secret way to say so.
-      //
-      // No longer conditional on entitlement: reading it here would recreate
-      // the auth -> entitlement -> auth cycle.
-      final uniqueId = firebaseUser.uid;
       final db = await _dbHelper.database;
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
@@ -265,7 +260,6 @@ class AuthNotifier extends Notifier<AuthState> {
       final values = {
         'identifier': firebaseUser.displayName ?? email,
         'email': email,
-        'bank_customer_id': uniqueId,
         'auth_time': now,
       };
       // Update-then-insert rather than `ConflictAlgorithm.replace`: with
@@ -394,10 +388,11 @@ class AuthNotifier extends Notifier<AuthState> {
   /// the entire reason it runs first — the same refusal arriving at the Firebase
   /// step instead leaves the server wiped and the account alive.
   ///
-  /// Reuses [DeleteFailure.needsRecentLogin] for every outcome, including a
-  /// dismissed picker and a mismatched account. Its message — "sign in again and
-  /// then retry deleting" — is the correct next step in all of them, so a
-  /// dedicated enum value would add a UI branch that reads identically.
+  /// A dismissed picker and the sign-in problems in [reauthFailureFor] map to
+  /// [DeleteFailure.needsRecentLogin], whose message — "sign in again and then
+  /// retry deleting" — is the right next step for them. Anything else (no
+  /// network, a Google or Firebase fault) is [DeleteFailure.failed] — "try
+  /// again" — and is reported rather than passed off as a stale sign-in.
   Future<DeleteFailure?> _reauthenticate() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return DeleteFailure.unavailable;
@@ -418,8 +413,14 @@ class AuthNotifier extends Notifier<AuthState> {
         ),
       );
       return null;
-    } catch (_) {
-      return DeleteFailure.needsRecentLogin;
+    } catch (e, st) {
+      final failure = reauthFailureFor(e);
+      if (failure == DeleteFailure.failed) {
+        AccountApi.reportFailure('account_reauth_failed', e, st);
+      } else {
+        Log.w('auth', 're-authentication refused', e);
+      }
+      return failure;
     }
   }
 
@@ -548,24 +549,17 @@ class Session {
     : isLoggedIn = false,
       userId = null,
       identifier = null,
-      bankCustomerId = null,
       authTime = null;
 
   Session.from(AuthState s)
     : isLoggedIn = s.isLoggedIn,
       userId = s.userId,
       identifier = s.identifier,
-      bankCustomerId = s.bankCustomerId,
       authTime = s.authTime;
 
   final bool isLoggedIn;
   final String? userId;
   final String? identifier;
-
-  /// Per-install Sophtron Customer uniqueId. Downstream sync /
-  /// link code should read this rather than `SophtronConfig.userId`
-  /// when calling `resolveCustomerId(...)`.
-  final String? bankCustomerId;
   final int? authTime;
 
   @override
@@ -575,13 +569,11 @@ class Session {
     return isLoggedIn == other.isLoggedIn &&
         userId == other.userId &&
         identifier == other.identifier &&
-        bankCustomerId == other.bankCustomerId &&
         authTime == other.authTime;
   }
 
   @override
-  int get hashCode =>
-      Object.hash(isLoggedIn, userId, identifier, bankCustomerId, authTime);
+  int get hashCode => Object.hash(isLoggedIn, userId, identifier, authTime);
 }
 
 /// Stable session identity. Downstream code should prefer this over

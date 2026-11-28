@@ -252,6 +252,22 @@ class CatalogRepository {
     });
   }
 
+  /// The catalog `dataVersion` currently hydrated into the catalog tables, or
+  /// 0 when none is recorded (nothing loaded, or a forced re-hydrate).
+  Future<int> loadedDataVersion() async {
+    final db = await _dbHelper.database;
+    final rows = await db.query('catalog_state', where: 'id = 1');
+    return rows.isEmpty ? 0 : (rows.first['data_version'] as num).toInt();
+  }
+
+  Future<void> setLoadedDataVersion(int version) async {
+    final db = await _dbHelper.database;
+    await db.insert('catalog_state', {
+      'id': 1,
+      'data_version': version,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
   /// Row counts per catalog table — used by the loader to log a hydration
   /// summary and by tests to assert the import landed.
   Future<Map<String, int>> catalogCounts() async {

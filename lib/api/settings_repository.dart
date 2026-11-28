@@ -33,7 +33,6 @@ class SettingsRepository {
   static const _kDismissedRecurringTips = 'dismissed_recurring_tips';
   static const _kIncludeDebitAccounts = 'include_debit_accounts';
   static const _kPopularBanksCache = 'popular_banks_cache';
-  static const _kCatalogDataVersion = 'catalog_data_version';
   static const _kPaymentRemindersEnabled = 'payment_reminders_enabled';
   static const _kPaymentReminderLeadDays = 'payment_reminder_lead_days';
   static const _kActivationRemindersEnabled = 'activation_reminders_enabled';
@@ -495,17 +494,6 @@ class SettingsRepository {
 
   Future<void> setPopularBanksCache(String userId, String jsonStr) =>
       _repo.setSetting(userId, _kPopularBanksCache, jsonStr);
-
-  /// The `dataVersion` of the catalog currently hydrated into the local
-  /// tables. `CatalogLoader` compares the bundle's `dataVersion` against this
-  /// and re-hydrates only when they differ. Defaults to 0 (nothing loaded).
-  Future<int> getLoadedCatalogDataVersion(String userId) async {
-    final raw = await _repo.getSetting(userId, _kCatalogDataVersion);
-    return int.tryParse(raw ?? '') ?? 0;
-  }
-
-  Future<void> setLoadedCatalogDataVersion(String userId, int version) =>
-      _repo.setSetting(userId, _kCatalogDataVersion, version.toString());
 }
 
 enum DefaultScreen { transactions, cards, advisor, profile }

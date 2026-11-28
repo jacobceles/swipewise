@@ -142,10 +142,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       );
       return;
     }
+    // The restore itself bumped the wallet generation, so the data is fresh.
     if (outcome != RestoreOutcome.restored) return;
-    for (final p in syncInvalidatedProviders) {
-      ref.invalidate(p);
-    }
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Wallet restored from your backup.')),
     );

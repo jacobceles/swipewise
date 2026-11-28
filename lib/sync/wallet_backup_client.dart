@@ -1,9 +1,8 @@
 import 'dart:convert';
 
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 
-import '../api/app_check_service.dart';
+import '../api/account_api.dart';
 import 'wallet_snapshot.dart';
 
 /// Outcome of a backup call, so callers can tell "nothing there" apart from
@@ -32,12 +31,7 @@ class BackupResult {
   final WalletSnapshot? snapshot;
 }
 
-/// Talks to the wallet sync service.
-///
-/// Two tokens on every call, the same pairing the Places proxy already uses: a
-/// Firebase ID token proves *which user*, and an App Check token proves *a
-/// genuine install*. Neither substitutes for the other — App Check says "a
-/// real copy of the app", not "this person".
+/// Talks to the wallet sync service, on the account service ([AccountApi]).
 ///
 /// The service URL is a `--dart-define`. When it is unset the client reports
 /// [BackupStatus.unavailable] rather than throwing, so a build without a sync
@@ -47,44 +41,20 @@ class WalletBackupClient {
 
   final http.Client _client;
 
-  // The account service's base URL — not a backup-specific one. Wallet backup
-  // is the first route on it; entitlement joins it at B3-S1, keyed on the same
-  // Firebase UID, and will read this same define.
-  static const _kRawBaseUrl = String.fromEnvironment('ACCOUNT_API_URL');
-
-  /// Trailing slashes stripped, because leaving one on is a silent failure.
-  /// Routes are appended as `$_kBaseUrl/wallet`, so a configured value ending
-  /// in `/` produces `//wallet` — and the Worker matches `pathname` exactly,
-  /// so that 404s. On `GET` the client reads 404 as "no backup yet", meaning a
-  /// misconfigured URL would report an empty backup rather than an error, and
-  /// a restore would quietly do nothing.
-  static final String _kBaseUrl = _kRawBaseUrl.replaceAll(RegExp(r'/+$'), '');
   static const _timeout = Duration(seconds: 20);
 
-  /// Whether this build has a sync service at all.
-  static bool get isConfigured => _kBaseUrl.isNotEmpty;
-
   Future<Map<String, String>?> _authHeaders() async {
-    if (!isConfigured) return null;
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return null;
-    final String idToken;
+    if (!AccountApi.isConfigured) return null;
+    final Map<String, String>? headers;
     try {
-      final token = await user.getIdToken();
-      if (token == null || token.isEmpty) return null;
-      idToken = token;
-    } catch (_) {
+      headers = await AccountApi.authHeaders();
+    } catch (e, st) {
+      AccountApi.reportFailure('wallet_backup_auth_failed', e, st);
       return null;
     }
-    final headers = {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer $idToken',
-    };
-    // Best-effort: a missing App Check token is left to the service to reject
-    // on its own terms, exactly as `AppCheckService` documents.
-    final appCheck = await AppCheckService.token();
-    if (appCheck != null) headers['X-Firebase-AppCheck'] = appCheck;
-    return headers;
+    return headers == null
+        ? null
+        : {...headers, 'Content-Type': 'application/json'};
   }
 
   /// Uploads [snapshot], replacing whatever the service holds for this user.
@@ -94,7 +64,7 @@ class WalletBackupClient {
     try {
       final resp = await _client
           .put(
-            Uri.parse('$_kBaseUrl/wallet'),
+            Uri.parse('${AccountApi.baseUrl}/wallet'),
             headers: headers,
             body: jsonEncode(snapshot.toJson()),
           )
@@ -102,7 +72,8 @@ class WalletBackupClient {
       return resp.statusCode >= 200 && resp.statusCode < 300
           ? BackupStatus.ok
           : BackupStatus.failed;
-    } catch (_) {
+    } catch (e, st) {
+      AccountApi.reportFailure('wallet_backup_push_failed', e, st);
       return BackupStatus.failed;
     }
   }
@@ -113,7 +84,7 @@ class WalletBackupClient {
     if (headers == null) return const BackupResult(BackupStatus.unavailable);
     try {
       final resp = await _client
-          .get(Uri.parse('$_kBaseUrl/wallet'), headers: headers)
+          .get(Uri.parse('${AccountApi.baseUrl}/wallet'), headers: headers)
           .timeout(_timeout);
       if (resp.statusCode == 404) return const BackupResult(BackupStatus.empty);
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
@@ -128,7 +99,8 @@ class WalletBackupClient {
       // a wallet.
       if (snapshot.isEmpty) return const BackupResult(BackupStatus.empty);
       return BackupResult(BackupStatus.ok, snapshot);
-    } catch (_) {
+    } catch (e, st) {
+      AccountApi.reportFailure('wallet_backup_pull_failed', e, st);
       return const BackupResult(BackupStatus.failed);
     }
   }

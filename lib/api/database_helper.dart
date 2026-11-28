@@ -20,7 +20,6 @@ const List<String> kUserScopedTables = [
   'settings',
   'financial_accounts',
   'bank_connections',
-  'sync_state',
   'sync_runs',
   'card_links',
   'rotating_activations',
@@ -39,6 +38,16 @@ class DatabaseDowngradeException implements Exception {
   String toString() =>
       'DatabaseDowngradeException: stored schema v$storedVersion is newer '
       'than this build (v$appVersion)';
+}
+
+/// The v24 `users` rebuild found foreign keys on, where `DROP TABLE users`
+/// would cascade-delete the wallet. Thrown inside the upgrade so it rolls back
+/// untouched; [DatabaseHelper] reopens, which turns them off again.
+class _ForeignKeysOnDuringRebuild implements Exception {
+  const _ForeignKeysOnDuringRebuild();
+
+  @override
+  String toString() => 'foreign keys on during the v24 users rebuild';
 }
 
 /// Owns the sqflite handle and both schema paths: the `_onCreate` pass for
@@ -188,29 +197,98 @@ class DatabaseHelper {
             ),
           );
         }
-        return await openDatabase(
-          path,
-          options: OpenDatabaseOptions(
-            version: 23,
-            onConfigure: _onConfigure,
-            onCreate: _onCreate,
-            onUpgrade: _onUpgrade,
-            onOpen: _onOpen,
-            // An older build side-loaded over a newer DB. Refused with a
-            // typed error that the launch gate (main.dart) shows, with an
-            // explicit "Reset app data" choice — never a silent wipe of the
-            // wallet, which lives only on this device.
-            onDowngrade: refuseDowngrade,
-            rollbackActiveTransactionOnOpen: false,
-          ),
-        );
+        return await openDatabase(path, options: _openOptions());
       } on DatabaseException catch (e) {
+        if (attempt >= _kOpenRetryDelays.length) rethrow;
+        Log.w('db', 'open failed, retrying', e);
+        await Future<void>.delayed(_kOpenRetryDelays[attempt]);
+      } on _ForeignKeysOnDuringRebuild catch (e) {
+        // Rolled back untouched; the reopen turns foreign keys off again.
         if (attempt >= _kOpenRetryDelays.length) rethrow;
         Log.w('db', 'open failed, retrying', e);
         await Future<void>.delayed(_kOpenRetryDelays[attempt]);
       }
     }
   }
+
+  OpenDatabaseOptions _openOptions() => OpenDatabaseOptions(
+    version: 24,
+    onConfigure: _onConfigureVersioned,
+    onCreate: _onCreate,
+    onUpgrade: _onUpgrade,
+    onOpen: _onOpen,
+    // An older build side-loaded over a newer DB. Refused with a
+    // typed error that the launch gate (main.dart) shows, with an
+    // explicit "Reset app data" choice — never a silent wipe of the
+    // wallet, which lives only on this device.
+    onDowngrade: refuseDowngrade,
+    rollbackActiveTransactionOnOpen: false,
+  );
+
+  /// Test-only: opens [path] through [factory] with the app's real open
+  /// options, so an upgrade runs exactly as on a device — configure outside
+  /// the transaction, the migrations inside `BEGIN EXCLUSIVE`, then open.
+  static Future<Database> openWithAppOptionsForTesting(
+    DatabaseFactory factory,
+    String path,
+  ) => factory.openDatabase(path, options: _instance._openOptions());
+
+  /// [_onConfigure], plus foreign keys OFF when an upgrade is about to rebuild
+  /// `users` (see the v24 block). `PRAGMA foreign_keys` is a no-op inside a
+  /// transaction and sqflite runs `onUpgrade` inside one, so this is the last
+  /// point it can be set. [_onOpen] turns them back on after the commit.
+  Future<void> _onConfigureVersioned(Database db) async {
+    await _onConfigure(db);
+    final stored =
+        Sqflite.firstIntValue(await db.rawQuery('PRAGMA user_version')) ?? 0;
+    if (stored > 0 && stored < 24) {
+      await db.execute('PRAGMA foreign_keys = OFF');
+    }
+  }
+
+  /// Rebuilds `users` without `bank_customer_id`, by SQLite's documented
+  /// 12-step procedure (https://sqlite.org/lang_altertable.html#otheralter).
+  /// Runs inside the upgrade transaction with foreign keys OFF: with them on,
+  /// `DROP TABLE users` deletes every user row first, and every user-scoped
+  /// table cascades on that delete — the whole wallet.
+  static Future<void> _dropUsersBankCustomerId(Database db) async {
+    final cols = (await db.rawQuery(
+      'PRAGMA table_info(users)',
+    )).map((r) => r['name'] as String).toList();
+    if (!cols.contains('bank_customer_id')) return;
+    final fkOn = Sqflite.firstIntValue(
+      await db.rawQuery('PRAGMA foreign_keys'),
+    );
+    if (fkOn != 0) throw const _ForeignKeysOnDuringRebuild();
+
+    final dependents = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE tbl_name = 'users' "
+      "AND type IN ('index', 'trigger') AND sql IS NOT NULL",
+    );
+    await db.execute('DROP TABLE IF EXISTS users_new');
+    await db.execute(_createUsersSql.replaceFirst('users', 'users_new'));
+    final kept = cols.where((c) => c != 'bank_customer_id').join(', ');
+    await db.execute('INSERT INTO users_new ($kept) SELECT $kept FROM users');
+    await db.execute('DROP TABLE users');
+    await db.execute('ALTER TABLE users_new RENAME TO users');
+    for (final d in dependents) {
+      await db.execute(d['sql'] as String);
+    }
+    final violations = await db.rawQuery('PRAGMA foreign_key_check');
+    if (violations.isNotEmpty) {
+      throw StateError('users rebuild broke foreign keys: $violations');
+    }
+  }
+
+  static const String _createUsersSql = '''
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      identifier TEXT NOT NULL,
+      email TEXT,
+      first_sync_completed_at TEXT,
+      auth_time INTEGER
+    )
+  ''';
 
   /// When the user last chose each store from a "you may be at one of these"
   /// list. The native dwell check puts the most recent pick first, so two
@@ -600,6 +678,43 @@ class DatabaseHelper {
         ''');
       }
     }
+    // v24: drop `sync_state`, the cross-isolate sync lock. Bank sync only
+    // ever ran on the UI isolate, so an in-process lock replaced it
+    // (`bankDataLockProvider`). Its rows were transient lock state.
+    //
+    // Also v24: the loaded-catalog marker moves from per-user `settings` to
+    // the device-level `catalog_state` (see [_createCatalogStateSql]). Carried
+    // over, so upgrading doesn't re-import a catalog that is already loaded.
+    //
+    // Also v24: `users.bank_customer_id` (vestigial) is dropped by a table
+    // rebuild — see [_dropUsersBankCustomerId].
+    if (oldVersion < 24 && newVersion >= 24) {
+      await db.execute('DROP TABLE IF EXISTS sync_state');
+      await _dropUsersBankCustomerId(db);
+      await db.execute(_createCatalogStateSql);
+      final hasSettings = (await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='settings'",
+      )).isNotEmpty;
+      if (hasSettings) {
+        final loaded = Sqflite.firstIntValue(
+          await db.rawQuery(
+            "SELECT MAX(CAST(value AS INTEGER)) FROM settings "
+            "WHERE key = 'catalog_data_version'",
+          ),
+        );
+        if (loaded != null && loaded > 0) {
+          await db.insert('catalog_state', {
+            'id': 1,
+            'data_version': loaded,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        await db.delete(
+          'settings',
+          where: 'key = ?',
+          whereArgs: ['catalog_data_version'],
+        );
+      }
+    }
   }
 
   /// Re-points transactions stranded under a card id that no longer exists onto
@@ -661,8 +776,12 @@ class DatabaseHelper {
   /// Cleans up after an upgrade the two-engine race half-undid (see
   /// [upgradeElsewhere]): v21 was recorded on the owner's phone with
   /// `dwell_outcomes` still present. Idempotent and cheap.
+  ///
+  /// Also turns foreign keys back on after an upgrade that needed them off
+  /// (see [_onConfigureVersioned]); a no-op otherwise.
   Future<void> _onOpen(Database db) async {
     await db.execute('DROP TABLE IF EXISTS dwell_outcomes');
+    await db.execute('PRAGMA foreign_keys = ON');
   }
 
   Future<void> _onConfigure(Database db) async {
@@ -739,16 +858,12 @@ class DatabaseHelper {
   }
 
   Future _onCreate(Database db, int version) async {
-    // Single-row users table. `id` and `identifier` both hold the display
-    // name the user entered at first launch — Sophtron HMAC creds live in
-    // `--dart-define` (SophtronConfig), not here.
+    // Single-row users table: `id` is the local UUID or the Firebase UID,
+    // `identifier` the display name. No aggregator credentials live here.
     //
-    // `email` is the recovery key: re-entering the same email on a fresh
-    // install yields the same `bank_customer_id` (because both
-    // are derived from `sha256(email.toLowerCase().trimmed + APP_SALT)`),
-    // which Sophtron uses to retrieve the existing Customer. That's how
-    // a reinstall (or a second device) gets the user's prior banks back
-    // without any backup-side machinery. See [SophtronConfig.deriveCustomerUniqueId].
+    // `email` is set exactly when signed in with Google. The account service
+    // maps that account to its aggregator Customer, which is how a reinstall
+    // (or a second device) gets the user's prior banks back.
     //
     // `first_sync_completed_at` gates the orphan-Member cleanup pass in
     // the sync engine: on a fresh-install / post-reinstall sync the
@@ -756,16 +871,7 @@ class DatabaseHelper {
     // orphan; skipping cleanup until at least one successful sync has
     // landed prevents recovery from accidentally wiping banks at
     // Sophtron.
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS users (
-        id TEXT PRIMARY KEY,
-        identifier TEXT NOT NULL,
-        email TEXT,
-        bank_customer_id TEXT,
-        first_sync_completed_at TEXT,
-        auth_time INTEGER
-      )
-    ''');
+    await db.execute(_createUsersSql);
 
     // ────── cards ──────
     //
@@ -1089,24 +1195,6 @@ class DatabaseHelper {
       )
     ''');
 
-    // ────── sync_state ──────
-    //
-    // Cross-isolate advisory lock. Foreground `SyncRepository.acquire()`
-    // and the WorkManager dispatcher both gate on this row before calling
-    // `BankSyncEngine.run()`. The holder bumps `heartbeat_at` as it makes
-    // progress; a lock whose heartbeat has gone stale (older than the
-    // liveness window) is treated as dead and stealable, so a crashed run
-    // can't strand the table while a healthy long run is never stolen.
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS sync_state (
-        user_id TEXT PRIMARY KEY,
-        acquired_at INTEGER NOT NULL,
-        heartbeat_at INTEGER NOT NULL,
-        holder TEXT NOT NULL,
-        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-      )
-    ''');
-
     // ────── sync_runs ──────
     //
     // Per-run timing + outcome. Powers diagnostics ("why did sync take
@@ -1149,7 +1237,20 @@ class DatabaseHelper {
     ''');
 
     await _createCatalogTables(db);
+    await db.execute(_createCatalogStateSql);
   }
+
+  /// Which catalog `dataVersion` is hydrated into the catalog tables. One row,
+  /// device-level like the tables it describes: it used to live in per-user
+  /// `settings`, so every sign-out (which cascades `settings`) forced a full
+  /// re-import of an unchanged catalog. A migration that needs to force a
+  /// re-hydrate deletes this row.
+  static const String _createCatalogStateSql = '''
+    CREATE TABLE IF NOT EXISTS catalog_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      data_version INTEGER NOT NULL
+    )
+  ''';
 
   /// The catalog-driven RewardEngine schema (Track B), shared by `_onCreate`
   /// (fresh installs) and the v2 `_onUpgrade` block (existing testers).

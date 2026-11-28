@@ -802,9 +802,7 @@ Future<void> _confirmRemoveOrphan({
       userId: userId,
       institutionId: institutionId,
     );
-    for (final p in syncInvalidatedProviders) {
-      container.invalidate(p);
-    }
+    container.read(walletGenerationProvider.notifier).bump();
     messenger.showSnackBar(
       SnackBar(
         content: Text(
@@ -903,12 +901,11 @@ String _relativeDate(String iso) {
 
 /// Guards the bank-link entry points on having a Google identity.
 ///
-/// The aggregator Customer id is `sha256(email + salt)` — see
-/// `SophtronConfig.deriveCustomerUniqueId` — so linking a bank needs a
-/// signed-in email. Signing in is optional in both tiers now, which means a
-/// Pro user can reach these buttons without one; the link flow would then run
-/// all the way through and sync nothing, because `runSync` bails on a null
-/// `bankCustomerId`. Say it up front instead.
+/// The account service resolves the aggregator Customer from the signed-in
+/// Google account, so linking a bank needs one. Signing in is optional in both
+/// tiers now, which means a Pro user can reach these buttons without one; the
+/// link flow would then run all the way through and sync nothing, because
+/// `runSync` bails without a signed-in email. Say it up front instead.
 ///
 /// Returns true when linking may proceed, and otherwise explains why not.
 bool _canLinkBank(BuildContext context, WidgetRef ref) {
@@ -1265,8 +1262,7 @@ Future<void> _runDisconnect({
 
   final auth = ref.read(authProvider);
   final userId = auth.userId;
-  final uniqueId = auth.bankCustomerId;
-  if (userId == null || uniqueId == null) return;
+  if (userId == null || auth.email == null) return;
 
   onStart();
   try {
@@ -1279,7 +1275,7 @@ Future<void> _runDisconnect({
     // sheet (they have no bank connections): the call would fail at the
     // aggregator anyway, and failing here keeps the reason legible.
     if (ref.read(proEntitlementProvider)) {
-      final customerId = await BankClient().resolveCustomerId(uniqueId);
+      final customerId = await BankClient().resolveCustomerId();
       await BankClient().deleteMember(
         customerId: customerId,
         memberId: memberId,
@@ -1292,9 +1288,7 @@ Future<void> _runDisconnect({
     // Refresh sync-derived providers so the Cards screen drops the
     // disconnected bank without waiting for the next sync. Use the
     // captured container, not `ref` — the sheet pop below unmounts it.
-    for (final p in syncInvalidatedProviders) {
-      container.invalidate(p);
-    }
+    container.read(walletGenerationProvider.notifier).bump();
     // Mark settled BEFORE the pop so PopScope (canPop = !_isDisconnecting)
     // doesn't block the success pop.
     onSettled();

@@ -1,6 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/misc.dart';
 import 'auth_provider.dart';
 import 'settings_provider.dart';
 import '../models/transaction.dart';
@@ -21,6 +22,22 @@ import '../api/offline_country.dart';
 import '../nearby/location_service.dart';
 
 final dataRepositoryProvider = Provider((ref) => DataRepository());
+
+/// Bumped whenever the wallet's tables change underneath the UI: a bank sync,
+/// a restore, or a local edit that rewrites synced rows (disconnect, removing
+/// a bank's cards, attaching history, pruning debit data). Every provider that
+/// reads those tables watches it, so one bump re-reads them all.
+class WalletGenerationNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
+final walletGenerationProvider =
+    NotifierProvider<WalletGenerationNotifier, int>(
+      WalletGenerationNotifier.new,
+    );
 
 /// Filter passed to `pagedTransactionsProvider.family`. Implemented as a
 /// concrete class with `==`/`hashCode` based on element-equal lists so
@@ -158,6 +175,7 @@ class PagedTxNotifier extends AsyncNotifier<PagedTxState> {
 
   @override
   Future<PagedTxState> build() async {
+    ref.watch(walletGenerationProvider);
     final res = await _fetch(1);
     return PagedTxState(
       items: res.transactions,
@@ -199,6 +217,7 @@ final pagedTransactionsProvider =
     );
 
 final cardsProvider = FutureProvider<List<CardSummary>>((ref) async {
+  ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) throw Exception("Not logged in");
 
@@ -216,6 +235,7 @@ final cardsProvider = FutureProvider<List<CardSummary>>((ref) async {
 /// `institution_logo` (link-time URL preferred over the v1 lookup).
 final bankConnectionsByInstitutionIdProvider =
     FutureProvider<Map<String, List<BankConnectionRow>>>((ref) async {
+      ref.watch(walletGenerationProvider);
       final auth = ref.watch(sessionProvider);
       if (!auth.isLoggedIn) return const {};
       final repo = ref.watch(dataRepositoryProvider);
@@ -242,6 +262,7 @@ final monthlyTrendProvider =
       List<({String month, double total})>,
       ({List<String> cardIds, DateTime? startDate, DateTime? endDate})
     >((ref, arg) async {
+      ref.watch(walletGenerationProvider);
       final auth = ref.watch(sessionProvider);
       if (!auth.isLoggedIn) throw Exception("Not logged in");
       final repo = ref.watch(dataRepositoryProvider);
@@ -253,7 +274,7 @@ final monthlyTrendProvider =
       );
     });
 
-// sync: opt-out — icon taxonomy, doesn't change per-user on sync.
+// Doesn't watch walletGenerationProvider: icon taxonomy, doesn't change per-user on sync.
 final categoryIconMapProvider = FutureProvider<Map<String, String?>>((
   ref,
 ) async {
@@ -262,6 +283,7 @@ final categoryIconMapProvider = FutureProvider<Map<String, String?>>((
 });
 
 final categoriesProvider = FutureProvider<List<String>>((ref) async {
+  ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) throw Exception("Not logged in");
   final repo = ref.watch(dataRepositoryProvider);
@@ -269,6 +291,7 @@ final categoriesProvider = FutureProvider<List<String>>((ref) async {
 });
 
 final lastSyncProvider = FutureProvider<DateTime?>((ref) async {
+  ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return null;
   final repo = ref.watch(dataRepositoryProvider);
@@ -278,6 +301,7 @@ final lastSyncProvider = FutureProvider<DateTime?>((ref) async {
 /// Oldest stored transaction date — floors the date pickers, since there is no
 /// on-demand remote backfill (the local DB is the entire showable range).
 final earliestTransactionDateProvider = FutureProvider<DateTime?>((ref) async {
+  ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return null;
   final repo = ref.watch(dataRepositoryProvider);
@@ -290,7 +314,7 @@ final earliestTransactionDateProvider = FutureProvider<DateTime?>((ref) async {
 /// to owning a card rather than something derived from what is owned. It does
 /// wait on `catalogReadyProvider`, because on a first launch the tables are
 /// still being filled and an unguarded read returns an empty picker.
-// sync: opt-out — derived from the global catalog tables, not user sync data;
+// Doesn't watch walletGenerationProvider: derived from the global catalog tables, not user sync data;
 // a bank sync cannot add or remove an issuer.
 final catalogIssuersProvider = FutureProvider<List<CatalogIssuer>>((ref) async {
   final repo = ref.watch(dataRepositoryProvider);
@@ -312,6 +336,7 @@ final catalogIssuersProvider = FutureProvider<List<CatalogIssuer>>((ref) async {
 final walletCountsByIssuerProvider = FutureProvider<Map<String, int>>((
   ref,
 ) async {
+  ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return const {};
   ref.watch(cardsProvider);
@@ -324,6 +349,7 @@ final cardPerksProvider = FutureProvider.family<List<CardPerk>, String>((
   ref,
   cardId,
 ) async {
+  ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return const [];
   final repo = ref.watch(dataRepositoryProvider);
@@ -333,6 +359,7 @@ final cardPerksProvider = FutureProvider.family<List<CardPerk>, String>((
 
 final cardRewardsByCardProvider =
     FutureProvider.family<List<WalletRewardRow>, String>((ref, cardId) async {
+      ref.watch(walletGenerationProvider);
       final auth = ref.watch(sessionProvider);
       if (!auth.isLoggedIn) return const [];
       final repo = ref.watch(dataRepositoryProvider);
@@ -345,6 +372,7 @@ final cardForeignFeeProvider = FutureProvider.family<double?, String>((
   ref,
   cardId,
 ) async {
+  ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return null;
   final repo = ref.watch(dataRepositoryProvider);
@@ -354,6 +382,7 @@ final cardForeignFeeProvider = FutureProvider.family<double?, String>((
 
 final cardRotatingScheduleProvider =
     FutureProvider.family<RotatingSchedule?, String>((ref, cardId) async {
+      ref.watch(walletGenerationProvider);
       final auth = ref.watch(sessionProvider);
       if (!auth.isLoggedIn) return null;
       final repo = ref.watch(dataRepositoryProvider);
@@ -364,6 +393,7 @@ final cardRotatingScheduleProvider =
 final recurringPaymentsProvider = FutureProvider<RecurringPaymentsSummary>((
   ref,
 ) async {
+  ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) {
     return const RecurringPaymentsSummary(
@@ -388,7 +418,8 @@ class RecurringSwitchTip {
 /// Best-card nudges keyed by recurring-payment id. A payment appears only when
 /// a card the user owns earns strictly more than the card it's charged to.
 /// The dismissed set is applied by the UI, not here — this is the live signal.
-// sync: opt-out — cascades via recurringPaymentsProvider + engineRankerProvider (both listed).
+// Doesn't watch walletGenerationProvider: cascades via
+// recurringPaymentsProvider + engineRankerProvider, which both do.
 final recurringSwitchTipsProvider =
     FutureProvider<Map<String, RecurringSwitchTip>>((ref) async {
       final summary = await ref.watch(recurringPaymentsProvider.future);
@@ -474,7 +505,7 @@ class DismissedRecurringTipsNotifier extends Notifier<Set<String>> {
   }
 }
 
-// sync: opt-out — user-set dismissals (a settings KV), not sync data.
+// Doesn't watch walletGenerationProvider: user-set dismissals (a settings KV), not sync data.
 final dismissedRecurringTipsProvider =
     NotifierProvider<DismissedRecurringTipsNotifier, Set<String>>(
       DismissedRecurringTipsNotifier.new,
@@ -485,6 +516,7 @@ final merchantSummaryProvider =
       MerchantSummary?,
       ({String merchant, DateTime? startDate, DateTime? endDate})
     >((ref, arg) async {
+      ref.watch(walletGenerationProvider);
       final auth = ref.watch(sessionProvider);
       if (!auth.isLoggedIn) return null;
       final repo = ref.watch(dataRepositoryProvider);
@@ -501,6 +533,7 @@ final categoryDrilldownProvider =
       CategoryDrilldown,
       ({String category, DateTime? startDate, DateTime? endDate})
     >((ref, arg) async {
+      ref.watch(walletGenerationProvider);
       final auth = ref.watch(sessionProvider);
       if (!auth.isLoggedIn) throw Exception('Not logged in');
       final repo = ref.watch(dataRepositoryProvider);
@@ -515,6 +548,7 @@ final categoryDrilldownProvider =
 final cardCurrencyMapProvider = FutureProvider<Map<String, String>>((
   ref,
 ) async {
+  ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return const {};
   final repo = ref.watch(dataRepositoryProvider);
@@ -530,7 +564,27 @@ final cardCurrencyMapProvider = FutureProvider<Map<String, String>>((
 // `engineRankerProvider` assembles a ready-to-rank EngineRanker. The ranking
 // providers below are fully driven by the catalog RewardEngine.
 
-// sync: opt-out — global catalog, hydrated at boot; changes only on a bundle
+/// The loader [catalogReadyProvider] hydrates through; a seam for tests.
+final catalogLoaderProvider = Provider<CatalogLoader>((_) => CatalogLoader());
+
+/// Bumped when a catalog lands after boot (the fresh-install background
+/// refresh), so [catalogSnapshotProvider] re-reads it. A counter rather than
+/// `ref.invalidate`: the snapshot depends on [catalogReadyProvider], and a
+/// provider may not invalidate its own dependent.
+class CatalogGenerationNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
+// Doesn't watch walletGenerationProvider: the global catalog, not user sync data.
+final catalogGenerationProvider =
+    NotifierProvider<CatalogGenerationNotifier, int>(
+      CatalogGenerationNotifier.new,
+    );
+
+// Doesn't watch walletGenerationProvider: global catalog, hydrated at boot; changes only on a bundle
 // dataVersion bump, never on a bank sync.
 final catalogReadyProvider = FutureProvider<CatalogLoadResult>((ref) async {
   final auth = ref.watch(sessionProvider);
@@ -549,24 +603,39 @@ final catalogReadyProvider = FutureProvider<CatalogLoadResult>((ref) async {
     await SchedulerBinding.instance.endOfFrame;
     await Future<void>.delayed(const Duration(milliseconds: 600));
   }
-  final result = await CatalogLoader().hydrateIfNeeded(auth.userId!);
+  final loader = ref.read(catalogLoaderProvider);
+  final result = await loader.hydrateIfNeeded();
+  if (loader.remoteRefreshDue) {
+    // A fresh install loaded the bundled floor; fetch the live catalog behind
+    // it. When that lands, re-read the snapshot so rankings use it now rather
+    // than after a restart.
+    unawaited(
+      loader.refreshFromRemote().then((applied) {
+        if (applied && ref.mounted) {
+          ref.read(catalogGenerationProvider.notifier).bump();
+        }
+      }),
+    );
+  }
   // Bind the user's existing cards now so the engine has data on app open,
   // not only after the next sync. Idempotent; never downgrades a confirmed link.
   await CardLinkService().seedLinks(auth.userId!);
   return result;
 });
 
-// sync: opt-out — derived from the global catalog tables, not user sync data;
+// Doesn't watch walletGenerationProvider: derived from the global catalog tables, not user sync data;
 // cascades off catalogReadyProvider when the bundle changes.
 final catalogSnapshotProvider = FutureProvider<CatalogSnapshot>((ref) async {
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return CatalogSnapshot.empty;
+  ref.watch(catalogGenerationProvider);
   await ref.watch(catalogReadyProvider.future);
   final repo = ref.watch(dataRepositoryProvider);
   return repo.catalog.loadSnapshot();
 });
 
 final cardLinksProvider = FutureProvider<List<LinkedCard>>((ref) async {
+  ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return const [];
   final repo = ref.watch(dataRepositoryProvider);
@@ -584,6 +653,7 @@ final cardLinksProvider = FutureProvider<List<LinkedCard>>((ref) async {
 /// interiors are offline; uncertain points refresh via the OS in the background.
 /// Any unknown → false. Never holds local recommendations behind a geocoder.
 final travelIsForeignProvider = FutureProvider<bool>((ref) async {
+  ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return false;
   try {
@@ -610,7 +680,7 @@ final travelIsForeignProvider = FutureProvider<bool>((ref) async {
   }
 });
 
-// sync: opt-out — OS country lookup keyed by coordinate, not bank sync data.
+// Doesn't watch walletGenerationProvider: OS country lookup keyed by coordinate, not bank sync data.
 final _geocodedCountryProvider = FutureProvider.autoDispose
     .family<String?, (double, double)>((ref, point) {
       return geocodedCountryForCoordinate(point.$1, point.$2);
@@ -621,7 +691,7 @@ final _geocodedCountryProvider = FutureProvider.autoDispose
 /// only credited to a recommendation on the category they actually chose.
 ///
 /// Invalidate this after writing a selection — the ranker rebuilds off it.
-// sync: opt-out — the user's own picks, in a table no bank sync writes.
+// Doesn't watch walletGenerationProvider: the user's own picks, in a table no bank sync writes.
 final bonusSelectionsProvider =
     FutureProvider<Map<String, Set<RewardCategory>>>((ref) async {
       final repo = ref.watch(dataRepositoryProvider);
@@ -631,7 +701,7 @@ final bonusSelectionsProvider =
 /// The selectable-bonus groups a card product carries (N17), in catalog
 /// order. Almost always empty — see [BonusSelectionGroup]. Drives the Cards
 /// screen's Rewards-tab bonus row and the category picker it opens.
-// sync: opt-out — derived from the global catalog tables, not user sync data.
+// Doesn't watch walletGenerationProvider: derived from the global catalog tables, not user sync data.
 final bonusSelectionGroupsProvider =
     FutureProvider.family<List<BonusSelectionGroup>, String>((
       ref,
@@ -643,6 +713,7 @@ final bonusSelectionGroupsProvider =
     });
 
 final engineRankerProvider = FutureProvider<EngineRanker?>((ref) async {
+  ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return null;
   final repo = ref.watch(dataRepositoryProvider);
@@ -671,7 +742,7 @@ final engineRankerProvider = FutureProvider<EngineRanker?>((ref) async {
 /// abroad" list for foreign-travel mode (N7). A card whose product is missing
 /// (or defaults its fee to 0) is treated the same as the engine treats it, so
 /// this list stays consistent with the FX-aware ranking.
-// sync: opt-out — cascades via cardLinksProvider + the global catalog snapshot.
+// Doesn't watch walletGenerationProvider: cascades via cardLinksProvider + the global catalog snapshot.
 final noForeignFeeCardsProvider = FutureProvider<List<LinkedCard>>((ref) async {
   final links = await ref.watch(cardLinksProvider.future);
   final snapshot = await ref.watch(catalogSnapshotProvider.future);
@@ -711,7 +782,7 @@ class RotatingCardStatus {
   final bool activated;
 }
 
-// sync: opt-out — derived from card_links + the global catalog; cascades via
+// Doesn't watch walletGenerationProvider: derived from card_links + the global catalog; cascades via
 // cardLinksProvider rather than reading a sync-replaced table directly.
 final rotatingCardsProvider = FutureProvider<List<RotatingCardStatus>>((
   ref,
@@ -753,6 +824,7 @@ final rotatingCardsProvider = FutureProvider<List<RotatingCardStatus>>((
 });
 
 final bestCardByCategoryProvider = FutureProvider<BestCardLookup>((ref) async {
+  ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return BestCardLookup.empty;
   final ranker = await ref.watch(engineRankerProvider.future);
@@ -766,6 +838,7 @@ final bestCardByCategoryProvider = FutureProvider<BestCardLookup>((ref) async {
 final categoryTilesProvider = FutureProvider<List<CategoryTileData>>((
   ref,
 ) async {
+  ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return const [];
   final ranker = await ref.watch(engineRankerProvider.future);
@@ -824,6 +897,7 @@ class CategoryTileData {
 /// wallet and sorted wins-first. Like `categoryTilesProvider`, it rides
 /// `engineRankerProvider`, so it auto-refreshes on sync / preference changes.
 final brandTilesProvider = FutureProvider<List<BrandPick>>((ref) async {
+  ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return const [];
   final ranker = await ref.watch(engineRankerProvider.future);
@@ -841,6 +915,7 @@ final rewardRankingProvider =
       ref,
       key,
     ) async {
+      ref.watch(walletGenerationProvider);
       final auth = ref.watch(sessionProvider);
       if (!auth.isLoggedIn) return RewardRankingResult.empty;
       final repo = ref.watch(dataRepositoryProvider);
@@ -862,7 +937,7 @@ final rewardRankingProvider =
       return ranker.rewardRanking(effectiveCategory, brandFilter: brandId);
     });
 
-// sync: opt-out — debug diagnostic counts, manually refreshed via the
+// Doesn't watch walletGenerationProvider: debug diagnostic counts, manually refreshed via the
 // dev surface; not part of the live UI invalidation chain.
 final dataDiagnosticsProvider = FutureProvider<Map<String, int>>((ref) async {
   final auth = ref.watch(sessionProvider);
@@ -891,37 +966,8 @@ class PendingReconciliationNotifier extends Notifier<Set<String>> {
   }
 }
 
-// sync: opt-out — in-memory reconciliation queue, not database-derived.
+// Doesn't watch walletGenerationProvider: in-memory reconciliation queue, not database-derived.
 final pendingReconciliationProvider =
     NotifierProvider<PendingReconciliationNotifier, Set<String>>(
       PendingReconciliationNotifier.new,
     );
-
-/// Providers that read sync-replaced tables and must be invalidated after
-/// every successful sync. Keep this co-located with the providers themselves
-/// so adding a new sync-derived provider is one diff, not two.
-final List<ProviderOrFamily> syncInvalidatedProviders = [
-  pagedTransactionsProvider,
-  cardsProvider,
-  bankConnectionsByInstitutionIdProvider,
-  monthlyTrendProvider,
-  categoriesProvider,
-  lastSyncProvider,
-  earliestTransactionDateProvider,
-  recurringPaymentsProvider,
-  cardPerksProvider,
-  cardRewardsByCardProvider,
-  cardForeignFeeProvider,
-  cardRotatingScheduleProvider,
-  merchantSummaryProvider,
-  categoryDrilldownProvider,
-  rewardRankingProvider,
-  cardCurrencyMapProvider,
-  bestCardByCategoryProvider,
-  categoryTilesProvider,
-  brandTilesProvider,
-  cardLinksProvider,
-  engineRankerProvider,
-  travelIsForeignProvider,
-  walletCountsByIssuerProvider,
-];

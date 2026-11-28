@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:swipewise/api/data_repository.dart';
 import 'package:swipewise/api/database_helper.dart';
 import 'package:swipewise/api/sophtron_auth_service.dart';
 import 'package:swipewise/providers/auth_provider.dart';
@@ -48,7 +47,7 @@ void main() {
 
   test('a failure before the engine runs ends in error, not loading', () async {
     final db = await DatabaseHelper().database;
-    await db.execute('DROP TABLE sync_state'); // the lock read/write throws
+    await db.execute('DROP TABLE settings'); // the first read throws
     final c = make();
     final sub = c.listen(bankSyncProvider, (_, _) {});
     addTearDown(sub.close);
@@ -69,7 +68,43 @@ void main() {
     await c.read(bankSyncProvider.notifier).runSync();
 
     expect(c.read(bankSyncProvider).hasError, isTrue);
-    expect(await DataRepository().readSyncLock('u1'), isNull);
+    expect(c.read(bankDataLockProvider).isLocked, isFalse);
+  });
+
+  test('a sync waits while a reconnect wipe holds the bank lock', () async {
+    final c = make();
+    final sub = c.listen(bankSyncProvider, (_, _) {});
+    addTearDown(sub.close);
+    final release = await c.read(bankDataLockProvider).acquire();
+
+    final run = c.read(bankSyncProvider.notifier).runSync();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final db = await DatabaseHelper().database;
+    expect(c.read(bankSyncProvider).isLoading, isTrue);
+    expect(await db.query('sync_runs'), isEmpty, reason: 'must not start');
+
+    release();
+    await run;
+    expect(await db.query('sync_runs'), isNotEmpty);
+    expect(c.read(bankDataLockProvider).isLocked, isFalse);
+  });
+
+  test('without a Google sign-in, sync does not start', () async {
+    final c = ProviderContainer(
+      overrides: [
+        authProvider.overrideWith(_LocalAuth.new),
+        proEntitlementProvider.overrideWith(_Pro.new),
+      ],
+    );
+    addTearDown(c.dispose);
+    final sub = c.listen(bankSyncProvider, (_, _) {});
+    addTearDown(sub.close);
+
+    await c.read(bankSyncProvider.notifier).runSync();
+
+    final db = await DatabaseHelper().database;
+    expect(await db.query('sync_runs'), isEmpty);
+    expect(c.read(bankSyncProvider).hasValue, isTrue);
   });
 
   group('bankSyncJustSucceeded', () {
@@ -102,13 +137,13 @@ void main() {
       );
     });
 
-    test('following another run to the end is a success', () {
+    test('leaving loading without completing is not a success', () {
       expect(
         bankSyncJustSucceeded(
           const AsyncValue.loading(),
           const AsyncValue.data(BankSyncState()),
         ),
-        isTrue,
+        isFalse,
       );
     });
   });
@@ -117,7 +152,12 @@ void main() {
 class _Auth extends AuthNotifier {
   @override
   AuthState build() =>
-      AuthState(isLoggedIn: true, userId: 'u1', bankCustomerId: 'c1');
+      AuthState(isLoggedIn: true, userId: 'u1', email: 'u1@example.com');
+}
+
+class _LocalAuth extends AuthNotifier {
+  @override
+  AuthState build() => AuthState(isLoggedIn: true, userId: 'u1');
 }
 
 class _Pro extends ProEntitlementNotifier {

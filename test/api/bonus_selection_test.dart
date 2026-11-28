@@ -392,7 +392,7 @@ void main() {
       expect(
         await CatalogLoader(
           remote: _InlineCatalog(_catalog()),
-        ).hydrateIfNeeded('u1'),
+        ).hydrateIfNeeded(),
         CatalogLoadResult.loaded,
       );
 
@@ -432,9 +432,7 @@ void main() {
           for (final r in _rules()) {...r}..remove('selection_group'),
         ];
       expect(
-        await CatalogLoader(
-          remote: _InlineCatalog(legacy),
-        ).hydrateIfNeeded('u1'),
+        await CatalogLoader(remote: _InlineCatalog(legacy)).hydrateIfNeeded(),
         CatalogLoadResult.loaded,
       );
       expect(
@@ -445,9 +443,7 @@ void main() {
 
     test('a full catalog replace keeps the user\'s selections', () async {
       await seedUser('u1');
-      await CatalogLoader(
-        remote: _InlineCatalog(_catalog()),
-      ).hydrateIfNeeded('u1');
+      await CatalogLoader(remote: _InlineCatalog(_catalog())).hydrateIfNeeded();
       await repo().setBonusSelection(
         groupId: _group5,
         cardProductId: 'usbank.cash-plus',
@@ -461,7 +457,7 @@ void main() {
       expect(
         await CatalogLoader(
           remote: _InlineCatalog(republished),
-        ).hydrateIfNeeded('u1'),
+        ).hydrateIfNeeded(),
         CatalogLoadResult.loaded,
       );
 
@@ -475,9 +471,7 @@ void main() {
 
     test('a selection write is scoped to its own group', () async {
       await seedUser('u1');
-      await CatalogLoader(
-        remote: _InlineCatalog(_catalog()),
-      ).hydrateIfNeeded('u1');
+      await CatalogLoader(remote: _InlineCatalog(_catalog())).hydrateIfNeeded();
       final r = repo();
       await r.setBonusSelection(
         groupId: _group5,
@@ -517,9 +511,7 @@ void main() {
       // really does pay 5% on gas once gas is the pick, and dropping the row
       // would be its own kind of wrong.
       await seedUser('u1');
-      await CatalogLoader(
-        remote: _InlineCatalog(_catalog()),
-      ).hydrateIfNeeded('u1');
+      await CatalogLoader(remote: _InlineCatalog(_catalog())).hydrateIfNeeded();
       final db = await DatabaseHelper().database;
       await db.insert('cards', {
         'id': 'c1',
@@ -571,7 +563,7 @@ void main() {
             ],
           ),
         ),
-      ).hydrateIfNeeded('u1');
+      ).hydrateIfNeeded();
       final db = await DatabaseHelper().database;
       await db.insert('cards', {
         'id': 'c1',
