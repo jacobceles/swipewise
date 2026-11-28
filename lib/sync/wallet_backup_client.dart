@@ -20,6 +20,10 @@ enum BackupStatus {
 
   /// Reached the service and it refused or failed.
   failed,
+
+  /// The stored backup was written by a newer build; replacing it would
+  /// downgrade its format, so nothing was uploaded.
+  needsAppUpdate,
 }
 
 class BackupResult {

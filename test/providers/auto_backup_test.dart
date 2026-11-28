@@ -276,6 +276,39 @@ void main() {
     expect(await c.read(backupNeedsAppUpdateProvider.future), isFalse);
   });
 
+  test('Back up now refuses to replace a backup from a newer build', () async {
+    await addCard('a');
+    final newer = WalletSnapshot(
+      schemaVersion: WalletSnapshot.currentSchemaVersion + 1,
+      capturedAt: DateTime.utc(2026),
+      cards: const [],
+      cardOverrides: const [],
+      cardLinks: const [],
+      settings: const {},
+    );
+    client.stored = newer;
+    final c = container();
+
+    expect(
+      await c.read(walletBackupControllerProvider).backUpNow(),
+      BackupStatus.needsAppUpdate,
+    );
+    expect(client.pushes, 0);
+    expect(client.stored, same(newer));
+  });
+
+  test('turning backup on reports the real upload status', () async {
+    await addCard('a');
+    final c = container();
+    final notifier = c.read(backupEnabledProvider.notifier);
+
+    client.pushStatus = BackupStatus.failed;
+    expect(await notifier.setEnabled(true), BackupStatus.failed);
+    client.pushStatus = BackupStatus.ok;
+    expect(await notifier.setEnabled(true), BackupStatus.ok);
+    expect(await notifier.setEnabled(false), isNull);
+  });
+
   test('a backup from a newer, incompatible build is not applied', () async {
     await addCard('local');
     client.stored = WalletSnapshot(

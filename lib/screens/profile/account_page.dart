@@ -9,6 +9,7 @@ import '../../providers/backup_provider.dart';
 import '../../providers/entitlement_provider.dart';
 import '../../sync/wallet_backup_client.dart';
 import '../../theme/app_theme.dart';
+import '../../util/logger.dart';
 import 'profile_ui.dart';
 
 /// Wireframe `VncYe` — backup, sign out and delete, for a signed-in user.
@@ -59,14 +60,11 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     await _backUpNowConfirmed();
   }
 
-  Future<void> _backUpNowConfirmed() => _run(() async {
-    final status = await ref.read(walletBackupControllerProvider).backUpNow();
-    return switch (status) {
-      BackupStatus.ok => 'Wallet backed up.',
-      BackupStatus.unavailable => 'Sign in to back up your wallet.',
-      BackupStatus.empty || BackupStatus.failed => "Backup didn't complete.",
-    };
-  });
+  Future<void> _backUpNowConfirmed() => _run(
+    () async => backupStatusMessage(
+      await ref.read(walletBackupControllerProvider).backUpNow(),
+    ),
+  );
 
   /// Turning backup on uploads this phone's wallet, replacing whatever the
   /// service holds.
@@ -85,37 +83,46 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       return;
     }
 
+    // Busy through the lookup, the prompt and the upload, so the switch can't
+    // be flipped again and the result below is the upload's, not a guess.
+    if (_busy) return;
     setState(() => _busy = true);
-    final RemoteBackupInfo remote;
     try {
-      remote = await ref.read(walletBackupControllerProvider).remoteInfo();
+      final RemoteBackupInfo remote;
+      try {
+        remote = await ref.read(walletBackupControllerProvider).remoteInfo();
+      } catch (e, st) {
+        Log.e('backup', 'could not read the existing backup', e, st);
+        _say("Couldn't check your existing backup. Try again.");
+        return;
+      }
+      if (!mounted) return;
+
+      if (remote.uploadWouldLoseCards) {
+        final n = remote.cardsNotOnThisPhone;
+        final when = remote.capturedAt == null
+            ? 'Your backup'
+            : 'Your backup from ${DateFormat('d MMM').format(remote.capturedAt!.toLocal())}';
+        final replace = await confirmAction(
+          context,
+          title: 'This would lose cards',
+          body:
+              '$when has $n ${n == 1 ? 'card' : 'cards'} that this phone does '
+              'not. Turning on backup uploads what is here, replacing it — and '
+              'those cards would be gone. To bring them here instead, cancel '
+              'and use Restore first.',
+          action: 'Replace anyway',
+        );
+        if (!replace) return;
+      }
+
+      // seedBackup: the upload is now something the user has agreed to, either
+      // explicitly above or implicitly because there was nothing to lose.
+      final status = await notifier.setEnabled(true);
+      _say(backupStatusMessage(status ?? BackupStatus.unavailable));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (!mounted) return;
-
-    if (remote.uploadWouldLoseCards) {
-      final n = remote.cardsNotOnThisPhone;
-      final when = remote.capturedAt == null
-          ? 'Your backup'
-          : 'Your backup from ${DateFormat('d MMM').format(remote.capturedAt!.toLocal())}';
-      final replace = await confirmAction(
-        context,
-        title: 'This would lose cards',
-        body:
-            '$when has $n ${n == 1 ? 'card' : 'cards'} that this phone does '
-            'not. Turning on backup uploads what is here, replacing it — and '
-            'those cards would be gone. To bring them here instead, cancel '
-            'and use Restore first.',
-        action: 'Replace anyway',
-      );
-      if (!replace) return;
-    }
-
-    // seedBackup: the upload is now something the user has agreed to, either
-    // explicitly above or implicitly because there was nothing to lose.
-    await notifier.setEnabled(true);
-    if (mounted) _say('Wallet backed up.');
   }
 
   Future<void> _restore() async {
@@ -173,8 +180,18 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     );
     if (confirmed != true || !mounted) return;
 
+    if (_busy) return;
     final messenger = ScaffoldMessenger.of(context);
-    final failure = await ref.read(authProvider.notifier).deleteAccount();
+    setState(() => _busy = true);
+    DeleteFailure? failure;
+    try {
+      failure = await ref.read(authProvider.notifier).deleteAccount();
+    } catch (e, st) {
+      Log.e('account', 'delete account failed', e, st);
+      failure = DeleteFailure.failed;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
     if (failure == null && mounted) Navigator.of(context).pop();
     messenger.showSnackBar(
       SnackBar(
@@ -228,7 +245,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${auth.email ?? ''} · Google',
+                      auth.email == null ? 'Google' : '${auth.email} · Google',
                       style: rowSubtitleStyle(palette),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -364,7 +381,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
               titleColor: palette.red,
               subtitle: 'Erases your account and its backup',
               chevron: true,
-              onTap: _deleteAccount,
+              onTap: _busy ? null : _deleteAccount,
             ),
           ],
         ),
@@ -372,6 +389,16 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     );
   }
 }
+
+/// What a backup attempt says to the user.
+String backupStatusMessage(BackupStatus status) => switch (status) {
+  BackupStatus.ok => 'Wallet backed up.',
+  BackupStatus.unavailable => 'Sign in to back up your wallet.',
+  BackupStatus.empty || BackupStatus.failed => "Backup didn't complete.",
+  BackupStatus.needsAppUpdate =>
+    'Your backup was made by a newer version of SwipeWise. Update the app '
+        'to back up.',
+};
 
 /// "today, 9:12 AM", "yesterday, 9:12 AM", "3 Oct".
 String backupWhen(DateTime at, {DateTime? now}) {
@@ -520,11 +547,15 @@ class _PillButton extends StatelessWidget {
             children: [
               Icon(icon, size: 16, color: color),
               const SizedBox(width: 8),
-              Text(
-                label,
-                style: AppText.bodyMd(
-                  color: color,
-                ).copyWith(fontWeight: FontWeight.w600),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.bodyMd(
+                    color: color,
+                  ).copyWith(fontWeight: FontWeight.w600),
+                ),
               ),
             ],
           ),

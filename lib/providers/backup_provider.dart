@@ -75,18 +75,25 @@ class BackupEnabledNotifier extends Notifier<bool> {
   /// user about replacing an existing backup pass true; the UI passes false
   /// when it has not, because switching a toggle is consent to start backing
   /// up — not consent to destroy a backup made from another phone.
-  Future<void> setEnabled(bool enabled, {bool seedBackup = true}) => ref
-      .read(walletBackupControllerProvider)
-      ._track(() => _setEnabled(enabled, seedBackup: seedBackup));
+  ///
+  /// Returns the seed upload's real status, or null when none was attempted.
+  Future<BackupStatus?> setEnabled(bool enabled, {bool seedBackup = true}) =>
+      ref
+          .read(walletBackupControllerProvider)
+          ._track(() => _setEnabled(enabled, seedBackup: seedBackup));
 
-  Future<void> _setEnabled(bool enabled, {required bool seedBackup}) async {
+  Future<BackupStatus?> _setEnabled(
+    bool enabled, {
+    required bool seedBackup,
+  }) async {
     final userId = ref.read(authProvider).userId;
-    if (userId == null) return;
+    if (userId == null) return null;
     state = enabled;
     await _settings.setBackupEnabled(userId, enabled);
     if (enabled && seedBackup && ref.read(authProvider).userId == userId) {
-      await ref.read(walletBackupControllerProvider).backUpNow();
+      return ref.read(walletBackupControllerProvider).backUpNow();
     }
+    return null;
   }
 }
 
@@ -222,7 +229,18 @@ class WalletBackupController {
         .read(walletBackupRepositoryProvider)
         .capture(userId);
     if (!_isCurrent(userId)) return BackupStatus.unavailable;
-    final status = await _ref.read(walletBackupClientProvider).push(snapshot);
+    final client = _ref.read(walletBackupClientProvider);
+    // The user may choose this phone's copy over the stored one, but never
+    // over a format this build can't read — same rule as automatic backup.
+    final stored = (await client.pull()).snapshot;
+    if (!_isCurrent(userId)) return BackupStatus.unavailable;
+    if (stored != null &&
+        stored.schemaVersion > WalletSnapshot.currentSchemaVersion) {
+      await _settings.setBackupNeedsAppUpdate(userId, true);
+      _ref.invalidate(backupNeedsAppUpdateProvider);
+      return BackupStatus.needsAppUpdate;
+    }
+    final status = await client.push(snapshot);
     if (status == BackupStatus.ok && _isCurrent(userId)) {
       await _recordSynced(userId, snapshot);
     }
@@ -317,6 +335,8 @@ class WalletBackupController {
         return RestoreOutcome.nothingToRestore;
       case BackupStatus.failed:
         return RestoreOutcome.failed;
+      case BackupStatus.needsAppUpdate:
+        return RestoreOutcome.needsAppUpdate;
       case BackupStatus.ok:
         break;
     }
