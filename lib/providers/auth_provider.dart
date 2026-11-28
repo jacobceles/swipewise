@@ -3,10 +3,12 @@ import 'dart:math';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:sqflite/sqflite.dart';
+import '../api/account_api.dart';
 import '../api/account_delete_client.dart';
 import '../api/database_helper.dart';
 import '../util/logger.dart';
@@ -75,6 +77,23 @@ String friendlyAuthError(Object error) {
     };
   }
   return "Sign-in didn't finish. Please try again.";
+}
+
+/// What a failed re-authentication before account deletion means for the
+/// user. Only Firebase's verdicts on the sign-in itself are "sign in again";
+/// everything else is a fault worth retrying.
+@visibleForTesting
+DeleteFailure reauthFailureFor(Object error) {
+  if (error is FirebaseAuthException) {
+    return switch (error.code) {
+      'user-mismatch' ||
+      'requires-recent-login' ||
+      'invalid-credential' ||
+      'user-token-expired' => DeleteFailure.needsRecentLogin,
+      _ => DeleteFailure.failed,
+    };
+  }
+  return DeleteFailure.failed;
 }
 
 /// Prefix on a device-local identity, so a glance at `users.id` (or a log
@@ -369,10 +388,11 @@ class AuthNotifier extends Notifier<AuthState> {
   /// the entire reason it runs first — the same refusal arriving at the Firebase
   /// step instead leaves the server wiped and the account alive.
   ///
-  /// Reuses [DeleteFailure.needsRecentLogin] for every outcome, including a
-  /// dismissed picker and a mismatched account. Its message — "sign in again and
-  /// then retry deleting" — is the correct next step in all of them, so a
-  /// dedicated enum value would add a UI branch that reads identically.
+  /// A dismissed picker and the sign-in problems in [reauthFailureFor] map to
+  /// [DeleteFailure.needsRecentLogin], whose message — "sign in again and then
+  /// retry deleting" — is the right next step for them. Anything else (no
+  /// network, a Google or Firebase fault) is [DeleteFailure.failed] — "try
+  /// again" — and is reported rather than passed off as a stale sign-in.
   Future<DeleteFailure?> _reauthenticate() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return DeleteFailure.unavailable;
@@ -393,8 +413,14 @@ class AuthNotifier extends Notifier<AuthState> {
         ),
       );
       return null;
-    } catch (_) {
-      return DeleteFailure.needsRecentLogin;
+    } catch (e, st) {
+      final failure = reauthFailureFor(e);
+      if (failure == DeleteFailure.failed) {
+        AccountApi.reportFailure('account_reauth_failed', e, st);
+      } else {
+        Log.w('auth', 're-authentication refused', e);
+      }
+      return failure;
     }
   }
 

@@ -30,7 +30,8 @@ class EntitlementClient {
       final decoded = jsonDecode(resp.body);
       if (decoded is! Map<String, dynamic>) return null;
       return decoded['pro'] == true;
-    } catch (_) {
+    } catch (e, st) {
+      AccountApi.reportFailure('entitlement_check_failed', e, st);
       return null;
     }
   }

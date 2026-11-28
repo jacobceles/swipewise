@@ -1,5 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 
+import '../util/logger.dart';
 import 'app_check_service.dart';
 
 /// The account service: wallet backup, entitlement, account deletion and the
@@ -36,5 +38,20 @@ class AccountApi {
     final appCheck = await AppCheckService.token();
     if (appCheck != null) headers['X-Firebase-AppCheck'] = appCheck;
     return headers;
+  }
+
+  /// Records a failed account-service call that its caller absorbs (keeps a
+  /// cached answer, reports "couldn't back up"), so the failure is still
+  /// visible: logged, and sent to Crashlytics as non-fatal under [reason].
+  /// Only the error goes out — never headers or tokens.
+  static void reportFailure(String reason, Object error, StackTrace stack) {
+    Log.w('account-api', reason, error);
+    // ignore: unawaited_futures
+    FirebaseCrashlytics.instance.recordError(
+      error,
+      stack,
+      reason: reason,
+      fatal: false,
+    );
   }
 }

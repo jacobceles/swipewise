@@ -43,7 +43,8 @@ class AccountDeleteClient {
           .timeout(_timeout);
       final ok = resp.statusCode >= 200 && resp.statusCode < 300;
       return ok ? null : DeleteFailure.failed;
-    } catch (_) {
+    } catch (e, st) {
+      AccountApi.reportFailure('account_delete_server_failed', e, st);
       return DeleteFailure.failed;
     }
   }
@@ -55,15 +56,17 @@ class AccountDeleteClient {
     try {
       await user.delete();
       return null;
-    } on FirebaseAuthException catch (e) {
+    } on FirebaseAuthException catch (e, st) {
       // Firebase requires a fresh sign-in before destructive account changes.
       // Surfaced rather than swallowed: the user has to act, and "it didn't
       // work" with no reason is the worst possible answer here.
       if (e.code == 'requires-recent-login') {
         return DeleteFailure.needsRecentLogin;
       }
+      AccountApi.reportFailure('account_delete_firebase_failed', e, st);
       return DeleteFailure.failed;
-    } catch (_) {
+    } catch (e, st) {
+      AccountApi.reportFailure('account_delete_firebase_failed', e, st);
       return DeleteFailure.failed;
     }
   }

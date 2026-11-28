@@ -48,7 +48,8 @@ class WalletBackupClient {
     final Map<String, String>? headers;
     try {
       headers = await AccountApi.authHeaders();
-    } catch (_) {
+    } catch (e, st) {
+      AccountApi.reportFailure('wallet_backup_auth_failed', e, st);
       return null;
     }
     return headers == null
@@ -71,7 +72,8 @@ class WalletBackupClient {
       return resp.statusCode >= 200 && resp.statusCode < 300
           ? BackupStatus.ok
           : BackupStatus.failed;
-    } catch (_) {
+    } catch (e, st) {
+      AccountApi.reportFailure('wallet_backup_push_failed', e, st);
       return BackupStatus.failed;
     }
   }
@@ -97,7 +99,8 @@ class WalletBackupClient {
       // a wallet.
       if (snapshot.isEmpty) return const BackupResult(BackupStatus.empty);
       return BackupResult(BackupStatus.ok, snapshot);
-    } catch (_) {
+    } catch (e, st) {
+      AccountApi.reportFailure('wallet_backup_pull_failed', e, st);
       return const BackupResult(BackupStatus.failed);
     }
   }
