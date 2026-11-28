@@ -418,7 +418,7 @@ class WalkinTest {
     }
 
     @Test
-    fun `registrationHash is stable for identical geometry and changes on edits`() {
+    fun `registrationSignature is stable for identical geometry and changes on edits`() {
         val zone = mapOf(
             "geofence_id" to "m_1",
             "lat" to 40.5,
@@ -428,9 +428,9 @@ class WalkinTest {
             "options" to listOf(mapOf("merchant_id" to "1", "name" to "Store")),
         )
         val boundary = mapOf("geofence_id" to "boundary", "lat" to 40.5, "lng" to -74.8, "radius_m" to 300)
-        val h1 = GeofencePlugin.registrationHash(listOf(zone), boundary, 60_000)
-        val h2 = GeofencePlugin.registrationHash(listOf(zone), boundary, 60_000)
-        val h3 = GeofencePlugin.registrationHash(listOf(zone + ("dwell_seconds" to 120)), boundary, 60_000)
+        val h1 = GeofencePlugin.registrationSignature(listOf(zone), boundary, 60_000)
+        val h2 = GeofencePlugin.registrationSignature(listOf(zone), boundary, 60_000)
+        val h3 = GeofencePlugin.registrationSignature(listOf(zone + ("dwell_seconds" to 120)), boundary, 60_000)
         assertEquals(h1, h2)
         assertNotEquals(h1, h3)
     }

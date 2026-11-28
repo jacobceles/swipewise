@@ -111,8 +111,8 @@ class ContextArrivalTest {
         val zone = mapOf<String, Any?>("geofence_id" to gid, "lat" to lat, "lng" to lng,
             "radius_m" to 100, "dwell_seconds" to 150,
             "options" to listOf(mapOf("merchant_id" to "context_store")))
-        assertTrue(GeofencePlugin.registrationHash(listOf(zone), null) !=
-            GeofencePlugin.registrationHash(listOf(zone + ("dense" to true)), null))
+        assertTrue(GeofencePlugin.registrationSignature(listOf(zone), null) !=
+            GeofencePlugin.registrationSignature(listOf(zone + ("dense" to true)), null))
     }
 
     @Test

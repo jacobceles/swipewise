@@ -142,7 +142,7 @@ class FreshLocationAcquisitionTest {
         }
     }
 
-    @Test fun `late joiner cannot extend shared eight second budget`() {
+    @Test fun `late joiner shares the request but gets its own full budget`() {
         SystemClock.sleep(100_000L)
         val oldCurrent = FreshLocationAcquisition.requestCurrent
         val oldUpdates = FreshLocationAcquisition.requestUpdates
@@ -150,25 +150,73 @@ class FreshLocationAcquisitionTest {
         val initial = TaskCompletionSource<Location>()
         val firstToken = CancellationTokenSource()
         val lateToken = CancellationTokenSource()
+        val lastToken = CancellationTokenSource()
         var first: AcquisitionResult? = null
         var late: AcquisitionResult? = null
+        var last: AcquisitionResult? = null
+        var currents = 0
         var updates = 0
+        var callback: LocationCallback? = null
+        val looper = Shadows.shadowOf(android.os.Looper.getMainLooper())
         try {
-            FreshLocationAcquisition.requestCurrent = { _, _, _ -> initial.task }
-            FreshLocationAcquisition.requestUpdates = { _, _, _ -> updates++; Tasks.forResult(null) }
+            FreshLocationAcquisition.requestCurrent = { _, _, _ -> currents++; initial.task }
+            FreshLocationAcquisition.requestUpdates = { _, _, cb -> updates++; callback = cb; Tasks.forResult(null) }
             FreshLocationAcquisition.removeUpdates = { _, _ -> }
             FreshLocationAcquisition.acquire(context, { 0L }, { 15_000_000_000L }, firstToken.token) { first = it }
             initial.setResult(location(30_000))
-            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(7_000, TimeUnit.MILLISECONDS)
+            looper.idle()
+            looper.idleFor(7_000, TimeUnit.MILLISECONDS)
             FreshLocationAcquisition.acquire(context, { 0L }, { 15_000_000_000L }, lateToken.token) { late = it }
-            Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(1_001, TimeUnit.MILLISECONDS)
-            assertEquals(1, updates)
+            FreshLocationAcquisition.acquire(context, { 0L }, { 15_000_000_000L }, lastToken.token) { last = it }
+            looper.idleFor(1_001, TimeUnit.MILLISECONDS)
             assertEquals(AcquisitionEnd.TIMEOUT, first!!.end)
+            assertNull("A late joiner must not inherit the job's nearly expired timeout", late)
+            assertNull(last)
+            looper.idleFor(2_000, TimeUnit.MILLISECONDS)
+            callback!!.onLocationResult(LocationResult.create(listOf(location(0))))
+            assertEquals(AcquisitionEnd.SAMPLE, late!!.end)
+            assertTrue(late!!.accepted)
+            assertEquals(AcquisitionEnd.SAMPLE, last!!.end)
+            assertEquals("Late joiners share the in-flight SDK request", 1, currents)
+            assertEquals(1, updates)
+        } finally {
+            firstToken.cancel(); lateToken.cancel(); lastToken.cancel()
+            looper.idle()
+            FreshLocationAcquisition.requestCurrent = oldCurrent
+            FreshLocationAcquisition.requestUpdates = oldUpdates
+            FreshLocationAcquisition.removeUpdates = oldRemove
+        }
+    }
+
+    @Test fun `late joiner without a fix times out on its own deadline`() {
+        SystemClock.sleep(100_000L)
+        val oldCurrent = FreshLocationAcquisition.requestCurrent
+        val oldUpdates = FreshLocationAcquisition.requestUpdates
+        val oldRemove = FreshLocationAcquisition.removeUpdates
+        val initial = TaskCompletionSource<Location>()
+        val firstToken = CancellationTokenSource()
+        val lateToken = CancellationTokenSource()
+        var late: AcquisitionResult? = null
+        var removals = 0
+        val looper = Shadows.shadowOf(android.os.Looper.getMainLooper())
+        try {
+            FreshLocationAcquisition.requestCurrent = { _, _, _ -> initial.task }
+            FreshLocationAcquisition.requestUpdates = { _, _, _ -> Tasks.forResult(null) }
+            FreshLocationAcquisition.removeUpdates = { _, _ -> removals++ }
+            FreshLocationAcquisition.acquire(context, { 0L }, { 15_000_000_000L }, firstToken.token) { }
+            initial.setResult(location(30_000))
+            looper.idle()
+            looper.idleFor(7_000, TimeUnit.MILLISECONDS)
+            FreshLocationAcquisition.acquire(context, { 0L }, { 15_000_000_000L }, lateToken.token) { late = it }
+            looper.idleFor(7_900, TimeUnit.MILLISECONDS)
+            assertNull(late)
+            assertEquals(0, removals)
+            looper.idleFor(200, TimeUnit.MILLISECONDS)
             assertEquals(AcquisitionEnd.TIMEOUT, late!!.end)
+            assertEquals(1, removals)
         } finally {
             firstToken.cancel(); lateToken.cancel()
-            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            looper.idle()
             FreshLocationAcquisition.requestCurrent = oldCurrent
             FreshLocationAcquisition.requestUpdates = oldUpdates
             FreshLocationAcquisition.removeUpdates = oldRemove

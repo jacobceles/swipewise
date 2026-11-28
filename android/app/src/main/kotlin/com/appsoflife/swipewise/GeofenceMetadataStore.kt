@@ -199,16 +199,18 @@ class GeofenceMetadataStore(private val context: Context) {
         }
     }
 
-    fun writeHashes(lastHash: Int?, lastMerchantHash: Int?) {
-        val edit = prefs.edit()
-        if (lastHash != null) edit.putInt(KEY_LAST_HASH, lastHash) else edit.remove(KEY_LAST_HASH)
-        if (lastMerchantHash != null) edit.putInt(KEY_LAST_MERCHANT_HASH, lastMerchantHash) else edit.remove(KEY_LAST_MERCHANT_HASH)
+    /// The single source of the last accepted registration signatures. Legacy
+    /// 32-bit hash keys are dropped, so an upgrade re-adds the OS fences once.
+    fun writeHashes(lastHash: String?, lastMerchantHash: String?) {
+        val edit = prefs.edit().remove(LEGACY_KEY_LAST_HASH).remove(LEGACY_KEY_LAST_MERCHANT_HASH)
+        if (lastHash != null) edit.putString(KEY_LAST_HASH, lastHash) else edit.remove(KEY_LAST_HASH)
+        if (lastMerchantHash != null) edit.putString(KEY_LAST_MERCHANT_HASH, lastMerchantHash) else edit.remove(KEY_LAST_MERCHANT_HASH)
         edit.apply()
     }
 
-    fun readLastHash(): Int? = if (prefs.contains(KEY_LAST_HASH)) prefs.getInt(KEY_LAST_HASH, 0) else null
+    fun readLastHash(): String? = prefs.getString(KEY_LAST_HASH, null)
 
-    fun readLastMerchantHash(): Int? = if (prefs.contains(KEY_LAST_MERCHANT_HASH)) prefs.getInt(KEY_LAST_MERCHANT_HASH, 0) else null
+    fun readLastMerchantHash(): String? = prefs.getString(KEY_LAST_MERCHANT_HASH, null)
 
     fun generation(geofenceId: String): Long =
         globalGeneration() * 1_000_000L + prefs.getLong(genKey(geofenceId), 0L)
@@ -222,8 +224,10 @@ class GeofenceMetadataStore(private val context: Context) {
         private const val GEN_PREFIX = "_gen_"
         private const val KEY_GLOBAL_GENERATION = "_global_gen"
         private const val KEY_ACCOUNT_EPOCH = "_account_epoch"
-        private const val KEY_LAST_HASH = "_last_reg_hash"
-        private const val KEY_LAST_MERCHANT_HASH = "_last_merchant_hash"
+        private const val KEY_LAST_HASH = "_last_reg_signature"
+        private const val KEY_LAST_MERCHANT_HASH = "_last_merchant_signature"
+        private const val LEGACY_KEY_LAST_HASH = "_last_reg_hash"
+        private const val LEGACY_KEY_LAST_MERCHANT_HASH = "_last_merchant_hash"
         private const val KEY_BOUNDARY = "_boundary_meta"
 
         fun parseOptions(o: JSONObject): List<MerchantOption> {
@@ -308,10 +312,12 @@ class CooldownStore(private val context: Context) {
             openDb().use { db ->
                 writeRow(db, MERCHANT_TABLE, MERCHANT_KEY, option.merchantId, atMillis)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // DB may not exist yet on a brand-new install (sqflite hasn't
-            // run onCreate). Receiver swallows so a notification doesn't
-            // get suppressed by a transient open failure.
+            // run onCreate). The posted notification stands, but a missing
+            // cooldown row is visible rather than silently swallowed.
+            WalkinLog.w(context, "cooldown write failed ${e.javaClass.simpleName}")
+            ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.COOLDOWN_WRITE_FAILED)
         }
     }
 

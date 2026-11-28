@@ -37,7 +37,7 @@ internal data class AcquisitionResult(
  * [requestCurrent], so tests replace only the fused SDK, never decision code.
  */
 internal object FreshLocationAcquisition {
-    private const val BUDGET_MS = 8_000L
+    private const val BUDGET_MS = ArrivalPolicy.FIX_BUDGET_MS
     private val handler = Handler(Looper.getMainLooper())
 
     @Volatile var requestCurrent: (Context, CurrentLocationRequest, CancellationToken) -> Task<Location> = ::current
@@ -62,6 +62,8 @@ internal object FreshLocationAcquisition {
         val token: CancellationToken,
         val accepts: (Location) -> Boolean,
         val complete: (AcquisitionResult) -> Unit,
+        /** Each consumer gets the full budget from when it joined, not the job's remainder. */
+        val deadlineMs: Long,
     ) {
         var rejected: Location? = null
     }
@@ -89,19 +91,38 @@ internal object FreshLocationAcquisition {
         token: CancellationToken, accepts: (Location) -> Boolean = { true },
         complete: (AcquisitionResult) -> Unit) {
         val nowMs = SystemClock.elapsedRealtime()
-        active?.takeIf { !it.closed && nowMs - it.startedMs >= BUDGET_MS }?.let { finish(it, AcquisitionEnd.TIMEOUT) }
+        active?.let { expire(it) }
+        // Requests are shared only within one budget of the job's start, which
+        // bounds a job's lifetime to two budgets.
         val job = active?.takeIf { !it.closed && nowMs - it.startedMs < BUDGET_MS }
             ?: Job(context.applicationContext, nowMs).also { active = it }
-        val consumer = Consumer(minimumNanos, maxAgeNanos, token, accepts, complete)
+        val consumer = Consumer(minimumNanos, maxAgeNanos, token, accepts, complete, nowMs + BUDGET_MS)
         job.consumers.add(consumer)
         token.onCanceledRequested { handler.post { cancel(job, consumer) } }
         if (!job.started) start(job)
         else job.latest?.let { deliverEligible(job, it) }
     }
 
+    /** Times out only the consumers whose own deadline has passed; the shared request continues for the rest. */
+    private fun expire(job: Job) {
+        if (job.closed || !job.started) return
+        val nowMs = SystemClock.elapsedRealtime()
+        val expired = job.consumers.filter { it.deadlineMs <= nowMs }
+        job.consumers.removeAll(expired.toSet())
+        if (job.consumers.isEmpty()) close(job)
+        else {
+            handler.removeCallbacks(job.timeout)
+            handler.postDelayed(job.timeout, job.consumers.minOf { it.deadlineMs } - nowMs)
+        }
+        expired.filterNot { it.token.isCancellationRequested }.forEach {
+            it.complete(AcquisitionResult(job.latest, AcquisitionEnd.TIMEOUT, false, job.latestSource, job.currentEnd,
+                job.retainedEvidence.map(::Location), it.rejected))
+        }
+    }
+
     private fun start(job: Job) {
         job.started = true
-        job.timeout = Runnable { finish(job, AcquisitionEnd.TIMEOUT) }
+        job.timeout = Runnable { expire(job) }
         handler.postDelayed(job.timeout, BUDGET_MS)
         val request = CurrentLocationRequest.Builder().setPriority(Priority.PRIORITY_HIGH_ACCURACY)
             .setDurationMillis(BUDGET_MS).setMaxUpdateAgeMillis(0L).build()
@@ -132,7 +153,8 @@ internal object FreshLocationAcquisition {
 
     private fun startUpdates(job: Job) {
         if (job.closed || job.updatesStarted) return
-        val remaining = BUDGET_MS - (SystemClock.elapsedRealtime() - job.startedMs)
+        // Covers the latest possible joiner's deadline; close() stops it sooner.
+        val remaining = job.startedMs + 2 * BUDGET_MS - SystemClock.elapsedRealtime()
         if (remaining <= 0L) { finish(job, AcquisitionEnd.TIMEOUT); return }
         job.updatesStarted = true
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1_000L)

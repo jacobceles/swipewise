@@ -632,7 +632,8 @@ class GeofenceManager {
         'lat': primary.lat,
         'lng': primary.lng,
         'radius_m': defaultMerchantRadiusM + footprint,
-        'dwell_seconds': clusterDense == true ? math.max(dwell, 150) : dwell,
+        // The user's wait; native GeofencePlugin alone applies the dense minimum.
+        'dwell_seconds': dwell,
         // Unknown coverage must not downgrade a previously dense native fence.
         'dense': ?clusterDense,
         'options': options,

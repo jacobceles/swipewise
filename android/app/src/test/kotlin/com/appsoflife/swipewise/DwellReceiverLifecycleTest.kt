@@ -893,7 +893,7 @@ class DwellReceiverLifecycleTest {
     }
 
     @Test
-    fun `expiry cleans obsolete record on access`() {
+    fun `attempt reads are pure and expiry is cleaned only by explicit invalidation`() {
         val enterLoc = mockLocation(accuracy = 15f)
         val attempt = DwellAlarms.arm(context, testGid, 60, triggeringLocation = enterLoc)!!
         assertNotNull(DwellAlarms.getAttempt(context, testGid))
@@ -901,10 +901,17 @@ class DwellReceiverLifecycleTest {
         // Time advances past total deadline
         SystemClock.sleep(300_000L)
 
-        // Accessing getAttempt or validateAttempt cleans the obsolete record
-        assertNull(DwellAlarms.getAttempt(context, testGid))
+        val raw = context.getSharedPreferences("swipewise_dwell_attempts", Context.MODE_PRIVATE)
+        repeat(3) {
+            assertNull(DwellAlarms.getAttempt(context, testGid))
+            assertNull(DwellAlarms.validateAttempt(context, testGid, attempt.token))
+            assertFalse(DwellAlarms.isArmed(context, testGid))
+        }
+        assertNotNull("Reads must not cancel or erase", raw.getString(testGid, null))
+
+        DwellAlarms.invalidateIfStale(context, testGid)
         // Raw preference entry must be removed!
-        assertNull(context.getSharedPreferences("swipewise_dwell_attempts", Context.MODE_PRIVATE).getString(testGid, null))
+        assertNull(raw.getString(testGid, null))
     }
 
     @Test
@@ -1230,5 +1237,24 @@ class DwellReceiverLifecycleTest {
         receiver.receive(context, nextDoorIntent, fakeLocationProvider)
         assertEquals(Priority.PRIORITY_HIGH_ACCURACY, fakeLocationProvider.lastPriority)
         assertEquals(0L, fakeLocationProvider.lastMaxUpdateAge)
+    }
+
+    @Test
+    fun `next door recheck after driving uses the next door delay not the fence dwell`() {
+        GeofenceMetadataStore(context).write(GeofenceMetadataStore(context).read(testGid)!!.copy(dwellSeconds = 300))
+        val attempt = DwellAlarms.arm(context, testGid, 300, nextDoor = true)!!
+        SystemClock.sleep(300_000L)
+        ActivityState.set(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+            SystemClock.elapsedRealtimeNanos() - 10L * 60L * 1_000_000_000L, System.currentTimeMillis())
+        fakeLocationProvider.nextFix = mockLocation()
+        val sent = SystemClock.elapsedRealtimeNanos()
+        DwellCheckReceiver().receive(context, dwellIntent(attempt.token, nextDoor = true), fakeLocationProvider)
+
+        val recheck = DwellAlarms.getAttempt(context, testGid)!!
+        assertEquals(AttemptPhase.RECHECK_ARMED, recheck.phase)
+        // A next-door confirmation must fit VisitLock's 150 s sample window.
+        assertEquals(DwellCheckReceiver.recheckSeconds(GeofenceMetadataStore(context).read(testGid)!!, recheck).toLong(),
+            TimeUnit.NANOSECONDS.toSeconds(recheck.scheduledDueElapsedNanos - sent))
+        assertEquals(60L, TimeUnit.NANOSECONDS.toSeconds(recheck.scheduledDueElapsedNanos - sent))
     }
 }

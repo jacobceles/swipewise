@@ -125,7 +125,7 @@ object ActivityState {
         val obs = getObservation(context, nowElapsedNanos) ?: return false
         if (obs.type != DetectedActivity.IN_VEHICLE || obs.transitionType != ActivityTransition.ACTIVITY_TRANSITION_ENTER) return false
         val ageNanos = nowElapsedNanos - obs.elapsedRealtimeNanos
-        return ageNanos < 2L * 3600L * 1_000_000_000L
+        return ageNanos < ArrivalPolicy.AR_DRIVE_LONG_WINDOW_NANOS
     }
 
     /// True iff the latest reported activity is WALKING ENTER within 30 min.

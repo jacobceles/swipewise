@@ -75,6 +75,8 @@ android {
     // the dev build silently takes the production app_name from strings.xml.
     buildFeatures {
         resValues = true
+        // GeofencePlugin gates its debug-only test notification on BuildConfig.DEBUG.
+        buildConfig = true
     }
 
     defaultConfig {

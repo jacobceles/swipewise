@@ -134,7 +134,8 @@ void main() {
       await register(search);
       expect(search.calls, 0);
       expect(zones.single['dense'], isTrue);
-      expect(zones.single['dwell_seconds'], 150);
+      // The user's wait; the dense minimum is applied natively.
+      expect(zones.single['dwell_seconds'], 30);
     },
   );
 

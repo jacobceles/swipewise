@@ -44,7 +44,7 @@ void main() {
       expect(isDenseWalkinArea(50, partial: true), isFalse);
     },
   );
-  test('automatic payload keeps sparse defaults and lengthens dense waits', () {
+  test('automatic payload passes user waits and marks density', () {
     const dining = NearbyMerchant(
       id: 'dining',
       name: 'Cafe',
@@ -74,7 +74,8 @@ void main() {
     expect(sparse.map((m) => m['dwell_seconds']), [30, 10]);
     expect(sparse.every((m) => m['dense'] == false), isTrue);
     final dense = payload(true);
-    expect(dense.map((m) => m['dwell_seconds']), [150, 150]);
+    // Dart passes the user's wait; native GeofencePlugin applies the dense minimum.
+    expect(dense.map((m) => m['dwell_seconds']), [30, 10]);
     expect(dense.every((m) => m['dense'] == true), isTrue);
     expect(payload(null).every((m) => !m.containsKey('dense')), isTrue);
   });

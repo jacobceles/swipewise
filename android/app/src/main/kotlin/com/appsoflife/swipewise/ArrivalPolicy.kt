@@ -37,6 +37,8 @@ data class ArrivalDecision(
     val distanceM: Float,
     val allowedM: Float,
     val reason: String,
+    /// The recheck is owed to motion evidence; the receiver records a motion boundary.
+    val motionRecheck: Boolean = false,
 )
 
 object ArrivalPolicy {
@@ -48,8 +50,17 @@ object ArrivalPolicy {
     const val MAX_STABLE_FIX_ACCURACY_M = 25.0f
     const val MAX_COMBINED_STABILITY_UNCERTAINTY_M = 40.0f
     const val MAX_STATIONARY_UNCERTAINTY_RATE_MPS = 0.6f // Heuristic (disp + acc1 + acc2)/dt <= 0.6 m/s
-    const val MAX_FIX_AGE_NANOS = 15_000L * 1_000_000L // 15 seconds
+    const val MAX_FIX_AGE_MS = 15_000L
+    const val MAX_FIX_AGE_NANOS = MAX_FIX_AGE_MS * 1_000_000L // 15 seconds
     const val MAX_IN_FENCE_FIX_AGE_NANOS = 120_000L * 1_000_000L // 120 seconds for stationary coalesced in-fence fix
+    /// Oldest ENTER support that still permits uncertain fence advice. Coupled to
+    /// the default dwell: see TimingCouplingTest.
+    const val MAX_FALLBACK_SUPPORT_AGE_NANOS = 120_000L * 1_000_000L
+    /// Budget of one location acquisition (balanced request and fresh high-accuracy job).
+    const val FIX_BUDGET_MS = 8_000L
+    /// Minimum dwell on dense fences, applied only by native registration. Coupled
+    /// to [MAX_BASELINE_INTERVAL_NANOS]: see TimingCouplingTest.
+    const val DENSE_MIN_DWELL_SECONDS = 150
     const val FUTURE_SLACK_NANOS = 1_000L * 1_000_000L // 1 second
     const val SLACK_M = 50.0f
     const val MOVING_SPEED_MPS = 2.0f // Restore the working baseline's brisk-walk cutoff.
@@ -103,7 +114,8 @@ object ArrivalPolicy {
         reason: String,
         dist: Float = 0f,
         allowed: Float = 0f,
-    ) = ArrivalDecision(verdict, outcome, dist, allowed, reason)
+        motionRecheck: Boolean = false,
+    ) = ArrivalDecision(verdict, outcome, dist, allowed, reason, motionRecheck)
 
     fun evaluate(
         currentFix: FixObservation,
@@ -137,31 +149,29 @@ object ArrivalPolicy {
         if (currentFix.speedMps != null && currentFix.speedMps > MOVING_SPEED_MPS && ageNanos > MAX_FIX_AGE_NANOS) {
             return decision(ArrivalVerdict.REJECT, DwellOutcome.MOVING_RECHECK, "stale_moving_fix", distance, maxReach)
         }
-        if (ageNanos > MAX_FIX_AGE_NANOS) {
-            if (!dense && ageNanos <= MAX_IN_FENCE_FIX_AGE_NANOS && distance <= maxReach) {
-                // FusedLocationProvider with BALANCED_POWER_ACCURACY returns the 30-60s old entry fix
-                // when stationary inside the store: proceed with normal evaluation using this in-fence fix!
+        // Sparse fences evaluate an in-reach fix up to MAX_IN_FENCE_FIX_AGE_NANOS old as if
+        // fresh: BALANCED_POWER_ACCURACY returns the 30-60 s old entry fix while the user is
+        // stationary in the store. Dense fences, and anything older, take the stale path.
+        if (ageNanos > MAX_FIX_AGE_NANOS && (dense || ageNanos > MAX_IN_FENCE_FIX_AGE_NANOS)) {
+            val driving = activity != null && activity.type == DetectedActivity.IN_VEHICLE &&
+                activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
+                nowElapsedNanos - activity.elapsedRealtimeNanos in 0 until AR_DRIVE_LONG_WINDOW_NANOS
+            return if (driving || isNextDoor || dense) {
+                decision(
+                    if (dense && !isRecheck && !driving) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT,
+                    if (driving) DwellOutcome.MOVING_RECHECK else DwellOutcome.STALE_FIX,
+                    if (driving) "stale_fix_while_driving" else if (dense) "stale_fix_dense" else "stale_fix_next_door",
+                    distance,
+                    maxReach,
+                )
             } else {
-                val driving = activity != null && activity.type == DetectedActivity.IN_VEHICLE &&
-                    activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
-                    nowElapsedNanos - activity.elapsedRealtimeNanos in 0 until AR_DRIVE_LONG_WINDOW_NANOS
-                return if (driving || isNextDoor || dense) {
-                    decision(
-                        if (dense && !isRecheck && !driving) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT,
-                        if (driving) DwellOutcome.MOVING_RECHECK else DwellOutcome.STALE_FIX,
-                        if (driving) "stale_fix_while_driving" else if (dense) "stale_fix_dense" else "stale_fix_next_door",
-                        distance,
-                        maxReach,
-                    )
-                } else {
-                    decision(
-                        ArrivalVerdict.FALLBACK,
-                        DwellOutcome.STALE_FIX,
-                        "fence_advice_stale_fix_${ageNanos / 1_000_000}ms",
-                        distance,
-                        maxReach,
-                    )
-                }
+                decision(
+                    ArrivalVerdict.FALLBACK,
+                    DwellOutcome.STALE_FIX,
+                    "fence_advice_stale_fix_${ageNanos / 1_000_000}ms",
+                    distance,
+                    maxReach,
+                )
             }
         }
 
@@ -223,7 +233,8 @@ object ArrivalPolicy {
         if (hasDefiniteMotion) {
             val (verdict, reason) = if (!isRecheck) ArrivalVerdict.RECHECK to "definite_motion_initial"
             else ArrivalVerdict.REJECT to "definite_motion_recheck_rejected"
-            return decision(verdict, DwellOutcome.MOVING_RECHECK, reason, distance, allowed)
+            return decision(verdict, DwellOutcome.MOVING_RECHECK, reason, distance, allowed,
+                motionRecheck = verdict == ArrivalVerdict.RECHECK)
         }
 
         val isStaleDriving = activity != null &&
@@ -238,7 +249,8 @@ object ArrivalPolicy {
         if (isStaleDriving) {
             val (verdict, reason) = if (!isRecheck) ArrivalVerdict.RECHECK to "stale_driving_recheck"
             else ArrivalVerdict.REJECT to "stale_driving_rejected"
-            return decision(verdict, DwellOutcome.MOVING_RECHECK, reason, distance, allowed)
+            return decision(verdict, DwellOutcome.MOVING_RECHECK, reason, distance, allowed,
+                motionRecheck = verdict == ArrivalVerdict.RECHECK)
         }
 
         if (currentFix.accuracyM > MAX_ACCURACY_M) {

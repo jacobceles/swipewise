@@ -595,11 +595,24 @@ class WalkinReliabilityR2RegressionTest {
         val confirmation = DwellAlarms.getAttempt(context, fence)!!
         val old = VisitLock.read(context)!!
         VisitLock.write(context, old.copy(merchantIds = listOf("new_anchor")))
-        DwellAlarms.cancel(context, fence, confirmation.token)
+        VisitLock.consumeConfirmation(context, confirmation)
         assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
     }
 
-    @Test fun `elapsed visit window cannot erase spent candidate`() {
+    @Test fun `spent candidate holds the visit through its linger`() {
+        val now = System.currentTimeMillis()
+        VisitLock.write(context, VisitLock.Visit(lat, lng, now - VisitLock.WINDOW_MS - 1,
+            fence, listOf("anchor"), left = true, consumedCandidates = setOf("r2_shop"),
+            consumedAtNanos = mapOf("r2_shop" to SystemClock.elapsedRealtimeNanos() - 1_000_000L)))
+        val attempt = enter(null)
+        SystemClock.sleep(30_000L)
+        fire(attempt, fix())
+        assertTrue(notifications.postedMetas.isEmpty())
+        assertTrue("r2_shop" in VisitLock.read(context)!!.consumedCandidates)
+    }
+
+    // Someone living within 250 m of a store must not lose its alerts until reboot.
+    @Test fun `spent candidate expires with the visit window and linger`() {
         val now = System.currentTimeMillis()
         VisitLock.write(context, VisitLock.Visit(lat, lng, now - VisitLock.WINDOW_MS - VisitLock.LINGER_MS - 1,
             fence, listOf("anchor"), consumedCandidates = setOf("r2_shop"),
@@ -607,8 +620,19 @@ class WalkinReliabilityR2RegressionTest {
         val attempt = enter(null)
         SystemClock.sleep(30_000L)
         fire(attempt, fix())
-        assertTrue(notifications.postedMetas.isEmpty())
-        assertTrue("r2_shop" in VisitLock.read(context)!!.consumedCandidates)
+        assertEquals("r2_shop", notifications.postedMetas.single().primary.merchantId)
+    }
+
+    @Test fun `expired spent candidates do not arm next door checks on every stop`() {
+        val now = SystemClock.elapsedRealtimeNanos()
+        VisitLock.write(context, VisitLock.Visit(lat, lng,
+            System.currentTimeMillis() - VisitLock.WINDOW_MS - VisitLock.LINGER_MS - 1, fence, listOf("anchor"),
+            consumedCandidates = setOf("r2_shop"), consumedAtNanos = mapOf("r2_shop" to now - 1_000_000L)))
+        ActivityTransitionReceiver().handleTransitions(context, listOf(
+            com.google.android.gms.location.ActivityTransitionEvent(com.google.android.gms.location.DetectedActivity.WALKING, 0, now - 2_000_000_000L),
+            com.google.android.gms.location.ActivityTransitionEvent(com.google.android.gms.location.DetectedActivity.STILL, 0, now - 1_000_000_000L),
+        ), now)
+        assertNull(DwellAlarms.getAttempt(context, fence))
     }
 
     @Test fun `reliable departure ends expired episode and permits a fresh arrival`() {
@@ -737,17 +761,45 @@ class WalkinReliabilityR2RegressionTest {
         assertTrue(notifications.postedMetas.isEmpty())
     }
 
-    @Test fun `expired confirmation consumes its owned candidate`() {
+    private fun pendingConfirmation(): DwellAttempt {
         val neighbor = lat + 0.0006
         store.write(store.read(fence)!!.copy(options = listOf(store.read(fence)!!.primary,
             MerchantOption("neighbor", "Neighbor", "Retail", "Card", 2.0, lat = neighbor, lng = lng))))
         VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("r2_shop")))
         fire(enter(null), fix(atLat = neighbor))
-        val confirmation = DwellAlarms.getAttempt(context, fence)!!
+        return DwellAlarms.getAttempt(context, fence)!!.also { assertTrue(it.confirmation) }
+    }
+
+    // Expiry, metadata rewrites and missing fixes are not evidence the user is not next door.
+    @Test fun `expired confirmation leaves its candidate unspent`() {
+        val confirmation = pendingConfirmation()
         val wait = confirmation.deadlineElapsedNanos - SystemClock.elapsedRealtimeNanos() + 31_000_000_000L
         SystemClock.sleep((wait + 999_999L) / 1_000_000L)
+        DwellAlarms.invalidateIfStale(context, fence)
         assertNull(DwellAlarms.getAttempt(context, fence))
-        assertTrue("neighbor" in VisitLock.read(context)!!.consumedCandidates)
+        assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
+        assertEquals("neighbor", VisitLock.read(context)!!.nextDoorCandidateId)
+    }
+
+    @Test fun `metadata rewrite cancelling a confirmation leaves its candidate unspent`() {
+        pendingConfirmation()
+        store.write(store.read(fence)!!.copy(dwellSeconds = 40))
+        assertNull(DwellAlarms.getAttempt(context, fence))
+        assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
+        store.remove(fence)
+        assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
+    }
+
+    @Test fun `gps timeouts ending a confirmation leave its candidate unspent`() {
+        val confirmation = pendingConfirmation()
+        SystemClock.sleep(30_000L)
+        fire(confirmation, null)
+        val recheck = DwellAlarms.getAttempt(context, fence)!!
+        assertTrue(recheck.isRecheck)
+        fire(recheck, null)
+        assertNull(DwellAlarms.getAttempt(context, fence))
+        assertTrue(notifications.postedMetas.isEmpty())
+        assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
     }
 
     @Test fun `reliable exit ending confirmation permits newer candidate reentry`() {
@@ -767,9 +819,10 @@ class WalkinReliabilityR2RegressionTest {
 
     @Test fun `independently stable return to expired anchor resets spent candidate`() {
         val now = SystemClock.elapsedRealtimeNanos()
+        // Anchor lock lapsed (window elapsed after a raw EXIT); spent candidate still lingering.
         VisitLock.write(context, VisitLock.Visit(lat, lng,
-            System.currentTimeMillis() - VisitLock.WINDOW_MS - VisitLock.LINGER_MS - 1,
-            fence, listOf("r2_shop"), consumedCandidates = setOf("other"),
+            System.currentTimeMillis() - VisitLock.WINDOW_MS - 1,
+            fence, listOf("r2_shop"), left = true, consumedCandidates = setOf("other"),
             consumedAtNanos = mapOf("other" to now - 1_000_000L)))
         val first = enter(null)
         SystemClock.sleep(30_000L)
