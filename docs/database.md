@@ -85,7 +85,6 @@ ranker keys off; `category`/`brand`/`exclusions` reference the slug vocabularies
 |---|---|---|
 | `card_links` | binds a synced `cards.id` → a catalog `card_product_id` | PK `(user_id, card_id)`, `card_product_id`, `source` (`user_confirmed`/`heuristic`/`preconfirmed`), `confidence`, `linked_at` |
 | `rotating_activations` | per-user, per-quarter rotating-bonus enrollment (persisted, but **currently dormant** — there's no activation toggle, so the ranker assumes activated and doesn't consult this; see reward-catalog.md) | PK `(user_id, card_id, rotation_year, rotation_quarter)`, `activated_at` |
-| `categories` | display metadata (icon per category) | `id` PK, `name`, `icon_id` |
 
 `card_links`/`rotating_activations` carry **no FK on `card_id`** (only on `user_id`), so —
 like `card_overrides` — they survive the per-institution wipe and re-attach when a card with
@@ -95,7 +94,7 @@ the same stable id reappears. A user's card reaches its rewards/perks through it
 ### Nearby / geofence
 | Table | Purpose |
 |---|---|
-| `merchant_tile_cache` | Google Places merchants per ~1km grid cell; LRU-evicted (200 cells, 7-day TTL) |
+| `merchant_search_cache` | Google Places results per grid cell and query, with the circle each search covered (`TileCache`); disposable |
 | `active_geofences` | **vestigial** — created by the schema, never read or written (see below) |
 | `boundary_geofence` | **vestigial** — created by the schema, never read or written (`CHECK id = 1`) |
 | `merchant_notification_cooldown` | per-merchant notify throttle (6h) |

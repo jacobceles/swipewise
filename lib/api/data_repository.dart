@@ -118,9 +118,6 @@ class DataRepository {
   Future<List<String>> distinctCategories(String userId) =>
       transactions.distinctCategories(userId);
 
-  Future<Map<String, String?>> categoryIconMap() =>
-      transactions.categoryIconMap();
-
   Future<RecurringPaymentsSummary> queryRecurringPayments(String userId) =>
       transactions.queryRecurringPayments(userId);
 
@@ -630,28 +627,6 @@ class DataRepository {
       'key': key,
       'value': value,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
-  }
-
-  /// Returns the counts of rows in various tables for diagnostic purposes.
-  Future<Map<String, int>> queryDataDiagnostics(String userId) async {
-    final db = await _dbHelper.database;
-    final tables = {
-      'transactions': 'user_id = ?',
-      'cards': 'user_id = ?',
-      'card_links': 'user_id = ?',
-      'categories': null,
-    };
-
-    final out = <String, int>{};
-    for (final entry in tables.entries) {
-      final where = entry.value;
-      final res = await db.rawQuery(
-        'SELECT COUNT(*) as n FROM ${entry.key}${where != null ? " WHERE $where" : ""}',
-        where != null ? [userId] : null,
-      );
-      out[entry.key] = Sqflite.firstIntValue(res) ?? 0;
-    }
-    return out;
   }
 
   // ────────────────── Static helper forwards ──────────────────

@@ -233,16 +233,6 @@ class TransactionRepository {
     return sorted;
   }
 
-  /// Returns a `name → iconId` map for the user's category vocabulary.
-  Future<Map<String, String?>> categoryIconMap() async {
-    final db = await _dbHelper.database;
-    final rows = await db.query('categories', columns: ['name', 'icon_id']);
-    return {
-      for (final r in rows)
-        ((r['name'] as String?) ?? '').toLowerCase(): r['icon_id'] as String?,
-    };
-  }
-
   /// The user's home currency — the most common non-empty transaction currency
   /// (each account tags its transactions with its own currency). Drives
   /// home-country inference for foreign-travel mode (N7). Null before any

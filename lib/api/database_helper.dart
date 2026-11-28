@@ -688,8 +688,14 @@ class DatabaseHelper {
     //
     // Also v24: `users.bank_customer_id` (vestigial) is dropped by a table
     // rebuild — see [_dropUsersBankCustomerId].
+    //
+    // Also v24: drop two tables nothing reads: `categories` (never written)
+    // and `merchant_tile_cache` (replaced by `merchant_search_cache` in v22).
+    // Their indexes go with them.
     if (oldVersion < 24 && newVersion >= 24) {
       await db.execute('DROP TABLE IF EXISTS sync_state');
+      await db.execute('DROP TABLE IF EXISTS categories');
+      await db.execute('DROP TABLE IF EXISTS merchant_tile_cache');
       await _dropUsersBankCustomerId(db);
       await db.execute(_createCatalogStateSql);
       final hasSettings = (await db.rawQuery(
@@ -1062,15 +1068,6 @@ class DatabaseHelper {
       )
     ''');
 
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS categories (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        icon_id TEXT,
-        synced_at TEXT DEFAULT CURRENT_TIMESTAMP
-      )
-    ''');
-
     // Per-card balance snapshot from the aggregator. Columns cover only what
     // we consume today; the full FDX payload is kept in `raw_json` so a future
     // field (e.g. rewards, if an aggregator ever returns them) can be lit up by
@@ -1093,35 +1090,6 @@ class DatabaseHelper {
     ''');
 
     await db.execute(_createMerchantSearchCacheSql);
-
-    // Legacy cache retained for old migration compatibility, no longer read.
-    // `last_accessed_at` tracks read recency for the LRU eviction policy
-    // (`TileCache.evictTo(maxCells:)`).
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS merchant_tile_cache (
-        cell_id TEXT NOT NULL,
-        merchant_id TEXT NOT NULL,
-        name TEXT NOT NULL,
-        category TEXT,
-        foursquare_category_id TEXT,
-        business_status TEXT,
-        lat REAL NOT NULL,
-        lng REAL NOT NULL,
-        fetched_at INTEGER NOT NULL,
-        last_accessed_at INTEGER NOT NULL,
-        center_lat REAL,
-        center_lng REAL,
-        covered_m REAL,
-        PRIMARY KEY (cell_id, merchant_id)
-      )
-    ''');
-
-    await db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_tile_cache_fetched ON merchant_tile_cache(fetched_at)',
-    );
-    await db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_tile_cache_accessed ON merchant_tile_cache(last_accessed_at)',
-    );
 
     // Currently-registered merchant geofences. Receiver reads merchant from here on dwell.
     await db.execute('''

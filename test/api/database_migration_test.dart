@@ -510,11 +510,9 @@ void main() {
     await fresh.close();
   });
 
-  test(
-    'onUpgrade(17→18) adds tile-cache coverage columns; fresh install has them',
-    () async {
-      final db = await _openDatabase(inMemoryDatabasePath);
-      await db.execute('''
+  test('onUpgrade(17→18) adds tile-cache coverage columns', () async {
+    final db = await _openDatabase(inMemoryDatabasePath);
+    await db.execute('''
       CREATE TABLE merchant_tile_cache (
         cell_id TEXT NOT NULL,
         merchant_id TEXT NOT NULL,
@@ -526,41 +524,28 @@ void main() {
         PRIMARY KEY (cell_id, merchant_id)
       )
     ''');
-      const added = {'center_lat', 'center_lng', 'covered_m'};
-      Future<Set<String>> cols(Database d) async => (await d.rawQuery(
-        'PRAGMA table_info(merchant_tile_cache)',
-      )).map((r) => r['name'] as String).toSet();
+    const added = {'center_lat', 'center_lng', 'covered_m'};
+    Future<Set<String>> cols(Database d) async => (await d.rawQuery(
+      'PRAGMA table_info(merchant_tile_cache)',
+    )).map((r) => r['name'] as String).toSet();
 
-      await DatabaseHelper.runUpgrade(db, 17, 18);
-      expect((await cols(db)).containsAll(added), isTrue);
-      // Re-runnable: a second pass must skip, not throw on duplicate columns.
-      await DatabaseHelper.runUpgrade(db, 17, 18);
-      await db.close();
+    await DatabaseHelper.runUpgrade(db, 17, 18);
+    expect((await cols(db)).containsAll(added), isTrue);
+    // Re-runnable: a second pass must skip, not throw on duplicate columns.
+    await DatabaseHelper.runUpgrade(db, 17, 18);
+    await db.close();
+  });
 
-      final fresh = await _openDatabase(
-        inMemoryDatabasePath,
-        options: OpenDatabaseOptions(
-          version: 1,
-          onCreate: (db, _) => DatabaseHelper.bootstrapSchema(db),
-        ),
-      );
-      expect((await cols(fresh)).containsAll(added), isTrue);
-      await fresh.close();
-    },
-  );
-
-  test(
-    'onUpgrade(8→9) adds merchant_tile_cache.business_status; fresh install has it',
-    () async {
-      // Pre-v9 cache shape (no business_status) — v9 must ALTER the column in so a
-      // cached tile can carry the "Temporarily closed" status (N15).
-      final db = await _openDatabase(
-        inMemoryDatabasePath,
-        options: OpenDatabaseOptions(
-          onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
-        ),
-      );
-      await db.execute('''
+  test('onUpgrade(8→9) adds merchant_tile_cache.business_status', () async {
+    // Pre-v9 cache shape (no business_status) — v9 must ALTER the column in so a
+    // cached tile can carry the "Temporarily closed" status (N15).
+    final db = await _openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(
+        onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+      ),
+    );
+    await db.execute('''
       CREATE TABLE merchant_tile_cache (
         cell_id TEXT NOT NULL,
         merchant_id TEXT NOT NULL,
@@ -574,33 +559,18 @@ void main() {
         PRIMARY KEY (cell_id, merchant_id)
       )
     ''');
-      var cols = (await db.rawQuery(
-        'PRAGMA table_info(merchant_tile_cache)',
-      )).map((r) => r['name'] as String).toSet();
-      expect(cols.contains('business_status'), isFalse);
+    var cols = (await db.rawQuery(
+      'PRAGMA table_info(merchant_tile_cache)',
+    )).map((r) => r['name'] as String).toSet();
+    expect(cols.contains('business_status'), isFalse);
 
-      await DatabaseHelper.runUpgrade(db, 8, 9);
-      cols = (await db.rawQuery(
-        'PRAGMA table_info(merchant_tile_cache)',
-      )).map((r) => r['name'] as String).toSet();
-      expect(cols, contains('business_status'));
-      await db.close();
-
-      // Fresh install lands the column directly via _onCreate.
-      final fresh = await _openDatabase(
-        inMemoryDatabasePath,
-        options: OpenDatabaseOptions(
-          version: 1,
-          onCreate: (db, _) => DatabaseHelper.bootstrapSchema(db),
-        ),
-      );
-      final freshCols = (await fresh.rawQuery(
-        'PRAGMA table_info(merchant_tile_cache)',
-      )).map((r) => r['name'] as String).toSet();
-      expect(freshCols, contains('business_status'));
-      await fresh.close();
-    },
-  );
+    await DatabaseHelper.runUpgrade(db, 8, 9);
+    cols = (await db.rawQuery(
+      'PRAGMA table_info(merchant_tile_cache)',
+    )).map((r) => r['name'] as String).toSet();
+    expect(cols, contains('business_status'));
+    await db.close();
+  });
 
   test('onUpgrade(8→9) is guarded when merchant_tile_cache is absent', () async {
     // A migration test with only a subset of tables must not crash on the ALTER —
@@ -910,6 +880,23 @@ void main() {
         "SELECT name FROM sqlite_master WHERE type='table'",
       )).map((r) => r['name']).toSet();
       expect(tables, isNot(contains('sync_state')));
+      expect(tables, isNot(contains('categories')));
+      expect(tables, isNot(contains('merchant_tile_cache')));
+
+      // Nor does a fresh install create them.
+      final fresh = await _openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: 1,
+          onCreate: (db, _) => DatabaseHelper.bootstrapSchema(db),
+        ),
+      );
+      final freshTables = (await fresh.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table'",
+      )).map((r) => r['name']).toSet();
+      expect(freshTables, isNot(contains('categories')));
+      expect(freshTables, isNot(contains('merchant_tile_cache')));
+      await fresh.close();
     },
   );
 

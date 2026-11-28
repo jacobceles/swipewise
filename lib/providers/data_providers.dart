@@ -280,14 +280,6 @@ final monthlyTrendProvider =
       );
     });
 
-// Doesn't watch walletGenerationProvider: icon taxonomy, doesn't change per-user on sync.
-final categoryIconMapProvider = FutureProvider<Map<String, String?>>((
-  ref,
-) async {
-  final repo = ref.watch(dataRepositoryProvider);
-  return await repo.categoryIconMap();
-});
-
 final categoriesProvider = FutureProvider<List<String>>((ref) async {
   ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
@@ -943,15 +935,6 @@ final rewardRankingProvider =
           : key.category;
       return ranker.rewardRanking(effectiveCategory, brandFilter: brandId);
     });
-
-// Doesn't watch walletGenerationProvider: debug diagnostic counts, manually refreshed via the
-// dev surface; not part of the live UI invalidation chain.
-final dataDiagnosticsProvider = FutureProvider<Map<String, int>>((ref) async {
-  final auth = ref.watch(sessionProvider);
-  if (!auth.isLoggedIn) return const {};
-  final repo = ref.watch(dataRepositoryProvider);
-  return repo.queryDataDiagnostics(auth.userId!);
-});
 
 /// Set of `institution_id`s the user just linked or reconnected via
 /// addbank in this session. The `HomeScreen` sync-completion listener

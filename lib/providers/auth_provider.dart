@@ -480,7 +480,6 @@ class AuthNotifier extends Notifier<AuthState> {
         'category_notification_cooldown',
         // Where this account has been (nearby lookups) and its banks' names.
         'merchant_search_cache',
-        'merchant_tile_cache',
         'institutions_cache',
       ]) {
         await txn.delete(table);
