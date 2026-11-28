@@ -132,7 +132,6 @@ void main() {
       repo: repo,
       client: client,
       proxyUrl: proxyUrl,
-      apiKey: '',
     ),
     location: LocationService(),
     repo: repo,

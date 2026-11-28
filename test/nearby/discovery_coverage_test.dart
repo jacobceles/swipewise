@@ -150,8 +150,7 @@ void main() {
       () async {
         var calls = 0;
         final provider = GooglePlacesProvider(
-          apiKey: 'test',
-          proxyUrl: '',
+          proxyUrl: 'https://example.invalid/places/nearby',
           client: MockClient((request) async {
             calls++;
             final center =
@@ -198,8 +197,7 @@ void main() {
   test('partial batch failure cannot claim complete coverage', () async {
     var calls = 0;
     final provider = GooglePlacesProvider(
-      apiKey: 'test',
-      proxyUrl: '',
+      proxyUrl: 'https://example.invalid/places/nearby',
       client: MockClient((_) async {
         calls++;
         if (calls == 1) return http.Response('upstream failed', 500);

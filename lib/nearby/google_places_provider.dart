@@ -54,81 +54,23 @@ class GooglePlacesProvider extends MerchantSearchProvider {
     DataRepository? repo,
     http.Client? client,
     String proxyUrl = _kProxyUrl,
-    String apiKey = _kApiKey,
   }) : _repo = repo ?? DataRepository(),
        _proxyUrl = proxyUrl, // ignore: prefer_initializing_formals
-       _apiKey = apiKey, // ignore: prefer_initializing_formals
        _client = client ?? http.Client();
 
   final DataRepository _repo;
   final String _proxyUrl;
-  final String _apiKey;
 
   /// Injectable so tests can assert *which* host is called and which headers go
-  /// with it. That matters more than it looks: the security property of the
-  /// proxy rollout is "the Places key is never sent to the proxy", and that is
-  /// a property of this header map.
+  /// with it.
   final http.Client _client;
 
-  static const _kApiKey = String.fromEnvironment('GOOGLE_PLACES_KEY');
-  // Android app restriction: GCP key is locked to specific package+cert.
-  // Raw HTTP calls must supply these headers (the Android SDK does it
-  // automatically; we do it manually).
-  static const _kAndroidPackage = String.fromEnvironment(
-    'GOOGLE_ANDROID_PACKAGE',
-  );
-
-  /// A certificate SHA-1 we *assert* in the `X-Android-Cert` header so GCP can
-  /// match the key's Android restriction.
-  ///
-  /// Read that again: asserted, not derived. These are raw REST calls, so we set
-  /// the header ourselves and Google never sees how the APK is actually signed.
-  /// (The Maps SDK signs requests natively; `package:http` cannot.) The value
-  /// therefore only has to be a package × cert pair **registered on the key in
-  /// GCP** — it does not have to match this build's real signature, and Play App
-  /// Signing re-signing the upload with Google's own key changes nothing here.
-  ///
-  /// Measured 2026-08-10, from a laptop with no Android app and no signature of
-  /// any kind:
-  ///   - forging `X-Android-Package` + `X-Android-Cert` → **200, real data**
-  ///   - omitting both → **403 `API_KEY_ANDROID_APP_BLOCKED`**
-  ///
-  /// Two consequences worth keeping straight:
-  ///
-  /// 1. There is no "wrong cert breaks production" failure mode for this call
-  ///    style, so long as the pair is registered. An earlier version of this
-  ///    comment warned of exactly that; it assumed platform-level signature
-  ///    verification that does not happen here.
-  /// 2. The restriction is worth close to nothing as a security control. The
-  ///    key, the package name and this SHA all ship inside the same binary, so
-  ///    anyone who unzips the APK has all three and can replay from anywhere —
-  ///    which is what the measurement above literally is. Treat the key as
-  ///    public. The actual fix is routing through the Worker so the key never
-  ///    ships at all; see `HANDOFF.md` §5.
-  ///
-  /// The default below is the debug keystore's SHA-1, which keeps `flutter run`
-  /// working with no keys file.
-  static const _kAndroidCert = String.fromEnvironment(
-    'GOOGLE_ANDROID_CERT',
-    defaultValue: '05e29b39eb58a763a326c1ca43bc3727e5e73c8a',
-  );
-
-  /// When set, nearby search goes through the SwipeWise Worker instead of
-  /// straight to Google, and the Places key never ships in the binary.
-  ///
-  /// The direct path is kept as the fallback for exactly one release: it is what
-  /// lets the proxy be rolled out and verified before `GOOGLE_PLACES_KEY` is
-  /// removed from the keys file. Once that removal lands (`HANDOFF.md` §5.5)
-  /// `_kApiKey` is empty, the direct path cannot work, and this branch becomes
-  /// the only one — at which point the fallback should be deleted rather than
-  /// left as dead reassurance.
+  /// Nearby search goes through the SwipeWise Worker, which holds the Places
+  /// key server-side; no Google key ships in the binary and the app never
+  /// calls Google directly. An unset URL is a visible configuration error.
   static const _kProxyUrl = String.fromEnvironment('PLACES_PROXY_URL');
 
   static const _serviceName = 'google_places';
-  static const _endpoint =
-      'https://places.googleapis.com/v1/places:searchNearby';
-  static const _fieldMask =
-      'places.id,places.displayName,places.location,places.primaryType,places.businessStatus';
 
   static const int _failureThreshold = 3;
   // The API's hard cap per request; there is no next page.
@@ -146,13 +88,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
     required int radiusMi,
     Set<String>? categoryIds,
   }) async {
-    // A key is required only on the direct path. Once the proxy is the only
-    // route (`HANDOFF.md` §5.5) the key is deliberately absent from the build,
-    // and demanding one here would break nearby search at exactly the moment
-    // the security fix lands.
-    if (_proxyUrl.isEmpty && _apiKey.isEmpty) {
-      throw Exception('neither GOOGLE_PLACES_KEY nor PLACES_PROXY_URL is set');
-    }
+    if (_proxyUrl.isEmpty) throw MissingPlacesApiKey();
     final breakerState = await _repo.getCircuitBreaker(_serviceName);
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     if (breakerState.openedUntil != null && breakerState.openedUntil! > nowMs) {
@@ -379,35 +315,17 @@ class GooglePlacesProvider extends MerchantSearchProvider {
       'rankPreference': 'DISTANCE',
     });
 
-    // Proxy when configured, Google directly otherwise. The Worker forwards the
-    // body verbatim and pins the *same* field mask, so the response shape — and
-    // everything below this point — is identical either way.
-    final viaProxy = _proxyUrl.isNotEmpty;
+    // The Worker forwards the body verbatim and pins the field mask.
     final headers = <String, String>{'Content-Type': 'application/json'};
-    if (viaProxy) {
-      // Null is a normal outcome (no Play Services, unregistered emulator). Send
-      // no header rather than an empty one, and let the Worker decide: with
-      // enforcement off it serves and logs, with enforcement on it 401s and the
-      // catch below falls back to the direct path.
-      final token = await AppCheckService.token();
-      if (token != null) headers['X-Firebase-AppCheck'] = token;
-    } else {
-      headers['X-Goog-Api-Key'] = _apiKey;
-      headers['X-Goog-FieldMask'] = _fieldMask;
-      if (_kAndroidPackage.isNotEmpty) {
-        headers['X-Android-Package'] = _kAndroidPackage;
-      }
-      if (_kAndroidCert.isNotEmpty) headers['X-Android-Cert'] = _kAndroidCert;
-    }
+    // Null is a normal outcome (no Play Services, unregistered emulator). Send
+    // no header rather than an empty one, and let the Worker decide.
+    final token = await AppCheckService.token();
+    if (token != null) headers['X-Firebase-AppCheck'] = token;
 
     Future<http.Response> sendRequest() async {
       try {
         return await _client
-            .post(
-              Uri.parse(viaProxy ? _proxyUrl : _endpoint),
-              headers: headers,
-              body: body,
-            )
+            .post(Uri.parse(_proxyUrl), headers: headers, body: body)
             .timeout(const Duration(seconds: 15));
       } on TimeoutException {
         throw PlacesNetworkTransient('timeout');
@@ -421,7 +339,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
     }
 
     var resp = await sendRequest();
-    if (viaProxy && resp.statusCode == 401) {
+    if (resp.statusCode == 401) {
       final token = await AppCheckService.token(forceRefresh: true);
       if (token != null) {
         headers['X-Firebase-AppCheck'] = token;

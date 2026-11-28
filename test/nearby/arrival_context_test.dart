@@ -143,8 +143,7 @@ void main() {
     () async {
       var calls = 0;
       final provider = GooglePlacesProvider(
-        apiKey: 'test',
-        proxyUrl: '',
+        proxyUrl: 'https://example.invalid/places/nearby',
         client: MockClient((_) async {
           calls++;
           return http.Response(
@@ -297,8 +296,7 @@ void main() {
     () async {
       var calls = 0;
       final provider = GooglePlacesProvider(
-        apiKey: 'test',
-        proxyUrl: '',
+        proxyUrl: 'https://example.invalid/places/nearby',
         client: MockClient((_) async {
           calls++;
           return http.Response(

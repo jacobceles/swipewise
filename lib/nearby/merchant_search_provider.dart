@@ -165,7 +165,7 @@ abstract class MerchantSearchProvider {
 class MissingPlacesApiKey implements Exception {
   @override
   String toString() =>
-      'GOOGLE_PLACES_KEY not configured. Run with --dart-define=GOOGLE_PLACES_KEY=<your-key>.';
+      'PLACES_PROXY_URL not configured. Run with --dart-define-from-file=keys.free.json.';
 }
 
 /// Thrown by the provider's circuit breaker after repeated upstream failures
