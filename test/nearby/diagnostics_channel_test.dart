@@ -22,6 +22,7 @@ void main() {
       'finishedAt': 1790000000000,
       'failureReason': 'limit',
     },
+    'reconfirmRequired': false,
   };
   final calls = <MethodCall>[];
   setUp(() {
@@ -166,6 +167,7 @@ void main() {
       {'effectiveCollection': 'true'},
       {'reportId': 'never-cross-the-channel'},
       {'budgetRemaining': 9},
+      {'reconfirmRequired': 'yes'},
       {'budgetRemaining': 1}, // a next time only when the budget is spent
       {'nextAvailableAt': null},
       {'lastUpload': null},

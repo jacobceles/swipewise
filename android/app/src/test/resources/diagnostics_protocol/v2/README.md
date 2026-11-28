@@ -67,8 +67,12 @@ What it reveals:
   transactions, could still try to line the two up.
 
 v1's README rules out any time reference across attempts. v2 adds this one on
-purpose, so **v2 needs the owner's disclosure review before it ships** (and,
-if the owner decides so, a `disclosureVersion` bump in the app).
+purpose, and the owner approved it with a disclosure update: the app sends
+`disclosureVersion` 2. "What's in a report" lists "Rough timing of each alert
+check (minutes, not dates)". Someone who confirmed version 1 and still has
+sharing on is asked once more (`reconfirmRequired`), and nothing is recorded
+until they answer. Pending content collected under version 1 is discarded.
+The server checks only the 1–65,535 range, so version 2 needs no server change.
 
 ## Native ↔ Flutter state (replaces the v1 State map)
 
@@ -94,6 +98,7 @@ Method names and arguments are as in v1, with these changes:
 | `deletionStatus` | `"idle"` \| `"queued"` |
 | `budgetRemaining` | int, 0–8 |
 | `nextAvailableAt` | int (epoch ms) or null; set only when `budgetRemaining` is 0 |
+| `reconfirmRequired` | bool: sharing is on and was confirmed under an older disclosure; the app asks once, and dismissing asks again next start. Switching off answers it; a restored "on" does not |
 | `lastUpload` | map: `state` `"idle"` \| `"sending"` \| `"sent"` \| `"failed"`; `finishedAt` int (epoch ms) or null; `failureReason` `"offline"` \| `"server"` \| `"limit"` \| `"paused"` \| `"unavailable"` or null |
 
 `lastUpload` comes from the last upload run that actually tried to send, and is

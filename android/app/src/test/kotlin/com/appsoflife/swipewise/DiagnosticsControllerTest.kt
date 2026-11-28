@@ -117,7 +117,7 @@ class DiagnosticsControllerTest {
         assertEquals(
             setOf("sharingPreference", "disclosureRequired", "effectiveCollection", "blockedReason",
                 "pendingAttempts", "pendingReports", "deletionReceipts", "deletionStatus",
-                "budgetRemaining", "nextAvailableAt", "lastUpload"),
+                "budgetRemaining", "nextAvailableAt", "lastUpload", "reconfirmRequired"),
             map.keys,
         )
         assertEquals(mapOf("state" to "idle", "finishedAt" to null, "failureReason" to null), map["lastUpload"])
@@ -991,6 +991,45 @@ class DiagnosticsControllerTest {
         assertEquals(DiagnosticsController.Sendable.LIMITED, controller.sendable())
         assertNull(controller.claimNextReport())
         assertEquals(4, count("outbox"))
+    }
+
+    @Test fun `a disclosure bump keeps an on choice and asks a confirmed user once`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        observe()
+        drain()
+        assertFalse(controller.getState().reconfirmRequired)
+        val bumped = controller.configure(2, origin, DiagnosticsController.DisclosureAction.NONE)
+        assertTrue(bumped.sharingPreference) // not silently lost
+        assertFalse(bumped.effectiveCollection) // nothing recorded until confirmed
+        assertTrue(bumped.disclosureRequired)
+        assertTrue(bumped.reconfirmRequired)
+        assertEquals(0, count("health_events")) // collected under the old disclosure
+        database.close()
+        database = DiagnosticsDatabase(context)
+        controller = DiagnosticsController(database, origin, writer)
+        assertTrue(controller.configure(2, origin, DiagnosticsController.DisclosureAction.NONE).reconfirmRequired)
+        val confirmed = controller.configure(2, origin, DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        assertTrue(confirmed.effectiveCollection)
+        assertFalse(confirmed.reconfirmRequired)
+        assertEquals(false, confirmed.toMap()["reconfirmRequired"])
+    }
+
+    @Test fun `a bump asks only users who had confirmed and kept sharing on`() {
+        configure(DiagnosticsController.DisclosureAction.NONE) // shown, never confirmed
+        assertFalse(controller.configure(2, origin, DiagnosticsController.DisclosureAction.NONE).reconfirmRequired)
+        controller.configure(2, origin, DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        controller.setSharing(false)
+        assertFalse(controller.configure(3, origin, DiagnosticsController.DisclosureAction.NONE).reconfirmRequired)
+    }
+
+    @Test fun `turning sharing off answers the reconfirm and sign out keeps it pending`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        controller.configure(2, origin, DiagnosticsController.DisclosureAction.NONE)
+        controller.revokeForSignOut()
+        assertTrue(controller.getState().reconfirmRequired)
+        assertTrue(controller.setSharing(true).reconfirmRequired) // a restored "on" is no answer
+        assertFalse(controller.setSharing(false).reconfirmRequired)
+        assertFalse(controller.setSharing(true).reconfirmRequired)
     }
 
 }

@@ -81,10 +81,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     try {
       // Applies a stored explicit off; a new install that left setup before
       // its diagnostics question is not switched on by default.
-      await startDiagnostics(
-        SettingsRepository(ref.read(dataRepositoryProvider)),
-        ref.read(authProvider).userId,
-      );
+      final settings = SettingsRepository(ref.read(dataRepositoryProvider));
+      final userId = ref.read(authProvider).userId;
+      final state = await startDiagnostics(settings, userId);
+      if (state.reconfirmRequired && mounted) {
+        final keep = await askDiagnosticsUpdate(context);
+        if (keep != null) await chooseDiagnostics(settings, userId, keep);
+      }
     } catch (_) {
       // A missing/broken recorder must never block normal store alerts.
       if (!mounted) return;

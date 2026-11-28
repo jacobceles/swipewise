@@ -79,6 +79,7 @@ class DiagnosticsMigrationTest {
                 "one_shot", "one_shot_disclosure", "batch_id"), columns("outbox"))
             assertEquals(listOf("batch_id", "claimed_at"), columns("budget_claims"))
             assertEquals(listOf("report_id", "capability", "retain_until", "delete_requested", "sent"), columns("receipts"))
+            assertTrue("reconfirm" in columns("authorization"))
             db.rawQuery("SELECT payload, attempt_count FROM outbox WHERE report_id='pending'", null).use {
                 assertTrue(it.moveToFirst())
                 assertArrayEquals(v1Report, it.getBlob(0)) // v1 bytes stay sendable: the server still accepts v1

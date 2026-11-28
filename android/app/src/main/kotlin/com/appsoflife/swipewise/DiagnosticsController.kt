@@ -62,6 +62,8 @@ internal class DiagnosticsController internal constructor(
         val budgetRemaining: Int,
         val nextAvailableAt: Long?,
         val lastUpload: LastUpload,
+        /** Sharing is on and was confirmed under an older disclosure: ask once again. */
+        val reconfirmRequired: Boolean,
     ) {
         fun toMap(): Map<String, Any?> = mapOf(
             "sharingPreference" to sharingPreference,
@@ -79,6 +81,7 @@ internal class DiagnosticsController internal constructor(
                 "finishedAt" to lastUpload.finishedAt,
                 "failureReason" to lastUpload.failureReason?.name?.lowercase(java.util.Locale.ROOT),
             ),
+            "reconfirmRequired" to reconfirmRequired,
         )
     }
 
@@ -89,6 +92,7 @@ internal class DiagnosticsController internal constructor(
         val origin: String?,
         val signedOut: Boolean,
         val generation: Long,
+        val reconfirm: Boolean,
     )
 
     private val lock = Any()
@@ -174,14 +178,14 @@ internal class DiagnosticsController internal constructor(
 
     private fun authorization(db: SQLiteDatabase): Authorization =
         db.rawQuery(
-            "SELECT preference, disclosure_version, eligible_version, origin, signed_out, generation FROM authorization WHERE id=1",
+            "SELECT preference, disclosure_version, eligible_version, origin, signed_out, generation, reconfirm FROM authorization WHERE id=1",
             null,
         ).use { c ->
             check(c.moveToFirst())
             Authorization(
                 if (c.isNull(0)) null else c.getInt(0) != 0,
                 c.getInt(1), c.getInt(2), if (c.isNull(3)) null else c.getString(3),
-                c.getInt(4) != 0, c.getLong(5),
+                c.getInt(4) != 0, c.getLong(5), c.getInt(6) != 0,
             )
         }
 
@@ -229,6 +233,7 @@ internal class DiagnosticsController internal constructor(
             remaining,
             if (remaining == 0) claims.min() + DAY_MS else null,
             if (sending) LastUpload("sending", last.finishedAt, null) else last,
+            auth.reconfirm && auth.preference != false,
         )
     }
 
@@ -318,7 +323,8 @@ internal class DiagnosticsController internal constructor(
         return mutate { db ->
             val old = authorization(db)
             require(disclosureVersion >= old.disclosure)
-            if (old.disclosure != 0 && old.disclosure != disclosureVersion) revoke(db, clearDisclosure = true, signedOut = old.signedOut)
+            val bump = old.disclosure != 0 && old.disclosure != disclosureVersion
+            if (bump) revoke(db, clearDisclosure = true, signedOut = old.signedOut)
             if (action == DisclosureAction.CONTINUE_WITHOUT || sharingPreference == false) {
                 revoke(db, signedOut = old.signedOut)
             }
@@ -331,6 +337,9 @@ internal class DiagnosticsController internal constructor(
                     put("eligible_version", disclosureVersion)
                     put("signed_out", 0)
                 }
+                // Someone who confirmed the old disclosure confirms the new one explicitly once.
+                if (bump && old.eligible == old.disclosure && old.preference != false) put("reconfirm", 1)
+                if (action != DisclosureAction.NONE || sharingPreference == false) put("reconfirm", 0)
             }
             db.update("authorization", values, "id=1", null)
         }
@@ -341,7 +350,9 @@ internal class DiagnosticsController internal constructor(
         // Off revokes. On after off starts a fresh generation, keeping queued problem reports.
         if (!enabled) revoke(db, signedOut = old.signedOut)
         else if (old.preference == false) revoke(db, signedOut = old.signedOut, keepOneShot = true)
-        db.execSQL("UPDATE authorization SET preference=? WHERE id=1", arrayOf(if (enabled) 1 else 0))
+        // Off answers a pending reconfirm; on (e.g. a restored backup) does not.
+        db.execSQL("UPDATE authorization SET preference=?, reconfirm=reconfirm AND ? WHERE id=1",
+            arrayOf(if (enabled) 1 else 0, if (enabled) 1 else 0))
     }
 
     fun revokeForSignOut(): State = mutate { db ->
