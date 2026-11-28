@@ -14,7 +14,6 @@ import '../api/sophtron_auth_service.dart';
 import '../nearby/geofence_channel.dart';
 import 'backup_provider.dart';
 import 'bank_sync_provider.dart';
-import 'sync_provider.dart';
 import 'payment_reminder_provider.dart';
 import 'activation_reminder_provider.dart';
 
@@ -458,7 +457,6 @@ class AuthNotifier extends Notifier<AuthState> {
     // BankSyncEngine runs only through this notifier. Drain it before deleting
     // its owner, including same-account re-login (a Firebase UID is reusable).
     await ref.read(bankSyncProvider.notifier).clearForLogout();
-    ref.read(syncProvider.notifier).clearForLogout();
     await ref.read(paymentReminderControllerProvider).waitUntilIdle();
     await ref.read(activationReminderControllerProvider).waitUntilIdle();
   }

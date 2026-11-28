@@ -11,7 +11,6 @@ import '../nearby/geofence_channel.dart';
 import '../providers/auth_provider.dart';
 import '../providers/backup_provider.dart';
 import '../providers/bank_sync_provider.dart';
-import '../providers/sync_provider.dart';
 import '../providers/data_providers.dart';
 import '../providers/activation_reminder_provider.dart';
 import '../providers/payment_reminder_provider.dart';
@@ -539,36 +538,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
     // Sync-outcome UI: a "Synced" toast, a failure toast, and the orphan-
     // transaction reconciliation sheet — all of which talk about banks. Free
-    // never transitions `syncProvider`, so none of it fires today, but that
+    // never transitions `bankSyncProvider`, so none of it fires today, but that
     // is an invariant several files away rather than anything structural.
     // Gating the listener itself is what keeps it true when someone later
     // wires a pull-to-refresh into the Cards screen.
     if (isPro) {
-      ref.listen<AsyncValue<void>>(syncProvider, (prev, next) {
-        next.whenOrNull(
-          data: (_) {
-            if (prev is AsyncLoading) {
-              Log.i('ui', 'snackbar: Synced');
-              _showSnack(
-                message: 'Synced',
-                icon: LucideIcons.check,
-                iconColor: AppPalette.of(context).green,
-                duration: const Duration(seconds: 2),
-              );
-              _drainPendingReconciliation();
-            }
-          },
-          error: (e, _) {
-            final msg = 'Sync failed: $e';
-            Log.w('ui', 'snackbar: $msg');
-            _showSnack(
-              message: msg,
-              icon: LucideIcons.triangleAlert,
-              iconColor: AppPalette.of(context).red,
-              duration: const Duration(seconds: 6),
-            );
-          },
-        );
+      ref.listen<AsyncValue<BankSyncState>>(bankSyncProvider, (prev, next) {
+        if (bankSyncJustSucceeded(prev, next)) {
+          Log.i('ui', 'snackbar: Synced');
+          _showSnack(
+            message: 'Synced',
+            icon: LucideIcons.check,
+            iconColor: AppPalette.of(context).green,
+            duration: const Duration(seconds: 2),
+          );
+          _drainPendingReconciliation();
+        } else if (next is AsyncError<BankSyncState> && prev is! AsyncError) {
+          Log.e('ui', 'sync failed', next.error, next.stackTrace);
+          _showSnack(
+            message: "Sync didn't complete. Pull down to try again.",
+            icon: LucideIcons.triangleAlert,
+            iconColor: AppPalette.of(context).red,
+            duration: const Duration(seconds: 6),
+          );
+        }
       });
     }
 

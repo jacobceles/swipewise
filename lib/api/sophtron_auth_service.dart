@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 class MissingSophtronCreds implements Exception {
   @override
   String toString() =>
@@ -39,5 +41,9 @@ class SophtronConfig {
 
   /// Whether bank linking can work at all. Now a question about *the service*
   /// being configured, not about baked-in secrets.
-  static bool get isConfigured => accountBaseUrl.isNotEmpty;
+  static bool get isConfigured => debugConfigured ?? accountBaseUrl.isNotEmpty;
+
+  /// Lets tests stand in for a build that has the account service configured.
+  @visibleForTesting
+  static bool? debugConfigured;
 }

@@ -6,7 +6,6 @@ import '../models/transaction.dart';
 import '../providers/bank_sync_provider.dart';
 import '../providers/data_providers.dart';
 import '../providers/settings_provider.dart';
-import '../providers/sync_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/transaction_row.dart';
 import 'merchant_detail_screen.dart';
@@ -272,7 +271,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             const _SyncPill(),
             Expanded(
               child: RefreshIndicator(
-                onRefresh: () => ref.read(syncProvider.notifier).runSync(),
+                onRefresh: () => ref.read(bankSyncProvider.notifier).runSync(),
                 child: txAsync.when(
                   data: (data) => _buildList(data, palette),
                   loading: () => const _LoadingList(),

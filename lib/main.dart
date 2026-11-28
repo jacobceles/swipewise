@@ -24,7 +24,7 @@ import 'providers/data_providers.dart';
 import 'providers/nearby_providers.dart';
 import 'providers/popular_banks_cache_provider.dart';
 import 'providers/settings_provider.dart';
-import 'providers/sync_provider.dart';
+import 'providers/bank_sync_provider.dart';
 import 'router.dart';
 import 'screens/database_downgrade_screen.dart';
 import 'theme/app_theme.dart';
@@ -145,8 +145,8 @@ class SwipeWiseApp extends ConsumerWidget {
     // stale ones we precomputed before the sync ran. Also refresh the
     // popular-banks logo cache so the Add Bank picker stays in sync with
     // any Sophtron-side rebrands without waiting for the next cold start.
-    ref.listen<AsyncValue<void>>(syncProvider, (prev, next) {
-      if (prev is! AsyncLoading || next is! AsyncData) return;
+    ref.listen<AsyncValue<BankSyncState>>(bankSyncProvider, (prev, next) {
+      if (!bankSyncJustSucceeded(prev, next)) return;
       // Pro only: the popular-banks cache exists to prime the Add Bank
       // picker, which a non-Pro user cannot open.
       if (ref.read(proEntitlementProvider)) {
