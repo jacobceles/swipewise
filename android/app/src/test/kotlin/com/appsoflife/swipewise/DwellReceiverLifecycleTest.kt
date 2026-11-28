@@ -4,13 +4,19 @@ import android.content.Context
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import android.location.Location
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import com.google.android.gms.location.ActivityTransition
 import com.google.android.gms.location.ActivityTransitionEvent
 import com.google.android.gms.location.DetectedActivity
 import com.google.android.gms.location.Geofence
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationToken
+import com.google.android.gms.tasks.TaskCompletionSource
+import com.google.android.gms.tasks.Tasks
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,45 +32,81 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import java.util.concurrent.TimeUnit
 
-class FakeLocationProvider : LocationProvider {
+/**
+ * Fake fused SDK installed beneath FreshLocationAcquisition and DefaultLocationProvider,
+ * so receivers run the production request, sharing and acquisition code.
+ * Results are delivered on the main looper like the real SDK; call [settle] to run them.
+ */
+class FakeLocationProvider {
     var nextFix: Location? = null
     var shouldFail: Boolean = false
     var failureException: Exception = RuntimeException("Location unavailable")
+    /** Current-location SDK requests (not active-update requests). */
     var callCount: Int = 0
 
     var lastPriority: Int? = null
     var lastDuration: Long? = null
     var lastMaxUpdateAge: Long? = null
+    /** Upstream SDK token of the latest current-location request. */
     var lastCancellationToken: CancellationToken? = null
     var holdCallback: Boolean = false
+    /** Completes a held current-location request and settles. */
     var heldSuccessCallback: ((Location?) -> Unit)? = null
+    private var updates: LocationCallback? = null
 
-    override fun getCurrentLocation(
-        context: Context,
-        priority: Int,
-        durationMillis: Long,
-        maxUpdateAgeMillis: Long,
-        cancellationToken: CancellationToken,
-        onSuccess: (Location?) -> Unit,
-        onFailure: (Exception) -> Unit,
-    ) {
-        callCount++
-        lastPriority = priority
-        lastDuration = durationMillis
-        lastMaxUpdateAge = maxUpdateAgeMillis
-        lastCancellationToken = cancellationToken
+    private val oldCurrent = FreshLocationAcquisition.requestCurrent
+    private val oldUpdates = FreshLocationAcquisition.requestUpdates
+    private val oldRemove = FreshLocationAcquisition.removeUpdates
 
-        if (holdCallback) {
-            heldSuccessCallback = onSuccess
-            return
+    fun install() {
+        FreshLocationAcquisition.requestCurrent = { _, request, token ->
+            callCount++
+            lastPriority = request.priority
+            lastDuration = request.durationMillis
+            lastMaxUpdateAge = request.maxUpdateAgeMillis
+            lastCancellationToken = token
+            when {
+                holdCallback -> TaskCompletionSource<Location>().also { source ->
+                    heldSuccessCallback = { source.trySetResult(it); settle() }
+                }.task
+                shouldFail -> Tasks.forException(failureException)
+                else -> Tasks.forResult(nextFix)
+            }
         }
-
-        if (shouldFail) {
-            onFailure(failureException)
-        } else {
-            onSuccess(nextFix)
+        // Active updates repeat the device's current fix twice; with no fix they stay silent.
+        FreshLocationAcquisition.requestUpdates = { _, _, callback ->
+            updates = callback
+            nextFix?.let { fix ->
+                repeat(2) {
+                    Handler(Looper.getMainLooper()).post {
+                        if (updates === callback) callback.onLocationResult(LocationResult.create(listOf(Location(fix))))
+                    }
+                }
+            }
+            Tasks.forResult(null)
         }
+        FreshLocationAcquisition.removeUpdates = { _, callback -> if (updates === callback) updates = null }
     }
+
+    /** Drains any acquisition left open so it cannot leak into the next test, then restores the SDK. */
+    fun uninstall() {
+        ShadowLooper.idleMainLooper(8_000L, TimeUnit.MILLISECONDS)
+        FreshLocationAcquisition.requestCurrent = oldCurrent
+        FreshLocationAcquisition.requestUpdates = oldUpdates
+        FreshLocationAcquisition.removeUpdates = oldRemove
+    }
+
+    /** Runs posted SDK callbacks; silent active updates run to the 8 s acquisition budget. */
+    fun settle() {
+        ShadowLooper.idleMainLooper()
+        if (updates != null) ShadowLooper.idleMainLooper(8_000L, TimeUnit.MILLISECONDS)
+    }
+}
+
+/** Delivers [intent] and runs the resulting SDK callbacks. */
+fun DwellCheckReceiver.receive(context: Context, intent: Intent, location: FakeLocationProvider) {
+    onReceive(context, intent)
+    location.settle()
 }
 
 class FakeNotificationPoster : NotificationPoster {
@@ -97,7 +139,7 @@ class DwellReceiverLifecycleTest {
         val attempt = DwellAlarms.arm(context, testGid, 30)!!
         SystemClock.sleep(30_000L)
         fakeLocationProvider.nextFix = null
-        DwellCheckReceiver().onReceive(context, dwellIntent(attempt.token))
+        DwellCheckReceiver().receive(context, dwellIntent(attempt.token), fakeLocationProvider)
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
         assertEquals(listOf("venue"), VisitLock.read(context)!!.merchantIds)
 
@@ -111,7 +153,7 @@ class DwellReceiverLifecycleTest {
         val reentry = DwellAlarms.arm(context, testGid, 30)!!
         SystemClock.sleep(30_000L)
         fakeLocationProvider.nextFix = mockLocation()
-        DwellCheckReceiver().onReceive(context, dwellIntent(reentry.token))
+        DwellCheckReceiver().receive(context, dwellIntent(reentry.token), fakeLocationProvider)
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
 
         SystemClock.sleep(1L) // Departure must be sampled after the accepted anchor.
@@ -126,7 +168,7 @@ class DwellReceiverLifecycleTest {
         val attempt = DwellAlarms.arm(context, testGid, 30)!!
         SystemClock.sleep(30_000L)
         fakeLocationProvider.nextFix = null
-        DwellCheckReceiver().onReceive(context, dwellIntent(attempt.token))
+        DwellCheckReceiver().receive(context, dwellIntent(attempt.token), fakeLocationProvider)
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
         assertEquals(listOf("venue"), VisitLock.read(context)!!.merchantIds)
     }
@@ -152,7 +194,7 @@ class DwellReceiverLifecycleTest {
         SystemClock.sleep(1_000_000L) // Advance monotonic clock past boot
         BootIdentity.testBootCount = 1
 
-        DwellCheckReceiver.locationProvider = fakeLocationProvider
+        fakeLocationProvider.install()
         DwellCheckReceiver.notificationPoster = fakeNotificationPoster
         bootReregisterEnqueued = false
         BootReceiver.workScheduler = object : BootWorkScheduler {
@@ -202,7 +244,7 @@ class DwellReceiverLifecycleTest {
         diagnostics.close()
         BootIdentity.testBootCount = null
         DwellAlarms.clearAll(context)
-        DwellCheckReceiver.locationProvider = DefaultLocationProvider
+        fakeLocationProvider.uninstall()
         DwellCheckReceiver.notificationPoster = DefaultNotificationPoster
         BootReceiver.workScheduler = DefaultBootWorkScheduler
     }
@@ -301,7 +343,7 @@ class DwellReceiverLifecycleTest {
         ActivityState.set(context, DetectedActivity.STILL, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
             SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
         fakeLocationProvider.nextFix = mockLocation()
-        DwellCheckReceiver().onReceive(context, dwellIntent(attempt.token, nextDoor = true))
+        DwellCheckReceiver().receive(context, dwellIntent(attempt.token, nextDoor = true), fakeLocationProvider)
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
         assertNull(DwellAlarms.getAttempt(context, testGid))
         assertEquals(listOf("old-store"), VisitLock.read(context)!!.merchantIds)
@@ -323,7 +365,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.nextFix = null
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token))
+        receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         assertTrue(fakeNotificationPoster.postedMetas.single().approximate)
         assertFalse(DwellAlarms.isArmed(context, testGid))
@@ -338,7 +380,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.holdCallback = true
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token))
+        receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         // Request is in-flight; advance main looper past 8s timeout
         ShadowLooper.idleMainLooper(8001, TimeUnit.MILLISECONDS)
@@ -360,7 +402,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.holdCallback = true
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt1.token))
+        receiver.receive(context, dwellIntent(attempt1.token), fakeLocationProvider)
 
         assertEquals(1, fakeLocationProvider.callCount)
         assertTrue(DwellAlarms.isArmed(context, testGid))
@@ -401,7 +443,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.nextFix = mockLocation(accuracy = 12f, speedMps = 2.5f)
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token, recheck = false))
+        receiver.receive(context, dwellIntent(attempt.token, recheck = false), fakeLocationProvider)
 
         // Initial check evaluated and scheduled recheck delay
         val recheckAttempt = DwellAlarms.getAttempt(context, testGid)
@@ -410,7 +452,7 @@ class DwellReceiverLifecycleTest {
         assertEquals(1, fakeLocationProvider.callCount)
 
         // Replay of old initial intent (recheck=false) arrives prematurely
-        receiver.onReceive(context, dwellIntent(attempt.token, recheck = false))
+        receiver.receive(context, dwellIntent(attempt.token, recheck = false), fakeLocationProvider)
 
         // Must be rejected as phase mismatch; no second location request launched
         assertEquals(1, fakeLocationProvider.callCount)
@@ -424,7 +466,7 @@ class DwellReceiverLifecycleTest {
             accuracy = 12f,
             speedMps = null,
         )
-        receiver.onReceive(context, dwellIntent(recheckAttempt.token, recheck = true))
+        receiver.receive(context, dwellIntent(recheckAttempt.token, recheck = true), fakeLocationProvider)
 
         assertEquals(2, fakeLocationProvider.callCount)
         assertEquals(0, fakeNotificationPoster.postedMetas.size)
@@ -437,7 +479,7 @@ class DwellReceiverLifecycleTest {
         SystemClock.sleep(300_000L)
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token))
+        receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         assertEquals(0, fakeLocationProvider.callCount)
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
@@ -451,7 +493,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.holdCallback = true
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token))
+        receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         // Metadata store cleared mid-flight
         GeofenceMetadataStore(context).clear()
@@ -471,7 +513,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.holdCallback = true
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token))
+        receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         // Account epoch increments (e.g. logout)
         GeofencePlugin.accountEpoch++
@@ -489,7 +531,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.holdCallback = true
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token))
+        receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         // UnregisterAll clears metadata and cancels all alarms
         GeofenceMetadataStore(context).clear()
@@ -512,7 +554,7 @@ class DwellReceiverLifecycleTest {
         )
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token))
+        receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
         assertFalse(DwellAlarms.isArmed(context, testGid))
@@ -531,7 +573,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.failureException = SecurityException("Permission revoked")
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token))
+        receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
         assertFalse(DwellAlarms.isArmed(context, testGid))
@@ -539,23 +581,22 @@ class DwellReceiverLifecycleTest {
 
     @Test
     fun `permission revoked synchronously in the default location request fails closed`() {
-        val originalRequest = DefaultLocationProvider.requestLocation
+        val originalRequest = FreshLocationAcquisition.requestCurrent
         val attempt = DwellAlarms.arm(context, testGid, 60)!!
         SystemClock.sleep(60_000L)
-        DwellCheckReceiver.locationProvider = DefaultLocationProvider
         var calls = 0
-        DefaultLocationProvider.requestLocation = { _, _, _ ->
+        FreshLocationAcquisition.requestCurrent = { _, _, _ ->
             calls++
             throw SecurityException("Permission revoked")
         }
         try {
-            DwellCheckReceiver().onReceive(context, dwellIntent(attempt.token))
+            DwellCheckReceiver().receive(context, dwellIntent(attempt.token), fakeLocationProvider)
             assertEquals(1, calls)
             assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
             assertNull(VisitLock.read(context))
             assertNull(DwellAlarms.getAttempt(context, testGid))
         } finally {
-            DefaultLocationProvider.requestLocation = originalRequest
+            FreshLocationAcquisition.requestCurrent = originalRequest
         }
     }
 
@@ -575,7 +616,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.nextFix = mockLocation()
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token))
+        receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
         assertEquals(0, fakeLocationProvider.callCount)
@@ -607,7 +648,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.nextFix = mockLocation()
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token))
+        receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
     }
@@ -620,10 +661,41 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.nextFix = mockLocation(accuracy = 65f)
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token, recheck = true))
+        receiver.receive(context, dwellIntent(attempt.token, recheck = true), fakeLocationProvider)
 
         assertTrue(fakeNotificationPoster.postedMetas.single().approximate)
         assertFalse(DwellAlarms.isArmed(context, testGid))
+    }
+
+    @Test
+    fun `minute old fix on recheck restores only uncertain advice`() {
+        val attempt = DwellAlarms.arm(context, testGid, 60, triggeringLocation = mockLocation())!!
+        DwellAlarms.updatePhase(context, testGid, attempt.token, AttemptPhase.RECHECK_ARMED)
+        SystemClock.sleep(60_000L)
+        // The recheck demands a fresh sample; a cached one is not current coordinates.
+        fakeLocationProvider.nextFix = mockLocation(elapsedNanos = SystemClock.elapsedRealtimeNanos() - 60_000_000_000L)
+
+        DwellCheckReceiver().receive(context, dwellIntent(attempt.token, recheck = true), fakeLocationProvider)
+
+        assertTrue(fakeNotificationPoster.postedMetas.single().approximate)
+        assertFalse(DwellAlarms.isArmed(context, testGid))
+    }
+
+    @Test
+    fun `dense coarse first check is recorded as coarse and rechecks once`() {
+        ArrivalDiagnostics.clear(context)
+        val store = GeofenceMetadataStore(context)
+        store.write(store.read(testGid)!!.copy(dense = true))
+        val attempt = DwellAlarms.arm(context, testGid, 60)!!
+        SystemClock.sleep(60_000L)
+        fakeLocationProvider.nextFix = mockLocation(accuracy = 80f)
+
+        DwellCheckReceiver().receive(context, dwellIntent(attempt.token), fakeLocationProvider)
+
+        assertEquals(AttemptPhase.RECHECK_ARMED, DwellAlarms.getAttempt(context, testGid)!!.phase)
+        val diagnostic = ArrivalDiagnostics.read(context)
+        assertTrue(diagnostic, diagnostic.contains("OUTCOME_COARSE_RECHECK"))
+        assertFalse("a coarse sample is not motion evidence", diagnostic.contains("OUTCOME_MOVING_RECHECK"))
     }
 
     @Test
@@ -634,7 +706,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.nextFix = mockLocation(speedMps = 2.5f)
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token, recheck = true))
+        receiver.receive(context, dwellIntent(attempt.token, recheck = true), fakeLocationProvider)
 
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
         assertFalse(DwellAlarms.isArmed(context, testGid))
@@ -647,12 +719,12 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.holdCallback = true
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token))
+        receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         assertEquals(1, fakeLocationProvider.callCount)
 
         // Duplicate delivery arrives while initial request is in-flight
-        receiver.onReceive(context, dwellIntent(attempt.token))
+        receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         // Must not launch a second location request
         assertEquals(1, fakeLocationProvider.callCount)
@@ -665,7 +737,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.holdCallback = true
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt1.token))
+        receiver.receive(context, dwellIntent(attempt1.token), fakeLocationProvider)
 
         val heldCallback1 = fakeLocationProvider.heldSuccessCallback
         assertNotNull(heldCallback1)
@@ -705,7 +777,7 @@ class DwellReceiverLifecycleTest {
         )
         fakeLocationProvider.nextFix = mockLocation()
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token))
+        receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         assertEquals(1, fakeNotificationPoster.postedMetas.size)
     }
@@ -922,7 +994,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.nextFix = mockLocation(lat = testLat + 0.0006, lng = testLng)
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt1.token))
+        receiver.receive(context, dwellIntent(attempt1.token), fakeLocationProvider)
 
         assertEquals(0, fakeNotificationPoster.postedMetas.size)
         val confirmationAttempt = DwellAlarms.getAttempt(context, testGid)
@@ -932,7 +1004,7 @@ class DwellReceiverLifecycleTest {
         // 3. Second check for Store B confirms arrival next door and posts!
         SystemClock.sleep(60_000L)
         fakeLocationProvider.nextFix = mockLocation(lat = testLat + 0.0006, lng = testLng)
-        receiver.onReceive(context, dwellIntent(confirmationAttempt.token, nextDoor = true))
+        receiver.receive(context, dwellIntent(confirmationAttempt.token, nextDoor = true), fakeLocationProvider)
 
         assertEquals(1, fakeNotificationPoster.postedMetas.size)
         assertEquals("store_b", fakeNotificationPoster.postedMetas.first().primary.merchantId)
@@ -962,7 +1034,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.nextFix = mockLocation(lat = testLat + 0.0006, lng = testLng)
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt1.token))
+        receiver.receive(context, dwellIntent(attempt1.token), fakeLocationProvider)
 
         val confirmationAttempt = DwellAlarms.getAttempt(context, otherGid)
         assertNotNull(confirmationAttempt)
@@ -976,7 +1048,7 @@ class DwellReceiverLifecycleTest {
             putExtra("recheck", false)
             putExtra("next_door", true)
         }
-        receiver.onReceive(context, otherIntent)
+        receiver.receive(context, otherIntent, fakeLocationProvider)
 
         assertEquals(1, fakeNotificationPoster.postedMetas.size)
         assertEquals(otherGid, fakeNotificationPoster.postedMetas.first().geofenceId)
@@ -1002,7 +1074,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.nextFix = mockLocation(lat = testLat + 0.0006, lng = testLng, accuracy = 12f)
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt1.token))
+        receiver.receive(context, dwellIntent(attempt1.token), fakeLocationProvider)
 
         val confirmationAttempt = DwellAlarms.getAttempt(context, testGid)
         assertNotNull(confirmationAttempt)
@@ -1012,7 +1084,7 @@ class DwellReceiverLifecycleTest {
         // A second independently timed sharp sample confirms the move, without two extra rechecks.
         SystemClock.sleep(60_000L)
         fakeLocationProvider.nextFix = mockLocation(lat = testLat + 0.0006, lng = testLng, accuracy = 12f)
-        receiver.onReceive(context, dwellIntent(confirmationAttempt.token, nextDoor = true))
+        receiver.receive(context, dwellIntent(confirmationAttempt.token, nextDoor = true), fakeLocationProvider)
 
         assertEquals(1, fakeNotificationPoster.postedMetas.size)
         assertEquals(2, fakeLocationProvider.callCount)
@@ -1057,7 +1129,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.nextFix = mockLocation(lat = testLat + 0.05)
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token))
+        receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
         assertNull(VisitLock.read(context))
@@ -1081,7 +1153,7 @@ class DwellReceiverLifecycleTest {
         fakeLocationProvider.nextFix = mockLocation()
 
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, dwellIntent(attempt.token))
+        receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         assertEquals(1, fakeNotificationPoster.postedMetas.size)
         assertNotNull(VisitLock.read(context))
@@ -1119,7 +1191,7 @@ class DwellReceiverLifecycleTest {
         SystemClock.sleep(10_000L)
         val receiver = DwellCheckReceiver()
         fakeLocationProvider.nextFix = mockLocation(speedMps = 2.5f)
-        receiver.onReceive(context, dwellIntent(initialAttempt.token, recheck = false))
+        receiver.receive(context, dwellIntent(initialAttempt.token, recheck = false), fakeLocationProvider)
 
         assertEquals(Priority.PRIORITY_BALANCED_POWER_ACCURACY, fakeLocationProvider.lastPriority)
         assertEquals(15_000L, fakeLocationProvider.lastMaxUpdateAge)
@@ -1133,7 +1205,7 @@ class DwellReceiverLifecycleTest {
 
         SystemClock.sleep(DwellAlarms.MIN_RECHECK_SECONDS * 1000L)
         fakeLocationProvider.nextFix = mockLocation()
-        receiver.onReceive(context, dwellIntent(recheckAttempt.token, recheck = true))
+        receiver.receive(context, dwellIntent(recheckAttempt.token, recheck = true), fakeLocationProvider)
 
         assertEquals(Priority.PRIORITY_HIGH_ACCURACY, fakeLocationProvider.lastPriority)
         assertEquals(0L, fakeLocationProvider.lastMaxUpdateAge)
@@ -1155,7 +1227,7 @@ class DwellReceiverLifecycleTest {
             putExtra("recheck", false)
             putExtra("next_door", true)
         }
-        receiver.onReceive(context, nextDoorIntent)
+        receiver.receive(context, nextDoorIntent, fakeLocationProvider)
         assertEquals(Priority.PRIORITY_HIGH_ACCURACY, fakeLocationProvider.lastPriority)
         assertEquals(0L, fakeLocationProvider.lastMaxUpdateAge)
     }

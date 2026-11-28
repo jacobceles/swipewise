@@ -49,7 +49,7 @@ class ArrivalObserverTest {
         SQLiteDatabase.openOrCreateDatabase(path, null).use {
             it.execSQL("CREATE TABLE IF NOT EXISTS merchant_notification_cooldown (merchant_id TEXT PRIMARY KEY, last_notified_at INTEGER)")
         }
-        DwellCheckReceiver.locationProvider = location
+        location.install()
         DwellCheckReceiver.notificationPoster = notifications
     }
 
@@ -59,7 +59,7 @@ class ArrivalObserverTest {
         diagnostics.close()
         DwellAlarms.clearAll(context)
         BootIdentity.testBootCount = null
-        DwellCheckReceiver.locationProvider = DefaultLocationProvider
+        location.uninstall()
         DwellCheckReceiver.notificationPoster = DefaultNotificationPoster
     }
 
@@ -79,6 +79,7 @@ class ArrivalObserverTest {
             action = "com.appsoflife.swipewise.DWELL_CHECK:obs"
             putExtra("token", attempt.token)
         })
+        location.settle()
         return attempt
     }
 

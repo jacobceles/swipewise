@@ -53,14 +53,14 @@ class WalkinReliabilityR2RegressionTest {
         store.write(MerchantMeta(fence, listOf(
             MerchantOption("r2_shop", "Synthetic Shop", "Dining", "Synthetic Card", 3.0, lat = lat, lng = lng),
         ), lat, lng, 100f, dwellSeconds = 30))
-        DwellCheckReceiver.locationProvider = location
+        location.install()
         DwellCheckReceiver.notificationPoster = notifications
     }
 
     @After fun tearDown() {
         DwellAlarms.clearAll(context)
         BootIdentity.testBootCount = null
-        DwellCheckReceiver.locationProvider = DefaultLocationProvider
+        location.uninstall()
         DwellCheckReceiver.notificationPoster = DefaultNotificationPoster
     }
 
@@ -97,6 +97,7 @@ class WalkinReliabilityR2RegressionTest {
             putExtra("recheck", attempt.isRecheck)
             putExtra("next_door", attempt.isNextDoor)
         })
+        location.settle()
     }
 
     @Test fun `coarse only ENTER followed by null cannot invent an arrival`() {
@@ -242,7 +243,6 @@ class WalkinReliabilityR2RegressionTest {
         val oldRemove = FreshLocationAcquisition.removeUpdates
         var callback: com.google.android.gms.location.LocationCallback? = null
         try {
-            DwellCheckReceiver.locationProvider = DefaultLocationProvider
             FreshLocationAcquisition.requestCurrent = { _, _, _ ->
                 com.google.android.gms.tasks.Tasks.forResult(fix(ageMillis = 60_000))
             }
@@ -278,7 +278,6 @@ class WalkinReliabilityR2RegressionTest {
         val oldRemove = FreshLocationAcquisition.removeUpdates
         var callback: com.google.android.gms.location.LocationCallback? = null
         try {
-            DwellCheckReceiver.locationProvider = DefaultLocationProvider
             FreshLocationAcquisition.requestCurrent = { _, _, _ ->
                 com.google.android.gms.tasks.Tasks.forResult(if (coarseFirst) fix(accuracy = 100f)
                     else fix(ageMillis = 20_000L, atLat = atLat, speed = speed))
@@ -302,7 +301,6 @@ class WalkinReliabilityR2RegressionTest {
             FreshLocationAcquisition.requestCurrent = oldCurrent
             FreshLocationAcquisition.requestUpdates = oldUpdates
             FreshLocationAcquisition.removeUpdates = oldRemove
-            DwellCheckReceiver.locationProvider = location
         }
     }
 
@@ -465,6 +463,8 @@ class WalkinReliabilityR2RegressionTest {
         fire(attempt, null)
         transition(Geofence.GEOFENCE_TRANSITION_EXIT, fix(atLat = lat + 0.002))
         assertNull(DwellAlarms.getAttempt(context, fence))
+        // Consumer cancellation reaches the shared upstream SDK token on the main looper.
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
         assertTrue(location.lastCancellationToken!!.isCancellationRequested)
         location.heldSuccessCallback!!.invoke(fix())
         assertTrue(notifications.postedMetas.isEmpty())

@@ -53,7 +53,7 @@ class ContextArrivalTest {
             db.execSQL("CREATE TABLE IF NOT EXISTS merchant_notification_cooldown (merchant_id TEXT PRIMARY KEY, last_notified_at INTEGER)")
             db.execSQL("DELETE FROM merchant_notification_cooldown")
         }
-        DwellCheckReceiver.locationProvider = provider
+        provider.install()
         DwellCheckReceiver.notificationPoster = poster
     }
 
@@ -61,7 +61,7 @@ class ContextArrivalTest {
     fun tearDown() {
         DwellAlarms.clearAll(context)
         BootIdentity.testBootCount = null
-        DwellCheckReceiver.locationProvider = DefaultLocationProvider
+        provider.uninstall()
         DwellCheckReceiver.notificationPoster = DefaultNotificationPoster
     }
 
@@ -163,12 +163,12 @@ class ContextArrivalTest {
         assertEquals(420 * second, attempt.deadlineElapsedNanos - attempt.createdAtElapsedNanos)
         val receiver = DwellCheckReceiver()
         SystemClock.sleep(148_000L)
-        receiver.onReceive(context, intent(attempt.token))
+        receiver.receive(context, intent(attempt.token), provider)
         assertEquals(0, provider.callCount)
         assertTrue(poster.postedMetas.isEmpty())
         SystemClock.sleep(2_000L)
         provider.nextFix = location(accuracy = 15f)
-        receiver.onReceive(context, intent(attempt.token))
+        receiver.receive(context, intent(attempt.token), provider)
         val recheck = DwellAlarms.getAttempt(context, gid)!!
         assertEquals(AttemptPhase.RECHECK_ARMED, recheck.phase)
         assertEquals(attempt.token, recheck.token)
@@ -177,7 +177,7 @@ class ContextArrivalTest {
         assertTrue(poster.postedMetas.isEmpty())
         SystemClock.sleep(60_000L)
         provider.nextFix = location(accuracy = 15f)
-        receiver.onReceive(context, intent(attempt.token, recheck = true))
+        receiver.receive(context, intent(attempt.token, recheck = true), provider)
         assertEquals(1, poster.postedMetas.size)
         assertNull(DwellAlarms.getAttempt(context, gid))
     }
@@ -193,7 +193,7 @@ class ContextArrivalTest {
             SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
         provider.nextFix = location(speed = 0f)
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, intent(attempt.token))
+        receiver.receive(context, intent(attempt.token), provider)
         val confirmation = DwellAlarms.getAttempt(context, gid)!!
         assertTrue(confirmation.confirmation)
         assertEquals(30 * second, confirmation.scheduledDueElapsedNanos - SystemClock.elapsedRealtimeNanos())
@@ -201,11 +201,11 @@ class ContextArrivalTest {
         ActivityState.clear(context)
         SystemClock.sleep(30_000L)
         provider.nextFix = location(accuracy = 15f)
-        receiver.onReceive(context, intent(confirmation.token))
+        receiver.receive(context, intent(confirmation.token), provider)
         assertEquals(AttemptPhase.RECHECK_ARMED, DwellAlarms.getAttempt(context, gid)!!.phase)
         SystemClock.sleep(60_000L)
         provider.nextFix = location(accuracy = 15f)
-        receiver.onReceive(context, intent(confirmation.token, recheck = true))
+        receiver.receive(context, intent(confirmation.token, recheck = true), provider)
         assertEquals(1, poster.postedMetas.size)
         assertEquals(listOf("context_store"), VisitLock.read(context)!!.merchantIds)
     }
@@ -216,7 +216,7 @@ class ContextArrivalTest {
         val attempt = DwellAlarms.arm(context, gid, 150)!!
         SystemClock.sleep(150_000L)
         provider.nextFix = null
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), provider)
         assertEquals(1, provider.callCount)
         assertTrue(poster.postedMetas.isEmpty())
         assertNull(DwellAlarms.getAttempt(context, gid))
@@ -229,11 +229,11 @@ class ContextArrivalTest {
         SystemClock.sleep(150_000L)
         val receiver = DwellCheckReceiver()
         provider.nextFix = location(accuracy = 80f)
-        receiver.onReceive(context, intent(attempt.token))
+        receiver.receive(context, intent(attempt.token), provider)
         assertEquals(AttemptPhase.RECHECK_ARMED, DwellAlarms.getAttempt(context, gid)!!.phase)
         SystemClock.sleep(60_000L)
         provider.nextFix = location(accuracy = 80f)
-        receiver.onReceive(context, intent(attempt.token, recheck = true))
+        receiver.receive(context, intent(attempt.token, recheck = true), provider)
         assertEquals(2, provider.callCount)
         assertTrue(poster.postedMetas.isEmpty())
         assertNull(DwellAlarms.getAttempt(context, gid))
@@ -247,11 +247,11 @@ class ContextArrivalTest {
         SystemClock.sleep(150_000L)
         provider.nextFix = location(at = start + 90 * second)
         val receiver = DwellCheckReceiver()
-        receiver.onReceive(context, intent(attempt.token))
+        receiver.receive(context, intent(attempt.token), provider)
         assertTrue(poster.postedMetas.isEmpty())
         assertEquals(AttemptPhase.RECHECK_ARMED, DwellAlarms.getAttempt(context, gid)!!.phase)
         SystemClock.sleep(60_000L)
-        receiver.onReceive(context, intent(attempt.token, recheck = true))
+        receiver.receive(context, intent(attempt.token, recheck = true), provider)
         assertEquals(2, provider.callCount)
         assertTrue(poster.postedMetas.isEmpty())
         assertNull(DwellAlarms.getAttempt(context, gid))
@@ -263,7 +263,7 @@ class ContextArrivalTest {
         val attempt = DwellAlarms.arm(context, gid, 30)!!
         SystemClock.sleep(30_000L)
         provider.nextFix = location(at = SystemClock.elapsedRealtimeNanos() - 60 * second)
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), provider)
         assertEquals(1, poster.postedMetas.size)
         assertEquals(false, poster.postedMetas.single().approximate)
     }
@@ -276,7 +276,7 @@ class ContextArrivalTest {
         assertEquals(10 * second, attempt.scheduledDueElapsedNanos - attempt.createdAtElapsedNanos)
         SystemClock.sleep(10_000L)
         provider.nextFix = location()
-        DwellCheckReceiver().onReceive(context, intent(attempt.token))
+        DwellCheckReceiver().receive(context, intent(attempt.token), provider)
         assertEquals(1, poster.postedMetas.size)
     }
 }
