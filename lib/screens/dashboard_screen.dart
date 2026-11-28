@@ -7,6 +7,8 @@ import '../providers/bank_sync_provider.dart';
 import '../providers/data_providers.dart';
 import '../providers/settings_provider.dart';
 import '../theme/app_theme.dart';
+import '../util/logger.dart';
+import '../widgets/error_state.dart';
 import '../widgets/transaction_row.dart';
 import 'merchant_detail_screen.dart';
 import 'subscriptions_screen.dart';
@@ -275,7 +277,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 child: txAsync.when(
                   data: (data) => _buildList(data, palette),
                   loading: () => const _LoadingList(),
-                  error: (e, _) => _ErrorList(error: '$e'),
+                  error: (e, st) {
+                    Log.e('dashboard', 'transactions failed to load', e, st);
+                    return _ErrorList(
+                      onRetry: () =>
+                          ref.invalidate(pagedTransactionsProvider(_filter)),
+                    );
+                  },
                 ),
               ),
             ),
@@ -633,44 +641,21 @@ class _SkeletonRow extends StatelessWidget {
 }
 
 class _ErrorList extends StatelessWidget {
-  const _ErrorList({required this.error});
+  const _ErrorList({required this.onRetry});
 
-  final String error;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
+    // Still a scrollable, so pull-to-refresh keeps working on the error.
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       children: [
         SizedBox(
           height: MediaQuery.of(context).size.height * 0.5,
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 32),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    LucideIcons.wifiOff,
-                    size: 48,
-                    color: palette.muted.withValues(alpha: 0.4),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Could not load transactions',
-                    style: AppText.bodyMd(color: palette.muted),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    error,
-                    style: AppText.bodySm(color: palette.muted),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
-              ),
-            ),
+          child: ErrorState(
+            title: 'Could not load transactions',
+            onRetry: onRetry,
           ),
         ),
       ],

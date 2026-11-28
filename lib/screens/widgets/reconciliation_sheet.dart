@@ -102,16 +102,6 @@ class ReconciliationSheet extends ConsumerWidget {
               child: Text(_isMulti ? 'Attach all' : 'Attach to this card'),
             ),
           ),
-          if (_isMulti) ...[
-            const SizedBox(height: 6),
-            TextButton(
-              onPressed: () => _showChooseIndividuallyComingSoon(context),
-              child: Text(
-                'Or, choose individually →',
-                style: AppText.bodyMd(color: AppColors.primary),
-              ),
-            ),
-          ],
           const SizedBox(height: 4),
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -141,42 +131,62 @@ class ReconciliationSheet extends ConsumerWidget {
       return;
     }
     Navigator.of(context).pop(true);
-    var moved = 0;
-    try {
-      for (final g in groups) {
-        moved += await DataRepository().mergeOrphanTransactionsToCard(
-          userId: userId,
-          orphanCardId: g.orphanCardId,
-          newCardId: newCardId,
-        );
-      }
+    final outcome = await attachGroups(
+      groups,
+      (g) => DataRepository().mergeOrphanTransactionsToCard(
+        userId: userId,
+        orphanCardId: g.orphanCardId,
+        newCardId: newCardId,
+      ),
+      onError: (e, st) =>
+          Log.e('reconciliation', 'attach failed for $newCardId', e, st),
+    );
+    // Groups that did move are real even when a later one failed.
+    if (outcome.groupsAttached > 0) {
       for (final p in syncInvalidatedProviders) {
         container.invalidate(p);
       }
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            'Attached $moved transaction${moved == 1 ? '' : 's'} '
-            'to $newBankName ••$newLastFour',
-          ),
-        ),
-      );
-    } catch (e, st) {
-      Log.e('reconciliation', 'attach failed for $newCardId', e, st);
-      messenger.showSnackBar(
-        SnackBar(content: Text("Couldn't attach history: $e")),
-      );
     }
-  }
-
-  void _showChooseIndividuallyComingSoon(BuildContext context) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Per-row selection coming soon'),
-        duration: Duration(seconds: 2),
+    final attached =
+        'Attached ${outcome.moved} transaction'
+        '${outcome.moved == 1 ? '' : 's'}';
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          !outcome.failed
+              ? '$attached to $newBankName ••$newLastFour'
+              : outcome.groupsAttached > 0
+              ? "$attached, but some history couldn't be attached."
+              : "Couldn't attach history. Try again.",
+        ),
       ),
     );
   }
+}
+
+/// What [attachGroups] managed before it finished or stopped.
+typedef AttachOutcome = ({int moved, int groupsAttached, bool failed});
+
+/// Attaches each group in turn. Stops at the first failure but reports what
+/// already moved, so a later group failing is not reported as nothing done.
+@visibleForTesting
+Future<AttachOutcome> attachGroups(
+  List<OrphanReconciliationGroup> groups,
+  Future<int> Function(OrphanReconciliationGroup group) merge, {
+  void Function(Object error, StackTrace stack)? onError,
+}) async {
+  var moved = 0;
+  var attached = 0;
+  try {
+    for (final g in groups) {
+      moved += await merge(g);
+      attached++;
+    }
+  } catch (e, st) {
+    onError?.call(e, st);
+    return (moved: moved, groupsAttached: attached, failed: true);
+  }
+  return (moved: moved, groupsAttached: attached, failed: false);
 }
 
 class _GroupSummaryCard extends StatelessWidget {

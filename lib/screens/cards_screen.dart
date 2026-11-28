@@ -24,6 +24,7 @@ import '../theme/app_theme.dart';
 import 'bonus_category_picker_screen.dart';
 import 'due_date_sheet.dart';
 import '../util/logger.dart';
+import '../widgets/error_state.dart';
 import '../widgets/async_action_button.dart';
 import '../widgets/bank_sync_progress_banner.dart';
 import '../widgets/identify_card_sheet.dart';
@@ -71,7 +72,14 @@ class _CardsScreenState extends ConsumerState<CardsScreen> {
             Expanded(
               child: cardsAsync.when(
                 loading: () => _LoadingBody(palette: palette),
-                error: (e, _) => _ErrorBody(error: '$e', palette: palette),
+                error: (e, st) {
+                  Log.e('cards-screen', 'cards failed to load', e, st);
+                  return ErrorState(
+                    title: 'Could not load cards',
+                    icon: LucideIcons.triangleAlert,
+                    onRetry: () => ref.invalidate(cardsProvider),
+                  );
+                },
                 data: (cards) {
                   final visible = includeDebit
                       ? cards
@@ -748,7 +756,7 @@ Future<void> _confirmRemoveOrphan({
   } catch (e, st) {
     Log.e('cards-screen', 'orphan remove failed for $institutionId', e, st);
     messenger.showSnackBar(
-      SnackBar(content: Text("Couldn't remove $bank: $e")),
+      SnackBar(content: Text("Couldn't remove $bank. Try again.")),
     );
   }
 }
@@ -1228,7 +1236,7 @@ Future<void> _runDisconnect({
     Log.e('cards-screen', 'disconnect failed for $memberId', e, st);
     onSettled();
     messenger.showSnackBar(
-      SnackBar(content: Text("Couldn't disconnect $bank: $e")),
+      SnackBar(content: Text("Couldn't disconnect $bank. Try again.")),
     );
   }
 }
@@ -1600,6 +1608,7 @@ class _CardDetailsSheet extends ConsumerWidget {
     }
     final card = cards[idx];
     final perksAsync = ref.watch(cardPerksProvider(card.cardId));
+    void retryPerks() => ref.invalidate(cardPerksProvider(card.cardId));
     final rewardsAsync = ref.watch(cardRewardsByCardProvider(card.cardId));
     final perks = perksAsync.value ?? const <CardPerk>[];
     final rewards = rewardsAsync.value ?? const <WalletRewardRow>[];
@@ -1703,8 +1712,16 @@ class _CardDetailsSheet extends ConsumerWidget {
                       card: card,
                       bonusGroups: bonusGroups,
                     ),
-                    _CreditsTab(credits: credits, async: perksAsync),
-                    _BenefitsTab(benefits: benefits, async: perksAsync),
+                    _CreditsTab(
+                      credits: credits,
+                      async: perksAsync,
+                      onRetry: retryPerks,
+                    ),
+                    _BenefitsTab(
+                      benefits: benefits,
+                      async: perksAsync,
+                      onRetry: retryPerks,
+                    ),
                   ],
                 ),
               ),
@@ -1820,7 +1837,7 @@ Future<void> _confirmDeleteManualGroup(
   } catch (e, st) {
     Log.e('cards-screen', 'manual group delete failed for $label', e, st);
     messenger.showSnackBar(
-      SnackBar(content: Text("Couldn't remove $label: $e")),
+      SnackBar(content: Text("Couldn't remove $label. Try again.")),
     );
   }
 }
@@ -2007,6 +2024,7 @@ class _RewardsTab extends ConsumerWidget {
     final current = rotating?.current;
     final next = rotating?.next;
     return _TabSlot(
+      onRetry: () => ref.invalidate(cardRewardsByCardProvider(card.cardId)),
       async: async,
       empty: empty,
       child: Column(
@@ -2495,13 +2513,19 @@ Future<void> _openBonusPicker(
 }
 
 class _CreditsTab extends StatelessWidget {
-  const _CreditsTab({required this.credits, required this.async});
+  const _CreditsTab({
+    required this.credits,
+    required this.async,
+    required this.onRetry,
+  });
   final List<CardPerk> credits;
   final AsyncValue async;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
     return _TabSlot(
+      onRetry: onRetry,
       async: async,
       empty: const _TabEmpty(
         icon: LucideIcons.receipt,
@@ -2603,13 +2627,19 @@ class _CreditRow extends StatelessWidget {
 }
 
 class _BenefitsTab extends StatelessWidget {
-  const _BenefitsTab({required this.benefits, required this.async});
+  const _BenefitsTab({
+    required this.benefits,
+    required this.async,
+    required this.onRetry,
+  });
   final List<CardPerk> benefits;
   final AsyncValue async;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
     return _TabSlot(
+      onRetry: onRetry,
       async: async,
       empty: const _TabEmpty(
         icon: LucideIcons.shield,
@@ -2646,9 +2676,11 @@ class _TabSlot extends StatelessWidget {
     required this.async,
     required this.empty,
     required this.child,
+    required this.onRetry,
   });
 
   final AsyncValue async;
+  final VoidCallback onRetry;
   final Widget empty;
   final Widget child;
 
@@ -2665,12 +2697,10 @@ class _TabSlot extends StatelessWidget {
           child: CircularProgressIndicator(),
         ),
       ),
-      error: (e, _) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text('$e', style: AppText.bodySm()),
-        ),
-      ),
+      error: (e, st) {
+        Log.e('cards-screen', 'card tab failed to load', e, st);
+        return ErrorState(title: 'Could not load this tab', onRetry: onRetry);
+      },
     );
   }
 }
@@ -2887,43 +2917,6 @@ class _LoadingBody extends StatelessWidget {
       decoration: BoxDecoration(
         color: palette.secondary,
         borderRadius: BorderRadius.circular(kRadiusS),
-      ),
-    );
-  }
-}
-
-class _ErrorBody extends StatelessWidget {
-  const _ErrorBody({required this.error, required this.palette});
-  final String error;
-  final AppPalette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              LucideIcons.triangleAlert,
-              size: 48,
-              color: palette.muted.withValues(alpha: 0.4),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Could not load cards',
-              style: AppText.bodyMd(color: palette.muted),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              error,
-              style: AppText.bodySm(color: palette.muted),
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
       ),
     );
   }

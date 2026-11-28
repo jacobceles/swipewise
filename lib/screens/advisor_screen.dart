@@ -12,6 +12,8 @@ import '../providers/data_providers.dart';
 import '../providers/nearby_providers.dart';
 import '../providers/settings_provider.dart';
 import '../theme/app_theme.dart';
+import '../util/logger.dart';
+import '../widgets/error_state.dart';
 import 'profile/store_filter_sheet.dart';
 import 'profile/profile_ui.dart';
 import 'reward_ranking_sheet.dart';
@@ -153,10 +155,14 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
                                   child: CircularProgressIndicator(),
                                 ),
                               ),
-                              error: (e, _) => _CategoriesError(
-                                error: '$e',
-                                palette: palette,
-                              ),
+                              error: (e, st) {
+                                Log.e('advisor', 'categories failed', e, st);
+                                return ErrorState(
+                                  title: 'Could not load categories',
+                                  onRetry: () =>
+                                      ref.invalidate(categoryTilesProvider),
+                                );
+                              },
                               data: (tiles) =>
                                   _CategoryGrid(tiles: tiles, query: _query),
                             ),
@@ -660,35 +666,6 @@ class _BrandBonusPill extends StatelessWidget {
   }
 }
 
-class _CategoriesError extends StatelessWidget {
-  const _CategoriesError({required this.error, required this.palette});
-  final String error;
-  final AppPalette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 40),
-      child: Column(
-        children: [
-          Icon(LucideIcons.wifiOff, size: 36, color: palette.muted),
-          const SizedBox(height: 12),
-          Text(
-            'Could not load categories',
-            style: AppText.bodyMd(color: palette.muted),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            error,
-            style: AppText.bodySm(color: palette.muted),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 /// Renders a raw multiplier as "5%" for cashback or "5x" for points/miles.
 String _formatRate(double? rate, {String currency = 'USD'}) {
   if (rate == null || rate == 0) return '-';
@@ -855,7 +832,6 @@ class _BrandsViewState extends ConsumerState<_BrandsView> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
     final picksAsync = ref.watch(brandTilesProvider);
 
     return picksAsync.when(
@@ -865,8 +841,15 @@ class _BrandsViewState extends ConsumerState<_BrandsView> {
           child: Center(child: CircularProgressIndicator()),
         ),
       ]),
-      error: (e, _) =>
-          _scrollable([_CategoriesError(error: '$e', palette: palette)]),
+      error: (e, st) {
+        Log.e('advisor', 'brands failed', e, st);
+        return _scrollable([
+          ErrorState(
+            title: 'Could not load brands',
+            onRetry: () => ref.invalidate(brandTilesProvider),
+          ),
+        ]);
+      },
       data: (picks) {
         if (picks.isEmpty) {
           final hasCards =

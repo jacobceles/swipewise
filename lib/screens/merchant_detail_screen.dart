@@ -4,6 +4,8 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../providers/data_providers.dart';
 import '../theme/app_theme.dart';
+import '../util/logger.dart';
+import '../widgets/error_state.dart';
 import '../widgets/stat_tile.dart';
 
 /// Wireframe `Ldeoe` - One merchant's spending history. 3 stat tiles, then
@@ -71,7 +73,19 @@ class MerchantDetailScreen extends ConsumerWidget {
       ),
       body: summaryAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => _ErrorBody(error: '$e', palette: palette),
+        error: (e, st) {
+          Log.e('merchant', 'summary failed to load', e, st);
+          return ErrorState(
+            title: 'Could not load merchant',
+            onRetry: () => ref.invalidate(
+              merchantSummaryProvider((
+                merchant: merchant,
+                startDate: startDate,
+                endDate: endDate,
+              )),
+            ),
+          );
+        },
         data: (summary) {
           if (summary == null) {
             return _EmptyBody(palette: palette);
@@ -149,7 +163,26 @@ class _HistoryList extends ConsumerWidget {
         padding: EdgeInsets.all(16),
         child: Center(child: CircularProgressIndicator()),
       ),
-      error: (e, _) => Text('$e', style: AppText.bodySm(color: palette.muted)),
+      error: (e, st) {
+        Log.e('merchant', 'history failed to load', e, st);
+        return Padding(
+          padding: const EdgeInsets.all(16),
+          child: Center(
+            child: TextButton(
+              onPressed: () => ref.invalidate(
+                pagedTransactionsProvider(
+                  TxFilter(
+                    merchantExact: merchant,
+                    startDate: startDate,
+                    endDate: endDate,
+                  ),
+                ),
+              ),
+              child: const Text("Couldn't load history. Retry"),
+            ),
+          ),
+        );
+      },
       data: (data) {
         final rows = data.items;
         if (rows.isEmpty) {
@@ -245,39 +278,6 @@ class _EmptyBody extends StatelessWidget {
             style: AppText.bodyMd(color: palette.muted),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _ErrorBody extends StatelessWidget {
-  const _ErrorBody({required this.error, required this.palette});
-  final String error;
-  final AppPalette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(LucideIcons.wifiOff, size: 40, color: palette.muted),
-            const SizedBox(height: 12),
-            Text(
-              'Could not load merchant',
-              style: AppText.bodyMd(color: palette.muted),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              error,
-              style: AppText.bodySm(color: palette.muted),
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
       ),
     );
   }
