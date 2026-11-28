@@ -1755,6 +1755,7 @@ Future<void> _confirmDelete(
   CardSummary card,
 ) async {
   final palette = AppPalette.of(context);
+  final messenger = ScaffoldMessenger.of(context);
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
@@ -1783,7 +1784,6 @@ Future<void> _confirmDelete(
   if (confirmed != true) return;
   final userId = ref.read(authProvider).userId;
   if (userId == null) return;
-  final messenger = ScaffoldMessenger.of(context);
   try {
     await ref
         .read(dataRepositoryProvider)

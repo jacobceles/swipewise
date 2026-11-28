@@ -30,10 +30,9 @@ class _FirstSyncBodyState extends ConsumerState<FirstSyncBody> {
   // here; the carousel timer + paging logic doesn't depend on count.
   static const _tips = <String>[
     'Tap any card to see its full rewards by category',
-    'Try pulling down to refresh your cards anytime',
     'Use the Advisor tab to find the best card at nearby stores',
     'Set quarterly bonus categories from the cards screen',
-    'Swipe through your transactions to break them down by merchant',
+    'Tap a transaction to see everything you have spent at that merchant',
   ];
 
   late final Timer _tipTimer;
@@ -75,6 +74,7 @@ class _FirstSyncBodyState extends ConsumerState<FirstSyncBody> {
                 _ProgressSection(
                   lastProgress: lastProgress,
                   bankStatuses: bankStatuses,
+                  memberCount: value?.memberCount,
                   palette: palette,
                 ),
                 const SizedBox(height: 24),
@@ -103,11 +103,13 @@ class _ProgressSection extends StatelessWidget {
   const _ProgressSection({
     required this.lastProgress,
     required this.bankStatuses,
+    required this.memberCount,
     required this.palette,
   });
 
   final SyncProgressEvent? lastProgress;
   final Map<String, MemberCompleted> bankStatuses;
+  final int? memberCount;
   final AppPalette palette;
 
   @override
@@ -180,10 +182,10 @@ class _ProgressSection extends StatelessWidget {
       );
     }
 
-    // Progress bar: rough fraction = (done + failed) / (done + failed + active).
-    final done = steps.where((s) => s.state != _StepState.active).length;
-    final total = steps.length.clamp(1, 1000);
-    final progress = done / total;
+    final progress = firstSyncProgress(
+      finished: bankStatuses.length,
+      total: memberCount,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -216,6 +218,15 @@ class _ProgressSection extends StatelessWidget {
   }
 }
 
+/// Fraction of banks finished, from the count the engine reported. Null (an
+/// indeterminate bar) until that count arrives or when it is zero — nothing
+/// real to divide by, so nothing is invented.
+@visibleForTesting
+double? firstSyncProgress({required int finished, required int? total}) {
+  if (total == null || total <= 0) return null;
+  return (finished / total).clamp(0.0, 1.0);
+}
+
 enum _StepState { active, done, failed }
 
 class _Step {
@@ -243,11 +254,7 @@ class _StepRow extends StatelessWidget {
         Expanded(
           child: Text(
             step.label,
-            style: AppText.bodyMd(
-              color: step.state == _StepState.active
-                  ? AppColors.foreground
-                  : AppColors.foreground,
-            ),
+            style: AppText.bodyMd(color: AppColors.foreground),
           ),
         ),
       ],

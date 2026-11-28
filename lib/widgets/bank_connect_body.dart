@@ -36,7 +36,7 @@ class _BankConnectBodyState extends State<BankConnectBody> {
         'stored on this device',
     "Some banks take 30+ seconds to respond - feel free to minimize, "
         "we'll notify you when it's ready",
-    'We only read your transactions - Swipewise can never move money',
+    'We only read your transactions - SwipeWise can never move money',
     'You can disconnect any bank anytime from the Cards screen',
     'After the first sync we recommend the best card for every purchase',
   ];
@@ -81,8 +81,6 @@ class _BankConnectBodyState extends State<BankConnectBody> {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final steps = _stepsFor(widget.state);
-    final done = steps.where((s) => s.state == _StepState.done).length;
-    final progress = (done + 0.5) / steps.length;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
@@ -104,8 +102,9 @@ class _BankConnectBodyState extends State<BankConnectBody> {
                 const SizedBox(height: 12),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(3),
+                  // Indeterminate: the bank's response time is unknowable, so a
+                  // fraction here would be invented.
                   child: LinearProgressIndicator(
-                    value: progress,
                     minHeight: 6,
                     backgroundColor: palette.secondary,
                     valueColor: AlwaysStoppedAnimation<Color>(
