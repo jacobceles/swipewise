@@ -116,7 +116,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
                     val lastEntry = attempt.supportingObservation?.elapsedRealtimeNanos ?: 0L
                     if (fence != null && ArrivalPolicy.reliableExit(observation, fence, now) &&
                         observation!!.elapsedRealtimeNanos > lastEntry) {
-                        DwellAlarms.cancel(context, gid, attempt.token)
+                        DwellAlarms.reject(context, gid, attempt.token)
                         ArrivalObserver.cancelled(context, attempt, DiagnosticsReport.Outcome.CANCELLED_EXIT)
                         if (meta != null) VisitLock.recordConfirmationExit(context, attempt, meta,
                             observation.elapsedRealtimeNanos, now)

@@ -595,7 +595,7 @@ class WalkinReliabilityR2RegressionTest {
         val confirmation = DwellAlarms.getAttempt(context, fence)!!
         val old = VisitLock.read(context)!!
         VisitLock.write(context, old.copy(merchantIds = listOf("new_anchor")))
-        DwellAlarms.cancel(context, fence, confirmation.token)
+        VisitLock.consumeConfirmation(context, confirmation)
         assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
     }
 
@@ -737,17 +737,44 @@ class WalkinReliabilityR2RegressionTest {
         assertTrue(notifications.postedMetas.isEmpty())
     }
 
-    @Test fun `expired confirmation consumes its owned candidate`() {
+    private fun pendingConfirmation(): DwellAttempt {
         val neighbor = lat + 0.0006
         store.write(store.read(fence)!!.copy(options = listOf(store.read(fence)!!.primary,
             MerchantOption("neighbor", "Neighbor", "Retail", "Card", 2.0, lat = neighbor, lng = lng))))
         VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("r2_shop")))
         fire(enter(null), fix(atLat = neighbor))
-        val confirmation = DwellAlarms.getAttempt(context, fence)!!
+        return DwellAlarms.getAttempt(context, fence)!!.also { assertTrue(it.confirmation) }
+    }
+
+    // Expiry, metadata rewrites and missing fixes are not evidence the user is not next door.
+    @Test fun `expired confirmation leaves its candidate unspent`() {
+        val confirmation = pendingConfirmation()
         val wait = confirmation.deadlineElapsedNanos - SystemClock.elapsedRealtimeNanos() + 31_000_000_000L
         SystemClock.sleep((wait + 999_999L) / 1_000_000L)
         assertNull(DwellAlarms.getAttempt(context, fence))
-        assertTrue("neighbor" in VisitLock.read(context)!!.consumedCandidates)
+        assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
+        assertEquals("neighbor", VisitLock.read(context)!!.nextDoorCandidateId)
+    }
+
+    @Test fun `metadata rewrite cancelling a confirmation leaves its candidate unspent`() {
+        pendingConfirmation()
+        store.write(store.read(fence)!!.copy(dwellSeconds = 40))
+        assertNull(DwellAlarms.getAttempt(context, fence))
+        assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
+        store.remove(fence)
+        assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
+    }
+
+    @Test fun `gps timeouts ending a confirmation leave its candidate unspent`() {
+        val confirmation = pendingConfirmation()
+        SystemClock.sleep(30_000L)
+        fire(confirmation, null)
+        val recheck = DwellAlarms.getAttempt(context, fence)!!
+        assertTrue(recheck.isRecheck)
+        fire(recheck, null)
+        assertNull(DwellAlarms.getAttempt(context, fence))
+        assertTrue(notifications.postedMetas.isEmpty())
+        assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
     }
 
     @Test fun `reliable exit ending confirmation permits newer candidate reentry`() {

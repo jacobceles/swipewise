@@ -396,19 +396,28 @@ object DwellAlarms {
         }
     }
 
-    fun cancel(context: Context, geofenceId: String, token: Long? = null, consumeConfirmation: Boolean = true) {
+    /// Ends the attempt without judging its next-door candidate: expiry, metadata
+    /// rewrites, missing fixes and permission loss are not evidence of absence.
+    fun cancel(context: Context, geofenceId: String, token: Long? = null) {
         val existing = getAttemptRaw(context, geofenceId)
         if (token != null && existing != null && existing.token != token) {
             // Token mismatch: does not own this attempt (e.g. replacement attempt exists)
             return
         }
         if (token == null && existing != null) ArrivalObserver.cancelled(context, existing, DiagnosticsReport.Outcome.CANCELLED_INVALIDATED)
-        if (consumeConfirmation && existing != null) VisitLock.consumeConfirmation(context, existing)
         if (existing != null) DwellCheckReceiver.cancelAcquisition(geofenceId, existing.token)
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         am.cancel(pendingIntent(context, geofenceId, existing?.token ?: 0L))
         markFired(context, geofenceId)
         prefsAttempts(context).edit().remove(geofenceId).apply()
+    }
+
+    /// Ends the attempt with a decision that the user is not at its next-door
+    /// candidate, spending that candidate. The only place a confirmation is consumed.
+    fun reject(context: Context, geofenceId: String, token: Long) {
+        val existing = getAttemptRaw(context, geofenceId)
+        if (existing?.token == token) VisitLock.consumeConfirmation(context, existing)
+        cancel(context, geofenceId, token)
     }
 
     fun markFired(context: Context, geofenceId: String) {
