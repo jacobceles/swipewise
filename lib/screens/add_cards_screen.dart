@@ -194,9 +194,12 @@ class _IssuerList extends StatelessWidget {
             children: [
               Icon(LucideIcons.check, size: 13, color: AppColors.green),
               const SizedBox(width: 6),
-              Text(
-                '$added card${added == 1 ? '' : 's'} added so far',
-                style: AppText.labelSm(color: AppColors.green),
+              Flexible(
+                child: Text(
+                  '$added card${added == 1 ? '' : 's'} added so far',
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.labelSm(color: AppColors.green),
+                ),
               ),
             ],
           ),
@@ -221,12 +224,19 @@ class _IssuerList extends StatelessWidget {
       const SizedBox(height: 16),
       Row(
         children: [
-          Text(switch (country) {
-            'US' => 'US ISSUERS',
-            'CA' => 'CANADIAN ISSUERS',
-            _ => 'ALL ISSUERS',
-          }, style: AppText.labelSm()),
-          const Spacer(),
+          Flexible(
+            child: Text(
+              switch (country) {
+                'US' => 'US ISSUERS',
+                'CA' => 'CANADIAN ISSUERS',
+                _ => 'ALL ISSUERS',
+              },
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.labelSm(),
+            ),
+          ),
+          const SizedBox(width: 8),
           Text(
             '${issuers.length} issuer${issuers.length == 1 ? '' : 's'}',
             style: AppText.labelSm().copyWith(
@@ -244,12 +254,19 @@ class _IssuerList extends StatelessWidget {
                 itemCount: issuers.length,
                 // Fixed height rather than an aspect ratio so a tile with the
                 // "N added" tag is the same size as one without it. Sized for
-                // the tallest tile: a country tag AND an "N added" line.
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                // the tallest tile: a country tag AND an "N added" line. The
+                // 72 is padding + logo + gap; the 50 is three text lines at
+                // normal size, which grows with the user's text scale.
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 2,
                   crossAxisSpacing: 10,
                   mainAxisSpacing: 10,
-                  mainAxisExtent: 120,
+                  mainAxisExtent:
+                      72 +
+                      50 *
+                          MediaQuery.textScalerOf(
+                            context,
+                          ).scale(1.0).clamp(1.0, 3.0),
                 ),
                 itemBuilder: (_, index) {
                   final issuer = issuers[index];
@@ -334,10 +351,18 @@ class _IssuerTile extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: AppText.bodyMd(),
           ),
-          if (countryTag != null) Text(countryTag!, style: AppText.labelSm()),
+          if (countryTag != null)
+            Text(
+              countryTag!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.labelSm(),
+            ),
           if (addedCount > 0)
             Text(
               '$addedCount added',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: AppText.labelSm(color: AppColors.green),
             ),
         ],

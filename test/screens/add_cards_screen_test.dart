@@ -16,7 +16,6 @@ void main() {
   for (final scale in [1.0, 1.3, 2.0]) {
     testWidgets(
       'a tile with a country tag and an added count fits at text scale $scale',
-      skip: scale > 1.0, // real overflow bug, fixed in UI step
       (tester) async {
         tester.view.physicalSize = const Size(1080, 2400);
         tester.view.devicePixelRatio = 3;
