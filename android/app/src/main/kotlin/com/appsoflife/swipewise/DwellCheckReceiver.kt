@@ -176,6 +176,13 @@ class DwellCheckReceiver : BroadcastReceiver() {
                             verdictWithFix(context, meta, result.fix, current)
                         } else {
                             RecentMotionStore.observe(context, result.fix?.observation())
+                            if (result.rejectedFix != null) {
+                                // A usable next-door fix resolving to no registered store is a definite
+                                // rejection, not a missing fix.
+                                DwellAlarms.cancel(context, geofenceId, token)
+                                done(context, attempt, meta, DwellOutcome.NOT_AT_STORE)
+                                return@finishOnce
+                            }
                             val contradiction = if (!meta.dense && !current.isNextDoor && current.quarantineNanos == 0L)
                                 result.retainedEvidence.firstNotNullOfOrNull { evidence ->
                                     val observation = evidence.observation()
@@ -202,6 +209,12 @@ class DwellCheckReceiver : BroadcastReceiver() {
                                     !ArrivalPolicy.isFresh(it.observation(), SystemClock.elapsedRealtimeNanos()) -> DwellOutcome.STALE_FIX
                                     else -> null
                                 }
+                            }
+                            if (meta.dense && !current.isRecheck && retainedOutcome != null) {
+                                // A coarse or stale measurement is not evidence of absence:
+                                // one fresh recheck. Dense still never falls back afterwards.
+                                quarantineRecheck(context, meta, current, retainedOutcome)
+                                return@finishOnce
                             }
                             verdictWithoutFix(context, meta, current,
                                 retainedOutcome ?: if (result.end == AcquisitionEnd.TIMEOUT) DwellOutcome.NO_FIX_TIMEOUT else DwellOutcome.NO_FIX_ERROR)

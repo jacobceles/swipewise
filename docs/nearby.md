@@ -186,7 +186,9 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    a confirmed merchant identity. Permission failure, invalid/future fixes, missing geometry,
    invalidated attempts and empty precise resolution still fail closed. Sharp, independently
    timed observations remain useful for next-door confirmation and superseding old driving
-   evidence, but are not a universal precondition for an ordinary alert. Uncertain
+   evidence, but are not a universal precondition for an ordinary alert. Dense fences never
+   use uncertain advice; a coarse or stale first check there is not evidence of absence and
+   schedules exactly one fresh high-accuracy recheck. Uncertain
    ("location uncertain") alerts require a credible arrival location within **75 m**
    accuracy (at most 60 s old at ENTER); precise alerts and all other paths still need 50 m.
 6. Precise resolution considers all registered eligible merchants, preserving muted candidates so a
@@ -210,7 +212,9 @@ continuing known stay into a new arrival. A fresh fix well outside 250 m plus ac
 confirms departure; raw fence EXIT may just be drift.
 
 A different-advice store needs two independently timed samples, not two overlapping
-callbacks returning one cached fix. Candidate checks do not move the original anchor or
+callbacks returning one cached fix. A fresh, accurate next-door sample that resolves to no
+registered store is a definite rejection (the candidate is consumed), not a missing fix.
+Candidate checks do not move the original anchor or
 extend its stay. An automatic confirmation cannot create an endless chain of further
 confirmations. An unidentified legacy visit has a fixed five-minute correction window:
 a timely sharp observation can adopt identities without another alert; a morning guess

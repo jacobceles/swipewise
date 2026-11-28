@@ -26,6 +26,8 @@ internal data class AcquisitionResult(
     val source: AcquisitionSource?,
     val currentEnd: CurrentLocationEnd?,
     val retainedEvidence: List<Location>,
+    /** Latest usable (fresh, accurate, new) fix that only the caller's predicate refused. */
+    val rejectedFix: Location? = null,
 )
 
 /**
@@ -60,7 +62,9 @@ internal object FreshLocationAcquisition {
         val token: CancellationToken,
         val accepts: (Location) -> Boolean,
         val complete: (AcquisitionResult) -> Unit,
-    )
+    ) {
+        var rejected: Location? = null
+    }
 
     private class Job(val context: Context, val startedMs: Long) {
         val cts = CancellationTokenSource()
@@ -172,10 +176,13 @@ internal object FreshLocationAcquisition {
     private fun deliverEligible(job: Job, location: Location) {
         val fix = location.observation()
         val now = SystemClock.elapsedRealtimeNanos()
-        val eligible = job.consumers.filter {
-            !it.token.isCancellationRequested && fix.elapsedRealtimeNanos > it.minimumNanos() &&
-                now - fix.elapsedRealtimeNanos in 0..it.maxAgeNanos() &&
-                fix.accuracyM <= ArrivalPolicy.MAX_ACCURACY_M && it.accepts(location)
+        val eligible = mutableListOf<Consumer>()
+        for (consumer in job.consumers) {
+            val usable = !consumer.token.isCancellationRequested && fix.elapsedRealtimeNanos > consumer.minimumNanos() &&
+                now - fix.elapsedRealtimeNanos in 0..consumer.maxAgeNanos() &&
+                fix.accuracyM <= ArrivalPolicy.MAX_ACCURACY_M
+            if (!usable) continue
+            if (consumer.accepts(location)) eligible.add(consumer) else consumer.rejected = Location(location)
         }
         job.consumers.removeAll(eligible.toSet())
         if (job.consumers.isEmpty()) close(job)
@@ -198,7 +205,7 @@ internal object FreshLocationAcquisition {
         close(job)
         consumers.filterNot { it.token.isCancellationRequested }.forEach {
             it.complete(AcquisitionResult(latest, end, false, job.latestSource, job.currentEnd,
-                job.retainedEvidence.map(::Location)))
+                job.retainedEvidence.map(::Location), it.rejected))
         }
     }
 
