@@ -174,6 +174,8 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    retry: on the field-tested phone it returned another stale result within milliseconds.
    Overlapping requests with identical bounds share one in-flight SDK request; cancelling
    one consumer cannot cancel another, and the shared fix never counts as two timed samples.
+   A consumer joining an in-flight high-accuracy request (within its first eight seconds)
+   shares it but keeps its own full eight-second deadline.
 4. [`ArrivalPolicy.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/ArrivalPolicy.kt)
    restores the practical MVP policy: a live dwell and usable in-fence fix need not also
    prove STILL or a perfect pair of GPS samples. Known driving, fresh speed above 2 m/s or
