@@ -67,6 +67,7 @@ void main() {
     required Map<String, List<BankTransaction>> txs,
   }) => repo.rebuildInstitution(
     userId: 'u1',
+    memberId: 'mem1',
     institutionId: 'inst1',
     institutionName: 'Discover',
     institutionLogo: null,

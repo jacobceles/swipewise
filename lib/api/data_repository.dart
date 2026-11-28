@@ -439,6 +439,7 @@ class DataRepository {
 
   Future<({int cardCount, int txCount})> rebuildInstitution({
     required String userId,
+    required String memberId,
     required String institutionId,
     required String? institutionName,
     required String? institutionLogo,
@@ -447,6 +448,7 @@ class DataRepository {
     BrandResolver? brandResolver,
   }) => bank.rebuildInstitution(
     userId: userId,
+    memberId: memberId,
     institutionId: institutionId,
     institutionName: institutionName,
     institutionLogo: institutionLogo,

@@ -191,7 +191,7 @@ class DatabaseHelper {
         return await openDatabase(
           path,
           options: OpenDatabaseOptions(
-            version: 22,
+            version: 23,
             onConfigure: _onConfigure,
             onCreate: _onCreate,
             onUpgrade: _onUpgrade,
@@ -571,6 +571,35 @@ class DatabaseHelper {
       );
       if (oldCache.isNotEmpty) await db.delete('merchant_tile_cache');
     }
+    // v23: cards.member_id (see `cards` in [_onCreate]). Additive: no row is
+    // changed except to record the owner, and only where the card's bank has
+    // exactly one connection; elsewhere it stays NULL for the next sync to
+    // claim rather than being guessed.
+    if (oldVersion < 23) {
+      final cardCols = (await db.rawQuery(
+        'PRAGMA table_info(cards)',
+      )).map((r) => r['name'] as String).toSet();
+      if (cardCols.isNotEmpty && !cardCols.contains('member_id')) {
+        await db.execute('ALTER TABLE cards ADD COLUMN member_id TEXT');
+      }
+      final hasConnections = (await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE name = 'bank_connections'",
+      )).isNotEmpty;
+      if (hasConnections) {
+        await db.execute('''
+          UPDATE cards SET member_id = (
+            SELECT bc.user_institution_id FROM bank_connections bc
+            WHERE bc.user_id = cards.user_id
+              AND bc.institution_id = cards.institution_id
+          )
+          WHERE source = 'bank' AND (
+            SELECT COUNT(*) FROM bank_connections bc
+            WHERE bc.user_id = cards.user_id
+              AND bc.institution_id = cards.institution_id
+          ) = 1 AND member_id IS NULL
+        ''');
+      }
+    }
   }
 
   /// Re-points transactions stranded under a card id that no longer exists onto
@@ -761,6 +790,12 @@ class DatabaseHelper {
     // breadcrumb `dropMissingInstitutions` reads to demote the row back to
     // `source='manual'` (rather than delete it) when Sophtron stops
     // returning the connection server-side — see [BankWriteRepository].
+    //
+    // `member_id` is the Sophtron member (bank login) whose sync wrote a bank
+    // card. Card ids are per account, so two logins at one institution keep
+    // separate cards; the owner scopes each login's rebuild, drop and
+    // disconnect to its own cards. NULL = not yet claimed (pre-v23 rows at a
+    // bank with several connections, manual cards).
     await db.execute('''
       CREATE TABLE IF NOT EXISTS cards (
         id TEXT PRIMARY KEY,
@@ -778,6 +813,7 @@ class DatabaseHelper {
         sub_type TEXT,
         originated_manual INTEGER NOT NULL DEFAULT 0,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        member_id TEXT,
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
       )
     ''');

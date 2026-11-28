@@ -270,6 +270,7 @@ void main() {
         if (rebuild) {
           await bank.rebuildInstitution(
             userId: 'u1',
+            memberId: 'mem1',
             institutionId: 'inst',
             institutionName: 'Bank',
             institutionLogo: null,

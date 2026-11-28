@@ -187,7 +187,19 @@ class BankWriteRepository {
           ? null
           : (rows.first['institution_id'] as String?);
       if (instId != null) {
-        await _wipeCardsByInstitutionId(txn, userId, instId);
+        // Another login at the same bank keeps its own cards.
+        final shared = await _hasOtherConnection(
+          txn,
+          userId: userId,
+          institutionId: instId,
+          memberId: userInstitutionId,
+        );
+        await _wipeCardsByInstitutionId(
+          txn,
+          userId,
+          instId,
+          scope: shared ? _ownedBy(userInstitutionId) : null,
+        );
       }
       await txn.delete(
         'bank_connections',
@@ -246,14 +258,26 @@ class BankWriteRepository {
   /// ([deleteMemberData] Disconnect, [deleteOrphanCardsByInstitution]
   /// "Remove cards") deliberately does NOT demote — the user asked for
   /// the card gone.
+  ///
+  /// [scope] narrows the wipe to some of the institution's cards (a `cards`
+  /// WHERE fragment and its args) — one login's, when two logins share the
+  /// bank. Null wipes the whole institution, including transactions whose
+  /// card row is already gone.
   Future<int> _wipeCardsByInstitutionId(
     Transaction txn,
     String userId,
     String institutionId, {
     bool deleteTransactions = true,
     bool demoteManualOrigin = false,
+    _CardScope? scope,
   }) async {
     final prefix = 'bank:$institutionId:';
+    final scopeSql = scope == null ? '' : ' AND (${scope.where})';
+    final scopeArgs = scope?.args ?? const <Object?>[];
+    // The scoped card ids, for the tables keyed by card id.
+    final scopedIds =
+        "SELECT id FROM cards WHERE user_id = ? AND source = 'bank' "
+        'AND id LIKE ?$scopeSql';
     if (demoteManualOrigin) {
       // Per-row (not a blanket UPDATE): each demoted card needs its own
       // provider's `manualInstitutionId` so it lands in that issuer's
@@ -264,8 +288,8 @@ class BankWriteRepository {
         columns: ['id', 'provider'],
         where:
             "user_id = ? AND source = 'bank' AND id LIKE ? "
-            "AND originated_manual = 1",
-        whereArgs: [userId, '$prefix%'],
+            'AND originated_manual = 1$scopeSql',
+        whereArgs: [userId, '$prefix%', ...scopeArgs],
       );
       for (final row in toDemote) {
         await txn.update(
@@ -288,27 +312,69 @@ class BankWriteRepository {
     // everything except rows just demoted to manual above. Safe to
     // delete/replace cards without losing transactions: `transactions.card_id`
     // has no FK, so the card replace never cascades.
-    final txDeleted = deleteTransactions
-        ? await txn.rawDelete(
-            "DELETE FROM transactions WHERE user_id = ? AND card_id LIKE ? "
-            "AND card_id NOT IN "
-            "(SELECT id FROM cards WHERE user_id = ? AND source = 'manual' "
-            "AND originated_manual = 1)",
-            [userId, '$prefix%', userId],
-          )
-        : 0;
+    final int txDeleted;
+    if (!deleteTransactions) {
+      txDeleted = 0;
+    } else if (scope == null) {
+      txDeleted = await txn.rawDelete(
+        "DELETE FROM transactions WHERE user_id = ? AND card_id LIKE ? "
+        "AND card_id NOT IN "
+        "(SELECT id FROM cards WHERE user_id = ? AND source = 'manual' "
+        "AND originated_manual = 1)",
+        [userId, '$prefix%', userId],
+      );
+    } else {
+      // Demoted cards are `source = 'manual'` now, so outside [scopedIds].
+      txDeleted = await txn.rawDelete(
+        'DELETE FROM transactions WHERE user_id = ? AND card_id IN '
+        '($scopedIds)',
+        [userId, userId, '$prefix%', ...scopeArgs],
+      );
+    }
     await txn.rawDelete(
-      "DELETE FROM financial_accounts WHERE user_id = ? "
-      "AND linked_card_id LIKE ?",
-      [userId, '$prefix%'],
+      scope == null
+          ? 'DELETE FROM financial_accounts WHERE user_id = ? '
+                'AND linked_card_id LIKE ?'
+          : 'DELETE FROM financial_accounts WHERE user_id = ? '
+                'AND linked_card_id IN ($scopedIds)',
+      scope == null
+          ? [userId, '$prefix%']
+          : [userId, userId, '$prefix%', ...scopeArgs],
     );
     await txn.rawDelete(
       "DELETE FROM cards WHERE user_id = ? AND source = 'bank' "
-      "AND id LIKE ?",
-      [userId, '$prefix%'],
+      'AND id LIKE ?$scopeSql',
+      [userId, '$prefix%', ...scopeArgs],
     );
     return txDeleted;
   }
+
+  /// Cards written by [memberId]'s sync.
+  static _CardScope _ownedBy(String memberId) =>
+      (where: 'member_id = ?', args: [memberId]);
+
+  /// Cards [memberId]'s rebuild may replace: its own, unclaimed ones, and ones
+  /// left by a login whose connection is gone (a re-link of the same login) —
+  /// everything except the cards of another login still linked at the bank.
+  static _CardScope _claimableBy(String userId, String memberId) => (
+    where:
+        'member_id IS NULL OR member_id NOT IN (SELECT user_institution_id '
+        'FROM bank_connections WHERE user_id = ? AND user_institution_id != ?)',
+    args: [userId, memberId],
+  );
+
+  Future<bool> _hasOtherConnection(
+    Transaction txn, {
+    required String userId,
+    required String institutionId,
+    required String memberId,
+  }) async => (await txn.query(
+    'bank_connections',
+    columns: ['user_institution_id'],
+    where: 'user_id = ? AND institution_id = ? AND user_institution_id != ?',
+    whereArgs: [userId, institutionId, memberId],
+    limit: 1,
+  )).isNotEmpty;
 
   /// After a Sophtron sync, collapses any `source='manual'` rows the
   /// user added before linking that match the same physical card
@@ -536,12 +602,26 @@ class BankWriteRepository {
           whereArgs: [mid, userId],
         );
 
-        // Wipe cards and transactions only if the institution itself has no other active connection being kept.
         // `demoteManualOrigin: true` — this path is Sophtron no longer
         // returning the connection, not the user asking to remove it, so a
         // card that started manual and got merged into this link falls
         // back to `source='manual'` instead of disappearing.
-        if (iid != null && !keepInstitutionIds.contains(iid)) {
+        //
+        // The bank is still linked through another login: remove only this
+        // login's cards and keep every transaction. If it was a re-link of
+        // the same login, the kept login's rebuild re-creates the cards
+        // under the same ids and their history is still there; if it was a
+        // different login, its history stays as orphaned transactions.
+        if (iid != null && keepInstitutionIds.contains(iid)) {
+          await _wipeCardsByInstitutionId(
+            txn,
+            userId,
+            iid,
+            deleteTransactions: false,
+            demoteManualOrigin: true,
+            scope: _ownedBy(mid),
+          );
+        } else if (iid != null) {
           await _wipeCardsByInstitutionId(
             txn,
             userId,
@@ -566,6 +646,11 @@ class BankWriteRepository {
   /// caller (from the connection row), not read from the account payload.
   Future<({int cardCount, int txCount})> rebuildInstitution({
     required String userId,
+
+    /// The Sophtron member (bank login) being synced. Only the cards it may
+    /// claim are wiped and re-written, so another login at the same bank
+    /// keeps its own — see `cards.member_id`.
+    required String memberId,
     required String institutionId,
     required String? institutionName,
     required String? institutionLogo,
@@ -581,10 +666,12 @@ class BankWriteRepository {
       // Snapshot the existing card ids BEFORE the wipe below — it deletes the
       // rows we need to recognise a renamed account against. Keyed by last four,
       // and only where that key is unambiguous (see _existingCardIdForRename).
+      final scope = _claimableBy(userId, memberId);
       final priorIdByLastFour = await _cardIdsByLastFour(
         txn,
         userId: userId,
         institutionId: institutionId,
+        scope: scope,
       );
       // A rename is only safe when the incoming snapshot is unambiguous too.
       // Otherwise a newly-added card could overwrite the existing card's id.
@@ -610,6 +697,7 @@ class BankWriteRepository {
         userId,
         institutionId,
         deleteTransactions: false,
+        scope: scope,
       );
       final batch = txn.batch();
       for (final acct in accounts) {
@@ -668,6 +756,7 @@ class BankWriteRepository {
           'institution_logo': institutionLogo,
           'account_type': type,
           'sub_type': null,
+          'member_id': memberId,
         }, conflictAlgorithm: ConflictAlgorithm.replace);
         cardCount++;
 
@@ -808,12 +897,15 @@ class BankWriteRepository {
     Transaction txn, {
     required String userId,
     required String institutionId,
+    required _CardScope scope,
   }) async {
+    // Scoped like the wipe: another login's card sharing a last four is a
+    // different card, never a rename of this login's.
     final rows = await txn.query(
       'cards',
       columns: ['id', 'last_four'],
-      where: 'user_id = ? AND institution_id = ?',
-      whereArgs: [userId, institutionId],
+      where: 'user_id = ? AND institution_id = ? AND (${scope.where})',
+      whereArgs: [userId, institutionId, ...scope.args],
     );
     final byLastFour = <String, List<String>>{};
     for (final r in rows) {
@@ -980,3 +1072,6 @@ class BankWriteRepository {
         .join(' ');
   }
 }
+
+/// A `cards` WHERE fragment and its args; see `_wipeCardsByInstitutionId`.
+typedef _CardScope = ({String where, List<Object?> args});

@@ -120,12 +120,20 @@ identification) re-attach automatically when a card with the same id reappears.
 
 ## Per-institution atomic rebuild
 
-`rebuildInstitution()` runs one SQLite transaction per bank: **wipe** that institution's
-prior `cards`/`financial_accounts` rows (prefix `bank:<institutionId>:`) and re-insert them,
+`rebuildInstitution()` runs one SQLite transaction per Member: **wipe** the prior
+`cards`/`financial_accounts` rows that Member may claim (prefix `bank:<institutionId>:`, and
+`cards.member_id` is this Member, unset, or a Member whose connection is gone) and re-insert them,
 then **insert** the fetched transactions. `card_overrides` is **never** wiped — that's how
 overrides survive. A failure rolls back only that bank; other banks keep their data. After
 the rebuild, `mergeManualCardsWithBank()` folds any manually-added card with a matching
 `(provider, last_four)` into the synced row.
+
+**Two logins at one bank.** Card ids are per account, so a second login's cards have their own
+ids; `cards.member_id` (DB v23) records which login wrote each card, and that login's rebuild,
+drop and Disconnect touch only its own cards. The drop pass, when the bank is still linked through
+another login, removes only the dropped login's cards and keeps every transaction (a re-link's
+cards come back under the same ids with their history). The Cards screen still shows both logins
+under one bank section.
 
 **Transactions are date-bounded, not blanket-wiped.** For each account, only rows at or
 newer than the oldest row this scrape returned are deleted before re-insert; everything
@@ -145,7 +153,7 @@ flowchart TD
   B --> C["settle: wait for waitForMemberId<br/>(post-add propagation window)"]
   C --> D["orphan cleanup (only after first sync)"]
   D --> E["hydrate institution name/logo (v1 lookup, null-cached)"]
-  E --> F["dedup Members by InstitutionID (auto-delete duplicates)<br/>· persist connection rows"]
+  E --> F["dedup re-linked Members (same InstitutionID + same accounts)<br/>· persist connection rows"]
   F --> G["per-Member fan-out, Pool(4)"]
   G --> G2["re-scrape: trigger refresh job + poll<br/>(throttled; MFA/timeout → read last snapshot)"]
   G2 --> H["per-account fan-out, Pool(4): fetch transactions"]
@@ -210,11 +218,15 @@ Key behaviors:
   one request timed out on every retry and synced with zero transactions.
   If an *older* piece then fails (a first sync's pieces drew HTTP 429), the newer pieces are
   kept and the fetch stops; only a failure on the newest piece fails the account.
-- **Member auto-dedup** — re-linking the same bank leaves multiple Members with the **same
-  `InstitutionID`** (and identical accounts). The engine keeps the most-recently-modified per
-  `InstitutionID` and `deleteMember`s the rest at Sophtron, so duplicates don't multiply
-  scrape/refresh work. Gated like orphan cleanup (post-first-sync, outside the post-mutation
-  window). Only the newest per `InstitutionID` is synced locally (card ids are keyed by it).
+- **Member auto-dedup (re-links only)** — re-linking the same login leaves a second Member at
+  the **same `InstitutionID` with the same accounts**. Two separate logins at one bank also share
+  the `InstitutionID`, so the engine compares accounts: a Member whose set of
+  `(accountType, last four, account name)` exactly matches a newer Member's is a re-link (not
+  `accountId` — Sophtron issues it per Member). The older is skipped locally and, once the first
+  sync has completed, `deleteMember`'d at Sophtron. The gate is `firstSyncCompleted` alone — it
+  does not wait for the post-mutation window. Accounts that can't be read, are empty, or lack a
+  last four never count as a match, so both Members stay. Costs one extra accounts read per
+  Member, only when two Members share an `InstitutionID`.
 - Per-member status (`ok`/`failed`) lands on `bank_connections`; transient errors (5xx/408/
   429/timeout) preserve the prior status (retried implicitly next sync) rather than showing
   a red ✗.

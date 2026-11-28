@@ -45,7 +45,7 @@ catalog build fetched from the catalog API. A user's synced `cards` reach them t
 ### Cards & spend
 | Table | Purpose | Key columns |
 |---|---|---|
-| `cards` | per-card metadata; id = `bank:<inst>:<last4>:<slug>` (or manual) | `id` PK, `source`, `provider`, `name`, `last_four`, `institution_id`, `image_url` |
+| `cards` | per-card metadata; id = `bank:<inst>:<last4>:<slug>` (or manual) | `id` PK, `source`, `provider`, `name`, `last_four`, `institution_id`, `image_url`, `member_id` (owning bank login, v23) |
 | `card_overrides` | user edits that **survive sync wipes** (no FK to cards) | PK `(card_id, user_id)`, `manual_credit_limit`, `custom_name`, `product_identification` |
 | `financial_accounts` | balance snapshot; full FDX payload in `raw_json` | `id` PK, `linked_card_id`, `balance_current/available/limit` |
 | `transactions` | spend history, deduped by stable id | PK `(id, user_id)`, see below |

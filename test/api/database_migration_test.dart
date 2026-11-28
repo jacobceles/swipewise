@@ -26,9 +26,9 @@ void main() {
 
   // Real upgrade path: build a database exactly as an old release's _onCreate
   // left it (fixtures dumped from git history: v13 = oldest commit, v21 = the
-  // release before v22), run the real _onUpgrade, and require the end state to
+  // release before v22, v22 = the release before v23), run the real _onUpgrade, and require the end state to
   // equal a fresh install's schema.
-  const currentVersion = 22;
+  const currentVersion = 23;
 
   Future<Map<String, String>> schemaOf(Database db) async {
     final rows = await db.rawQuery(
@@ -64,7 +64,7 @@ void main() {
     return out;
   }
 
-  for (final from in [13, 21]) {
+  for (final from in [13, 21, 22]) {
     test(
       'real upgrade from v$from lands on the fresh-install schema',
       () async {
@@ -99,6 +99,117 @@ void main() {
       },
     );
   }
+
+  test(
+    'v22→23 keeps a real bank wallet intact and records card owners',
+    () async {
+      // A v22 wallet as the owner's phone holds it: two linked banks (one login
+      // each), a leftover second connection at a third bank, a manual card, and
+      // everything keyed by card id.
+      final dir = Directory.systemTemp.createTempSync('swipewise_mig');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final db = await _openDatabase('${dir.path}/v22.db');
+      final fixture = File('test/fixtures/schema_v22.sql').readAsStringSync();
+      for (final stmt in fixture.split(RegExp(r';\s*\n\s*\n'))) {
+        final sql = stmt.trim().replaceAll(RegExp(r';$'), '');
+        if (sql.isNotEmpty) await db.execute(sql);
+      }
+      await db.execute('PRAGMA foreign_keys = ON');
+      await db.insert('users', {'id': 'uid', 'identifier': 'Owner'});
+      for (final (mid, iid) in [
+        ('m-chase', 'i-chase'),
+        ('m-citi', 'i-citi'),
+        ('m-amex-1', 'i-amex'),
+        ('m-amex-2', 'i-amex'),
+      ]) {
+        await db.insert('bank_connections', {
+          'user_institution_id': mid,
+          'user_id': 'uid',
+          'member_id': mid,
+          'institution_id': iid,
+          'institution_name': iid,
+          'last_synced_at': '2026-10-01 00:00:00',
+          'last_sync_status': 'ok',
+          'created_at': '2026-01-01 00:00:00',
+        });
+      }
+      const cardIds = [
+        'bank:i-chase:1111:sapphire',
+        'bank:i-chase:2222:freedom',
+        'bank:i-citi:3333:double',
+        'bank:i-amex:4444:gold',
+        'manual:visa:5555',
+      ];
+      for (final id in cardIds) {
+        final bank = id.startsWith('bank:');
+        await db.insert('cards', {
+          'id': id,
+          'user_id': 'uid',
+          'source': bank ? 'bank' : 'manual',
+          'name': id,
+          'last_four': id.split(':')[2],
+          'institution_id': bank ? id.split(':')[1] : null,
+        });
+        await db.insert('transactions', {
+          'id': '$id:2026-01-01:500:abc',
+          'user_id': 'uid',
+          'card_id': id,
+          'amount': 5.0,
+          'posted_at': '2026-01-01',
+        });
+        await db.insert('card_overrides', {
+          'card_id': id,
+          'user_id': 'uid',
+          'custom_name': 'mine $id',
+        });
+        await db.insert('card_links', {
+          'user_id': 'uid',
+          'card_id': id,
+          'card_product_id': 'p-$id',
+          'source': 'user',
+        });
+      }
+      await db.insert('settings', {
+        'user_id': 'uid',
+        'key': 'card_preference_order',
+        'value': cardIds.join(','),
+      });
+      Future<Map<String, List<Map<String, Object?>>>> snapshot() async => {
+        for (final t in [
+          'users',
+          'bank_connections',
+          'transactions',
+          'card_overrides',
+          'card_links',
+          'settings',
+        ])
+          t: await db.query(t, orderBy: 'rowid'),
+        'cards': [
+          for (final r in await db.query('cards', orderBy: 'id'))
+            {...r}..remove('member_id'),
+        ],
+      };
+      final before = await snapshot();
+
+      await DatabaseHelper.runUpgrade(db, 22, 23);
+      await DatabaseHelper.runUpgrade(db, 22, 23); // re-runnable
+
+      expect(await snapshot(), before, reason: 'no row lost or changed');
+      final owners = {
+        for (final r in await db.query('cards'))
+          r['id'] as String: r['member_id'] as String?,
+      };
+      expect(owners, {
+        'bank:i-chase:1111:sapphire': 'm-chase',
+        'bank:i-chase:2222:freedom': 'm-chase',
+        'bank:i-citi:3333:double': 'm-citi',
+        // Two connections at one bank: the owner is unknown until the next
+        // sync claims it, so it is left unset rather than guessed.
+        'bank:i-amex:4444:gold': null,
+        'manual:visa:5555': null,
+      });
+    },
+  );
 
   test('onUpgrade(1→3) creates the catalog tables on a v1 DB', () async {
     // A minimal "v1" schema: just the `users` table the new FKs reference.

@@ -166,7 +166,7 @@ void main() {
       expect(client.deleted, isEmpty);
     });
 
-    test('a same-InstitutionID duplicate keeps only the newest', () async {
+    test('a re-link of the same login keeps only the newest', () async {
       await seedBank(mid: 'm1', iid: 'i1', name: 'Chase');
       final db = await DatabaseHelper().database;
       await db.insert('bank_connections', {
@@ -184,6 +184,10 @@ void main() {
           member('m2', 'i1', modified: '2020-02-01T00:00:00Z'),
         ],
         institutions: {'i1': 'Chase'},
+        accounts: {
+          'm1': [account('a1', '1111', 'Sapphire')],
+          'm2': [account('a9', '1111', 'Sapphire')],
+        },
       );
       await run(client);
       expect(client.deleted, ['m1']);
@@ -192,17 +196,83 @@ void main() {
       expect(await count('cards'), 1);
       expect(await count('transactions'), 1);
     });
+
+    for (final (label, accounts) in [
+      (
+        'different accounts',
+        {
+          'm1': [account('a1', '1111', 'Personal')],
+          'm2': [account('b1', '2222', 'Business')],
+        },
+      ),
+      ('accounts that could not be read', <String, List<Object>>{}),
+    ]) {
+      test('two logins at one InstitutionID with $label both stay', () async {
+        await seedBank(mid: 'm1', iid: 'i1', name: 'Chase');
+        final db = await DatabaseHelper().database;
+        await db.insert('bank_connections', {
+          'user_institution_id': 'm2',
+          'user_id': userId,
+          'member_id': 'm2',
+          'institution_id': 'i1',
+          'institution_name': 'Chase',
+          'last_sync_status': 'failed',
+          'created_at': '2020-01-01 00:00:00',
+        });
+        final client = _FakeBankClient(
+          members: [
+            member('m1', 'i1', modified: '2020-01-01T00:00:00Z'),
+            member('m2', 'i1', modified: '2020-02-01T00:00:00Z'),
+          ],
+          institutions: {'i1': 'Chase'},
+          accounts: accounts,
+        );
+        await run(client);
+        expect(client.deleted, isEmpty);
+        expect(await connectionIds(), {'m1', 'm2'});
+        expect(await count('cards'), 1);
+      });
+    }
   });
 }
 
+/// One FDX account entry as `getMemberAccountsV3` returns it.
+Map<String, Object> account(String id, String last4, String name) => {
+  'depositAccount': {
+    'accountId': id,
+    'accountNumberDisplay': 'xxxx$last4',
+    'accountType': 'Credit_Card',
+    'nickname': name,
+  },
+};
+
 class _FakeBankClient extends BankClient {
-  _FakeBankClient({required this.members, this.institutions = const {}});
+  _FakeBankClient({
+    required this.members,
+    this.institutions = const {},
+    this.accounts = const {},
+  });
 
   final List<dynamic> members;
 
   /// InstitutionID → name. A missing id fails the lookup.
   final Map<String, String> institutions;
   final deleted = <String>[];
+
+  /// MemberID → its accounts. A missing member fails the read.
+  final Map<String, List<Object>> accounts;
+
+  @override
+  Future<List<dynamic>> getMemberAccountsV3({
+    required String customerId,
+    required String memberId,
+  }) async {
+    final a = accounts[memberId];
+    if (a == null) {
+      throw SophtronProtocolException(path: 'accounts', reason: 'failed');
+    }
+    return a;
+  }
 
   @override
   Future<String> resolveCustomerId(String uniqueId) async => 'c';

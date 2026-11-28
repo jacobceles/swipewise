@@ -431,21 +431,21 @@ class BankSyncEngine {
       );
     }
 
-    // Dedupe true duplicates only: re-linking the same institution leaves
-    // multiple Members with the SAME InstitutionID (and identical accounts).
-    // Keep the most-recently-modified per InstitutionID — local card ids are
-    // keyed by InstitutionID, so two members of one id would overwrite each
-    // other's cards. Members at different InstitutionIDs are separate logins
-    // and are all kept, even when their bank names match (two logins at
-    // "Chase" are not duplicates).
+    // Dedupe true duplicates only: a re-link of the SAME login leaves a second
+    // Member at the same InstitutionID with the same accounts. Two logins at
+    // one bank (personal + business) are different Members at the same
+    // InstitutionID too, so the id alone proves nothing: a member is a
+    // re-link only when its accounts match a newer member's exactly (see
+    // [_accountKeys]). Card ids are per account and `cards.member_id` scopes
+    // each login's writes, so separate logins coexist. Members at different
+    // InstitutionIDs are always kept, even when their bank names match.
     //
-    // The losers are also deleteMember'd at Sophtron so duplicates don't
-    // multiply sync work + history refreshes. Gated on firstSyncCompleted
-    // only (skip during reinstall recovery, when the local DB is empty by
-    // design). Safe even if the Members list is partial: we only delete
-    // same-InstitutionID duplicates of a member we actually see, keeping the
-    // most-recent — a unique bank is never deleted, and the just-linked member
-    // (most-recent) is the keeper.
+    // A re-link's older member is also deleteMember'd at Sophtron so it
+    // doesn't double sync work. Gated on firstSyncCompleted only (skip during
+    // reinstall recovery, when the local DB is empty by design). Safe even if
+    // the Members list is partial: only a member whose accounts match one we
+    // actually see is deleted, and the newest (just-linked) is the keeper.
+    // Accounts that can't be read never count as a match.
     final byInstitution = <String, List<_ResolvedMember>>{};
     for (final r in resolved) {
       (byInstitution[r.iid] ??= <_ResolvedMember>[]).add(r);
@@ -454,13 +454,27 @@ class BankSyncEngine {
     for (final group in byInstitution.values) {
       group.sort((a, b) => b.lastModified.compareTo(a.lastModified));
       keepers.add(group.first);
-      if (!firstSyncCompleted) continue;
+      if (group.length < 2) continue;
+      final keys = {
+        for (final r in group)
+          r.mid: await _accountKeys(client, customerId, r.mid),
+      };
+      final kept = [group.first];
       for (final dup in group.skip(1)) {
+        final dupKeys = keys[dup.mid];
+        final isRelink =
+            dupKeys != null && kept.any((k) => setEquals(keys[k.mid], dupKeys));
+        if (!isRelink) {
+          kept.add(dup);
+          keepers.add(dup);
+          continue;
+        }
+        if (!firstSyncCompleted) continue;
         try {
           await client.deleteMember(customerId: customerId, memberId: dup.mid);
           Log.i(
             'bank-sync',
-            'deduped duplicate member ${dup.mid} (institution ${dup.iid})',
+            'deduped re-linked member ${dup.mid} (institution ${dup.iid})',
           );
         } catch (e) {
           Log.w('bank-sync', 'dedupe deleteMember failed for ${dup.mid}: $e');
@@ -585,6 +599,36 @@ class BankSyncEngine {
       await memberPool.close();
       client.close();
     }
+  }
+
+  /// What identifies a login's accounts across re-links: type, last four and
+  /// the issuer's account name for each — not `accountId`, which Sophtron
+  /// issues per Member. Null when the accounts can't be read, are empty, or
+  /// any lacks a last four: never enough to call two Members the same login.
+  static Future<Set<String>?> _accountKeys(
+    BankClient client,
+    String customerId,
+    String memberId,
+  ) async {
+    final List<dynamic> raw;
+    try {
+      raw = await client.getMemberAccountsV3(
+        customerId: customerId,
+        memberId: memberId,
+      );
+    } catch (e) {
+      Log.w('bank-sync', 'dedupe: accounts unreadable for $memberId: $e');
+      return null;
+    }
+    final keys = <String>{};
+    for (final a in raw.map(BankFdxMapper.account)) {
+      final last = BankWriteRepository.lastFourFromAccountNumber(
+        a?.accountNumberDisplay,
+      );
+      if (a == null || last == null) return null;
+      keys.add('${a.accountType}|$last|${a.nickname}');
+    }
+    return keys.isEmpty ? null : keys;
   }
 
   /// True when the raw v2 Members list contains an entry whose MemberID
@@ -941,6 +985,7 @@ class BankSyncEngine {
       // only; other banks keep their prior state.
       final counts = await _repo.rebuildInstitution(
         userId: userId,
+        memberId: memberId,
         institutionId: institutionId,
         institutionName: instName,
         institutionLogo: instLogo,

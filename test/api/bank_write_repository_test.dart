@@ -61,8 +61,10 @@ void main() {
     required String institutionId,
     required List<BankAccount> accounts,
     required Map<String, List<BankTransaction>> txs,
+    String memberId = 'mem1',
   }) => repo.rebuildInstitution(
     userId: 'u1',
+    memberId: memberId,
     institutionId: institutionId,
     institutionName: 'Bank',
     institutionLogo: null,
@@ -340,6 +342,7 @@ void main() {
     // The same physical card now syncs in via Sophtron.
     await repo.rebuildInstitution(
       userId: 'u1',
+      memberId: 'mem1',
       institutionId: 'inst1',
       institutionName: 'Chase',
       institutionLogo: null,
@@ -578,4 +581,146 @@ void main() {
       );
     },
   );
+
+  group('two logins at one institution', () {
+    // Two Sophtron members (separate logins) at the same InstitutionID. Card
+    // ids are per account, so their cards can coexist; each member's sync,
+    // drop and disconnect must touch only the cards that member returned.
+    Future<void> connect(String mid) async {
+      final db = await DatabaseHelper().database;
+      await db.insert('bank_connections', {
+        'user_institution_id': mid,
+        'user_id': 'u1',
+        'member_id': mid,
+        'institution_id': 'inst1',
+        'created_at': '2020-01-01 00:00:00',
+      });
+    }
+
+    Future<List<String>> cardNames() async {
+      final db = await DatabaseHelper().database;
+      final rows = await db.query('cards', orderBy: 'name');
+      return [for (final r in rows) r['name'] as String];
+    }
+
+    Future<List<String>> txNames() async {
+      final db = await DatabaseHelper().database;
+      final rows = await db.query('transactions', orderBy: 'name');
+      return [for (final r in rows) r['name'] as String];
+    }
+
+    Future<void> syncBoth(BankWriteRepository repo) async {
+      await rebuild(
+        repo,
+        memberId: 'mA',
+        institutionId: 'inst1',
+        accounts: [acct('a1', last4: '1111', name: 'Personal')],
+        txs: {
+          'a1': [tx('A spend', 5, DateTime.utc(2026, 1, 1))],
+        },
+      );
+      await rebuild(
+        repo,
+        memberId: 'mB',
+        institutionId: 'inst1',
+        accounts: [acct('b1', last4: '2222', name: 'Business')],
+        txs: {
+          'b1': [tx('B spend', 7, DateTime.utc(2026, 1, 1))],
+        },
+      );
+    }
+
+    setUp(() async {
+      await seedUser('u1');
+      await connect('mA');
+      await connect('mB');
+    });
+
+    test('each member\'s sync keeps the other member\'s cards', () async {
+      final repo = BankWriteRepository(DatabaseHelper());
+      await syncBoth(repo);
+      await syncBoth(repo);
+      expect(await cardNames(), hasLength(2));
+      expect(await txNames(), ['A spend', 'B spend']);
+    });
+
+    test('a shared last four is not re-keyed across members', () async {
+      final repo = BankWriteRepository(DatabaseHelper());
+      await rebuild(
+        repo,
+        memberId: 'mA',
+        institutionId: 'inst1',
+        accounts: [acct('a1', last4: '1111', name: 'Personal')],
+        txs: {'a1': const []},
+      );
+      // B's different card happens to share A's last four.
+      await rebuild(
+        repo,
+        memberId: 'mB',
+        institutionId: 'inst1',
+        accounts: [acct('b1', last4: '1111', name: 'Business')],
+        txs: {'b1': const []},
+      );
+      expect(await cardNames(), hasLength(2));
+    });
+
+    test('dropping one member leaves the other member\'s cards and every '
+        'transaction', () async {
+      final repo = BankWriteRepository(DatabaseHelper());
+      await syncBoth(repo);
+      await repo.dropMissingInstitutions(
+        userId: 'u1',
+        keepInstitutionIds: const {'inst1'},
+        keepMemberIds: const {'mA'},
+      );
+      final db = await DatabaseHelper().database;
+      expect((await db.query('cards')).map((r) => r['member_id']), ['mA']);
+      // Automatic path: history is never deleted while the bank is linked.
+      expect(await txNames(), ['A spend', 'B spend']);
+    });
+
+    test('disconnecting one member removes only that member\'s data', () async {
+      final repo = BankWriteRepository(DatabaseHelper());
+      await syncBoth(repo);
+      await repo.deleteMemberData(userId: 'u1', userInstitutionId: 'mB');
+      final db = await DatabaseHelper().database;
+      expect((await db.query('cards')).map((r) => r['member_id']), ['mA']);
+      expect(await txNames(), ['A spend']);
+      expect((await db.query('bank_connections')).map((r) => r['member_id']), [
+        'mA',
+      ]);
+    });
+
+    test('a re-link takes over the cards a gone member left', () async {
+      // mOld was replaced by mNew (same login, re-linked); mOld's connection
+      // row is gone. mNew's sync must still clear mOld's card that the bank
+      // no longer returns, as an institution-wide rebuild used to.
+      final repo = BankWriteRepository(DatabaseHelper());
+      final db = await DatabaseHelper().database;
+      await db.delete('bank_connections');
+      await connect('mNew');
+      await rebuild(
+        repo,
+        memberId: 'mOld',
+        institutionId: 'inst1',
+        accounts: [
+          acct('a1', last4: '1111', name: 'Kept'),
+          acct('a2', last4: '3333', name: 'Closed'),
+        ],
+        txs: {
+          'a1': [tx('Old spend', 5, DateTime.utc(2025, 1, 1))],
+        },
+      );
+      await rebuild(
+        repo,
+        memberId: 'mNew',
+        institutionId: 'inst1',
+        accounts: [acct('a1', last4: '1111', name: 'Kept')],
+        txs: {'a1': const []},
+      );
+      expect(await cardNames(), ['Kept']);
+      expect((await db.query('cards')).single['member_id'], 'mNew');
+      expect(await txNames(), ['Old spend']);
+    });
+  });
 }
