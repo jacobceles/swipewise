@@ -26,6 +26,21 @@ const List<String> kUserScopedTables = [
   'rotating_activations',
 ];
 
+/// The database on disk was written by a newer build (schema
+/// [storedVersion] > [appVersion]), e.g. an older APK side-loaded over a newer
+/// one. Opening is refused so the wallet isn't misread or wiped.
+class DatabaseDowngradeException implements Exception {
+  const DatabaseDowngradeException(this.storedVersion, this.appVersion);
+
+  final int storedVersion;
+  final int appVersion;
+
+  @override
+  String toString() =>
+      'DatabaseDowngradeException: stored schema v$storedVersion is newer '
+      'than this build (v$appVersion)';
+}
+
 /// Owns the sqflite handle and both schema paths: the `_onCreate` pass for
 /// fresh installs and the `_onUpgrade` migration chain for existing ones.
 ///
@@ -128,6 +143,19 @@ class DatabaseHelper {
     Duration(seconds: 2),
   ];
 
+  /// `onDowngrade` for the app's open: the stored schema is newer than this
+  /// build understands, so refuse rather than misread or wipe it.
+  static Future<void> refuseDowngrade(
+    Database db,
+    int oldVersion,
+    int newVersion,
+  ) => throw DatabaseDowngradeException(oldVersion, newVersion);
+
+  /// Deletes the database file. Only for the launch gate's explicit "Reset app
+  /// data", the one way past a [DatabaseDowngradeException].
+  static Future<void> deleteDatabaseFile() async =>
+      deleteDatabase(join(await getDatabasesPath(), 'swipewise.db'));
+
   /// Opens the database, retrying a lost startup race rather than dying.
   ///
   /// sqflite only wraps the version check in `BEGIN EXCLUSIVE` when the stored
@@ -168,12 +196,11 @@ class DatabaseHelper {
             onCreate: _onCreate,
             onUpgrade: _onUpgrade,
             onOpen: _onOpen,
-            // Internal testers can side-load an older build over a newer DB.
-            // sqflite's default onDowngrade throws (hard crash on open);
-            // Delete-and-recreate wipes the local wallet as well as the catalog
-            // and bank data. Use a disposable test copy for downgrade testing;
-            // never downgrade an owner's wallet to compare builds.
-            onDowngrade: onDatabaseDowngradeDelete,
+            // An older build side-loaded over a newer DB. Refused with a
+            // typed error that the launch gate (main.dart) shows, with an
+            // explicit "Reset app data" choice — never a silent wipe of the
+            // wallet, which lives only on this device.
+            onDowngrade: refuseDowngrade,
             rollbackActiveTransactionOnOpen: false,
           ),
         );

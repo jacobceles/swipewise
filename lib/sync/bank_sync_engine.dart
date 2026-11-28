@@ -44,9 +44,11 @@ const int _kAccountPoolWidth = 4;
 /// transient 404 isn't re-issued for every subsequent member with the
 /// same institutionId.
 class BankSyncEngine {
-  BankSyncEngine(this._repo);
+  /// [_client] is a test seam; production builds a fresh [BankClient] per run.
+  BankSyncEngine(this._repo, [@visibleForTesting this._client]);
 
   final DataRepository _repo;
+  final BankClient? _client;
 
   /// Cap on the post-createMember `getMembersV2` retry-until-stable loop.
   /// 30s comfortably covers Sophtron's typical Customer-index propagation
@@ -160,7 +162,7 @@ class BankSyncEngine {
     /// and therefore syncs fewer banks than the user expects.
     String? waitForMemberId,
   }) async {
-    final client = BankClient();
+    final client = _client ?? BankClient();
     onProgress?.call(const SyncStarted());
 
     // Snapshot existing connections — used as fallback when v1
@@ -360,18 +362,25 @@ class BankSyncEngine {
     // Hydrate each Member with institution metadata. Null-cached so a
     // transient v1 outage doesn't re-issue requests for the same id
     // for every duplicate Member.
+    //
+    // `listingComplete` goes false on any entry we can't fully resolve (a
+    // malformed entry, or a failed lookup with no stored name). The drop pass
+    // below only trusts a complete listing: a member we couldn't resolve is
+    // still a live bank, and dropping by its absence would wipe its data.
     final instCache = <String, _InstLookup>{};
     final resolved = <_ResolvedMember>[];
+    var listingComplete = true;
     for (final m in members) {
-      if (m is! Map) continue;
-      final mid = (m['MemberID'] ?? m['ID'] ?? m['id'])?.toString();
-      final iid = m['InstitutionID']?.toString();
-      if (mid == null ||
-          mid.isEmpty ||
-          iid == null ||
-          iid == _kSandboxInstitutionId) {
+      final mid = m is Map
+          ? (m['MemberID'] ?? m['ID'] ?? m['id'])?.toString()
+          : null;
+      final iid = m is Map ? m['InstitutionID']?.toString() : null;
+      if (m is! Map || mid == null || mid.isEmpty || iid == null) {
+        Log.w('bank-sync', 'malformed member entry: $m');
+        listingComplete = false;
         continue;
       }
+      if (iid == _kSandboxInstitutionId) continue;
       // Skip Members we just deleted at Sophtron in the orphan pass above.
       if (cleanedUpMids.contains(mid)) continue;
       _InstLookup lookup;
@@ -403,6 +412,7 @@ class BankSyncEngine {
           'bank-sync',
           'skipping member $mid: no institution name from v1 or stored.',
         );
+        listingComplete = false;
         continue;
       }
       await _repo.upsertInstitutionCache(
@@ -421,63 +431,53 @@ class BankSyncEngine {
       );
     }
 
-    // Name-dedup: collapse multi-InstitutionID issuers (Chase + Chase
-    // Bank + Chase Credit Cards) to the most-recently-modified Member.
-    final byName = <String, int>{};
-    for (var i = 0; i < resolved.length; i++) {
-      final r = resolved[i];
-      final key = _normalizeBankKey(r.name);
-      final existing = byName[key];
-      if (existing == null) {
-        byName[key] = i;
-      } else if (r.lastModified.compareTo(resolved[existing].lastModified) >
-          0) {
-        byName[key] = i;
-      }
-    }
-    Log.i('bank-sync', 'name-dedup: ${resolved.length} → ${byName.length}');
-
-    // Auto-dedupe duplicate links: re-linking the same institution leaves
+    // Dedupe true duplicates only: re-linking the same institution leaves
     // multiple Members with the SAME InstitutionID (and identical accounts).
-    // Keep the most-recently-modified per InstitutionID and deleteMember the
-    // rest at Sophtron so duplicates don't multiply sync work + history
-    // refreshes. Gated on firstSyncCompleted only (skip during reinstall
-    // recovery, when the local DB is empty by design). Safe even if the
-    // Members list is partial: we only delete same-InstitutionID duplicates of
-    // a member we actually see, keeping the most-recent — a unique bank is
-    // never deleted, and the just-linked member (most-recent) is the keeper.
-    if (firstSyncCompleted) {
-      final byInstitution = <String, List<_ResolvedMember>>{};
-      for (final r in resolved) {
-        (byInstitution[r.iid] ??= <_ResolvedMember>[]).add(r);
-      }
-      for (final group in byInstitution.values) {
-        if (group.length < 2) continue;
-        group.sort((a, b) => b.lastModified.compareTo(a.lastModified));
-        for (final dup in group.skip(1)) {
-          try {
-            await client.deleteMember(
-              customerId: customerId,
-              memberId: dup.mid,
-            );
-            Log.i(
-              'bank-sync',
-              'deduped duplicate member ${dup.mid} (institution ${dup.iid})',
-            );
-          } catch (e) {
-            Log.w('bank-sync', 'dedupe deleteMember failed for ${dup.mid}: $e');
-          }
+    // Keep the most-recently-modified per InstitutionID — local card ids are
+    // keyed by InstitutionID, so two members of one id would overwrite each
+    // other's cards. Members at different InstitutionIDs are separate logins
+    // and are all kept, even when their bank names match (two logins at
+    // "Chase" are not duplicates).
+    //
+    // The losers are also deleteMember'd at Sophtron so duplicates don't
+    // multiply sync work + history refreshes. Gated on firstSyncCompleted
+    // only (skip during reinstall recovery, when the local DB is empty by
+    // design). Safe even if the Members list is partial: we only delete
+    // same-InstitutionID duplicates of a member we actually see, keeping the
+    // most-recent — a unique bank is never deleted, and the just-linked member
+    // (most-recent) is the keeper.
+    final byInstitution = <String, List<_ResolvedMember>>{};
+    for (final r in resolved) {
+      (byInstitution[r.iid] ??= <_ResolvedMember>[]).add(r);
+    }
+    final keepers = <_ResolvedMember>[];
+    for (final group in byInstitution.values) {
+      group.sort((a, b) => b.lastModified.compareTo(a.lastModified));
+      keepers.add(group.first);
+      if (!firstSyncCompleted) continue;
+      for (final dup in group.skip(1)) {
+        try {
+          await client.deleteMember(customerId: customerId, memberId: dup.mid);
+          Log.i(
+            'bank-sync',
+            'deduped duplicate member ${dup.mid} (institution ${dup.iid})',
+          );
+        } catch (e) {
+          Log.w('bank-sync', 'dedupe deleteMember failed for ${dup.mid}: $e');
         }
       }
     }
+    Log.i(
+      'bank-sync',
+      'institution-dedup: ${resolved.length} → ${keepers.length}',
+    );
 
     // Persist connection rows up front. Each per-institution rebuild
     // writes the rest. Done before fan-out so the Cards screen has the
     // bank-section scaffolding to render even while we're still pulling
     // accounts/txs.
     final keepInstitutionIds = <String>{};
-    for (final idx in byName.values) {
-      final r = resolved[idx];
+    for (final r in keepers) {
       keepInstitutionIds.add(r.iid);
       final cleanName = r.name.replaceAll(RegExp(r'\s+'), ' ').trim();
       await _repo.upsertConnection(
@@ -500,21 +500,24 @@ class BankSyncEngine {
     // a possibly-partial Members list as authoritative for deletes
     // would wipe perfectly-good local rows for banks the v2 index just
     // hasn't re-listed yet. The next sync, once the window closes,
-    // runs a normal drop pass.
+    // runs a normal drop pass. Skipped too when any listed member couldn't
+    // be resolved (`listingComplete`): it is still a live bank.
     if (inPostMutationWindow) {
       Log.i(
         'bank-sync',
         'skipping drop pass — inside post-mutation window '
             '(Sophtron Members list may be partial)',
       );
+    } else if (!listingComplete) {
+      Log.w(
+        'bank-sync',
+        'skipping drop pass — a listed member could not be resolved',
+      );
     } else {
-      final keepMemberIds = byName.values
-          .map((idx) => resolved[idx].mid)
-          .toSet();
       await _repo.dropMissingInstitutions(
         userId: userId,
         keepInstitutionIds: keepInstitutionIds,
-        keepMemberIds: keepMemberIds,
+        keepMemberIds: {for (final r in keepers) r.mid},
       );
     }
 
@@ -525,7 +528,7 @@ class BankSyncEngine {
     );
 
     // Progress denominator = the member connections we actually fan out over,
-    // NOT the name-deduped count. Inside the post-mutation window the drop pass
+    // NOT the deduped count. Inside the post-mutation window the drop pass
     // is skipped, so `connections` can still include a duplicate link that the
     // deduped count collapsed — emitting the deduped count here is what made
     // the banner read an impossible "6 of 5 banks". This always matches the
@@ -1465,20 +1468,4 @@ class BankSyncResult {
   final int cardCount;
   final int txCount;
   final List<String> errors;
-}
-
-/// Reduces an institution display name to a comparison key. Strips
-/// runs of whitespace and common issuer suffixes that vary across the
-/// same underlying issuer's `InstitutionID`s.
-String _normalizeBankKey(String raw) {
-  var s = raw.toLowerCase();
-  s = s.replaceAll(RegExp(r'\s+'), ' ').trim();
-  s = s.replaceAll(
-    RegExp(
-      r'\s+(bank|credit cards?|card services|na|n\.a\.|usa)$',
-      caseSensitive: false,
-    ),
-    '',
-  );
-  return s.trim();
 }

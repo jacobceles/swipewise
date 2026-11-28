@@ -387,9 +387,16 @@ void main() {
     },
   );
 
-  test('a backup written before muted stores existed still restores', () async {
-    // Older payload: no `mutedMerchants` key at all. Additive change, so this
-    // must degrade to "no mutes" rather than throwing.
+  test('a backup written before muted stores existed still restores, and '
+      'leaves the mutes on this phone alone', () async {
+    // Older payload: no `mutedMerchants` key at all. It says nothing about
+    // mutes, so restoring it must neither throw nor wipe the local list.
+    final db = await DatabaseHelper().database;
+    await db.insert('muted_merchants', {
+      'merchant_id': 'place-local',
+      'name': 'Local',
+      'muted_at': 1,
+    });
     final snapshot = WalletSnapshot.fromJson({
       'schemaVersion': 1,
       'capturedAt': '2026-01-01T00:00:00.000Z',
@@ -401,11 +408,33 @@ void main() {
       'settings': const {},
     });
 
-    expect(snapshot.mutedMerchants, isEmpty);
     await WalletBackupRepository().apply(snapshot, userId: userId);
 
-    final db = await DatabaseHelper().database;
     expect((await db.query('cards')).single['name'], 'Sapphire');
+    expect(
+      (await db.query('muted_merchants')).single['merchant_id'],
+      'place-local',
+    );
+  });
+
+  test('a backup with an empty mute list does clear local mutes', () async {
+    final db = await DatabaseHelper().database;
+    await db.insert('muted_merchants', {
+      'merchant_id': 'place-local',
+      'name': 'Local',
+      'muted_at': 1,
+    });
+    final snapshot = WalletSnapshot.fromJson({
+      'schemaVersion': 1,
+      'capturedAt': '2026-01-01T00:00:00.000Z',
+      'cards': const [],
+      'cardOverrides': const [],
+      'cardLinks': const [],
+      'settings': const {},
+      'mutedMerchants': const [],
+    });
+    await WalletBackupRepository().apply(snapshot, userId: userId);
+    expect(await db.query('muted_merchants'), isEmpty);
   });
 
   test('isWalletEmpty is what gates automatic restore', () async {

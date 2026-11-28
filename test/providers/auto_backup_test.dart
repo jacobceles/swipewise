@@ -250,6 +250,28 @@ void main() {
     },
   );
 
+  test('a backup from a newer, incompatible build is not applied', () async {
+    await addCard('local');
+    client.stored = WalletSnapshot(
+      schemaVersion: WalletSnapshot.currentSchemaVersion + 1,
+      capturedAt: DateTime.utc(2026),
+      cards: const [
+        {'id': 'remote', 'source': 'manual', 'name': 'remote'},
+      ],
+      cardOverrides: const [],
+      cardLinks: const [],
+      settings: const {},
+    );
+    expect(
+      await container().read(walletBackupControllerProvider).restoreNow(),
+      RestoreOutcome.needsAppUpdate,
+    );
+    expect(
+      (await (await DatabaseHelper().database).query('cards')).single['id'],
+      'local',
+    );
+  });
+
   test('auto restore never overwrites a nonempty wallet', () async {
     await addCard('local');
     client.stored = _snapshot(['remote']);

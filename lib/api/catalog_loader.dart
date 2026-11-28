@@ -102,7 +102,7 @@ class CatalogLoader {
       remoteData = await _fetchRemote();
     }
 
-    final Map<String, dynamic> data;
+    Map<String, dynamic> data;
     if (remoteData != null) {
       data = remoteData;
     } else {
@@ -150,7 +150,21 @@ class CatalogLoader {
           reason: 'catalog_load_failed',
           fatal: false,
         );
-        return CatalogLoadResult.error;
+        // A fresh install has no catalog yet, so an unreadable cache must not
+        // leave it empty: fall back to the bundled floor. With a catalog
+        // already loaded, keep it rather than replace it with an older bundle.
+        final bundled = loaded == 0 && cached != null
+            ? await _loadBundledCatalog()
+            : null;
+        if (bundled == null) return CatalogLoadResult.error;
+        // Not the cache's contents, so its version must not be recorded below.
+        cached = null;
+        try {
+          data = await compute(_decode, bundled);
+        } catch (e) {
+          Log.w('catalog', 'failed to fall back to bundled catalog', e);
+          return CatalogLoadResult.error;
+        }
       }
     }
 

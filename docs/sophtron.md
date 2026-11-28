@@ -145,7 +145,7 @@ flowchart TD
   B --> C["settle: wait for waitForMemberId<br/>(post-add propagation window)"]
   C --> D["orphan cleanup (only after first sync)"]
   D --> E["hydrate institution name/logo (v1 lookup, null-cached)"]
-  E --> F["dedup by bank name + auto-delete duplicate Members (same InstitutionID)<br/>· persist connection rows"]
+  E --> F["dedup Members by InstitutionID (auto-delete duplicates)<br/>· persist connection rows"]
   F --> G["per-Member fan-out, Pool(4)"]
   G --> G2["re-scrape: trigger refresh job + poll<br/>(throttled; MFA/timeout → read last snapshot)"]
   G2 --> H["per-account fan-out, Pool(4): fetch transactions"]
@@ -163,8 +163,14 @@ Key behaviors:
   good local rows.
 - **Orphan cleanup** is gated on `firstSyncCompleted` — on a fresh install the local DB is
   empty by design, so without the gate every Member would look orphaned.
-- **Name dedup** collapses an issuer that appears under multiple institution ids ("Chase",
-  "Chase Bank") to the most-recently-modified Member (this picks which Member to *read*).
+- **Drop pass only on a complete listing** — a bank missing from the Members list loses its
+  connection, cards and transactions, so the pass is skipped when the list can't be trusted:
+  inside the post-mutation window, or when any listed member couldn't be resolved (malformed
+  entry, or institution lookup failed with no stored name). An empty `getMembersV2` body is a
+  protocol error, never "no banks"; only a real `[]` drops everything.
+- **No name dedup** — members at different `InstitutionID`s are separate logins and all sync,
+  even when their bank names match. (A name collapse used to keep only the newest "Chase" /
+  "Chase Bank" / "Chase Credit Cards" member, dropping the other login's data every sync.)
 - **Refresh-on-sync (re-scrape)** — before reading a member, the engine triggers a standard
   `aggregate` refresh **job** and polls briefly for completion (`_refreshMemberIfDue`), so
   the v3 reads return current data instead of replaying the last job's snapshot. Best-effort:
@@ -208,7 +214,7 @@ Key behaviors:
   `InstitutionID`** (and identical accounts). The engine keeps the most-recently-modified per
   `InstitutionID` and `deleteMember`s the rest at Sophtron, so duplicates don't multiply
   scrape/refresh work. Gated like orphan cleanup (post-first-sync, outside the post-mutation
-  window); never deletes a name-dedup winner.
+  window). Only the newest per `InstitutionID` is synced locally (card ids are keyed by it).
 - Per-member status (`ok`/`failed`) lands on `bank_connections`; transient errors (5xx/408/
   429/timeout) preserve the prior status (retried implicitly next sync) rather than showing
   a red ✗.

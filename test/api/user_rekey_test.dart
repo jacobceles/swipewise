@@ -404,6 +404,66 @@ END
     },
   );
 
+  test('sign-out leaves no rows in any user or location table', () async {
+    // Device-global tables allowed to keep rows across accounts: the public
+    // rewards catalog and service health. Anything else — a new table
+    // included — must be emptied by sign-out (or hold only the new guest's
+    // rows), so a table nobody remembered fails here instead of leaking.
+    const deviceGlobal = {
+      'point_systems',
+      'card_products',
+      'reward_rules',
+      'reward_rule_exclusions',
+      'product_perks',
+      'bonus_selection_groups',
+      'categories',
+      'api_circuit_breakers',
+    };
+    final db = await DatabaseHelper().database;
+    final tables = [
+      for (final r in await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name NOT LIKE 'sqlite_%' AND name != 'android_metadata'",
+      ))
+        r['name'] as String,
+    ];
+    // Seed every table; FKs off so catalog rows needn't reference each other.
+    await db.execute('PRAGMA foreign_keys = OFF');
+    await db.insert('users', {'id': 'uid-bbbb', 'identifier': 'Account'});
+    for (final table in tables.where((t) => t != 'users')) {
+      final columns = await db.rawQuery('PRAGMA table_info($table)');
+      final scoped = columns.any((c) => c['name'] == 'user_id');
+      await db.insert(
+        table,
+        await _minimalRow(db, table, scoped ? 'uid-bbbb' : null),
+      );
+    }
+    await db.execute('PRAGMA foreign_keys = ON');
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final auth = container.read(authProvider.notifier);
+    await auth.checkStatus();
+    await pumpEventQueue();
+    await auth.logout();
+    final guest = container.read(authProvider).userId!;
+
+    for (final table in tables.where((t) => !deviceGlobal.contains(t))) {
+      final columns = await db.rawQuery('PRAGMA table_info($table)');
+      final owner = table == 'users'
+          ? 'id'
+          : columns.any((c) => c['name'] == 'user_id')
+          ? 'user_id'
+          : null;
+      final leftover = await db.query(
+        table,
+        where: owner == null ? null : '$owner != ?',
+        whereArgs: owner == null ? null : [guest],
+      );
+      expect(leftover, isEmpty, reason: '$table kept rows past sign-out');
+    }
+  });
+
   test(
     'logout waits for a pending restore and discards its old response',
     () async {

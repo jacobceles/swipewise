@@ -29,11 +29,13 @@ class WalletSnapshot {
     required this.cardLinks,
     required this.settings,
     this.mutedMerchants = const [],
+    this.hasMutedMerchants = true,
   });
 
   /// Bumped when the shape changes incompatibly. The service stores it
   /// alongside the payload so a newer app can recognise an older backup
-  /// instead of misreading it.
+  /// instead of misreading it, and an older app refuses to restore a newer
+  /// one (`RestoreOutcome.needsAppUpdate`).
   static const int currentSchemaVersion = 1;
 
   final int schemaVersion;
@@ -51,6 +53,11 @@ class WalletSnapshot {
   /// that already travel, and a new phone that starts alerting for every store
   /// they had silenced reads as a bug, not as a scoping decision.
   final List<Map<String, Object?>> mutedMerchants;
+
+  /// False for a backup written before muted stores were carried: it says
+  /// nothing about mutes, so restoring it leaves this phone's list alone
+  /// rather than wiping it.
+  final bool hasMutedMerchants;
 
   /// Nothing worth restoring. Used to decide that a pulled backup should not
   /// overwrite a populated device with emptiness.
@@ -103,10 +110,10 @@ class WalletSnapshot {
       cards: rows('cards'),
       cardOverrides: rows('cardOverrides'),
       cardLinks: rows('cardLinks'),
-      // Absent in backups written before muted stores were carried. Defaults
-      // to empty, so an older snapshot restores without them rather than
-      // failing — additive, which is why schemaVersion does not move.
+      // Absent in backups written before muted stores were carried. Additive,
+      // which is why schemaVersion does not move; see [hasMutedMerchants].
       mutedMerchants: rows('mutedMerchants'),
+      hasMutedMerchants: json.containsKey('mutedMerchants'),
       settings: ((json['settings'] as Map?) ?? {}).map(
         (k, v) => MapEntry(k.toString(), v?.toString() ?? ''),
       ),
@@ -312,14 +319,17 @@ class WalletBackupRepository {
       await insertAll('card_links', snapshot.cardLinks, linkCols);
 
       // Device-global, so the delete is unfiltered — there is no user whose
-      // mutes these are, only this device's. Replaced wholesale like the rest.
-      await txn.delete('muted_merchants');
-      await insertAll(
-        'muted_merchants',
-        snapshot.mutedMerchants,
-        mutedCols,
-        scoped: false,
-      );
+      // mutes these are, only this device's. Replaced wholesale like the rest,
+      // unless the backup predates mutes and so carries no list at all.
+      if (snapshot.hasMutedMerchants) {
+        await txn.delete('muted_merchants');
+        await insertAll(
+          'muted_merchants',
+          snapshot.mutedMerchants,
+          mutedCols,
+          scoped: false,
+        );
+      }
 
       // Filtered again on the way in. The payload arrives over the network,
       // so it is untrusted input: without this, a stale or tampered backup
