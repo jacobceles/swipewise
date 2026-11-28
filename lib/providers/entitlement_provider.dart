@@ -50,17 +50,22 @@ class ProEntitlementNotifier extends Notifier<bool> {
     return BuildConfig.proSeed;
   }
 
+  /// The rebuild on a user change keeps this notifier mounted, so an answer
+  /// for the previous user can land after the switch. Every await re-checks.
+  bool _stillCurrent(String userId) =>
+      ref.mounted && ref.read(authProvider).userId == userId;
+
   Future<void> _load(String userId) async {
     final cached = await _settings.getProCached(userId);
-    if (!ref.mounted) return;
+    if (!_stillCurrent(userId)) return;
     if (cached && !state) state = true;
 
     final answer = await ref.read(entitlementClientProvider).isPro();
-    if (!ref.mounted || answer == null) {
+    if (!_stillCurrent(userId) || answer == null) {
       return; // couldn't find out — keep cache
     }
     await _settings.setProCached(userId, answer);
-    if (!ref.mounted) return;
+    if (!_stillCurrent(userId)) return;
     if (state != (answer || BuildConfig.proSeed)) {
       state = answer || BuildConfig.proSeed;
     }

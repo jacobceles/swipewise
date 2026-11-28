@@ -1,0 +1,79 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:swipewise/api/data_repository.dart';
+import 'package:swipewise/api/database_helper.dart';
+import 'package:swipewise/api/entitlement_client.dart';
+import 'package:swipewise/api/settings_repository.dart';
+import 'package:swipewise/providers/auth_provider.dart';
+import 'package:swipewise/providers/entitlement_provider.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  sqfliteFfiInit();
+
+  setUp(() async {
+    DatabaseHelper.setTestDatabaseFactory(
+      () => databaseFactoryFfi.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          onCreate: (db, _) => DatabaseHelper.bootstrapSchema(db),
+          version: 1,
+        ),
+      ),
+    );
+    final db = await DatabaseHelper().database;
+    await db.insert('users', {'id': 'a', 'identifier': 'A'});
+    await db.insert('users', {'id': 'b', 'identifier': 'B'});
+  });
+
+  tearDown(() async {
+    await (await DatabaseHelper().database).close();
+    DatabaseHelper.setTestDatabaseFactory(null);
+  });
+
+  test(
+    "a late answer for the previous user is neither shown nor cached",
+    () async {
+      final answer = Completer<bool?>();
+      final container = ProviderContainer(
+        overrides: [
+          authProvider.overrideWith(_Auth.new),
+          entitlementClientProvider.overrideWithValue(_Client(answer.future)),
+        ],
+      );
+      addTearDown(container.dispose);
+      final sub = container.listen(proEntitlementProvider, (_, _) {});
+      addTearDown(sub.close);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      // The user switches while user A's answer is still in flight.
+      (container.read(authProvider.notifier) as _Auth).switchTo('b');
+      answer.complete(true);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      final settings = SettingsRepository(DataRepository());
+      expect(container.read(proEntitlementProvider), isFalse);
+      expect(await settings.getProCached('a'), isFalse);
+    },
+  );
+}
+
+class _Auth extends AuthNotifier {
+  @override
+  AuthState build() => AuthState(isLoggedIn: true, userId: 'a');
+
+  void switchTo(String id) => state = AuthState(isLoggedIn: true, userId: id);
+}
+
+class _Client extends EntitlementClient {
+  _Client(this._first);
+  final Future<bool?> _first;
+  var _calls = 0;
+
+  /// The first call is user A's slow answer; later calls (user B) say "free".
+  @override
+  Future<bool?> isPro() => _calls++ == 0 ? _first : Future.value(false);
+}
