@@ -689,13 +689,16 @@ class DatabaseHelper {
     // Also v24: `users.bank_customer_id` (vestigial) is dropped by a table
     // rebuild — see [_dropUsersBankCustomerId].
     //
-    // Also v24: drop two tables nothing reads: `categories` (never written)
-    // and `merchant_tile_cache` (replaced by `merchant_search_cache` in v22).
-    // Their indexes go with them.
+    // Also v24: drop tables nothing reads: `categories` (never written),
+    // `merchant_tile_cache` (replaced by `merchant_search_cache` in v22), and
+    // `active_geofences` / `boundary_geofence` (never written; fence state
+    // lives natively in `GeofenceMetadataStore`). Their indexes go with them.
     if (oldVersion < 24 && newVersion >= 24) {
       await db.execute('DROP TABLE IF EXISTS sync_state');
       await db.execute('DROP TABLE IF EXISTS categories');
       await db.execute('DROP TABLE IF EXISTS merchant_tile_cache');
+      await db.execute('DROP TABLE IF EXISTS active_geofences');
+      await db.execute('DROP TABLE IF EXISTS boundary_geofence');
       await _dropUsersBankCustomerId(db);
       await db.execute(_createCatalogStateSql);
       final hasSettings = (await db.rawQuery(
@@ -1097,37 +1100,6 @@ class DatabaseHelper {
     ''');
 
     await db.execute(_createMerchantSearchCacheSql);
-
-    // Currently-registered merchant geofences. Receiver reads merchant from here on dwell.
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS active_geofences (
-        geofence_id TEXT PRIMARY KEY,
-        merchant_id TEXT NOT NULL,
-        name TEXT NOT NULL,
-        category TEXT,
-        lat REAL NOT NULL,
-        lng REAL NOT NULL,
-        radius_m INTEGER NOT NULL,
-        dwell_seconds INTEGER NOT NULL,
-        registered_at INTEGER NOT NULL
-      )
-    ''');
-
-    await db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_active_geofences_merchant ON active_geofences(merchant_id)',
-    );
-
-    // Single-row table holding the boundary tripwire geofence.
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS boundary_geofence (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        geofence_id TEXT NOT NULL,
-        center_lat REAL NOT NULL,
-        center_lng REAL NOT NULL,
-        radius_m INTEGER NOT NULL,
-        registered_at INTEGER NOT NULL
-      )
-    ''');
 
     // Per-merchant cooldown (e.g. don't re-notify the same Kohl's for 6h).
     await db.execute('''

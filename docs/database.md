@@ -95,16 +95,15 @@ the same stable id reappears. A user's card reaches its rewards/perks through it
 | Table | Purpose |
 |---|---|
 | `merchant_search_cache` | Google Places results per grid cell and query, with the circle each search covered (`TileCache`); disposable |
-| `active_geofences` | **vestigial** — created by the schema, never read or written (see below) |
-| `boundary_geofence` | **vestigial** — created by the schema, never read or written (`CHECK id = 1`) |
 | `merchant_notification_cooldown` | per-merchant notify throttle (6h) |
 | `category_notification_cooldown` | per-category notify throttle (30 min) |
 
-Geofence state is **not** in SQLite, despite the two table names above. Registered fences live
+Geofence state is **not** in SQLite. Registered fences live
 in the OS via `GeofencingClient`, and their metadata (merchant options, geometry, dwell
 seconds) is JSON in Android SharedPreferences — see `GeofenceMetadataStore.kt`. The only
-trace in this database is `settings.geofence_last_register` (`lat,lng,timestamp`). Don't go
-looking in `active_geofences` for what fired; it is always empty.
+trace in this database is `settings.geofence_last_register` (`lat,lng,timestamp`). The
+`active_geofences` / `boundary_geofence` tables older builds created (never written) are
+dropped in v24.
 
 See [nearby.md](nearby.md).
 

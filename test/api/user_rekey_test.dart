@@ -277,8 +277,6 @@ END
         'muted_merchants',
         'store_picks',
         'user_bonus_selections',
-        'active_geofences',
-        'boundary_geofence',
         'merchant_notification_cooldown',
         'category_notification_cooldown',
       ];

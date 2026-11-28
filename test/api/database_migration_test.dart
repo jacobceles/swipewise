@@ -887,6 +887,8 @@ void main() {
       expect(tables, isNot(contains('sync_state')));
       expect(tables, isNot(contains('categories')));
       expect(tables, isNot(contains('merchant_tile_cache')));
+      expect(tables, isNot(contains('active_geofences')));
+      expect(tables, isNot(contains('boundary_geofence')));
 
       // Nor does a fresh install create them.
       final fresh = await _openDatabase(
@@ -901,6 +903,8 @@ void main() {
       )).map((r) => r['name']).toSet();
       expect(freshTables, isNot(contains('categories')));
       expect(freshTables, isNot(contains('merchant_tile_cache')));
+      expect(freshTables, isNot(contains('active_geofences')));
+      expect(freshTables, isNot(contains('boundary_geofence')));
       await fresh.close();
     },
   );

@@ -479,7 +479,8 @@ class GeofenceManager {
         .clamp(boundaryMinM.toDouble(), boundaryMaxM.toDouble())
         .round();
     // Privacy: the boundary center is the user's position when geofences
-    // were registered, and it gets persisted in `boundary_geofence`. Round
+    // were registered, and native code persists it (`GeofenceMetadataStore`,
+    // SharedPreferences). Round
     // it to ~110 m before storing; the error is small against the radius and
     // keeps a precise fix off disk. (The radius above is computed from the
     // full-precision center.)
