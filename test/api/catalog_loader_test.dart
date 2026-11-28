@@ -6,12 +6,16 @@ import 'package:firebase_core_platform_interface/test.dart';
 // ignore: depend_on_referenced_packages
 import 'package:firebase_crashlytics_platform_interface/test.dart';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:swipewise/api/catalog_loader.dart';
 import 'package:swipewise/api/catalog_repository.dart';
 import 'package:swipewise/api/database_helper.dart';
 import 'package:swipewise/api/remote_asset_service.dart';
+import 'package:swipewise/providers/auth_provider.dart';
+import 'package:swipewise/providers/data_providers.dart';
+import 'package:swipewise/providers/settings_provider.dart';
 
 /// Pins the catalog hydration (B2). Opens an in-memory DB with
 /// `foreign_keys = ON`, runs the catalog JSON through `CatalogLoader`, and
@@ -225,6 +229,75 @@ void main() {
     expect(counts['card_products'], greaterThan(0));
   });
 
+  /// The shipped floor with a newer dataVersion, as R2 would serve it.
+  Map<String, dynamic> newerThanFloor() {
+    final data =
+        jsonDecode(File('assets/catalog/free.json').readAsStringSync())
+            as Map<String, dynamic>;
+    data['dataVersion'] = (data['dataVersion'] as num).toInt() + 1;
+    return data;
+  }
+
+  group('background refresh after a fresh install', () {
+    test('only a fresh install with no cache asks for one', () async {
+      await seedUser('u1');
+      final l = CatalogLoader(remote: _MissingCatalogService());
+      await l.hydrateIfNeeded();
+      expect(l.remoteRefreshDue, isTrue);
+      await l.hydrateIfNeeded();
+      expect(l.remoteRefreshDue, isFalse);
+    });
+
+    test('a failure is reported non-fatally, never thrown', () async {
+      await seedUser('u1');
+      final data = newerThanFloor();
+      // Rules referencing products that aren't there: the import's FK check
+      // fails inside the transaction.
+      data['card_products'] = [
+        {'card_product_id': 'x', 'issuer': 'X', 'display_name': 'X'},
+      ];
+      final l = CatalogLoader(remote: _RemoteCatalogService(jsonEncode(data)));
+      await l.hydrateIfNeeded();
+
+      expect(await l.refreshFromRemote(), isFalse);
+      await pumpEventQueue();
+      expect(crashlytics.errors, hasLength(1));
+      expect(crashlytics.errors.single.reason, 'catalog_refresh_failed');
+      expect(crashlytics.errors.single.fatal, isFalse);
+    });
+
+    test('a newer catalog reaches the snapshot without a restart', () async {
+      await seedUser('u1');
+      final data = newerThanFloor();
+      final first = (data['card_products'] as List).first as Map;
+      first['display_name'] = 'Fetched From R2';
+      final productId = first['card_product_id'] as String;
+      final container = ProviderContainer(
+        overrides: [
+          authProvider.overrideWith(_Auth.new),
+          onboardingSeenProvider.overrideWith(_Onboarded.new),
+          catalogLoaderProvider.overrideWithValue(
+            CatalogLoader(remote: _RemoteCatalogService(jsonEncode(data))),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final sub = container.listen(catalogSnapshotProvider, (_, _) {});
+      addTearDown(sub.close);
+
+      final boot = await container.read(catalogSnapshotProvider.future);
+      expect(boot.products[productId]?.displayName, isNot('Fetched From R2'));
+
+      for (var i = 0; i < 50; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        final now = container.read(catalogSnapshotProvider).value;
+        if (now?.products[productId]?.displayName == 'Fetched From R2') break;
+      }
+      final after = await container.read(catalogSnapshotProvider.future);
+      expect(after.products[productId]?.displayName, 'Fetched From R2');
+    });
+  });
+
   group('unchanged catalog at launch', () {
     test(
       'a cache without a stored version is read once, then skipped',
@@ -402,6 +475,29 @@ class _InlineCatalogService extends RemoteAssetService {
 
   @override
   Future<String?> readCached(String key) async => key == 'catalog' ? raw : null;
+}
+
+/// No local cache; R2 serves [raw].
+class _RemoteCatalogService extends RemoteAssetService {
+  _RemoteCatalogService(this.raw);
+  final String raw;
+
+  @override
+  Future<String?> readCached(String key) async => null;
+
+  @override
+  Future<String?> fetchIfUpdated(String key, String url) async =>
+      key == 'catalog' ? raw : null;
+}
+
+class _Auth extends AuthNotifier {
+  @override
+  AuthState build() => AuthState(isLoggedIn: true, userId: 'u1');
+}
+
+class _Onboarded extends OnboardingSeenNotifier {
+  @override
+  Future<bool> build() async => true;
 }
 
 class _MissingCatalogService extends RemoteAssetService {

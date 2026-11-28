@@ -63,7 +63,14 @@ class CatalogLoader {
   final CatalogRepository _catalog;
   final RemoteAssetService? _remote;
 
+  /// True after a [hydrateIfNeeded] that loaded the bundled floor on a fresh
+  /// install without trying R2. The caller then runs [refreshFromRemote] in
+  /// the background, and refreshes whatever reads the catalog if it applies.
+  bool get remoteRefreshDue => _remoteRefreshDue;
+  bool _remoteRefreshDue = false;
+
   Future<CatalogLoadResult> hydrateIfNeeded() async {
+    _remoteRefreshDue = false;
     final loaded = await _catalog.loadedDataVersion();
     // On a fresh install, check the local cache first without blocking up to
     // 25s on a remote fetch; if there is no cached copy yet, hydrate from the
@@ -78,8 +85,7 @@ class CatalogLoader {
           try {
             final bundledData = await compute(_decode, bundledRaw);
             await _applyCatalog(bundledData);
-            // ignore: unawaited_futures
-            _refreshRemoteInBackground();
+            _remoteRefreshDue = true;
             return CatalogLoadResult.loaded;
           } catch (e) {
             Log.w(
@@ -203,15 +209,31 @@ class CatalogLoader {
     return CatalogLoadResult.loaded;
   }
 
-  Future<void> _refreshRemoteInBackground() async {
-    final remoteData = await _fetchRemote();
-    if (remoteData == null) return;
-    final schemaVersion = (remoteData['schemaVersion'] as num?)?.toInt() ?? 1;
-    if (schemaVersion > supportedSchemaVersion) return;
-    final dataVersion = (remoteData['dataVersion'] as num?)?.toInt() ?? 0;
-    final loaded = await _catalog.loadedDataVersion();
-    if (loaded == dataVersion && dataVersion != 0) return;
-    await _applyCatalog(remoteData);
+  /// Fetches the R2 catalog and applies it when it differs from what's
+  /// loaded. Returns true when it applied one. Never throws: it runs
+  /// unawaited, where a throw would be reported as a fatal crash.
+  Future<bool> refreshFromRemote() async {
+    try {
+      final remoteData = await _fetchRemote();
+      if (remoteData == null) return false;
+      final schemaVersion = (remoteData['schemaVersion'] as num?)?.toInt() ?? 1;
+      if (schemaVersion > supportedSchemaVersion) return false;
+      final dataVersion = (remoteData['dataVersion'] as num?)?.toInt() ?? 0;
+      final loaded = await _catalog.loadedDataVersion();
+      if (loaded == dataVersion && dataVersion != 0) return false;
+      await _applyCatalog(remoteData);
+      return true;
+    } catch (e, st) {
+      Log.w('catalog', 'background catalog refresh failed', e);
+      // ignore: unawaited_futures
+      FirebaseCrashlytics.instance.recordError(
+        e,
+        st,
+        reason: 'catalog_refresh_failed',
+        fatal: false,
+      );
+      return false;
+    }
   }
 
   Future<void> _applyCatalog(Map<String, dynamic> data) async {

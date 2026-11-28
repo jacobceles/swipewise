@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
@@ -519,6 +521,26 @@ final cardCurrencyMapProvider = FutureProvider<Map<String, String>>((
 // `engineRankerProvider` assembles a ready-to-rank EngineRanker. The ranking
 // providers below are fully driven by the catalog RewardEngine.
 
+/// The loader [catalogReadyProvider] hydrates through; a seam for tests.
+final catalogLoaderProvider = Provider<CatalogLoader>((_) => CatalogLoader());
+
+/// Bumped when a catalog lands after boot (the fresh-install background
+/// refresh), so [catalogSnapshotProvider] re-reads it. A counter rather than
+/// `ref.invalidate`: the snapshot depends on [catalogReadyProvider], and a
+/// provider may not invalidate its own dependent.
+class CatalogGenerationNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
+// sync: opt-out — the global catalog, not user sync data.
+final catalogGenerationProvider =
+    NotifierProvider<CatalogGenerationNotifier, int>(
+      CatalogGenerationNotifier.new,
+    );
+
 // sync: opt-out — global catalog, hydrated at boot; changes only on a bundle
 // dataVersion bump, never on a bank sync.
 final catalogReadyProvider = FutureProvider<CatalogLoadResult>((ref) async {
@@ -538,7 +560,20 @@ final catalogReadyProvider = FutureProvider<CatalogLoadResult>((ref) async {
     await SchedulerBinding.instance.endOfFrame;
     await Future<void>.delayed(const Duration(milliseconds: 600));
   }
-  final result = await CatalogLoader().hydrateIfNeeded();
+  final loader = ref.read(catalogLoaderProvider);
+  final result = await loader.hydrateIfNeeded();
+  if (loader.remoteRefreshDue) {
+    // A fresh install loaded the bundled floor; fetch the live catalog behind
+    // it. When that lands, re-read the snapshot so rankings use it now rather
+    // than after a restart.
+    unawaited(
+      loader.refreshFromRemote().then((applied) {
+        if (applied && ref.mounted) {
+          ref.read(catalogGenerationProvider.notifier).bump();
+        }
+      }),
+    );
+  }
   // Bind the user's existing cards now so the engine has data on app open,
   // not only after the next sync. Idempotent; never downgrades a confirmed link.
   await CardLinkService().seedLinks(auth.userId!);
@@ -550,6 +585,7 @@ final catalogReadyProvider = FutureProvider<CatalogLoadResult>((ref) async {
 final catalogSnapshotProvider = FutureProvider<CatalogSnapshot>((ref) async {
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return CatalogSnapshot.empty;
+  ref.watch(catalogGenerationProvider);
   await ref.watch(catalogReadyProvider.future);
   final repo = ref.watch(dataRepositoryProvider);
   return repo.catalog.loadSnapshot();
