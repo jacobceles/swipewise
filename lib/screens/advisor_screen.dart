@@ -7,7 +7,6 @@ import '../models/reward_category.dart';
 import '../nearby/google_places_provider.dart';
 import '../nearby/merchant.dart';
 import '../nearby/tile_cache.dart';
-import '../providers/bank_sync_provider.dart';
 import '../providers/data_providers.dart';
 import '../providers/nearby_providers.dart';
 import '../providers/settings_provider.dart';
@@ -71,13 +70,8 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    // Off-screen in the HomeScreen IndexedStack, so this tab is built once and
-    // kept mounted. The tile providers it reads are invalidated at the end of
-    // every sync, but without a sync-coupled dependency `build` never re-runs
-    // to pull the recomputed rankings — it kept showing pre-sync data (e.g. the
-    // old best card for a category) until app relaunch. Watching the sync state
-    // (same pattern as Cards) gives it that rebuild trigger.
-    ref.watch(bankSyncProvider);
+    // Kept mounted off-screen in Home's IndexedStack. No sync watch needed:
+    // the tile providers watch walletGenerationProvider, which a sync bumps.
     final tilesAsync = ref.watch(categoryTilesProvider);
     final AdvisorView view = _viewOverride ?? ref.watch(advisorViewProvider);
 
