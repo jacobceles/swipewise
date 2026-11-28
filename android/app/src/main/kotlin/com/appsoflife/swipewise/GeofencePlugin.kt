@@ -164,14 +164,12 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
         @Suppress("UNCHECKED_CAST")
         val boundary = args["boundary"] as Map<String, Any?>?
 
-        val hash = registrationHash(zones, boundary, RESPONSIVENESS_MS)
-        val merchantHash = registrationHash(zones, null, RESPONSIVENESS_MS)
+        val hash = registrationSignature(zones, boundary, RESPONSIVENESS_MS)
+        val merchantHash = registrationSignature(zones, null, RESPONSIVENESS_MS)
         val recoveryGeneration = (args["recovery_generation"] as? Number)?.toLong() ?: -1L
         val force = PendingReregister.forceRecovery(context)
-        val effectiveLastMerchantHash = lastMerchantHash ?: store.readLastMerchantHash()
-        val effectiveLastRegisteredHash = lastRegisteredHash ?: store.readLastHash()
-        val keepMerchants = merchantHash == effectiveLastMerchantHash && !force
-        val unchanged = hash == effectiveLastRegisteredHash &&
+        val keepMerchants = merchantHash == store.readLastMerchantHash() && !force
+        val unchanged = hash == store.readLastHash() &&
             !force && (store.count() > 0 || zones.isEmpty())
 
         val incomingIds = mutableSetOf<String>()
@@ -283,24 +281,18 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 }
             } catch (e: SecurityException) {
                 ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.REGISTRATION_FAILED)
-                lastRegisteredHash = null
-                lastMerchantHash = null
                 store.writeHashes(null, null)
                 result.error("PERMISSION_DENIED", e.message, null)
                 done()
                 return@guarded
             } catch (e: Exception) {
                 ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.REGISTRATION_FAILED)
-                lastRegisteredHash = null
-                lastMerchantHash = null
                 store.writeHashes(null, null)
                 result.error("ADD_FAILED", e.message, null)
                 done()
                 return@guarded
             }
             if (adds.isEmpty()) {
-                lastRegisteredHash = hash
-                lastMerchantHash = merchantHash
                 store.writeHashes(hash, merchantHash)
                 PendingReregister.complete(context, recoveryGeneration)
                 result.success(0)
@@ -324,15 +316,11 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                             QualificationObserver.Stage.REGISTERED, it.requestId, null))
                     }
                     ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.REGISTRATION_OK, merchantGeofences.size.toLong())
-                    lastRegisteredHash = hash
-                    lastMerchantHash = merchantHash
                     store.writeHashes(hash, merchantHash)
                     PendingReregister.complete(context, recoveryGeneration)
                     result.success(merchantGeofences.size)
                 } else {
                     ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.REGISTRATION_FAILED)
-                    lastRegisteredHash = null
-                    lastMerchantHash = null
                     store.writeHashes(null, null)
                     result.error("ADD_FAILED", failed.exception?.message, null)
                 }
@@ -356,8 +344,6 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             incrementAccountEpoch(context) // Invalidates an enabled search/fix that finishes after disable.
             NotificationHelper.cancelDwell(context)
             PendingReregister.complete(context, PendingReregister.generation(context))
-            lastRegisteredHash = null
-            lastMerchantHash = null
             store.writeHashes(null, null)
             store.clear()
             try {
@@ -453,10 +439,6 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
         private var registerInFlight = false
         private val registerQueue = ArrayDeque<() -> Unit>()
 
-        @Volatile
-        private var lastRegisteredHash: Int? = null
-        @Volatile private var lastMerchantHash: Int? = null
-
         /// An exception must neither leave the caller unanswered nor wedge the queue
         /// for the process (logout's unregisterAll waits behind it). [done] is idempotent.
         private fun runSerialized(result: MethodChannel.Result, action: (done: () -> Unit) -> Unit) {
@@ -498,11 +480,13 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             next?.invoke()
         }
 
-        fun registrationHash(
+        /// SHA-256 of the full registration geometry. The skip decision must not
+        /// rest on a 32-bit hash: a collision would keep the wrong OS fences.
+        fun registrationSignature(
             zones: List<Map<String, Any?>>,
             boundary: Map<String, Any?>?,
             responsivenessMs: Int = RESPONSIVENESS_MS,
-        ): Int {
+        ): String {
             val zoneSig = zones.mapNotNull { z ->
                 @Suppress("UNCHECKED_CAST")
                 val rawOptions = (z["options"] as List<Map<String, Any?>>?) ?: emptyList()
@@ -524,7 +508,9 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 val brad = (boundary["radius_m"] as Number).toFloat()
                 "$bgid:$blat:$blng:$brad"
             }
-            return "$responsivenessMs#$zoneSig#$boundarySig".hashCode()
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("$responsivenessMs#$zoneSig#$boundarySig".toByteArray(Charsets.UTF_8))
+            return digest.joinToString("") { "%02x".format(it) }
         }
     }
 }

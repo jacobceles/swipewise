@@ -30,7 +30,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
-import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -93,7 +92,6 @@ class GeofenceRegistrationRecoveryTest {
         ReregisterScheduler.enqueueOverride = originalEnqueue
         BootReceiver.workScheduler = originalBootScheduler
         BootIdentity.testBootCount = null
-        clearHashCache()
         GeofencePlugin.accountEpoch = 0L
     }
 
@@ -357,6 +355,25 @@ class GeofenceRegistrationRecoveryTest {
         assertEquals(1, next.calls)
     }
 
+    @Test fun `colliding 32-bit signatures still replace the OS fences`() {
+        // "Aa" and "BB" share String.hashCode, so the old 32-bit hash kept the wrong OS fence.
+        assertEquals("Aa".hashCode(), "BB".hashCode())
+        val first = register(zones = listOf(zone + ("geofence_id" to "Aa")))
+        ShadowLooper.idleMainLooper()
+        client.completeAdds()
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, first.value)
+        client.clearCalls()
+
+        val second = register(zones = listOf(zone + ("geofence_id" to "BB")))
+        ShadowLooper.idleMainLooper()
+        assertTrue("A different fence id must reach the OS; added=${client.addedIds()}", "BB" in client.addedIds())
+        client.completeAdds()
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, second.value)
+        assertEquals(setOf("BB", "synthetic-boundary"), client.activeIds())
+    }
+
     private fun registerInitialSet() {
         val result = register()
         ShadowLooper.idleMainLooper()
@@ -397,7 +414,6 @@ class GeofenceRegistrationRecoveryTest {
     }
 
     private fun recreateProcessState() {
-        clearHashCache()
         GeofencePlugin.accountEpoch = 0L
         plugin = GeofencePlugin().apply {
             initialize(context, client)
@@ -405,10 +421,6 @@ class GeofenceRegistrationRecoveryTest {
         }
     }
 
-    private fun clearHashCache() {
-        ReflectionHelpers.setStaticField(GeofencePlugin::class.java, "lastRegisteredHash", null)
-        ReflectionHelpers.setStaticField(GeofencePlugin::class.java, "lastMerchantHash", null)
-    }
 
     private fun register(
         zones: List<Map<String, Any?>> = listOf(zone),
