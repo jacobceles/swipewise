@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 
+import '../api/account_api.dart';
 import '../api/data_repository.dart';
 import '../api/settings_repository.dart';
 import '../screens/profile/diagnostics_page.dart';
@@ -47,9 +48,7 @@ class BackupEnabledNotifier extends Notifier<bool> {
         if (!ref.mounted || ref.read(authProvider).userId != userId) return;
         await ref.read(walletBackupControllerProvider)._track(() async {
           var loaded = await _settings.getBackupEnabledOrNull(userId);
-          if (loaded == null &&
-              auth.email != null &&
-              WalletBackupClient.isConfigured) {
+          if (loaded == null && auth.email != null && AccountApi.isConfigured) {
             // A failed lookup reads as "no backup" and leaves the switch unset,
             // so the next launch asks again.
             final remote = await ref
@@ -110,7 +109,7 @@ final backupEnabledProvider = NotifierProvider<BackupEnabledNotifier, bool>(
 /// something that cannot exist. Only a *configured* build shows the row and
 /// asks the user to sign in.
 final backupSupportedProvider = Provider<bool>(
-  (ref) => WalletBackupClient.isConfigured,
+  (ref) => AccountApi.isConfigured,
 );
 
 /// Whether the toggle can actually be operated: a configured service *and* a

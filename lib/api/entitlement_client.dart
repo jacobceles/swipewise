@@ -1,9 +1,8 @@
 import 'dart:convert';
 
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 
-import 'app_check_service.dart';
+import 'account_api.dart';
 
 /// Asks the account service whether this user is Pro.
 ///
@@ -16,26 +15,16 @@ class EntitlementClient {
 
   final http.Client _client;
 
-  static const _kRawBaseUrl = String.fromEnvironment('ACCOUNT_API_URL');
-  static final String _kBaseUrl = _kRawBaseUrl.replaceAll(RegExp(r'/+$'), '');
   static const _timeout = Duration(seconds: 10);
 
-  static bool get isConfigured => _kBaseUrl.isNotEmpty;
-
   Future<bool?> isPro() async {
-    if (!isConfigured) return null;
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return null;
-
+    if (!AccountApi.isConfigured) return null;
     try {
-      final token = await user.getIdToken();
-      if (token == null || token.isEmpty) return null;
-      final headers = {'Authorization': 'Bearer $token'};
-      final appCheck = await AppCheckService.token();
-      if (appCheck != null) headers['X-Firebase-AppCheck'] = appCheck;
+      final headers = await AccountApi.authHeaders();
+      if (headers == null) return null;
 
       final resp = await _client
-          .get(Uri.parse('$_kBaseUrl/entitlement'), headers: headers)
+          .get(Uri.parse('${AccountApi.baseUrl}/entitlement'), headers: headers)
           .timeout(_timeout);
       if (resp.statusCode < 200 || resp.statusCode >= 300) return null;
       final decoded = jsonDecode(resp.body);

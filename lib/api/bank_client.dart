@@ -6,9 +6,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
-import 'package:firebase_auth/firebase_auth.dart';
-
-import 'app_check_service.dart';
+import 'account_api.dart';
 import 'sophtron_auth_service.dart';
 
 /// Dart port of `packages/sophtron-adapter/src/apiClient.v2.ts` in
@@ -51,7 +49,7 @@ class BankClient {
     // Through the account service, never to the aggregator directly. The
     // Worker checks who is asking, checks they are entitled, refuses anything
     // off its allowlist, substitutes the Customer id, and only then signs.
-    final url = '${SophtronConfig.accountBaseUrl}/aggregator/$path';
+    final url = '${AccountApi.baseUrl}/aggregator/$path';
     final encodedBody = body == null ? null : jsonEncode(body);
     final uri = Uri.parse(url);
     final upperMethod = method.toUpperCase();
@@ -63,14 +61,12 @@ class BankClient {
         // Headers are rebuilt every attempt so a retry picks up a refreshed
         // ID token. Two proofs, no signature: the app says who it is and lets
         // the service decide.
-        final idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
-        if (idToken == null || idToken.isEmpty) throw MissingSophtronCreds();
+        final auth = await AccountApi.authHeaders();
+        if (auth == null) throw MissingSophtronCreds();
         final headers = {
-          'Authorization': 'Bearer $idToken',
+          ...auth,
           if (body != null) 'Content-Type': 'application/json',
         };
-        final appCheck = await AppCheckService.token();
-        if (appCheck != null) headers['X-Firebase-AppCheck'] = appCheck;
         final resp = await switch (upperMethod) {
           'GET' => _http.get(uri, headers: headers).timeout(_kRequestTimeout),
           'POST' =>

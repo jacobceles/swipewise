@@ -1,7 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 
-import 'app_check_service.dart';
+import 'account_api.dart';
 
 /// Why a delete can't finish, when it can't.
 enum DeleteFailure {
@@ -29,27 +29,17 @@ class AccountDeleteClient {
 
   final http.Client _client;
 
-  static const _kRawBaseUrl = String.fromEnvironment('ACCOUNT_API_URL');
-  static final String _kBaseUrl = _kRawBaseUrl.replaceAll(RegExp(r'/+$'), '');
   static const _timeout = Duration(seconds: 30);
-
-  static bool get isConfigured => _kBaseUrl.isNotEmpty;
 
   /// Returns null on success, or why it failed.
   Future<DeleteFailure?> deleteServerSide() async {
-    if (!isConfigured) return DeleteFailure.unavailable;
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return DeleteFailure.unavailable;
-
+    if (!AccountApi.isConfigured) return DeleteFailure.unavailable;
     try {
-      final token = await user.getIdToken();
-      if (token == null || token.isEmpty) return DeleteFailure.unavailable;
-      final headers = {'Authorization': 'Bearer $token'};
-      final appCheck = await AppCheckService.token();
-      if (appCheck != null) headers['X-Firebase-AppCheck'] = appCheck;
+      final headers = await AccountApi.authHeaders();
+      if (headers == null) return DeleteFailure.unavailable;
 
       final resp = await _client
-          .delete(Uri.parse('$_kBaseUrl/account'), headers: headers)
+          .delete(Uri.parse('${AccountApi.baseUrl}/account'), headers: headers)
           .timeout(_timeout);
       final ok = resp.statusCode >= 200 && resp.statusCode < 300;
       return ok ? null : DeleteFailure.failed;

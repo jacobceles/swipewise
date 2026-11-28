@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'account_api.dart';
+
 class MissingSophtronCreds implements Exception {
   @override
   String toString() =>
@@ -24,16 +26,6 @@ class MissingSophtronCreds implements Exception {
 /// link. The service stores the mapping instead, so there is nothing to derive
 /// and nothing to leak.
 class SophtronConfig {
-  /// The account service, which proxies every aggregator call. Not the
-  /// aggregator's own host — the app no longer talks to it directly.
-  static const String _rawAccountUrl = String.fromEnvironment(
-    'ACCOUNT_API_URL',
-  );
-  static final String accountBaseUrl = _rawAccountUrl.replaceAll(
-    RegExp(r'/+$'),
-    '',
-  );
-
   /// Stands in for this user's Customer id in a proxied path. The server
   /// substitutes the real one, looked up from the verified token — so the app
   /// cannot name a Customer, because there is no field for it.
@@ -41,7 +33,9 @@ class SophtronConfig {
 
   /// Whether bank linking can work at all. Now a question about *the service*
   /// being configured, not about baked-in secrets.
-  static bool get isConfigured => debugConfigured ?? accountBaseUrl.isNotEmpty;
+  /// Every aggregator call is proxied by the account service ([AccountApi]);
+  /// the app never talks to the aggregator's own host.
+  static bool get isConfigured => debugConfigured ?? AccountApi.isConfigured;
 
   /// Lets tests stand in for a build that has the account service configured.
   @visibleForTesting
