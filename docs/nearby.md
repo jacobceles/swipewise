@@ -221,12 +221,19 @@ coordinates excepted).
 
 | Check | Fix accepted for a **precise** alert | Older fix |
 |---|---|---|
-| Sparse first check (balanced request) | ≤ 120 s, evaluated as if fresh; a fix > 15 s old reporting speed > 2 m/s is rejected | Uncertain advice if eligible (none while driving) |
+| Sparse first check (balanced request) | ≤ 15 s; or ≤ 120 s and newer than the ENTER receipt, evaluated as if fresh; a fix > 15 s old reporting speed > 2 m/s is rejected | Uncertain advice if eligible (none while driving); this includes a 15–120 s fix from before ENTER, such as the cached ENTER fix |
 | Sparse next-door check | ≤ 120 s | No alert (a confirmation rechecks once) |
 | Sparse recheck | ≤ 15 s (fresh high-accuracy request) | Uncertain advice if eligible |
 | Any check after an uncertain EXIT | ≤ 15 s and newer than that EXIT | One more recheck, never uncertain advice |
 | Dense first check | ≤ 15 s | One fresh recheck, never uncertain advice |
 | Dense recheck | ≤ 15 s | No alert |
+
+**Dense timing.** Dense fences wait 150 s (owner decision, unchanged), and a typical dense
+alert arrives about **3.5 minutes** after ENTER: the 150 s wait plus a 60 s recheck. A
+dense precise alert needs a fresh STILL stop or two independently timed samples at most
+150 s apart. By the first check the ENTER fix is already more than 150 s old, so it cannot
+pair with the first check's fix. Without a fresh STILL stop, the recheck supplies the
+second sample. `TimingCouplingTest` pins these numbers.
 
 **Uncertain** ("location uncertain") advice is used only without a usable fix (none, timed
 out, stale as above, or coarse on the recheck). It is never used on dense fences, on
@@ -262,6 +269,30 @@ a timely sharp observation can adopt identities without another alert; a morning
 cannot retain a sliding two-hour lock over lunch. Migration clears old frequency-based
 resident bans while preserving explicit mutes and remembered picks. Frequent legitimate
 visits are **not** evidence of residency.
+
+[`VisitLock.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/VisitLock.kt) is the
+one owner of this state: one persisted visit record, a state derived from it and the clock,
+and named transitions.
+
+```
+None ──alert posted──▶ Visiting(anchor stores, 250 m, window 20 min / linger +2 h until raw EXIT)
+Provisional (legacy, no stores; 5 min) ──sharp look──▶ Visiting (new anchor id)
+Visiting ──new independent store sampled──▶ NextDoorPending(candidate)
+NextDoorPending ──independent 2nd sample──▶ alert posts ──▶ Visiting (new anchor)
+NextDoorPending ──rejected──▶ Visiting (candidate spent) ──reliable EXIT + newer re-entry──▶ unspent
+NextDoorPending ──anchor seen again──▶ Visiting (window slides)
+Visiting(spentOnly) : own lock lapsed, spent candidates hold it to window + linger
+any ──fresh fix > 250 m + accuracy──▶ None (departed);  any ──expiry──▶ None
+boot / account change: candidate, spent and anchor-sample state are dropped on read
+```
+
+Each check asks `VisitLock.decide` for a typed decision: a new visit (may post), one more
+candidate look, or held under a named rule (stale confirmation, spent candidate, sample
+not newer than the anchor, another candidate pending, unstable candidate, uncertain advice
+near an anchor, same visit). Rules that decide "not at this candidate" spend it. A
+confirmation attempt references its candidate by visit id + candidate sample; any change
+of anchor or candidate makes it stale. Visits saved before ids existed read back with an
+id derived from their creation time and stores, and so do old in-flight attempts.
 
 ## Recommendation
 

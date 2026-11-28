@@ -104,9 +104,8 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
 
     private fun armNextDoorCheck(context: Context) {
         val visit = VisitLock.read(context)
-        val now = System.currentTimeMillis()
-        if (!VisitLock.isActive(visit, now) && !VisitLock.holdsSpentCandidates(visit, now)) return
-        val fenceId = visit!!.fenceId ?: return
+        if (visit == null || VisitLock.state(visit, System.currentTimeMillis()) == VisitState.None) return
+        val fenceId = visit.fenceId ?: return
         val meta = GeofenceMetadataStore(context).read(fenceId) ?: return
         if (DwellAlarms.isArmed(context, fenceId)) return
         DwellAlarms.arm(context, fenceId, meta.dwellSeconds, nextDoor = true)

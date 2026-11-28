@@ -87,6 +87,9 @@ class WalkinReliabilityR2RegressionTest {
         }
     }
 
+    /// ENTER, then wait out the 30 s dwell so the check's fix is sampled after ENTER.
+    private fun enterAndWaitDwell(source: Location?) = enter(source).also { SystemClock.sleep(30_000L) }
+
     private fun fire(attempt: DwellAttempt, source: Location?) {
         val waitNanos = attempt.scheduledDueElapsedNanos - SystemClock.elapsedRealtimeNanos()
         if (waitNanos > 0) SystemClock.sleep((waitNanos + 999_999L) / 1_000_000L)
@@ -110,7 +113,7 @@ class WalkinReliabilityR2RegressionTest {
     // Nov 22 Love's (entry 56 m, both checks 56 m) and Nov 19 ShopRite (entry 55 m,
     // then no fix) were real stops; Princeton 91 m and Planet Fitness 100 m were not.
     @Test fun `entry up to 75 m supports approximate advice after a coarse recheck`() {
-        val attempt = enter(fix(accuracy = 56f))
+        val attempt = enterAndWaitDwell(fix(accuracy = 56f))
         fire(attempt, fix(accuracy = 56f))
         val recheck = DwellAlarms.getAttempt(context, fence)!!
         assertTrue(recheck.isRecheck)
@@ -227,10 +230,30 @@ class WalkinReliabilityR2RegressionTest {
 
     @Test fun `minute old compatible indoor fix remains a normal positive`() {
         val attempt = enter(null)
-        SystemClock.sleep(30_000L)
+        SystemClock.sleep(70_000L) // late alarm: the minute-old fix is still newer than ENTER
         fire(attempt, fix(ageMillis = 60_000L))
         assertEquals(1, location.callCount)
         assertEquals("r2_shop", notifications.postedMetas.single().primary.merchantId)
+        assertFalse(notifications.postedMetas.single().approximate)
+    }
+
+    // Precise alerts need a fix newer than ENTER; an older cached one is uncertain advice.
+    @Test fun `minute old fix from before ENTER gives uncertain advice, not a precise alert`() {
+        val attempt = enter(fix(ageMillis = 25_000L))
+        fire(attempt, fix(ageMillis = 60_000L))
+        assertEquals("r2_shop", notifications.postedMetas.single().primary.merchantId)
+        assertTrue(notifications.postedMetas.single().approximate)
+    }
+
+    @Test fun `minute old fix from before ENTER without support posts nothing`() {
+        val attempt = enter(null)
+        fire(attempt, fix(ageMillis = 60_000L))
+        assertTrue(notifications.postedMetas.isEmpty())
+    }
+
+    @Test fun `twenty second old fix taken after ENTER is still a precise alert`() {
+        val attempt = enterAndWaitDwell(null)
+        fire(attempt, fix(ageMillis = 20_000L))
         assertFalse(notifications.postedMetas.single().approximate)
     }
 
@@ -384,7 +407,7 @@ class WalkinReliabilityR2RegressionTest {
         )))
         VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence,
             listOf("r2_shop"), listOf("Synthetic Card|3.0")))
-        val initial = enter(null)
+        val initial = enterAndWaitDwell(null)
         fire(initial, fix(atLat = neighbourLat, accuracy = 10f))
         val candidate = VisitLock.read(context)!!
         assertEquals("r2_neighbour", candidate.nextDoorCandidateId)
@@ -406,14 +429,14 @@ class WalkinReliabilityR2RegressionTest {
         )))
         VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence,
             listOf("r2_shop"), listOf("Synthetic Card|3.0")))
-        fire(enter(null), fix(atLat = neighbourLat, accuracy = 30f))
+        fire(enterAndWaitDwell(null), fix(atLat = neighbourLat, accuracy = 30f))
         val confirmation = DwellAlarms.getAttempt(context, fence)!!
         fire(confirmation, fix(atLat = neighbourLat, accuracy = 30f))
         val recheck = DwellAlarms.getAttempt(context, fence)!!
         assertTrue(recheck.isRecheck)
         fire(recheck, fix(atLat = neighbourLat, accuracy = 30f))
         assertTrue("failed candidate is remembered", "r2_neighbour" in VisitLock.read(context)!!.consumedCandidates)
-        fire(enter(null), fix(atLat = neighbourLat, accuracy = 10f))
+        fire(enterAndWaitDwell(null), fix(atLat = neighbourLat, accuracy = 10f))
         assertNull(DwellAlarms.getAttempt(context, fence))
         assertTrue(notifications.postedMetas.isEmpty())
     }
@@ -560,7 +583,7 @@ class WalkinReliabilityR2RegressionTest {
         store.write(store.read(fence)!!.copy(options = listOf(store.read(fence)!!.primary,
             MerchantOption("neighbor", "Neighbor", "Retail", "Card", 2.0, lat = neighbor, lng = lng))))
         VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("r2_shop")))
-        fire(enter(null), fix(atLat = neighbor))
+        fire(enterAndWaitDwell(null), fix(atLat = neighbor))
         val confirmation = DwellAlarms.getAttempt(context, fence)!!
         SystemClock.sleep(30_000L)
         fire(confirmation, fix(atLat = lat - 0.0015))
@@ -573,7 +596,7 @@ class WalkinReliabilityR2RegressionTest {
         store.write(store.read(fence)!!.copy(options = listOf(store.read(fence)!!.primary,
             MerchantOption("neighbor", "Neighbor", "Retail", "Card", 2.0, lat = neighbor, lng = lng))))
         VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("r2_shop")))
-        fire(enter(null), fix(atLat = neighbor))
+        fire(enterAndWaitDwell(null), fix(atLat = neighbor))
         val confirmation = DwellAlarms.getAttempt(context, fence)!!
         val visit = VisitLock.read(context)!!
         VisitLock.write(context, visit.copy(nextDoorCandidateId = "replacement",
@@ -591,11 +614,14 @@ class WalkinReliabilityR2RegressionTest {
         store.write(store.read(fence)!!.copy(options = listOf(store.read(fence)!!.primary,
             MerchantOption("neighbor", "Neighbor", "Retail", "Card", 2.0, lat = neighbor, lng = lng))))
         VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("r2_shop")))
-        fire(enter(null), fix(atLat = neighbor))
+        fire(enterAndWaitDwell(null), fix(atLat = neighbor))
         val confirmation = DwellAlarms.getAttempt(context, fence)!!
         val old = VisitLock.read(context)!!
-        VisitLock.write(context, old.copy(merchantIds = listOf("new_anchor")))
-        VisitLock.consumeConfirmation(context, confirmation)
+        // A new anchor posted in the same millisecond, carrying the old candidate's fields.
+        VisitLock.write(context, VisitLock.Visit(lat, lng, old.atMillis, fence, listOf("new_anchor"),
+            createdAtMillis = old.createdAtMillis, nextDoorCandidateId = old.nextDoorCandidateId,
+            candidateSampleNanos = old.candidateSampleNanos))
+        DwellAlarms.reject(context, fence, confirmation.token)
         assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
     }
 
@@ -766,8 +792,26 @@ class WalkinReliabilityR2RegressionTest {
         store.write(store.read(fence)!!.copy(options = listOf(store.read(fence)!!.primary,
             MerchantOption("neighbor", "Neighbor", "Retail", "Card", 2.0, lat = neighbor, lng = lng))))
         VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("r2_shop")))
-        fire(enter(null), fix(atLat = neighbor))
+        fire(enterAndWaitDwell(null), fix(atLat = neighbor))
         return DwellAlarms.getAttempt(context, fence)!!.also { assertTrue(it.confirmation) }
+    }
+
+    @Test fun `confirmation persisted before visit ids still spends its candidate after upgrade`() {
+        val confirmation = pendingConfirmation()
+        val visit = VisitLock.read(context)!!
+        // Pre-id format: no "id" on the visit; the attempt copied the anchor's fields.
+        context.getSharedPreferences("swipewise_visit_lock", Context.MODE_PRIVATE).edit().remove("id").commit()
+        val legacy = org.json.JSONObject(confirmation.toJson()).apply {
+            remove("confirmationOf")
+            put("confirmationCandidateId", "neighbor")
+            put("confirmationCandidateSampleNanos", visit.candidateSampleNanos)
+            put("confirmationAnchorCreatedAtMillis", visit.createdAtMillis)
+            put("confirmationAnchorMerchantIds", org.json.JSONArray(visit.merchantIds))
+        }
+        context.getSharedPreferences("swipewise_dwell_attempts", Context.MODE_PRIVATE).edit()
+            .putString(fence, legacy.toString()).commit()
+        DwellAlarms.reject(context, fence, confirmation.token)
+        assertTrue("neighbor" in VisitLock.read(context)!!.consumedCandidates)
     }
 
     // Expiry, metadata rewrites and missing fixes are not evidence the user is not next door.
@@ -807,7 +851,7 @@ class WalkinReliabilityR2RegressionTest {
         store.write(store.read(fence)!!.copy(options = listOf(store.read(fence)!!.primary,
             MerchantOption("neighbor", "Neighbor", "Retail", "Card", 2.0, lat = neighbor, lng = lng))))
         VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("r2_shop")))
-        fire(enter(null), fix(atLat = neighbor))
+        fire(enterAndWaitDwell(null), fix(atLat = neighbor))
         assertTrue(DwellAlarms.getAttempt(context, fence)!!.confirmation)
         SystemClock.sleep(1L)
         transition(Geofence.GEOFENCE_TRANSITION_EXIT, fix(atLat = lat + 0.0013))

@@ -44,10 +44,9 @@ data class DwellAttempt(
     val motionBoundaryNanos: Long = 0L,
     val stopProvenThroughNanos: Long = 0L,
     val motionRecheck: Boolean = false,
-    val confirmationCandidateId: String? = null,
-    val confirmationCandidateSampleNanos: Long = 0L,
-    val confirmationAnchorCreatedAtMillis: Long = 0L,
-    val confirmationAnchorMerchantIds: List<String> = emptyList(),
+    /// The visit candidate this confirmation was armed for; stale once the visit's
+    /// pending candidate is no longer this ref.
+    val confirmationOf: CandidateRef? = null,
 ) {
     val isRecheck: Boolean get() = phase == AttemptPhase.RECHECK_ARMED || phase == AttemptPhase.FETCHING_RECHECK
 
@@ -76,10 +75,10 @@ data class DwellAttempt(
         put("motionBoundaryNanos", motionBoundaryNanos)
         put("stopProvenThroughNanos", stopProvenThroughNanos)
         put("motionRecheck", motionRecheck)
-        confirmationCandidateId?.let { put("confirmationCandidateId", it) }
-        put("confirmationCandidateSampleNanos", confirmationCandidateSampleNanos)
-        put("confirmationAnchorCreatedAtMillis", confirmationAnchorCreatedAtMillis)
-        put("confirmationAnchorMerchantIds", org.json.JSONArray(confirmationAnchorMerchantIds))
+        confirmationOf?.let {
+            put("confirmationOf", JSONObject().put("visitId", it.visitId).put("candidateId", it.candidateId)
+                .put("sampleNanos", it.sampleNanos))
+        }
     }.toString()
 
     companion object {
@@ -112,15 +111,24 @@ data class DwellAttempt(
                 motionBoundaryNanos = o.optLong("motionBoundaryNanos", 0L),
                 stopProvenThroughNanos = o.optLong("stopProvenThroughNanos", 0L),
                 motionRecheck = o.optBoolean("motionRecheck", false),
-                confirmationCandidateId = o.optString("confirmationCandidateId", "").ifEmpty { null },
-                confirmationCandidateSampleNanos = o.optLong("confirmationCandidateSampleNanos", 0L),
-                confirmationAnchorCreatedAtMillis = o.optLong("confirmationAnchorCreatedAtMillis", 0L),
-                confirmationAnchorMerchantIds = o.optJSONArray("confirmationAnchorMerchantIds")?.let { a ->
-                    (0 until a.length()).map { a.getString(it) }
-                } ?: emptyList(),
+                confirmationOf = candidateRefFromJson(o),
             )
         } catch (_: Exception) {
             null
+        }
+
+        /// Attempts persisted before visit ids copied the anchor's creation time and
+        /// stores; [VisitLock.legacyId] maps them to the id that visit reads back with.
+        private fun candidateRefFromJson(o: JSONObject): CandidateRef? {
+            o.optJSONObject("confirmationOf")?.let {
+                return CandidateRef(it.getLong("visitId"), it.getString("candidateId"), it.getLong("sampleNanos"))
+            }
+            val candidate = o.optString("confirmationCandidateId", "").ifEmpty { null } ?: return null
+            val anchorIds = o.optJSONArray("confirmationAnchorMerchantIds")?.let { a ->
+                (0 until a.length()).map { a.getString(it) }
+            } ?: emptyList()
+            return CandidateRef(VisitLock.legacyId(o.optLong("confirmationAnchorCreatedAtMillis", 0L), anchorIds),
+                candidate, o.optLong("confirmationCandidateSampleNanos", 0L))
         }
     }
 }
@@ -288,7 +296,6 @@ object DwellAlarms {
 
         val meta = GeofenceMetadataStore(context).read(geofenceId)
         val support = if (meta != null) ArrivalEvidence.support(context, meta, entry, nowElapsedNanos) else null
-        val confirmationVisit = if (confirmation && !recheck) VisitLock.read(context) else null
         val attempt = DwellAttempt(
             token = token,
             geofenceId = geofenceId,
@@ -313,13 +320,8 @@ object DwellAlarms {
             motionBoundaryNanos = if (recheck) existing?.motionBoundaryNanos ?: 0L else 0L,
             stopProvenThroughNanos = if (recheck) existing?.stopProvenThroughNanos ?: 0L else 0L,
             motionRecheck = if (recheck) existing?.motionRecheck ?: false else false,
-            confirmationCandidateId = if (recheck) existing?.confirmationCandidateId else confirmationVisit?.nextDoorCandidateId,
-            confirmationCandidateSampleNanos = if (recheck) existing?.confirmationCandidateSampleNanos ?: 0L
-                else confirmationVisit?.candidateSampleNanos ?: 0L,
-            confirmationAnchorCreatedAtMillis = if (recheck) existing?.confirmationAnchorCreatedAtMillis ?: 0L
-                else confirmationVisit?.createdAtMillis ?: 0L,
-            confirmationAnchorMerchantIds = if (recheck) existing?.confirmationAnchorMerchantIds ?: emptyList()
-                else confirmationVisit?.merchantIds ?: emptyList(),
+            confirmationOf = if (recheck) existing?.confirmationOf
+                else if (confirmation) VisitLock.read(context)?.pendingCandidate() else null,
         )
 
         saveAttempt(context, attempt)
@@ -415,7 +417,7 @@ object DwellAlarms {
     /// candidate, spending that candidate. The only place a confirmation is consumed.
     fun reject(context: Context, geofenceId: String, token: Long) {
         val existing = getAttemptRaw(context, geofenceId)
-        if (existing?.token == token) VisitLock.consumeConfirmation(context, existing)
+        if (existing?.token == token) VisitLock.rejectCandidate(context, existing)
         cancel(context, geofenceId, token)
     }
 
