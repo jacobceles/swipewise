@@ -507,12 +507,6 @@ void _navigateToReconnect({
   context.push(uri.toString());
 }
 
-/// Light tile background (#F0F0F0) is intentional - Sophtron's bank logos
-/// vary in style (some are dark-on-transparent, some white-on-transparent,
-/// some full-bleed colored). A dark tile made the dark-on-transparent
-/// logos look shadowed/muddy. White-ish tile reads cleanly for all styles.
-const Color _kBankLogoTile = Color(0xFFF0F0F0);
-
 class _BankLogo extends StatelessWidget {
   const _BankLogo({required this.bank, this.logoUrl, this.size = 36});
   final String bank;
@@ -526,7 +520,7 @@ class _BankLogo extends StatelessWidget {
         width: size,
         height: size,
         decoration: const BoxDecoration(
-          color: _kBankLogoTile,
+          color: AppColors.bankLogoTile,
           shape: BoxShape.circle,
         ),
         clipBehavior: Clip.antiAlias,
@@ -558,7 +552,7 @@ class _BankLetterTile extends StatelessWidget {
       height: size,
       alignment: Alignment.center,
       decoration: const BoxDecoration(
-        color: _kBankLogoTile,
+        color: AppColors.bankLogoTile,
         shape: BoxShape.circle,
       ),
       child: Text(
