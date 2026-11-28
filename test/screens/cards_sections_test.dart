@@ -9,7 +9,7 @@ import 'package:swipewise/api/types.dart';
 import 'package:swipewise/models/card.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/entitlement_provider.dart';
-import 'package:swipewise/screens/cards_screen.dart';
+import 'package:swipewise/screens/cards/cards_screen.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
 CardSummary _bank(String id, String member, {String inst = 'chase'}) =>

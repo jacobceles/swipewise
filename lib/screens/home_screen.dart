@@ -19,7 +19,7 @@ import '../util/logger.dart';
 import '../widgets/app_tab_bar.dart';
 import 'dashboard_screen.dart';
 import 'onboarding/setup_flow.dart';
-import 'cards_screen.dart';
+import 'cards/cards_screen.dart';
 import 'advisor_screen.dart';
 import 'disambiguation_sheet.dart';
 import 'profile_screen.dart';

@@ -17,7 +17,7 @@ import '../widgets/async_action_button.dart';
 /// never bleeds into the other (`setBonusSelection` is scoped per group).
 ///
 /// Pops `true` on a successful save so the caller (the Rewards tab's tap
-/// handler, `_openBonusPicker` in `cards_screen.dart`) invalidates
+/// handler, `_openBonusPicker` in `cards/card_tabs.dart`) invalidates
 /// `bonusSelectionsProvider` and confirms — mirrors `_editLimit`'s
 /// pop-a-bool-then-react pattern rather than reaching back into providers
 /// after this screen is already gone.
