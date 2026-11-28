@@ -171,7 +171,8 @@ internal object DiagnosticsReport {
     }
 
     const val MAX_ATTEMPTS = 1000
-    const val MAX_BYTES = 1_048_576
+    // A server CPU bound (tool/diagnostics_protocol/v2/README.md).
+    const val MAX_BYTES = 131_072
     const val MAX_OFFSET_SECONDS = 172_800
 
     /** Whole minutes from [startedAt] to [capturedAt], both wall-clock ms. */

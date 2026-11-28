@@ -104,6 +104,34 @@ class DiagnosticsWorkerTest {
         assertEquals(7, state.budgetRemaining)
     }
 
+    @Test fun `a split upload still goes out in one run`() {
+        controller.configure(1, origin, DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        repeat(30) { token ->
+            controller.beginAttempt(token.toLong(), start)
+            repeat(20) { elapsed ->
+                controller.observeAttemptEvent(token.toLong(), DiagnosticsReport.Event(
+                    DiagnosticsReport.Stage.ACQUISITION_RESULT, elapsed, check = DiagnosticsReport.Check.RECHECK,
+                    scheduledDelayMs = 30_000, acquisitionMs = 8_000, fixAge = DiagnosticsReport.FixAge.S15_60,
+                    fixAccuracy = DiagnosticsReport.FixAccuracy.M0_25,
+                    acquisitionCompletion = DiagnosticsReport.AcquisitionCompletion.ACTIVE_UPDATE,
+                    outcome = DiagnosticsReport.Outcome.VERIFIED, capabilities = header.capabilities,
+                ))
+            }
+            controller.finishAttempt(token.toLong(), DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.SUBMITTED)
+        }
+        ackEveryReport()
+        assertFalse(DiagnosticsWorker.run(controller, uploader(), { header }) { false })
+        assertEquals(3, server.requestCount)
+        var sent = 0
+        repeat(3) { sent += org.json.JSONObject(server.takeRequest().body!!.utf8()).getJSONObject("content").getJSONArray("attempts").length() }
+        assertEquals(30, sent)
+        val state = controller.getState()
+        assertEquals(0, state.pendingAttempts)
+        assertEquals(0, state.pendingReports)
+        assertEquals(5, state.budgetRemaining)
+        assertEquals("sent", state.lastUpload.state)
+    }
+
     @Test fun `offline keeps the report, records the reason and asks to retry`() {
         controller.configure(1, origin, DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         attempts(3)

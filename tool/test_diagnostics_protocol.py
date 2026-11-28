@@ -82,7 +82,7 @@ def validate(value, schema, root=SCHEMA):
 
 
 def validate_body(body, definition, schema=SCHEMA):
-    cap = 8192 if definition == "deleteRequest" else 1048576 if schema is SCHEMA_V2 else 65536
+    cap = 8192 if definition == "deleteRequest" else 131072 if schema is SCHEMA_V2 else 65536
     if len(body) > cap:
         raise ValueError("body too large")
 
@@ -356,28 +356,31 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.body(value)
 
-    def test_attempt_limit_and_mebibyte_body(self):
+    def test_attempt_limit_and_body_cap(self):
         value = load("valid-report.json", PROTOCOL_V2)
         attempt = value["content"]["attempts"][0]
         attempt["events"] = []
         value["content"].pop("feedback")
-        value["content"]["attempts"] = []
-        for i in range(1000):
-            item = copy.deepcopy(attempt)
-            item["attemptId"] = f"00000000-0000-4000-8000-{i:012x}"
-            value["content"]["attempts"].append(item)
-        value["content"]["health"]["observedAttempts"] = 1000
-        raw = encoded(value)
+
+        def with_attempts(count):
+            value["content"]["attempts"] = []
+            for i in range(count):
+                item = copy.deepcopy(attempt)
+                item["attemptId"] = f"00000000-0000-4000-8000-{i:012x}"
+                value["content"]["attempts"].append(item)
+            value["content"]["health"]["observedAttempts"] = count
+            return value
+
+        # 1,000 attempts are schema-valid but far over the byte cap.
+        validate(with_attempts(1000), SCHEMA_V2["$defs"]["reportRequest"], SCHEMA_V2)
+        with self.assertRaises(ValueError):
+            validate(with_attempts(1001), SCHEMA_V2["$defs"]["reportRequest"], SCHEMA_V2)
+        raw = encoded(with_attempts(200))
         self.assertGreater(len(raw), 65536)
-        validate_body(raw, "reportRequest", SCHEMA_V2)
-        boundary = raw + b" " * (1048576 - len(raw))
+        boundary = raw + b" " * (131072 - len(raw))
         validate_body(boundary, "reportRequest", SCHEMA_V2)
         with self.assertRaises(ValueError):
             validate_body(boundary + b" ", "reportRequest", SCHEMA_V2)
-        value["content"]["attempts"].append(copy.deepcopy(attempt))
-        value["content"]["health"]["observedAttempts"] = 1001
-        with self.assertRaises(ValueError):
-            self.body(value)
 
     def test_every_object_is_closed_and_schema_keywords_are_known(self):
         def visit(node):

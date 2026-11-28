@@ -12,9 +12,14 @@ shapes (still `schemaVersion: 1`), the forbidden-content list, and the
 |---|---|---|
 | `schemaVersion` | `1` | `2` |
 | Route | `POST /diagnostics/v1/reports` | same route; the server picks the schema by `schemaVersion` |
-| Body cap (actual bytes) | 65,536 | 1,048,576 (1 MiB) |
+| Body cap (actual bytes) | 65,536 | 131,072 (128 KiB) |
 | Attempts per report | 0–32 | 0–1,000 |
 | Attempt field `startedOffsetSeconds` | none | required |
+
+The 128 KiB cap keeps a report's server CPU low: parsing, validating and
+hashing a 128 KiB report took about 2.7 ms on a laptop, against the Workers free
+plan's 10 ms per request; about 1 MiB took 22 ms. The 1,000-attempt schema limit
+is never the binding one: 128 KiB holds at most about 230 attempts.
 
 `schema.json` defines only `reportRequest` and the definitions it uses. The
 semantic checks are the same as in v1: unique attempt IDs, attempt coverage,
@@ -23,11 +28,16 @@ dangling feedback reference.
 
 ## One report per send
 
-The app puts everything pending into one report. It starts a second report only
-when the first would be over 1 MiB. In practice that does not happen. The app
-keeps at most 128 attempts on the phone, and a typical attempt is 1–2 KB. A
-split needs many attempts close to the worst case (about 11 KB: 20 events, each
-with a capability snapshot).
+The app puts everything pending into one report, and starts another report only
+when one would be over 128 KiB. All of them go out in the same upload run, so it
+is still one tap. The app keeps at most 128 attempts on the phone. A typical
+attempt is 1–2 KB, so a full phone is usually one or two reports. The worst case
+is about 11 KB per attempt (20 events, each with a capability snapshot), which
+makes up to 12 reports. Each report counts once against the daily budget.
+
+`unsupported_version` is retryable for v2, unlike v1: the app keeps the report
+and retries until it expires locally, in case the app ships before the server.
+A server over its storage budget answers retryable `unavailable` (503).
 A one-shot "Report a problem" report sent while sharing is off has no attempts.
 
 ## `startedOffsetSeconds` and privacy

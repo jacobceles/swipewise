@@ -678,7 +678,7 @@ internal class DiagnosticsController internal constructor(
 
     /**
      * Packages every finished pending attempt, the latest health and the drop counters
-     * into one report; a second report holds what did not fit in 1 MiB. Each call gets
+     * into one report; the next report holds what did not fit in 128 KiB. Each call gets
      * new report-scoped IDs. Returns null when there is nothing to report or no
      * receipt capacity. Caller holds the lock and a transaction.
      */
@@ -760,7 +760,16 @@ internal class DiagnosticsController internal constructor(
 
         val reportId = UUID.randomUUID().toString()
         val capability = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        var included = rows.size
+        // Largest prefix that fits by size (wire JSON is ASCII); the loop below confirms it.
+        var included = 0
+        var estimate = ENVELOPE_BYTES
+        while (included < rows.size) {
+            val size = rows[included].attempt.json().toString().length + 1
+            if (estimate + size > DiagnosticsReport.MAX_BYTES) break
+            estimate += size
+            included++
+        }
+        if (included == 0 && rows.isNotEmpty()) included = 1
         var content: DiagnosticsReport.Content
         while (true) {
             val selected = rows.take(included)
@@ -784,8 +793,9 @@ internal class DiagnosticsController internal constructor(
                 DiagnosticsReport.serialize(reportId, encode(capability), content)
                 break
             } catch (e: IllegalArgumentException) {
-                // Over 1 MiB: what does not fit stays for the next report.
-                if (included == 0) throw e
+                // Over 128 KiB: what does not fit stays for the next report. A
+                // single attempt that cannot fit fails loudly rather than looping.
+                if (included <= 1) throw e
                 included--
             }
         }
@@ -798,7 +808,8 @@ internal class DiagnosticsController internal constructor(
 
     /**
      * Runs off-main. Freezes everything pending, one transaction per report, and
-     * returns how many reports it made: one, unless 1 MiB forced a split.
+     * returns how many reports it made: one, unless 128 KiB forced a split. The
+     * worker sends them all in the same run.
      */
     fun freezePendingReports(header: ReportHeader): Int {
         var count = 0
@@ -1045,6 +1056,8 @@ internal class DiagnosticsController internal constructor(
         internal const val BUDGET = 8
         // Claims recorded further ahead than this are a wrong clock: not counted, pruned.
         private const val CLOCK_SKEW_MS = 60L * 60 * 1000
+        // Generous size of everything in a report but its attempts.
+        private const val ENVELOPE_BYTES = 2048
         private const val DISABLED = -1L
         private const val UNKNOWN = -2L
         // Shared by next() and canStartClaim; args from claimableArgs. One-shot reports

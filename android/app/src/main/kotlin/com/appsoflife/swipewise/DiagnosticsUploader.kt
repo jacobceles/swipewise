@@ -26,7 +26,7 @@ internal class DiagnosticsUploader(
     /** OFFLINE, SERVER and NO_TOKEN are transient; TERMINAL dropped the report. */
     enum class Result { NOTHING, PAUSED, LIMITED, NO_TOKEN, ACKNOWLEDGED, TERMINAL, OFFLINE, SERVER }
 
-    /** [body] is null unless the status is 200 and the body fits the bound. */
+    /** [body] is null unless the status is 200 or 400 and the body fits the bound. */
     private class Response(val code: Int, val body: ByteArray?)
 
     private val client = client.newBuilder()
@@ -95,7 +95,7 @@ internal class DiagnosticsUploader(
         if (!controller.attachClaimCall(claim) { call.cancel() }) return NOT_STARTED
         return try {
             call.execute().use { response ->
-                val body = if (response.code != 200) null else response.body.source().let { source ->
+                val body = if (response.code != 200 && response.code != 400) null else response.body.source().let { source ->
                     if (source.request(MAX_BODY + 1L)) null else source.buffer.readByteArray()
                 }
                 Response(response.code, body)
@@ -116,6 +116,11 @@ internal class DiagnosticsUploader(
                 return Result.ACKNOWLEDGED
             }
         }
+        // A server older than this report's version: keep it and retry until it expires
+        // locally, in case the app shipped before the server.
+        if (response.code == 400 && response.body != null &&
+            DiagnosticsResponse.error(response.body) == "unsupported_version"
+        ) return Result.SERVER
         // Invalid, oversized or conflicting content is terminal for this upload; the
         // deletion receipt is retained. Everything else (incl. a second 401) retries later.
         if (response.code == 400 || response.code == 409 || response.code == 413) {

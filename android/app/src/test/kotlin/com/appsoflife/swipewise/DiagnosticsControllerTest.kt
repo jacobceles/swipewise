@@ -653,9 +653,9 @@ class DiagnosticsControllerTest {
         assertEquals(1, state.pendingReports)
     }
 
-    @Test fun `only a report over 1 MiB is split and nothing is lost`() {
+    @Test fun `only a report over 128 KiB is split and nothing is lost`() {
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
-        repeat(110) { token ->
+        repeat(30) { token ->
             controller.beginAttempt(token.toLong(), start())
             repeat(20) { elapsed ->
                 controller.observeAttemptEvent(token.toLong(), DiagnosticsReport.Event(
@@ -669,15 +669,17 @@ class DiagnosticsControllerTest {
             controller.finishAttempt(token.toLong(), DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.NOT_ATTEMPTED)
             drain()
         }
-        assertEquals(110, count("attempts"))
-        assertEquals(2, controller.freezePendingReports(header()))
+        assertEquals(30, count("attempts")) // about 11 KB each
+        assertEquals(3, controller.freezePendingReports(header()))
         assertEquals(0, count("attempts"))
         val ids = database.readableDatabase.rawQuery("SELECT report_id FROM outbox ORDER BY rowid", null)
             .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        assertEquals(3, ids.size)
         val first = frozenContent(ids[0])
-        assertTrue(requireNotNull(payload(ids[0])).size in 900_000..1_048_576)
+        assertTrue(requireNotNull(payload(ids[0])).size in 110_000..131_072)
+        ids.forEach { assertTrue(requireNotNull(payload(it)).size <= 131_072) }
         assertTrue(first.getJSONObject("health").getBoolean("incomplete")) // the rest follows
-        assertEquals(110, ids.sumOf { frozenContent(it).getJSONArray("attempts").length() })
+        assertEquals(30, ids.sumOf { frozenContent(it).getJSONArray("attempts").length() })
     }
 
     @Test fun `freeze atomically consumes observations and retains immutable receipt`() {

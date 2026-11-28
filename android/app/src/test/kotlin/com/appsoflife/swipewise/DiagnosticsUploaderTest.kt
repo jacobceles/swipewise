@@ -124,6 +124,15 @@ class DiagnosticsUploaderTest {
         }
     }
 
+    @Test fun `a server that does not know the version keeps the report for a retry`() {
+        respond(400, """{"schemaVersion":1,"error":"unsupported_version"}""")
+        assertEquals(DiagnosticsUploader.Result.SERVER, uploader().sendNextReport())
+        assertEquals(1, count("SELECT COUNT(*) FROM outbox"))
+        respond(200, ack(reportId()))
+        assertEquals(DiagnosticsUploader.Result.ACKNOWLEDGED, uploader().sendNextReport())
+        assertEquals(1, spent()) // the retry spent no second budget unit
+    }
+
     @Test fun `one forced refresh after 401 resends the same report without spending budget`() {
         val id = reportId()
         respond(401, """{"schemaVersion":1,"error":"unauthorized"}""")
