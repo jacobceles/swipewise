@@ -1598,12 +1598,19 @@ class _CardDetailsSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final palette = AppPalette.of(context);
-    final cards = ref.watch(cardsProvider).value ?? const <CardSummary>[];
+    final cardsAsync = ref.watch(cardsProvider);
+    final cards = cardsAsync.value ?? const <CardSummary>[];
     final idx = cards.indexWhere((c) => c.cardId == cardId);
     if (idx < 0) {
       // Card disappeared while the sheet was open (rare: an in-flight
-      // sync dropped its institution). Render an empty shell — caller
-      // will pop the sheet on next frame via cardsProvider's update.
+      // sync dropped its institution). Close the sheet rather than leave a
+      // blank modal — but only once the list has actually loaded, so a
+      // refresh in progress doesn't read as "gone".
+      if (cardsAsync.hasValue && !cardsAsync.isLoading) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (context.mounted) Navigator.of(context).maybePop();
+        });
+      }
       return const SizedBox.shrink();
     }
     final card = cards[idx];
@@ -1776,7 +1783,20 @@ Future<void> _confirmDelete(
   if (confirmed != true) return;
   final userId = ref.read(authProvider).userId;
   if (userId == null) return;
-  await ref.read(dataRepositoryProvider).deleteManualCard(userId, card.cardId);
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    await ref
+        .read(dataRepositoryProvider)
+        .deleteManualCard(userId, card.cardId);
+  } catch (e, st) {
+    Log.e('cards-screen', 'card delete failed for ${card.cardId}', e, st);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text("Couldn't remove ${card.displayName}. Try again."),
+      ),
+    );
+    return;
+  }
   ref.invalidate(cardsProvider);
   if (context.mounted) Navigator.pop(context);
 }
