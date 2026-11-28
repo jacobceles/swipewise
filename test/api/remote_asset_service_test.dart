@@ -109,6 +109,24 @@ void main() {
     expect(await service.readCached('catalog'), '{"dataVersion":2}');
     expect(File('${directory.path}/catalog.json.tmp').existsSync(), isFalse);
   });
+
+  test('clearCached drops body, ETag and version, so the next fetch is a '
+      'full download', () async {
+    await service.clearCached('catalog');
+    expect(await service.readCached('catalog'), isNull);
+    expect(await service.cachedDataVersion('catalog'), isNull);
+    final sent = <String, String>{};
+    await http.runWithClient(
+      () =>
+          service.fetchIfUpdated('catalog', 'https://assets.test/catalog.json'),
+      () => MockClient((request) async {
+        sent.addAll(request.headers);
+        return http.Response('{"dataVersion":3}', 200);
+      }),
+    );
+    expect(sent.containsKey('If-None-Match'), isFalse);
+    expect(await service.readCached('catalog'), '{"dataVersion":3}');
+  });
 }
 
 class _Paths extends PathProviderPlatform {

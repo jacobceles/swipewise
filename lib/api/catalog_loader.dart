@@ -150,6 +150,9 @@ class CatalogLoader {
           reason: 'catalog_load_failed',
           fatal: false,
         );
+        // An unreadable cache is dropped with its ETag, so the next fetch
+        // downloads the catalog again instead of a 304 keeping it.
+        if (cached != null) await _remote?.clearCached('catalog');
         // A fresh install has no catalog yet, so an unreadable cache must not
         // leave it empty: fall back to the bundled floor. With a catalog
         // already loaded, keep it rather than replace it with an older bundle.

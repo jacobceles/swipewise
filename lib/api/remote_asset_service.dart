@@ -60,6 +60,21 @@ class RemoteAssetService {
     } catch (_) {}
   }
 
+  /// Deletes the cached [key] file with its ETag and version, for a cache that
+  /// can't be read: without the ETag, the next [fetchIfUpdated] is a full 200
+  /// instead of a 304 that keeps the bad file forever.
+  Future<void> clearCached(String key) async {
+    try {
+      for (final f in [
+        await _cacheFile(key),
+        await _etagFile(key),
+        await _versionFile(key),
+      ]) {
+        if (f.existsSync()) f.deleteSync();
+      }
+    } catch (_) {}
+  }
+
   /// Fetches [url] with an `If-None-Match` ETag header.
   ///
   /// - **304** → no change; returns null.

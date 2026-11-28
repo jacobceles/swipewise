@@ -173,10 +173,12 @@ void main() {
         final before = await CatalogRepository(
           DatabaseHelper(),
         ).catalogCounts();
+        final remote = _InlineCatalogService(raw);
         final result = await CatalogLoader(
-          remote: _InlineCatalogService(raw),
+          remote: remote,
         ).hydrateIfNeeded('u1');
         expect(result, CatalogLoadResult.error);
+        expect(remote.cleared, ['catalog']);
         expect(
           await CatalogRepository(DatabaseHelper()).catalogCounts(),
           before,
@@ -192,10 +194,11 @@ void main() {
     'fresh install with an unreadable cache falls back to the bundled catalog',
     () async {
       await seedUser('u1');
-      final result = await CatalogLoader(
-        remote: _InlineCatalogService('{broken'),
-      ).hydrateIfNeeded('u1');
+      final remote = _InlineCatalogService('{broken');
+      final result = await CatalogLoader(remote: remote).hydrateIfNeeded('u1');
       expect(result, CatalogLoadResult.loaded);
+      // Dropped with its ETag, or the server's 304 would keep it forever.
+      expect(remote.cleared, ['catalog']);
       final counts = await CatalogRepository(DatabaseHelper()).catalogCounts();
       expect(counts['card_products'], greaterThan(0));
     },
@@ -385,6 +388,10 @@ class _DiskCatalogService extends RemoteAssetService {
 class _InlineCatalogService extends RemoteAssetService {
   _InlineCatalogService(this.raw);
   final String raw;
+  final cleared = <String>[];
+
+  @override
+  Future<void> clearCached(String key) async => cleared.add(key);
 
   @override
   Future<String?> readCached(String key) async => key == 'catalog' ? raw : null;
