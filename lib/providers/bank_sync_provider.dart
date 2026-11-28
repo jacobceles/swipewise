@@ -237,7 +237,7 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
       // not fail the sync.
       var catalogChanged = false;
       try {
-        final hydrate = await _catalogLoader.hydrateIfNeeded(userId);
+        final hydrate = await _catalogLoader.hydrateIfNeeded();
         catalogChanged = hydrate == CatalogLoadResult.loaded;
         await _cardLinks.seedLinks(userId);
       } catch (e) {

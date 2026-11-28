@@ -6,10 +6,8 @@ import 'package:flutter/services.dart' show rootBundle;
 
 import '../util/logger.dart';
 import 'catalog_repository.dart';
-import 'data_repository.dart';
 import 'database_helper.dart';
 import 'remote_asset_service.dart';
-import 'settings_repository.dart';
 
 /// Outcome of a [CatalogLoader.hydrateIfNeeded] call.
 enum CatalogLoadResult {
@@ -37,13 +35,9 @@ enum CatalogLoadResult {
 /// Idempotent and cheap to call on every boot: it re-hydrates only when the
 /// bundle's `dataVersion` differs from what's recorded as loaded.
 class CatalogLoader {
-  CatalogLoader({
-    CatalogRepository? catalog,
-    SettingsRepository? settings,
-    RemoteAssetService? remote,
-  }) : _catalog = catalog ?? CatalogRepository(DatabaseHelper()),
-       _settings = settings ?? SettingsRepository(DataRepository()),
-       _remote = remote ?? RemoteAssetService();
+  CatalogLoader({CatalogRepository? catalog, RemoteAssetService? remote})
+    : _catalog = catalog ?? CatalogRepository(DatabaseHelper()),
+      _remote = remote ?? RemoteAssetService();
 
   /// Path used by tests to locate the catalog JSON on disk.
   static const String defaultAssetPath = 'test/fixtures/catalog.json';
@@ -67,11 +61,10 @@ class CatalogLoader {
   static const int supportedSchemaVersion = 1;
 
   final CatalogRepository _catalog;
-  final SettingsRepository _settings;
   final RemoteAssetService? _remote;
 
-  Future<CatalogLoadResult> hydrateIfNeeded(String userId) async {
-    final loaded = await _settings.getLoadedCatalogDataVersion(userId);
+  Future<CatalogLoadResult> hydrateIfNeeded() async {
+    final loaded = await _catalog.loadedDataVersion();
     // On a fresh install, check the local cache first without blocking up to
     // 25s on a remote fetch; if there is no cached copy yet, hydrate from the
     // bundled floor immediately and refresh from R2 in the background.
@@ -84,9 +77,9 @@ class CatalogLoader {
         if (bundledRaw != null) {
           try {
             final bundledData = await compute(_decode, bundledRaw);
-            await _applyCatalog(userId, bundledData);
+            await _applyCatalog(bundledData);
             // ignore: unawaited_futures
-            _refreshRemoteInBackground(userId);
+            _refreshRemoteInBackground();
             return CatalogLoadResult.loaded;
           } catch (e) {
             Log.w(
@@ -186,7 +179,7 @@ class CatalogLoader {
             final fallbackSchema =
                 (fallbackData['schemaVersion'] as num?)?.toInt() ?? 1;
             if (fallbackSchema <= supportedSchemaVersion) {
-              await _applyCatalog(userId, fallbackData);
+              await _applyCatalog(fallbackData);
             }
           } catch (e) {
             Log.w('catalog', 'failed to fall back to bundled catalog', e);
@@ -206,22 +199,22 @@ class CatalogLoader {
       return CatalogLoadResult.upToDate;
     }
 
-    await _applyCatalog(userId, data);
+    await _applyCatalog(data);
     return CatalogLoadResult.loaded;
   }
 
-  Future<void> _refreshRemoteInBackground(String userId) async {
+  Future<void> _refreshRemoteInBackground() async {
     final remoteData = await _fetchRemote();
     if (remoteData == null) return;
     final schemaVersion = (remoteData['schemaVersion'] as num?)?.toInt() ?? 1;
     if (schemaVersion > supportedSchemaVersion) return;
     final dataVersion = (remoteData['dataVersion'] as num?)?.toInt() ?? 0;
-    final loaded = await _settings.getLoadedCatalogDataVersion(userId);
+    final loaded = await _catalog.loadedDataVersion();
     if (loaded == dataVersion && dataVersion != 0) return;
-    await _applyCatalog(userId, remoteData);
+    await _applyCatalog(remoteData);
   }
 
-  Future<void> _applyCatalog(String userId, Map<String, dynamic> data) async {
+  Future<void> _applyCatalog(Map<String, dynamic> data) async {
     final dataVersion = (data['dataVersion'] as num?)?.toInt() ?? 0;
     await _catalog.replaceCatalog(
       pointSystems: _project(data['point_systems'], pointSystemCols),
@@ -236,7 +229,7 @@ class CatalogLoader {
       productPerks: _project(data['product_perks'], productPerkCols),
       bonusSelectionGroups: _bonusSelectionGroups(data['bonus_selections']),
     );
-    await _settings.setLoadedCatalogDataVersion(userId, dataVersion);
+    await _catalog.setLoadedDataVersion(dataVersion);
 
     final counts = await _catalog.catalogCounts();
     Log.i('catalog', 'hydrated catalog dataVersion=$dataVersion $counts');

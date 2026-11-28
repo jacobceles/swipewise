@@ -602,8 +602,35 @@ class DatabaseHelper {
     // v24: drop `sync_state`, the cross-isolate sync lock. Bank sync only
     // ever ran on the UI isolate, so an in-process lock replaced it
     // (`bankDataLockProvider`). Its rows were transient lock state.
+    //
+    // Also v24: the loaded-catalog marker moves from per-user `settings` to
+    // the device-level `catalog_state` (see [_createCatalogStateSql]). Carried
+    // over, so upgrading doesn't re-import a catalog that is already loaded.
     if (oldVersion < 24) {
       await db.execute('DROP TABLE IF EXISTS sync_state');
+      await db.execute(_createCatalogStateSql);
+      final hasSettings = (await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='settings'",
+      )).isNotEmpty;
+      if (hasSettings) {
+        final loaded = Sqflite.firstIntValue(
+          await db.rawQuery(
+            "SELECT MAX(CAST(value AS INTEGER)) FROM settings "
+            "WHERE key = 'catalog_data_version'",
+          ),
+        );
+        if (loaded != null && loaded > 0) {
+          await db.insert('catalog_state', {
+            'id': 1,
+            'data_version': loaded,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        await db.delete(
+          'settings',
+          where: 'key = ?',
+          whereArgs: ['catalog_data_version'],
+        );
+      }
     }
   }
 
@@ -1136,7 +1163,20 @@ class DatabaseHelper {
     ''');
 
     await _createCatalogTables(db);
+    await db.execute(_createCatalogStateSql);
   }
+
+  /// Which catalog `dataVersion` is hydrated into the catalog tables. One row,
+  /// device-level like the tables it describes: it used to live in per-user
+  /// `settings`, so every sign-out (which cascades `settings`) forced a full
+  /// re-import of an unchanged catalog. A migration that needs to force a
+  /// re-hydrate deletes this row.
+  static const String _createCatalogStateSql = '''
+    CREATE TABLE IF NOT EXISTS catalog_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      data_version INTEGER NOT NULL
+    )
+  ''';
 
   /// The catalog-driven RewardEngine schema (Track B), shared by `_onCreate`
   /// (fresh installs) and the v2 `_onUpgrade` block (existing testers).

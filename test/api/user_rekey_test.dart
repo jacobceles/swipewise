@@ -417,6 +417,7 @@ END
       'reward_rule_exclusions',
       'product_perks',
       'bonus_selection_groups',
+      'catalog_state',
       'categories',
       'api_circuit_breakers',
     };

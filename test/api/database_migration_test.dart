@@ -870,4 +870,46 @@ void main() {
       await db.close();
     },
   );
+
+  test(
+    'v23→24 moves the loaded-catalog marker to the device, keeping its value',
+    () async {
+      // Upgrading must not re-import an already-loaded catalog, and the marker
+      // must stop living in per-user settings (which sign-out cascades).
+      final fixture = File('test/fixtures/schema_v23.sql').readAsStringSync();
+      final dir = Directory.systemTemp.createTempSync('swipewise_mig');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final db = await _openDatabase('${dir.path}/v23.db');
+      for (final stmt in fixture.split(RegExp(r';\s*\n\s*\n'))) {
+        final sql = stmt.trim().replaceAll(RegExp(r';$'), '');
+        if (sql.isNotEmpty) await db.execute(sql);
+      }
+      await db.insert('users', {'id': 'u1', 'identifier': 'U'});
+      await db.insert('settings', {
+        'user_id': 'u1',
+        'key': 'catalog_data_version',
+        'value': '123',
+      });
+      await db.insert('settings', {
+        'user_id': 'u1',
+        'key': 'default_screen',
+        'value': 'advisor',
+      });
+
+      await DatabaseHelper.runUpgrade(db, 23, 24);
+      await DatabaseHelper.runUpgrade(db, 23, 24); // re-runnable
+
+      expect(await db.query('catalog_state'), [
+        {'id': 1, 'data_version': 123},
+      ]);
+      final keys = (await db.query(
+        'settings',
+      )).map((r) => r['key'] as String).toSet();
+      expect(keys, {'default_screen'});
+      final tables = (await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table'",
+      )).map((r) => r['name']).toSet();
+      expect(tables, isNot(contains('sync_state')));
+    },
+  );
 }

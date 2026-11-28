@@ -10,10 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:swipewise/api/catalog_loader.dart';
 import 'package:swipewise/api/catalog_repository.dart';
-import 'package:swipewise/api/data_repository.dart';
 import 'package:swipewise/api/database_helper.dart';
 import 'package:swipewise/api/remote_asset_service.dart';
-import 'package:swipewise/api/settings_repository.dart';
 
 /// Pins the catalog hydration (B2). Opens an in-memory DB with
 /// `foreign_keys = ON`, runs the catalog JSON through `CatalogLoader`, and
@@ -78,7 +76,7 @@ void main() {
 
   test('hydrates the four global catalog tables from the bundle', () async {
     await seedUser('u1');
-    final result = await loader().hydrateIfNeeded('u1');
+    final result = await loader().hydrateIfNeeded();
     expect(result, CatalogLoadResult.loaded);
 
     final expected = await bundleCounts();
@@ -94,8 +92,8 @@ void main() {
 
   test('second call with same dataVersion is a no-op', () async {
     await seedUser('u1');
-    expect(await loader().hydrateIfNeeded('u1'), CatalogLoadResult.loaded);
-    expect(await loader().hydrateIfNeeded('u1'), CatalogLoadResult.upToDate);
+    expect(await loader().hydrateIfNeeded(), CatalogLoadResult.loaded);
+    expect(await loader().hydrateIfNeeded(), CatalogLoadResult.upToDate);
 
     // Still exactly one copy of the catalog — no duplicate inserts.
     final expected = await bundleCounts();
@@ -103,18 +101,33 @@ void main() {
     expect(counts['reward_rules'], expected['reward_rules']);
   });
 
-  test('records the loaded dataVersion in settings', () async {
+  test('records the loaded dataVersion on the device', () async {
     await seedUser('u1');
-    await loader().hydrateIfNeeded('u1');
-    final settings = SettingsRepository(DataRepository());
-    expect(await settings.getLoadedCatalogDataVersion('u1'), greaterThan(0));
+    await loader().hydrateIfNeeded();
+    final catalog = CatalogRepository(DatabaseHelper());
+    expect(await catalog.loadedDataVersion(), greaterThan(0));
+  });
+
+  test('signing out does not force a re-import', () async {
+    await seedUser('u1');
+    final remote = _DiskCatalogService();
+    final l = CatalogLoader(remote: remote);
+    expect(await l.hydrateIfNeeded(), CatalogLoadResult.loaded);
+    // What sign-out does: drop the user, cascading their settings, and mint
+    // a new guest.
+    final db = await DatabaseHelper().database;
+    await db.delete('users');
+    await seedUser('guest');
+
+    expect(await l.hydrateIfNeeded(), CatalogLoadResult.upToDate);
+    expect(remote.reads, 1, reason: 'the loaded catalog must not be re-read');
   });
 
   test(
     'snapshot round-trips products, rules, exclusions, point systems',
     () async {
       await seedUser('u1');
-      await loader().hydrateIfNeeded('u1');
+      await loader().hydrateIfNeeded();
       final expected = await bundleCounts();
       final snap = await CatalogRepository(DatabaseHelper()).loadSnapshot();
       expect(snap.products.length, expected['card_products']);
@@ -131,7 +144,7 @@ void main() {
 
   test('bundle with a newer schemaVersion is rejected, DB untouched', () async {
     await seedUser('u1');
-    await loader().hydrateIfNeeded('u1');
+    await loader().hydrateIfNeeded();
     final catalog = CatalogRepository(DatabaseHelper());
     final before = await catalog.catalogCounts();
     final data =
@@ -142,7 +155,7 @@ void main() {
     data['card_products'] = [];
     final result = await CatalogLoader(
       remote: _InlineCatalogService(jsonEncode(data)),
-    ).hydrateIfNeeded('u1');
+    ).hydrateIfNeeded();
     expect(result, CatalogLoadResult.needsAppUpdate);
     expect(await catalog.catalogCounts(), before);
   });
@@ -157,7 +170,7 @@ void main() {
       data['schemaVersion'] = 2;
       final result = await CatalogLoader(
         remote: _InlineCatalogService(jsonEncode(data)),
-      ).hydrateIfNeeded('u1');
+      ).hydrateIfNeeded();
       expect(result, CatalogLoadResult.needsAppUpdate);
       final counts = await CatalogRepository(DatabaseHelper()).catalogCounts();
       expect(counts['card_products'], greaterThan(0));
@@ -169,14 +182,12 @@ void main() {
       'invalid cached catalog ${jsonEncode(raw)} reports error without replacing data',
       () async {
         await seedUser('u1');
-        await loader().hydrateIfNeeded('u1');
+        await loader().hydrateIfNeeded();
         final before = await CatalogRepository(
           DatabaseHelper(),
         ).catalogCounts();
         final remote = _InlineCatalogService(raw);
-        final result = await CatalogLoader(
-          remote: remote,
-        ).hydrateIfNeeded('u1');
+        final result = await CatalogLoader(remote: remote).hydrateIfNeeded();
         expect(result, CatalogLoadResult.error);
         expect(remote.cleared, ['catalog']);
         expect(
@@ -195,7 +206,7 @@ void main() {
     () async {
       await seedUser('u1');
       final remote = _InlineCatalogService('{broken');
-      final result = await CatalogLoader(remote: remote).hydrateIfNeeded('u1');
+      final result = await CatalogLoader(remote: remote).hydrateIfNeeded();
       expect(result, CatalogLoadResult.loaded);
       // Dropped with its ETag, or the server's 304 would keep it forever.
       expect(remote.cleared, ['catalog']);
@@ -207,9 +218,7 @@ void main() {
   test('a cache miss falls back to the bundled offline floor', () async {
     await seedUser('u1');
     expect(
-      await CatalogLoader(
-        remote: _MissingCatalogService(),
-      ).hydrateIfNeeded('u1'),
+      await CatalogLoader(remote: _MissingCatalogService()).hydrateIfNeeded(),
       CatalogLoadResult.loaded,
     );
     final counts = await CatalogRepository(DatabaseHelper()).catalogCounts();
@@ -223,11 +232,11 @@ void main() {
         await seedUser('u1');
         final remote = _DiskCatalogService();
         final l = CatalogLoader(remote: remote);
-        expect(await l.hydrateIfNeeded('u1'), CatalogLoadResult.loaded);
+        expect(await l.hydrateIfNeeded(), CatalogLoadResult.loaded);
         expect(remote.reads, 1);
         expect(remote.version, greaterThan(0));
 
-        expect(await l.hydrateIfNeeded('u1'), CatalogLoadResult.upToDate);
+        expect(await l.hydrateIfNeeded(), CatalogLoadResult.upToDate);
         expect(remote.reads, 1, reason: 'the loaded cache must not be re-read');
       },
     );
@@ -238,12 +247,10 @@ void main() {
         await seedUser('u1');
         final remote = _DiskCatalogService();
         final l = CatalogLoader(remote: remote);
-        await l.hydrateIfNeeded('u1');
-        await SettingsRepository(
-          DataRepository(),
-        ).setLoadedCatalogDataVersion('u1', 0);
+        await l.hydrateIfNeeded();
+        await CatalogRepository(DatabaseHelper()).setLoadedDataVersion(0);
 
-        expect(await l.hydrateIfNeeded('u1'), CatalogLoadResult.loaded);
+        expect(await l.hydrateIfNeeded(), CatalogLoadResult.loaded);
         expect(remote.reads, 2);
       },
     );
@@ -252,13 +259,13 @@ void main() {
       await seedUser('u1');
       final remote = _DiskCatalogService();
       final l = CatalogLoader(remote: remote);
-      await l.hydrateIfNeeded('u1');
-      final settings = SettingsRepository(DataRepository());
-      await settings.setLoadedCatalogDataVersion('u1', remote.version! - 1);
+      await l.hydrateIfNeeded();
+      final catalog = CatalogRepository(DatabaseHelper());
+      await catalog.setLoadedDataVersion(remote.version! - 1);
 
-      expect(await l.hydrateIfNeeded('u1'), CatalogLoadResult.loaded);
+      expect(await l.hydrateIfNeeded(), CatalogLoadResult.loaded);
       expect(remote.reads, 2);
-      expect(await settings.getLoadedCatalogDataVersion('u1'), remote.version);
+      expect(await catalog.loadedDataVersion(), remote.version);
     });
   });
 
@@ -271,7 +278,7 @@ void main() {
     (systems.first as Map)['unit'] = 'miles';
     await CatalogLoader(
       remote: _InlineCatalogService(jsonEncode(data)),
-    ).hydrateIfNeeded('u1');
+    ).hydrateIfNeeded();
     final snap = await CatalogRepository(DatabaseHelper()).loadSnapshot();
     final first = (systems.first as Map)['point_system_id'] as String;
     expect(snap.pointSystems[first]?.unit, 'miles');
@@ -281,7 +288,7 @@ void main() {
 
   test('migrated perks surface for a linked card', () async {
     await seedUser('u1');
-    await loader().hydrateIfNeeded('u1');
+    await loader().hydrateIfNeeded();
     final db = await DatabaseHelper().database;
     // Pick any product that carries perks, link a card to it.
     final pr = await db.query('product_perks', limit: 1);

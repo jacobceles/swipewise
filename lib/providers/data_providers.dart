@@ -538,7 +538,7 @@ final catalogReadyProvider = FutureProvider<CatalogLoadResult>((ref) async {
     await SchedulerBinding.instance.endOfFrame;
     await Future<void>.delayed(const Duration(milliseconds: 600));
   }
-  final result = await CatalogLoader().hydrateIfNeeded(auth.userId!);
+  final result = await CatalogLoader().hydrateIfNeeded();
   // Bind the user's existing cards now so the engine has data on app open,
   // not only after the next sync. Idempotent; never downgrades a confirmed link.
   await CardLinkService().seedLinks(auth.userId!);
