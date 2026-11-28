@@ -248,7 +248,7 @@ class _CardProductPickerState extends ConsumerState<_CardProductPicker> {
           children: [
             const Icon(
               LucideIcons.circleCheck,
-              color: Color(0xFF6FCF97),
+              color: AppColors.successToastIcon,
               size: 22,
             ),
             const SizedBox(width: 12),
@@ -260,7 +260,7 @@ class _CardProductPickerState extends ConsumerState<_CardProductPicker> {
                   const Text(
                     'Card identified',
                     style: TextStyle(
-                      color: Colors.white,
+                      color: AppColors.foreground,
                       fontWeight: FontWeight.w600,
                       fontSize: 13,
                     ),
@@ -269,7 +269,7 @@ class _CardProductPickerState extends ConsumerState<_CardProductPicker> {
                   Text(
                     'Rewards and perks added for $productName.',
                     style: const TextStyle(
-                      color: Color(0xCCFFFFFF),
+                      color: AppColors.successToastBody,
                       fontSize: 12,
                     ),
                     maxLines: 2,
@@ -281,11 +281,11 @@ class _CardProductPickerState extends ConsumerState<_CardProductPicker> {
           ],
         ),
         duration: const Duration(seconds: 4),
-        backgroundColor: const Color(0xFF1A3D2A),
+        backgroundColor: AppColors.successToastBg,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(kRadiusS),
-          side: const BorderSide(color: Color(0x803E7A57)),
+          side: const BorderSide(color: AppColors.successToastBorder),
         ),
         margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       ),
@@ -628,9 +628,9 @@ class IdentifyCardBanner extends ConsumerWidget {
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: const Color(0x14FF8400),
+          color: AppColors.primaryTint,
           borderRadius: BorderRadius.circular(kRadiusS),
-          border: Border.all(color: const Color(0x40FF8400)),
+          border: Border.all(color: AppColors.primaryTintBorder),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,

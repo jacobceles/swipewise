@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../theme/app_theme.dart';
+
 class CategoryColors {
   const CategoryColors({required this.iconColor, required this.bgColor});
   final Color iconColor;
@@ -69,15 +71,15 @@ CategoryColors colorsForCategory(String? label, {String? iconId}) {
   // Dining / Food & Drink (Brown)
   if (l.contains('dining') || l.contains('food') || l.contains('restaurant')) {
     return const CategoryColors(
-      iconColor: Color(0xFFFF9F60),
-      bgColor: Color(0xFF3E2723),
+      iconColor: AppColors.catDining,
+      bgColor: AppColors.catDiningBg,
     );
   }
   // Coffee (Tan)
   if (l.contains('coffee') || l.contains('starbucks')) {
     return const CategoryColors(
-      iconColor: Color(0xFFD7CCC8),
-      bgColor: Color(0xFF4E342E),
+      iconColor: AppColors.catCoffee,
+      bgColor: AppColors.catCoffeeBg,
     );
   }
   // Grocery / Supermarkets (Green)
@@ -86,8 +88,8 @@ CategoryColors colorsForCategory(String? label, {String? iconId}) {
       l.contains('whole foods') ||
       l.contains('supermarket')) {
     return const CategoryColors(
-      iconColor: Color(0xFF4ADE80),
-      bgColor: Color(0xFF064E3B),
+      iconColor: AppColors.catGrocery,
+      bgColor: AppColors.catGroceryBg,
     );
   }
   // Wholesale (Teal/Cyan)
@@ -96,15 +98,15 @@ CategoryColors colorsForCategory(String? label, {String? iconId}) {
       l.contains('costco') ||
       l.contains('sam\'s club')) {
     return const CategoryColors(
-      iconColor: Color(0xFF2DD4BF),
-      bgColor: Color(0xFF134E4A),
+      iconColor: AppColors.catWholesale,
+      bgColor: AppColors.catWholesaleBg,
     );
   }
   // Gas / Automotive (Orange)
   if (l.contains('gas') || l.contains('fuel') || l.contains('shell')) {
     return const CategoryColors(
-      iconColor: Color(0xFFFB923C),
-      bgColor: Color(0xFF431407),
+      iconColor: AppColors.catGas,
+      bgColor: AppColors.catGasBg,
     );
   }
   // Shopping / Online / Amazon (Blue)
@@ -113,8 +115,8 @@ CategoryColors colorsForCategory(String? label, {String? iconId}) {
       l.contains('shop') ||
       l.contains('department')) {
     return const CategoryColors(
-      iconColor: Color(0xFF60A5FA),
-      bgColor: Color(0xFF1E3A8A),
+      iconColor: AppColors.catShopping,
+      bgColor: AppColors.catShoppingBg,
     );
   }
   // Travel / Airlines / Hotels (Indigo)
@@ -124,8 +126,8 @@ CategoryColors colorsForCategory(String? label, {String? iconId}) {
       l.contains('hotel') ||
       l.contains('lodg')) {
     return const CategoryColors(
-      iconColor: Color(0xFF818CF8),
-      bgColor: Color(0xFF312E81),
+      iconColor: AppColors.catTravel,
+      bgColor: AppColors.catTravelBg,
     );
   }
   // Rideshare / Transit (Purple)
@@ -135,8 +137,8 @@ CategoryColors colorsForCategory(String? label, {String? iconId}) {
       l.contains('transit') ||
       l.contains('transport')) {
     return const CategoryColors(
-      iconColor: Color(0xFFA78BFA),
-      bgColor: Color(0xFF4C1D95),
+      iconColor: AppColors.catTransit,
+      bgColor: AppColors.catTransitBg,
     );
   }
   // Entertainment / Streaming / Netflix (Red)
@@ -146,8 +148,8 @@ CategoryColors colorsForCategory(String? label, {String? iconId}) {
       l.contains('entertainment') ||
       l.contains('target')) {
     return const CategoryColors(
-      iconColor: Color(0xFFF87171),
-      bgColor: Color(0xFF7F1D1D),
+      iconColor: AppColors.catEntertainment,
+      bgColor: AppColors.catEntertainmentBg,
     );
   }
   // Drug Stores (Pink)
@@ -157,8 +159,8 @@ CategoryColors colorsForCategory(String? label, {String? iconId}) {
       l.contains('health') ||
       l.contains('medical')) {
     return const CategoryColors(
-      iconColor: Color(0xFFF472B6),
-      bgColor: Color(0xFF831843),
+      iconColor: AppColors.catHealth,
+      bgColor: AppColors.catHealthBg,
     );
   }
   // Recreation / Fitness (Lime)
@@ -167,8 +169,8 @@ CategoryColors colorsForCategory(String? label, {String? iconId}) {
       l.contains('gym') ||
       l.contains('yoga')) {
     return const CategoryColors(
-      iconColor: Color(0xFFA3E635),
-      bgColor: Color(0xFF365314),
+      iconColor: AppColors.catFitness,
+      bgColor: AppColors.catFitnessBg,
     );
   }
   // Services (Slate/Muted)
@@ -178,15 +180,15 @@ CategoryColors colorsForCategory(String? label, {String? iconId}) {
       l.contains('phone') ||
       l.contains('internet')) {
     return const CategoryColors(
-      iconColor: Color(0xFF94A3B8),
-      bgColor: Color(0xFF1E293B),
+      iconColor: AppColors.catServices,
+      bgColor: AppColors.catServicesBg,
     );
   }
 
   // Fallback (Muted Gray)
   return const CategoryColors(
-    iconColor: Color(0xFFA1A1AA), // zinc-400
-    bgColor: Color(0xFF27272A), // zinc-800
+    iconColor: AppColors.catOther,
+    bgColor: AppColors.catOtherBg,
   );
 }
 

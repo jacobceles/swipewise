@@ -67,6 +67,46 @@ class AppColors {
   static const tabBar = Color(0xCC1A1A1A);
   static const tabBarShadow = Color(0x4D000000);
 
+  /// "Card identified" toast (identify-card sheet): a green toast of its own,
+  /// softer than [green] / [greenBg].
+  static const successToastIcon = Color(0xFF6FCF97);
+  static const successToastBg = Color(0xFF1A3D2A);
+  static const successToastBorder = Color(0x803E7A57);
+  static const successToastBody = Color(0xCCFFFFFF); // [foreground] at 80 %
+
+  /// [primary] at 8 % and 25 %: the "identify this card" banner.
+  static const primaryTint = Color(0x14FF8400);
+  static const primaryTintBorder = Color(0x40FF8400);
+
+  /// Category icon tiles (`colorsForCategory`): icon colour and tile
+  /// background per spend category.
+  static const catDining = Color(0xFFFF9F60);
+  static const catDiningBg = Color(0xFF3E2723);
+  static const catCoffee = Color(0xFFD7CCC8);
+  static const catCoffeeBg = Color(0xFF4E342E);
+  static const catGrocery = Color(0xFF4ADE80);
+  static const catGroceryBg = Color(0xFF064E3B);
+  static const catWholesale = Color(0xFF2DD4BF);
+  static const catWholesaleBg = Color(0xFF134E4A);
+  static const catGas = Color(0xFFFB923C);
+  static const catGasBg = Color(0xFF431407);
+  static const catShopping = Color(0xFF60A5FA);
+  static const catShoppingBg = Color(0xFF1E3A8A);
+  static const catTravel = Color(0xFF818CF8);
+  static const catTravelBg = Color(0xFF312E81);
+  static const catTransit = Color(0xFFA78BFA);
+  static const catTransitBg = Color(0xFF4C1D95);
+  static const catEntertainment = Color(0xFFF87171);
+  static const catEntertainmentBg = Color(0xFF7F1D1D);
+  static const catHealth = Color(0xFFF472B6);
+  static const catHealthBg = Color(0xFF831843);
+  static const catFitness = Color(0xFFA3E635);
+  static const catFitnessBg = Color(0xFF365314);
+  static const catServices = Color(0xFF94A3B8);
+  static const catServicesBg = Color(0xFF1E293B);
+  static const catOther = Color(0xFFA1A1AA);
+  static const catOtherBg = Color(0xFF27272A);
+
   /// Card-art fallbacks, by issuer/product, when a card has no image.
   /// Sapphire is the wireframe's `ob-card-sapphire-*`.
   static const cardArtPlatinum = [Color(0xFF1E293B), Color(0xFF475569)];
