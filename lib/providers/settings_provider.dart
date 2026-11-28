@@ -90,7 +90,7 @@ class NearbyEnabledNotifier extends Notifier<bool> {
     if (auth.userId != null) {
       Future.microtask(() async {
         final loaded = await _settings.getNearbyEnabled(auth.userId!);
-        if (state != loaded) state = loaded;
+        if (ref.mounted && state != loaded) state = loaded;
       });
     }
     return true;
@@ -110,7 +110,7 @@ class NearbyRadiusNotifier extends Notifier<int> {
     if (auth.userId != null) {
       Future.microtask(() async {
         final loaded = await _settings.getNearbyRadiusMi(auth.userId!);
-        if (state != loaded) state = loaded;
+        if (ref.mounted && state != loaded) state = loaded;
       });
     }
     return 10;
@@ -130,7 +130,7 @@ class NearbyDwellNotifier extends Notifier<Map<String, int>> {
     if (auth.userId != null) {
       Future.microtask(() async {
         final loaded = await _settings.getDwellSecondsByCategory(auth.userId!);
-        state = loaded;
+        if (ref.mounted) state = loaded;
       });
     }
     return Map.of(SettingsRepository.defaultDwellSeconds);
@@ -178,7 +178,8 @@ class NearbyPlaceTypesNotifier extends Notifier<Set<String>> {
         // Guard on contents, not identity: `getNearbyPlaceTypeIds` returns a
         // fresh Set each call, so a bare `state = loaded` would notify
         // watchers (re-running the nearby chain) even when nothing changed.
-        if (loaded != null &&
+        if (ref.mounted &&
+            loaded != null &&
             (loaded.length != state.length || !loaded.containsAll(state))) {
           state = loaded;
         }
@@ -348,7 +349,7 @@ class OnboardingSeenNotifier extends AsyncNotifier<bool> {
     // database finds `true` rather than racing us to `false`. Belt and braces
     // with the `_answered` check in `build`.
     if (userId != null) await _settings.setOnboardingSeen(userId);
-    state = const AsyncData(true);
+    if (ref.mounted) state = const AsyncData(true);
   }
 }
 
@@ -372,7 +373,7 @@ class IncludeDebitAccountsNotifier extends Notifier<bool> {
     if (auth.userId != null) {
       Future.microtask(() async {
         final loaded = await _settings.getIncludeDebitAccounts(auth.userId!);
-        if (state != loaded) state = loaded;
+        if (ref.mounted && state != loaded) state = loaded;
       });
     }
     return false;
@@ -383,6 +384,7 @@ class IncludeDebitAccountsNotifier extends Notifier<bool> {
     if (userId == null) return;
     state = enabled;
     await _settings.setIncludeDebitAccounts(userId, enabled);
+    if (!ref.mounted) return;
     if (enabled) {
       // Backfill via a normal sync. Provider invalidates consumers when
       // it finishes.
@@ -393,7 +395,7 @@ class IncludeDebitAccountsNotifier extends Notifier<bool> {
       // immediately. Future syncs already skip them because the engine
       // reads the setting at run start.
       await ref.read(dataRepositoryProvider).pruneDebitBankData(userId);
-      ref.read(walletGenerationProvider.notifier).bump();
+      if (ref.mounted) ref.read(walletGenerationProvider.notifier).bump();
     }
   }
 }

@@ -11,7 +11,6 @@ import 'package:swipewise/models/card.dart';
 import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/entitlement_provider.dart';
-import 'package:swipewise/providers/settings_provider.dart';
 import 'package:swipewise/screens/cards/cards_screen.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
@@ -74,9 +73,6 @@ void main() {
       ProviderScope(
         overrides: [
           authProvider.overrideWith(_SignedIn.new),
-          // Its load writes state after an await with no `ref.mounted` check,
-          // which throws once the test tears the scope down.
-          includeDebitAccountsProvider.overrideWith(_NoDebit.new),
           proEntitlementProvider.overrideWith(_Pro.new),
           bankClientProvider.overrideWithValue(client),
           dataRepositoryProvider.overrideWithValue(repo),
@@ -147,11 +143,6 @@ class _SignedIn extends AuthNotifier {
   @override
   AuthState build() =>
       AuthState(isLoggedIn: true, userId: 'u1', email: 'u1@example.com');
-}
-
-class _NoDebit extends IncludeDebitAccountsNotifier {
-  @override
-  bool build() => false;
 }
 
 class _Pro extends ProEntitlementNotifier {

@@ -200,6 +200,7 @@ class PagedTxNotifier extends AsyncNotifier<PagedTxState> {
     state = AsyncData(marked);
     try {
       final res = await _fetch(s.page + 1);
+      if (!ref.mounted) return;
       state = AsyncData(
         PagedTxState(
           items: [...s.items, ...res.transactions],
@@ -210,7 +211,7 @@ class PagedTxNotifier extends AsyncNotifier<PagedTxState> {
         ),
       );
     } catch (_) {
-      state = AsyncData(s.copyWith(loadingMore: false));
+      if (ref.mounted) state = AsyncData(s.copyWith(loadingMore: false));
       rethrow;
     }
   }
@@ -491,6 +492,7 @@ class DismissedRecurringTipsNotifier extends Notifier<Set<String>> {
         final loaded = await SettingsRepository(
           repo,
         ).getDismissedRecurringTips(auth.userId!);
+        if (!ref.mounted) return;
         if (state.length != loaded.length || !state.containsAll(loaded)) {
           state = loaded;
         }
