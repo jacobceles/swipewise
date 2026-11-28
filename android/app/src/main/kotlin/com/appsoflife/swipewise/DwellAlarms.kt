@@ -85,7 +85,6 @@ data class DwellAttempt(
         fun fromJson(json: String): DwellAttempt? = try {
             val o = JSONObject(json)
             val createdAt = o.getLong("createdAtElapsedNanos")
-            val scheduledDue = if (o.has("scheduledDueElapsedNanos")) o.getLong("scheduledDueElapsedNanos") else createdAt + 60_000_000_000L
             DwellAttempt(
                 token = o.getLong("token"),
                 geofenceId = o.getString("geofenceId"),
@@ -93,7 +92,7 @@ data class DwellAttempt(
                 metadataGeneration = o.getLong("metadataGeneration"),
                 bootCount = o.optInt("bootCount", BootIdentity.UNKNOWN_BOOT_COUNT),
                 createdAtElapsedNanos = createdAt,
-                scheduledDueElapsedNanos = scheduledDue,
+                scheduledDueElapsedNanos = o.getLong("scheduledDueElapsedNanos"),
                 deadlineElapsedNanos = o.getLong("deadlineElapsedNanos"),
                 phase = AttemptPhase.valueOf(o.optString("phase", AttemptPhase.ARMED.name)),
                 isNextDoor = o.optBoolean("isNextDoor", false),
@@ -142,7 +141,7 @@ object DwellAlarms {
     private const val EXTRA_TOKEN = "token"
     private const val EXTRA_RECHECK = "recheck"
     private const val EXTRA_NEXT_DOOR = "next_door"
-    private const val PREFS = "swipewise_dwell_armed"
+    private const val LEGACY_ARMED_PREFS = "swipewise_dwell_armed" // no longer written; removed by clearAll
     private const val PREFS_ATTEMPTS = "swipewise_dwell_attempts"
     internal const val OVERDUE_GRACE_NANOS = 30_000_000_000L // 30s grace for alarm firing delay
 
@@ -246,7 +245,6 @@ object DwellAlarms {
         context: Context,
         geofenceId: String,
         dwellSeconds: Int,
-        recheck: Boolean = false,
         nextDoor: Boolean = false,
         triggeringLocation: Location? = null,
         confirmation: Boolean = false,
@@ -254,37 +252,31 @@ object DwellAlarms {
     ): DwellAttempt? {
         val bootCount = BootIdentity.getBootCount(context)
         if (bootCount == BootIdentity.UNKNOWN_BOOT_COUNT) {
-            WalkinLog.w(context, "dwell arm $geofenceId: unknown boot count -> failing closed")
+            WalkinLog.w("dwell arm $geofenceId: unknown boot count -> failing closed")
             return null
         }
 
         invalidateIfStale(context, geofenceId, nowElapsedNanos)
         val existing = getAttemptRaw(context, geofenceId)
-        if (existing != null && !recheck && !nextDoor && isArmed(context, geofenceId, nowElapsedNanos)) {
-            WalkinLog.w(context, "dwell arm $geofenceId: already active with token ${existing.token}; keeping dwell countdown")
+        if (existing != null && !nextDoor && isArmed(context, geofenceId, nowElapsedNanos)) {
+            WalkinLog.w("dwell arm $geofenceId: already active with token ${existing.token}; keeping dwell countdown")
             return existing
         }
 
-        val token = if (recheck && existing != null) existing.token else generateToken()
-        val createdAt = if (recheck && existing != null) existing.createdAtElapsedNanos else nowElapsedNanos
-        val deadline = if (recheck && existing != null) {
-            existing.deadlineElapsedNanos
-        } else {
-            val recheckBudget = maxOf(dwellSeconds, MIN_RECHECK_SECONDS)
-            val totalSeconds = dwellSeconds + recheckBudget + 120
-            createdAt + totalSeconds * 1_000_000_000L
-        }
+        val token = generateToken()
+        val createdAt = nowElapsedNanos
+        val recheckBudget = maxOf(dwellSeconds, MIN_RECHECK_SECONDS)
+        val totalSeconds = dwellSeconds + recheckBudget + 120
+        val deadline = createdAt + totalSeconds * 1_000_000_000L
         val scheduledDue = nowElapsedNanos + dwellSeconds * 1_000_000_000L
 
-        var initLat: Double? = if (recheck) existing?.initialLat else null
-        var initLng: Double? = if (recheck) existing?.initialLng else null
-        var initAcc: Float? = if (recheck) existing?.initialAccuracyM else null
-        var initElapsed: Long? = if (recheck) existing?.initialElapsedNanos else null
+        var initLat: Double? = null
+        var initLng: Double? = null
+        var initAcc: Float? = null
+        var initElapsed: Long? = null
         val entry = triggeringLocation?.observation()?.takeUnless { ArrivalPolicy.isInvalidFix(it) }
 
-        if (!recheck && entry != null &&
-            entry.accuracyM <= StoreResolver.MAX_ACCURACY_M
-        ) {
+        if (entry != null && entry.accuracyM <= StoreResolver.MAX_ACCURACY_M) {
             val ageNanos = nowElapsedNanos - entry.elapsedRealtimeNanos
             if (ageNanos in 0..ArrivalPolicy.MAX_FIX_AGE_NANOS) {
                 initLat = entry.lat
@@ -305,32 +297,23 @@ object DwellAlarms {
             createdAtElapsedNanos = createdAt,
             scheduledDueElapsedNanos = scheduledDue,
             deadlineElapsedNanos = deadline,
-            phase = if (recheck) AttemptPhase.RECHECK_ARMED else AttemptPhase.ARMED,
+            phase = AttemptPhase.ARMED,
             isNextDoor = nextDoor,
             confirmation = confirmation,
             initialLat = initLat,
             initialLng = initLng,
             initialAccuracyM = initAcc,
             initialElapsedNanos = initElapsed,
-            entryObservation = if (recheck) existing?.entryObservation else entry,
-            entryReceiptNanos = if (recheck) existing?.entryReceiptNanos ?: 0L else nowElapsedNanos,
-            supportingObservation = if (recheck) existing?.supportingObservation else support,
-            quarantineNanos = if (recheck) existing?.quarantineNanos ?: 0L else 0L,
-            lastUncertainExitNanos = if (recheck) existing?.lastUncertainExitNanos ?: 0L else 0L,
-            motionBoundaryNanos = if (recheck) existing?.motionBoundaryNanos ?: 0L else 0L,
-            stopProvenThroughNanos = if (recheck) existing?.stopProvenThroughNanos ?: 0L else 0L,
-            motionRecheck = if (recheck) existing?.motionRecheck ?: false else false,
-            confirmationOf = if (recheck) existing?.confirmationOf
-                else if (confirmation) VisitLock.read(context)?.pendingCandidate() else null,
+            entryObservation = entry,
+            entryReceiptNanos = nowElapsedNanos,
+            supportingObservation = support,
+            confirmationOf = if (confirmation) VisitLock.read(context)?.pendingCandidate() else null,
         )
 
         saveAttempt(context, attempt)
-        prefs(context).edit()
-            .putLong(geofenceId, System.currentTimeMillis() + dwellSeconds * 1000L)
-            .apply()
 
         scheduleAlarm(context, geofenceId, dwellSeconds, attempt)
-        if (!(recheck && existing != null)) ArrivalObserver.armed(context, attempt, meta, triggeringLocation, dwellSeconds)
+        ArrivalObserver.armed(context, attempt, meta, triggeringLocation, dwellSeconds)
         return attempt
     }
 
@@ -359,9 +342,6 @@ object DwellAlarms {
             motionRecheck = validated.motionRecheck || motionRecheck,
         )
         saveAttempt(context, updated)
-        prefs(context).edit()
-            .putLong(geofenceId, System.currentTimeMillis() + recheckSeconds * 1000L)
-            .apply()
 
         scheduleAlarm(context, geofenceId, recheckSeconds, updated)
         return updated
@@ -381,9 +361,7 @@ object DwellAlarms {
         } else {
             true
         }
-        WalkinLog.w(
-            context,
-            "dwell arm $geofenceId: delay_s=$dwellSeconds exact=$exact recheck=${attempt.isRecheck} next_door=${attempt.isNextDoor} token=${attempt.token}",
+        WalkinLog.w("dwell arm $geofenceId: delay_s=$dwellSeconds exact=$exact recheck=${attempt.isRecheck} next_door=${attempt.isNextDoor} token=${attempt.token}",
         )
         try {
             if (exact) {
@@ -392,7 +370,7 @@ object DwellAlarms {
                 am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
             }
         } catch (e: SecurityException) {
-            WalkinLog.w(context, "dwell arm $geofenceId: exact permission revoked -> inexact")
+            WalkinLog.w("dwell arm $geofenceId: exact permission revoked -> inexact")
             am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
         }
     }
@@ -409,7 +387,6 @@ object DwellAlarms {
         if (existing != null) DwellCheckReceiver.cancelAcquisition(geofenceId, existing.token)
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         am.cancel(pendingIntent(context, geofenceId, existing?.token ?: 0L))
-        markFired(context, geofenceId)
         prefsAttempts(context).edit().remove(geofenceId).apply()
     }
 
@@ -421,18 +398,13 @@ object DwellAlarms {
         cancel(context, geofenceId, token)
     }
 
-    fun markFired(context: Context, geofenceId: String) {
-        prefs(context).edit().remove(geofenceId).apply()
-    }
-
     fun clearAll(context: Context) {
-        prefs(context).edit().clear().apply()
+        context.deleteSharedPreferences(LEGACY_ARMED_PREFS)
         prefsAttempts(context).edit().clear().apply()
     }
 
     fun cancelAll(context: Context) {
         prefsAttempts(context).all.keys.toList().forEach { cancel(context, it) }
-        prefs(context).all.keys.toList().forEach { cancel(context, it) }
     }
 
     fun geofenceIdFromIntent(intent: Intent): String? =
@@ -442,8 +414,6 @@ object DwellAlarms {
     fun tokenFromIntent(intent: Intent): Long = intent.getLongExtra(EXTRA_TOKEN, 0L)
 
     fun isRecheck(intent: Intent): Boolean = intent.getBooleanExtra(EXTRA_RECHECK, false)
-
-    fun isNextDoor(intent: Intent): Boolean = intent.getBooleanExtra(EXTRA_NEXT_DOOR, false)
 
     private fun saveAttempt(context: Context, attempt: DwellAttempt) {
         prefsAttempts(context).edit().putString(attempt.geofenceId, attempt.toJson()).apply()
@@ -460,9 +430,6 @@ object DwellAlarms {
         val t = rng.nextLong()
         return if (t == 0L) 1L else t
     }
-
-    private fun prefs(context: Context) =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun prefsAttempts(context: Context) =
         context.getSharedPreferences(PREFS_ATTEMPTS, Context.MODE_PRIVATE)

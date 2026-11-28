@@ -292,21 +292,6 @@ class CooldownStore(private val context: Context) {
     fun lastMerchantNotified(merchantId: String): Long? =
         readTimestamp(MERCHANT_TABLE, MERCHANT_KEY, merchantId)
 
-    /// Smart cooldown re-arm, called on boundary EXIT: leaving the whole
-    /// mapped area makes the next visit to any of these merchants a new trip,
-    /// so per-merchant cooldowns are cleared and a return re-notifies. In-area
-    /// hops (walk to the car and back) never cross the boundary, so the 6h
-    /// window still suppresses same-visit repeats.
-    fun clearMerchantCooldowns(): Int =
-        try {
-            openDb().use { db ->
-                db.compileStatement("DELETE FROM $MERCHANT_TABLE")
-                    .executeUpdateDelete()
-            }
-        } catch (_: Exception) {
-            0
-        }
-
     fun markNotified(option: MerchantOption, atMillis: Long) {
         try {
             openDb().use { db ->
@@ -316,7 +301,7 @@ class CooldownStore(private val context: Context) {
             // DB may not exist yet on a brand-new install (sqflite hasn't
             // run onCreate). The posted notification stands, but a missing
             // cooldown row is visible rather than silently swallowed.
-            WalkinLog.w(context, "cooldown write failed ${e.javaClass.simpleName}")
+            WalkinLog.w("cooldown write failed ${e.javaClass.simpleName}")
             ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.COOLDOWN_WRITE_FAILED)
         }
     }

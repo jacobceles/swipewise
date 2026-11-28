@@ -336,7 +336,7 @@ class DwellReceiverLifecycleTest {
     @Test
     fun `late automatic confirmation cannot start an endless confirmation chain`() {
         VisitLock.write(context, VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid,
-            listOf("old-store"), listOf("Old card|1.0"), nextDoorCandidateId = "store_1",
+            listOf("old-store"), nextDoorCandidateId = "store_1",
             candidateSampleNanos = SystemClock.elapsedRealtimeNanos() - 200_000_000_000L))
         val attempt = DwellAlarms.arm(context, testGid, 60, nextDoor = true, confirmation = true)!!
         SystemClock.sleep(60_000L)
@@ -985,7 +985,7 @@ class DwellReceiverLifecycleTest {
         // 1. Initial post for Store A
         VisitLock.write(
             context,
-            VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a"), listOf("Card 1|3.0")),
+            VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a")),
         )
 
         // 2. User moves to Store B: first check resolves Store B -> held back as SAME_VISIT
@@ -1026,7 +1026,7 @@ class DwellReceiverLifecycleTest {
 
         VisitLock.write(
             context,
-            VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a"), listOf("Card 1|3.0")),
+            VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a")),
         )
 
         ActivityState.set(
@@ -1072,7 +1072,7 @@ class DwellReceiverLifecycleTest {
 
         VisitLock.write(
             context,
-            VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a"), listOf("Card 1|3.0")),
+            VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a")),
         )
 
         // First sharp sample names the next-door shop; visit identity asks for confirmation.
@@ -1104,7 +1104,7 @@ class DwellReceiverLifecycleTest {
 
         VisitLock.write(
             context,
-            VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a"), listOf("Card 1|3.0")),
+            VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a")),
         )
 
         val receiver = ActivityTransitionReceiver()

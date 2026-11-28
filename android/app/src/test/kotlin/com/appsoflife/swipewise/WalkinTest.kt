@@ -83,7 +83,7 @@ class WalkinTest {
     fun `walking next door, two consecutive sharp fixes naming a new store are a new visit`() {
         val last = VisitLock.Visit(
             40.5014, -74.8549, 1_000_000L, "m_a",
-            listOf("a"), listOf(VisitLock.adviceOf(store("a"))),
+            listOf("a"),
         )
         val later = 1_000_000L + 300_000L
         // First check naming store b is held back in case it's a single indoor-drift fix.
@@ -114,7 +114,7 @@ class WalkinTest {
         val costcoBakery = MerchantOption("costco_bakery", "Costco Bakery", null, "Costco Visa", 2.0, brandId = "costco")
         val costcoVisit = VisitLock.Visit(
             40.5014, -74.8549, 1_000_000L, "m_costco",
-            listOf("costco_main"), listOf(VisitLock.adviceOf(costcoWholesale)),
+            listOf("costco_main"),
             brandIds = listOf("costco"), confirmed = true,
         )
         val sample1 = 1_000_000_000_000L
@@ -132,7 +132,7 @@ class WalkinTest {
         val other = MerchantOption("dunkin", "Dunkin", null, "Gold", 4.0)
         val last = VisitLock.Visit(
             40.5014, -74.8549, 1_000_000L, "m_s",
-            listOf("starbucks"), listOf(VisitLock.adviceOf(coffee)),
+            listOf("starbucks"),
             confirmed = true,
         )
         val sample = 1_000_000_000_000L
@@ -148,7 +148,7 @@ class WalkinTest {
         val s = store("store_a")
         val last = VisitLock.Visit(
             40.5014, -74.8549, 1_000_000L, "m_a",
-            listOf("store_a"), listOf(VisitLock.adviceOf(s)),
+            listOf("store_a"),
             confirmed = true,
         )
         assertTrue(VisitLock.isSameVisit(last, 40.5014, -74.8549, 1_000_000L + 5 * 60_000L, listOf(s)))

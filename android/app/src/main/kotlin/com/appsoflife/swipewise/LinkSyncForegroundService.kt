@@ -35,23 +35,15 @@ import androidx.core.app.NotificationManagerCompat
  *   - [LinkProgressPlugin.show] routes through here. The first `show`
  *     starts the service; subsequent ones update the notification
  *     in-place.
- *   - [LinkProgressPlugin.dismiss] sends `ACTION_STOP` → the service
- *     stops and removes its notification.
- *   - If the user swipe-kills the app, [onTaskRemoved] stops the
- *     service so we don't leave a zombie notification or persistent
- *     foreground tile behind. The in-Dart flow state is gone with the
- *     process anyway; the next app launch will pick up wherever
- *     Sophtron is now.
+ *   - [LinkProgressPlugin.dismiss] calls [stop] → `stopService` ends the
+ *     service and removes its notification.
+ *   - A swipe-kill needs no handling: the manifest sets `stopWithTask`.
  */
 class LinkSyncForegroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stop()
-            return START_NOT_STICKY
-        }
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Linking your bank"
         val body = intent?.getStringExtra(EXTRA_BODY) ?: ""
         val alert = intent?.getBooleanExtra(EXTRA_ALERT, false) ?: false
@@ -82,25 +74,6 @@ class LinkSyncForegroundService : Service() {
         // If the OS kills us, don't restart — the in-Dart flow state is gone
         // with the process and a phantom service tile would just confuse.
         return START_NOT_STICKY
-    }
-
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        // User swiped the app away. The Dart isolate is being torn down;
-        // there's nothing left to keep alive. Stop cleanly so we don't
-        // leak the foreground notification past app death.
-        stop()
-        super.onTaskRemoved(rootIntent)
-    }
-
-    private fun stop() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
-        }
-        NotificationManagerCompat.from(this).cancel(LinkProgressPlugin.NOTIF_ID)
-        stopSelf()
     }
 
     private fun buildNotification(
@@ -141,7 +114,6 @@ class LinkSyncForegroundService : Service() {
 
     companion object {
         const val ACTION_START = "com.appsoflife.linksync.START"
-        const val ACTION_STOP = "com.appsoflife.linksync.STOP"
 
         const val EXTRA_TITLE = "title"
         const val EXTRA_BODY = "body"
@@ -175,12 +147,9 @@ class LinkSyncForegroundService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, LinkSyncForegroundService::class.java).apply {
-                action = ACTION_STOP
-            }
-            // `startService` (not `startForegroundService`) — STOP is just
-            // a one-shot signal, not a foreground-warranting call.
-            context.startService(intent)
+            // `stopService` is safe from the background and a no-op when not running.
+            context.stopService(Intent(context, LinkSyncForegroundService::class.java))
+            NotificationManagerCompat.from(context).cancel(LinkProgressPlugin.NOTIF_ID)
         }
     }
 }

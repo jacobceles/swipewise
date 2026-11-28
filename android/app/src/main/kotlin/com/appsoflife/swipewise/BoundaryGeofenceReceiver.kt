@@ -12,7 +12,7 @@ class BoundaryGeofenceReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val event = GeofencingEvent.fromIntent(intent) ?: return
         if (event.hasError()) {
-            WalkinLog.w(context, "boundary: error code=${event.errorCode}")
+            WalkinLog.w("boundary: error code=${event.errorCode}")
             if (event.errorCode == GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE) {
                 PendingReregister.request(context, 0L, "os_recovery", force = true)
                 ReregisterScheduler.enqueue(context)
@@ -28,7 +28,7 @@ class BoundaryGeofenceReceiver : BroadcastReceiver() {
         // goes STILL/WALKING (i.e. parks / arrives). No churn during the drive,
         // geofences land at the destination.
         val driving = ActivityState.isLikelyDriving(context)
-        WalkinLog.w(context, "boundary EXIT driving=$driving${if (driving) " -> defer" else ""}")
+        WalkinLog.w("boundary EXIT driving=$driving${if (driving) " -> defer" else ""}")
         if (driving) {
             PendingReregister.request(context, FootReregister.COOLDOWN_MS, "driving")
             // Safety net: if activity recognition never delivers the settle
@@ -41,7 +41,7 @@ class BoundaryGeofenceReceiver : BroadcastReceiver() {
         // crossing leaves it owed; the fallback alarm runs it.
         val now = android.os.SystemClock.elapsedRealtime()
         if (FootReregister.tooSoon(context, now)) {
-            WalkinLog.w(context, "boundary EXIT on foot within 5 min of last search -> defer")
+            WalkinLog.w("boundary EXIT on foot within 5 min of last search -> defer")
             PendingReregister.request(context, FootReregister.remaining(context, now), "boundary")
             return
         }

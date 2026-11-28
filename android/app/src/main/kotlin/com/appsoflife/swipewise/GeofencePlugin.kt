@@ -78,7 +78,6 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 store.clear()
                 DwellAlarms.cancelAll(context)
                 PendingMerchantStore.consume()
-                WalkinLog.clear(context)
                 ArrivalDiagnostics.clear(context)
                 // Sign-out stops collection and clears pending content; privacy receipts and an
                 // explicit off choice survive. Disk I/O, so off the main thread.
@@ -109,7 +108,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             }
             "fireTestNotification" -> if (testNotificationsEnabled) fireTestNotification(call, result) else result.notImplemented()
             "walkinLog" -> {
-                WalkinLog.w(context, call.arguments as? String ?: "")
+                WalkinLog.w(call.arguments as? String ?: "")
                 result.success(null)
             }
             else -> result.notImplemented()
@@ -224,18 +223,14 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
 
         if (unchanged) {
             PendingReregister.complete(context, recoveryGeneration)
-            WalkinLog.w(
-                context,
-                "registerSet unchanged zones=${merchantGeofences.size} -> kept OS fences",
+            WalkinLog.w("registerSet unchanged zones=${merchantGeofences.size} -> kept OS fences",
             )
             result.success(merchantGeofences.size)
             done()
             return
         }
 
-        WalkinLog.w(
-            context,
-            "registerSet zones=${merchantGeofences.size} ids=" +
+        WalkinLog.w("registerSet zones=${merchantGeofences.size} ids=" +
                 merchantGeofences.take(8).joinToString(",") { it.requestId } +
                 (if (merchantGeofences.size > 8) ",…" else "") +
                 " boundary_m=${(boundary?.get("radius_m") as? Number)?.toInt()}",

@@ -119,8 +119,8 @@ object VisitLock {
     internal fun legacyId(createdAtMillis: Long, merchantIds: List<String>): Long =
         31L * createdAtMillis + merchantIds.hashCode()
 
-    /// [fenceId]: the fence the visit alerted from. [merchantIds] / [advice]:
-    /// the store(s) it named and their "card|rate". [left]: the user has exited
+    /// [fenceId]: the fence the visit alerted from. [merchantIds]:
+    /// the store(s) it named. [left]: the user has exited
     /// [fenceId] since. [nextDoorCandidateId]: the independent store named by the
     /// previous check, awaiting a second consecutive check before breaking the
     /// visit lock (guards against a single indoor-drift fix). [id]: changes only
@@ -131,7 +131,6 @@ object VisitLock {
         val atMillis: Long,
         val fenceId: String? = null,
         val merchantIds: List<String> = emptyList(),
-        val advice: List<String> = emptyList(),
         val left: Boolean = false,
         val nextDoorCandidateId: String? = null,
         val createdAtMillis: Long = atMillis,
@@ -149,8 +148,6 @@ object VisitLock {
         fun pendingCandidate(): CandidateRef? =
             nextDoorCandidateId?.let { CandidateRef(id, it, candidateSampleNanos) }
     }
-
-    fun adviceOf(o: MerchantOption): String = "${o.bestCardName}|${o.bestRate}"
 
     fun state(visit: Visit?, nowMillis: Long): VisitState {
         if (visit == null) return VisitState.None
@@ -305,7 +302,7 @@ object VisitLock {
             return if (isActive(last, nowMillis)) last.copy(
                 lat = lat, lng = lng, atMillis = nowMillis,
                 fenceId = fenceId, merchantIds = resolved.map { it.merchantId },
-                advice = resolved.map(::adviceOf), confirmed = true, left = false,
+                confirmed = true, left = false,
                 nextDoorCandidateId = null, candidateSampleNanos = 0L,
                 brandIds = resolved.mapNotNull { it.brandId }, id = newId(),
             ) else last
@@ -341,7 +338,6 @@ object VisitLock {
         observation: FixObservation?): Visit = Visit(
         lat, lng, nowMillis, fenceId,
         options.map { it.merchantId },
-        options.map(::adviceOf),
         confirmed = true,
         brandIds = options.mapNotNull { it.brandId },
         anchorObservation = observation,
@@ -485,7 +481,6 @@ object VisitLock {
             p.getLong("at", 0L),
             p.getString("fence", null),
             merchantIds,
-            p.getString("advice", "")!!.split('\n').filter { it.isNotEmpty() },
             p.getBoolean("left", false),
             if (validEpisode) p.getString("candidate", null) else null,
             createdAt,
@@ -519,7 +514,6 @@ object VisitLock {
             .putLong("at", visit.atMillis)
             .putString("fence", visit.fenceId)
             .putString("ids", visit.merchantIds.joinToString(","))
-            .putString("advice", visit.advice.joinToString("\n"))
             .putBoolean("left", visit.left)
             .putString("candidate", visit.nextDoorCandidateId)
             .putInt("sample_boot", BootIdentity.getBootCount(context))

@@ -33,7 +33,7 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
         // registered fences around a highway (2026-10-17). Leave it owed; the
         // settle transition or the fallback alarm runs it on arrival.
         if (ActivityState.isLikelyDriving(applicationContext)) {
-            WalkinLog.w(applicationContext, "worker: driving -> defer until settled")
+            WalkinLog.w("worker: driving -> defer until settled")
             PendingReregister.set(applicationContext, true)
             ReregisterFallbackReceiver.arm(applicationContext)
             return if (isStopped) Result.retry() else Result.success()

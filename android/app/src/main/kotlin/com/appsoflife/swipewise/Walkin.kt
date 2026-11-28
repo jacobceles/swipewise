@@ -2,7 +2,6 @@ package com.appsoflife.swipewise
 
 import android.content.Context
 import android.util.Log
-import java.io.File
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -12,19 +11,11 @@ import kotlin.math.sqrt
 /// doubled notification on a connected phone can still be explained.
 ///
 /// No arrival text file is written any more: structured, consented diagnostics live in
-/// the private SQLite recorder. Captures written by earlier debug builds are left alone;
-/// [clear] removes the private debug buffer only on sign-out/account reset.
+/// the private SQLite recorder. Captures written by earlier debug builds are left alone.
 object WalkinLog {
     private const val TAG = "SW.walkin"
-    private const val FILE = "walkin.log"
 
-    @Synchronized
-    fun clear(context: Context) {
-        try { File(context.applicationContext.filesDir, FILE).delete() } catch (_: Exception) {}
-    }
-
-    @Suppress("UNUSED_PARAMETER")
-    fun w(context: Context, message: String) {
+    fun w(message: String) {
         Log.w(TAG, message)
     }
 }

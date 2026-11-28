@@ -10,7 +10,7 @@ python3 -B tool/geofence_qualification/os_smoke.py --output /new/os-smoke.json
 `/new` must exist; the output must not. There is no serial, old-AVD, saved-owner
 or injected-receiver option. This command builds and installs a **different
 entrypoint/config/test certificate** from the shipping app, on one newly owned
-disposable AVD. It reads normal current defaults (10 s), seeds two synthetic
+disposable AVD. It reads the fixture dwell (30 s), seeds two synthetic
 cash-back products and one operational restaurant through repository/cache APIs,
 and delegates all manager registration, receiver, alarm, verifier and poster work
 to the real app. It never initializes Firebase or App Check; the opt-in fixture
@@ -21,8 +21,8 @@ The finite pair is **muted restaurant → precise no-post**, then public
 disable/unmute/enable → **precise post**. Both require actual GMS task completion,
 a new receiver ENTER/attempt, default balanced FLP verification, a precise
 decision, a terminal native outcome, cleared attempt, continuous notification
-listener with empty baseline before seed, and a complete 183 s observation after
-arm (140 s attempt life + 30 s grace + 8 s acquisition + 5 s margin). The positive
+listener with empty baseline before seed, and a complete 223 s observation after
+arm (180 s attempt life + 30 s grace + 8 s acquisition + 5 s margin). The positive
 requires exactly one real native poster call and one Android callback with exact
 content; intermediate VERIFIED/POSTED alone is insufficient. The negative must
 actually reach terminal MUTED, with zero poster calls and zero listener callbacks.

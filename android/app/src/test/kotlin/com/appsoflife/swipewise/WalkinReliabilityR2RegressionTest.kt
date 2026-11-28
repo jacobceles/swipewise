@@ -204,7 +204,7 @@ class WalkinReliabilityR2RegressionTest {
                 lat = neighbourLat, lng = lng),
         )))
         VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence,
-            listOf("r2_shop"), listOf("Synthetic Card|3.0")))
+            listOf("r2_shop")))
         val attempt = enter(null)
         SystemClock.sleep(30_000L)
         // 30 m accuracy resolves identity but exceeds the 25 m stability bound.
@@ -387,7 +387,7 @@ class WalkinReliabilityR2RegressionTest {
         val anchor = fix()
         VisitLock.write(context, VisitLock.Visit(
             lat, lng, System.currentTimeMillis(), fence,
-            listOf("r2_shop"), listOf("Synthetic Card|3.0"),
+            listOf("r2_shop"),
             anchorObservation = anchor.observation(),
         ))
         val oldOutside = fix(atLat = lat + 0.01, ageMillis = 60_000)
@@ -406,7 +406,7 @@ class WalkinReliabilityR2RegressionTest {
                 lat = neighbourLat, lng = lng),
         )))
         VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence,
-            listOf("r2_shop"), listOf("Synthetic Card|3.0")))
+            listOf("r2_shop")))
         val initial = enterAndWaitDwell(null)
         fire(initial, fix(atLat = neighbourLat, accuracy = 10f))
         val candidate = VisitLock.read(context)!!
@@ -428,7 +428,7 @@ class WalkinReliabilityR2RegressionTest {
                 lat = neighbourLat, lng = lng),
         )))
         VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence,
-            listOf("r2_shop"), listOf("Synthetic Card|3.0")))
+            listOf("r2_shop")))
         fire(enterAndWaitDwell(null), fix(atLat = neighbourLat, accuracy = 30f))
         val confirmation = DwellAlarms.getAttempt(context, fence)!!
         fire(confirmation, fix(atLat = neighbourLat, accuracy = 30f))

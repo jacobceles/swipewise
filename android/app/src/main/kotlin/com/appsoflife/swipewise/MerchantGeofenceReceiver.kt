@@ -20,11 +20,11 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val event = GeofencingEvent.fromIntent(intent)
         if (event == null) {
-            WalkinLog.w(context, "fence: no event")
+            WalkinLog.w("fence: no event")
             return
         }
         if (event.hasError()) {
-            WalkinLog.w(context, "fence: error code=${event.errorCode}")
+            WalkinLog.w("fence: error code=${event.errorCode}")
             if (event.errorCode == GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE) {
                 PendingReregister.request(context, 0L, "os_recovery", force = true)
                 ReregisterScheduler.enqueue(context)
@@ -59,9 +59,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
         triggeredGeofenceIds.forEach { DwellAlarms.invalidateIfStale(context, it, now) }
         val observation = triggeringLocation?.observation()
         RecentMotionStore.observe(context, observation, now)
-        WalkinLog.w(
-            context,
-            "fence ${if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) "ENTER" else "EXIT"} " +
+        WalkinLog.w("fence ${if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) "ENTER" else "EXIT"} " +
                 triggeredGeofenceIds.joinToString(",") { id ->
                     id + if (store.read(id) == null) "(no_meta)" else ""
                 } + " acc=${triggeringLocation?.accuracy?.toInt()}",

@@ -52,7 +52,7 @@ object ActivityState {
     ) {
         val bootCount = BootIdentity.getBootCount(context)
         if (bootCount == BootIdentity.UNKNOWN_BOOT_COUNT) {
-            WalkinLog.w(context, "activity set: unknown boot count -> failing closed")
+            WalkinLog.w("activity set: unknown boot count -> failing closed")
             return
         }
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -128,27 +128,6 @@ object ActivityState {
         return ageNanos < ArrivalPolicy.AR_DRIVE_LONG_WINDOW_NANOS
     }
 
-    /// True iff the latest reported activity is WALKING ENTER within 30 min.
-    fun isLikelyWalking(
-        context: Context,
-        nowElapsedNanos: Long = android.os.SystemClock.elapsedRealtimeNanos(),
-    ): Boolean {
-        val obs = getObservation(context, nowElapsedNanos) ?: return false
-        if (obs.type != DetectedActivity.WALKING || obs.transitionType != ActivityTransition.ACTIVITY_TRANSITION_ENTER) return false
-        val ageNanos = nowElapsedNanos - obs.elapsedRealtimeNanos
-        return ageNanos < 30L * 60L * 1_000_000_000L
-    }
-
-    fun isStationary(
-        context: Context,
-        nowElapsedNanos: Long = android.os.SystemClock.elapsedRealtimeNanos(),
-    ): Boolean {
-        val obs = getObservation(context, nowElapsedNanos) ?: return false
-        if (obs.type != DetectedActivity.STILL || obs.transitionType != ActivityTransition.ACTIVITY_TRANSITION_ENTER) return false
-        val ageNanos = nowElapsedNanos - obs.elapsedRealtimeNanos
-        return ageNanos < 15L * 60L * 1_000_000_000L
-    }
-
     fun diagnostic(
         context: Context,
         nowElapsedNanos: Long = android.os.SystemClock.elapsedRealtimeNanos(),
@@ -177,7 +156,7 @@ object ActivitySubscriber {
         if (ContextCompat.checkSelfPermission(context, perm) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
-            WalkinLog.w(context, "activity subscription: permission denied")
+            WalkinLog.w("activity subscription: permission denied")
             ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.ACTIVITY_FAILED)
             return
         }
@@ -192,12 +171,12 @@ object ActivitySubscriber {
         try {
             requestUpdates(context, request, pi)
                 .addOnSuccessListener {
-                    WalkinLog.w(context, "activity subscription: active")
+                    WalkinLog.w("activity subscription: active")
                     ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.ACTIVITY_ACTIVE)
                 }
                 .addOnFailureListener {
                     val status = (it as? com.google.android.gms.common.api.ApiException)?.statusCode
-                    WalkinLog.w(context, "activity subscription: failed ${it.javaClass.simpleName} status=$status")
+                    WalkinLog.w("activity subscription: failed ${it.javaClass.simpleName} status=$status")
                     ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.ACTIVITY_FAILED, status?.toLong())
                     if (retries > 0) {
                         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
@@ -206,7 +185,7 @@ object ActivitySubscriber {
                     }
                 }
         } catch (_: SecurityException) {
-            WalkinLog.w(context, "activity subscription: permission revoked")
+            WalkinLog.w("activity subscription: permission revoked")
             ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.ACTIVITY_FAILED)
         }
     }

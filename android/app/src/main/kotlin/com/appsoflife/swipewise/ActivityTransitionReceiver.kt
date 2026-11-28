@@ -81,9 +81,7 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
                 System.currentTimeMillis(),
             )
 
-            WalkinLog.w(
-                context,
-                "activity type=${event.activityType} transition=${event.transitionType} " +
+            WalkinLog.w("activity type=${event.activityType} transition=${event.transitionType} " +
                     "nanos=${event.elapsedRealTimeNanos} pending_reregister=${PendingReregister.isPending(context)}",
             )
         }
@@ -109,7 +107,7 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
         val meta = GeofenceMetadataStore(context).read(fenceId) ?: return
         if (DwellAlarms.isArmed(context, fenceId)) return
         DwellAlarms.arm(context, fenceId, meta.dwellSeconds, nextDoor = true)
-        WalkinLog.w(context, "visit: still after walking -> next-door check $fenceId in ${meta.dwellSeconds}s")
+        WalkinLog.w("visit: still after walking -> next-door check $fenceId in ${meta.dwellSeconds}s")
     }
 
     companion object {

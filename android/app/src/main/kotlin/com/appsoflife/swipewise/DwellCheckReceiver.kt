@@ -75,25 +75,21 @@ class DwellCheckReceiver : BroadcastReceiver() {
         DwellAlarms.invalidateIfStale(context, geofenceId)
         val attempt = DwellAlarms.validateAttempt(context, geofenceId, token)
         if (attempt == null) {
-            WalkinLog.w(context, "dwell $geofenceId: invalid, overdue, or cancelled attempt (token=$token)")
+            WalkinLog.w("dwell $geofenceId: invalid, overdue, or cancelled attempt (token=$token)")
             return
         }
 
         val intentIsRecheck = DwellAlarms.isRecheck(intent)
         val expectedPhase = if (intentIsRecheck) AttemptPhase.RECHECK_ARMED else AttemptPhase.ARMED
         if (attempt.phase != expectedPhase) {
-            WalkinLog.w(
-                context,
-                "dwell $geofenceId: phase mismatch (attempt=${attempt.phase}, intentIsRecheck=$intentIsRecheck) token=$token",
+            WalkinLog.w("dwell $geofenceId: phase mismatch (attempt=${attempt.phase}, intentIsRecheck=$intentIsRecheck) token=$token",
             )
             return
         }
 
         val nowNanos = SystemClock.elapsedRealtimeNanos()
         if (nowNanos < attempt.scheduledDueElapsedNanos - EARLY_DELIVERY_TOLERANCE_NANOS) {
-            WalkinLog.w(
-                context,
-                "dwell $geofenceId: premature delivery (now=$nowNanos < due=${attempt.scheduledDueElapsedNanos}) token=$token",
+            WalkinLog.w("dwell $geofenceId: premature delivery (now=$nowNanos < due=${attempt.scheduledDueElapsedNanos}) token=$token",
             )
             return
         }
@@ -102,17 +98,16 @@ class DwellCheckReceiver : BroadcastReceiver() {
         val fetchingAttempt = DwellAlarms.updatePhase(context, geofenceId, token, nextPhase) ?: return
         ArrivalObserver.alarm(context, attempt, nowNanos)
 
-        DwellAlarms.markFired(context, geofenceId)
         val meta = GeofenceMetadataStore(context).read(geofenceId)
         if (meta == null) {
-            WalkinLog.w(context, "dwell $geofenceId: no_meta (fence set replaced mid-dwell)")
+            WalkinLog.w("dwell $geofenceId: no_meta (fence set replaced mid-dwell)")
             DwellAlarms.cancel(context, geofenceId, token)
             ArrivalObserver.decided(context, attempt, DwellOutcome.NO_META)
             return
         }
         if (meta.lat == null || meta.lng == null || meta.radiusM == null ||
             ArrivalPolicy.isInvalidFence(FenceGeometry(meta.lat, meta.lng, meta.radiusM))) {
-            WalkinLog.w(context, "dwell $geofenceId: missing or invalid geometry -> fail closed")
+            WalkinLog.w("dwell $geofenceId: missing or invalid geometry -> fail closed")
             done(context, attempt, meta, DwellOutcome.NO_META)
             DwellAlarms.cancel(context, geofenceId, token)
             return
@@ -132,7 +127,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                     block(currentAttempt)
                 } else {
                     DwellAlarms.invalidateIfStale(context, geofenceId)
-                    WalkinLog.w(context, "dwell $geofenceId: attempt invalidated or phase mismatch mid-flight (token=$token)")
+                    WalkinLog.w("dwell $geofenceId: attempt invalidated or phase mismatch mid-flight (token=$token)")
                 }
             } finally {
                 activeAcquisitions.remove(geofenceId to token)
@@ -247,7 +242,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                     handler.removeCallbacks(timeoutRunnable)
                     finishOnce { current ->
                         val status = (error as? com.google.android.gms.common.api.ApiException)?.statusCode
-                        WalkinLog.w(context, "dwell location failed ${error.javaClass.simpleName} status=$status")
+                        WalkinLog.w("dwell location failed ${error.javaClass.simpleName} status=$status")
                         val outcome = if (error is SecurityException) DwellOutcome.NO_FIX_SECURITY else DwellOutcome.NO_FIX_ERROR
                         ArrivalObserver.acquired(context, attempt, nowNanos, null, if (error is SecurityException)
                             DiagnosticsReport.AcquisitionCompletion.SECURITY else DiagnosticsReport.AcquisitionCompletion.API_ERROR)
@@ -362,9 +357,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         QualificationObserver.emit(QualificationObserver.Event(QualificationObserver.Stage.DECISION,
             attempt.geofenceId, attempt.token, decision.verdict, decision.outcome))
         val measured = DwellFix(decision.distanceM, fix.accuracy, decision.allowedM)
-        WalkinLog.w(
-            context,
-            "dwell decision $decision dense=${meta.dense} recheck=${attempt.isRecheck} " +
+        WalkinLog.w("dwell decision $decision dense=${meta.dense} recheck=${attempt.isRecheck} " +
                 "speed=${currentObs.speedMps} ${ActivityState.diagnostic(context, nowElapsedNanos)}",
         )
 
@@ -417,7 +410,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         reach: Double,
     ): Pair<MerchantMeta, Boolean>? {
         if (!fix.hasAccuracy() || fix.accuracy > StoreResolver.MAX_ACCURACY_M) {
-            WalkinLog.w(context, "dwell ${meta.geofenceId}: fix acc=${fix.accuracy.toInt()} too coarse -> fail closed")
+            WalkinLog.w("dwell ${meta.geofenceId}: fix acc=${fix.accuracy.toInt()} too coarse -> fail closed")
             return null
         }
         val allMetas = GeofenceMetadataStore(context).readAll()
@@ -429,14 +422,14 @@ class DwellCheckReceiver : BroadcastReceiver() {
         )
         if (candidates.isEmpty()) {
             if (meta.options.any { it.lat != null && it.lng != null } || meta.options.none { it.walkinEligible }) {
-                WalkinLog.w(context, "dwell ${meta.geofenceId}: no candidates within reach -> fail closed")
+                WalkinLog.w("dwell ${meta.geofenceId}: no candidates within reach -> fail closed")
                 return null
             }
             return meta.copy(options = StoreResolver.capped(meta.options, fix.latitude, fix.longitude)) to false
         }
         val picked = StoreResolver.resolveAtStore(candidates, fix.accuracy.toDouble())
         if (picked.isNullOrEmpty()) {
-            WalkinLog.w(context, "dwell ${meta.geofenceId}: resolution returned empty -> fail closed")
+            WalkinLog.w("dwell ${meta.geofenceId}: resolution returned empty -> fail closed")
             return null
         }
         val ownerFenceId = allMetas.firstOrNull { m ->
@@ -459,7 +452,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         attempt: DwellAttempt,
         outcome: DwellOutcome,
     ) {
-        WalkinLog.w(context, "dwell no fix $outcome ${ActivityState.diagnostic(context)}")
+        WalkinLog.w("dwell no fix $outcome ${ActivityState.diagnostic(context)}")
         if (attempt.confirmation && outcome != DwellOutcome.NO_FIX_SECURITY) {
             quarantineRecheck(context, meta, attempt, outcome)
             return
@@ -525,7 +518,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         }
         ArrivalDiagnostics.record(context, event)
         ArrivalObserver.fallback(context, attempt)
-        WalkinLog.w(context, "dwell ${attempt.geofenceId}: uncertain fence advice after ${reason.wire}")
+        WalkinLog.w("dwell ${attempt.geofenceId}: uncertain fence advice after ${reason.wire}")
         val options = if (meta.lat != null && meta.lng != null && meta.radiusM != null) {
             val metaBrands = meta.options.mapNotNull { it.brandId }.filter { it.isNotBlank() }.toSet()
             val reach = meta.radiusM + StoreResolver.AT_STORE_M
@@ -560,12 +553,12 @@ class DwellCheckReceiver : BroadcastReceiver() {
     ) {
         val currentAttempt = DwellAlarms.validateAttempt(context, attempt.geofenceId, attempt.token)
         if (currentAttempt == null) {
-            WalkinLog.w(context, "dwell ${attempt.geofenceId}: attempt invalidated before post")
+            WalkinLog.w("dwell ${attempt.geofenceId}: attempt invalidated before post")
             return
         }
         if (currentAttempt.quarantineNanos > 0L ||
             RecentMotionStore.boundary(context, currentAttempt) > 0L ||
-            (metaIsApproximate(found) && currentAttempt.motionRecheck)) {
+            (found.approximate && currentAttempt.motionRecheck)) {
             DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
             done(context, attempt, found, DwellOutcome.MOVING_RECHECK, fix)
             return
@@ -607,7 +600,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 return
             }
             is VisitDecision.Held -> {
-                WalkinLog.w(context, "visit ${attempt.geofenceId}: held ${decision.rule}")
+                WalkinLog.w("visit ${attempt.geofenceId}: held ${decision.rule}")
                 decision.update?.let { VisitLock.write(context, it) }
                 if (decision.rule.spendsCandidate) DwellAlarms.reject(context, attempt.geofenceId, attempt.token)
                 else DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
@@ -644,14 +637,10 @@ class DwellCheckReceiver : BroadcastReceiver() {
         done(context, attempt, meta, if (meta.approximate) DwellOutcome.POSTED_APPROXIMATE else DwellOutcome.POSTED, fix)
     }
 
-    private fun metaIsApproximate(meta: MerchantMeta) = meta.approximate
-
     private fun done(context: Context, attempt: DwellAttempt, meta: MerchantMeta, outcome: DwellOutcome, fix: DwellFix? = null) {
         ArrivalObserver.decided(context, attempt, outcome)
         ArrivalDiagnostics.outcome(context, outcome)
-        WalkinLog.w(
-            context,
-            "dwell ${meta.geofenceId}: ${outcome.wire} " +
+        WalkinLog.w("dwell ${meta.geofenceId}: ${outcome.wire} " +
                 meta.options.joinToString("|") { it.name } +
                 (fix?.let { " dist=${it.distanceM.toInt()}m acc=${it.accuracyM.toInt()}m" } ?: ""),
         )

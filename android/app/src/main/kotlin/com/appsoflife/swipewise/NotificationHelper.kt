@@ -94,10 +94,10 @@ class NotificationHelper(private val context: Context) {
             nm.notify(ARRIVAL_TAG, 0, notification)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val channel = nm.getNotificationChannel(CHANNEL_ID)
-                WalkinLog.w(context, "notification submitted age_ms=$age importance=${channel?.importance} " +
+                WalkinLog.w("notification submitted age_ms=$age importance=${channel?.importance} " +
                     "sound=${channel?.sound != null} vibration=${channel?.shouldVibrate()}")
             } else {
-                WalkinLog.w(context, "notification submitted age_ms=$age")
+                WalkinLog.w("notification submitted age_ms=$age")
             }
             true
         } catch (e: SecurityException) {
