@@ -89,16 +89,16 @@ is asked once to keep sharing or turn it off. Nothing is recorded until they ans
   not linked to the account. **Delete sent reports** works while sharing is off or signed
   out; bytes already transmitted cannot be unsent, and deletion is processed by the server.
 - **Uploads:** one background run at a time. Each run packages everything waiting into as
-  few reports as fit 128 KiB each (usually one) and sends them all in that run. At most 8
-  uploads go out in any 24 hours. A split upload counts once, and so does finishing or
-  retrying it. When the budget is used up, a run sends nothing rather than part.
-  Offline, server, attestation and "server too old" failures keep the report and retry with
+  few reports as fit 128 KiB each (usually one) and sends them all in that run. There is
+  no daily limit on the phone; the server rate-limits per IP. Offline, server, attestation and "server too old" failures keep the report and retry with
   backoff until it expires; the 6-hour periodic run picks up anything left.
 - **Report a problem** with sharing on is sent with the waiting alert history. With sharing
   off it sends only that fixed-choice feedback report, with no history, and does not turn
   sharing on.
 - **Send reports now** (shown while sharing is on) starts the upload at once instead of
-  waiting for the 6-hour periodic run. It adds no feedback label and stays within the budget.
+  waiting for the 6-hour periodic run. It adds no feedback label. The row shows what is
+  waiting, "Sending…" until the run really ends, then "All reports sent" or why it couldn't
+  send (tap to retry). It is disabled while paused or when nothing is waiting.
 
 Wire format, limits and deletion semantics:
 [`tool/diagnostics_protocol/v1/README.md`](../tool/diagnostics_protocol/v1/README.md) (frozen, still

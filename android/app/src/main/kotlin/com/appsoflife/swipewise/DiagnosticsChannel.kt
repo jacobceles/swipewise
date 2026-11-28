@@ -71,7 +71,7 @@ internal object DiagnosticsChannel {
                 controller.reportIssue(label, offset, oneShot, ref).also { DiagnosticsWorker.requestNow(context) }.toMap()
             }
             "diagnostics.deleteSent" -> controller.deleteSent().also { DiagnosticsWorker.requestNow(context) }.toMap()
-            // Only queues the serialized run; nothing is persisted and no budget is spent here.
+            // Only queues the serialized run; nothing is persisted here.
             "diagnostics.sendNow" -> controller.getState().also { DiagnosticsWorker.requestNow(context) }.toMap()
             "diagnostics.observeHealth" -> {
                 controller.observeHealth(

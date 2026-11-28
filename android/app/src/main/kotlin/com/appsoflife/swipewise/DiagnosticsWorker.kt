@@ -65,7 +65,7 @@ internal class FirebaseAppCheckTokens(
 /**
  * All diagnostics network work runs as one unique one-time work chain, so two runs
  * never overlap. A run sends deletions, freezes everything pending (normally one
- * report) and sends what the daily budget allows. The periodic request and any
+ * report) and sends every pending report. The periodic request and any
  * request without [KEY_RUN] (also those queued by older versions) only enqueue that
  * chain.
  */
@@ -112,7 +112,6 @@ class DiagnosticsWorker(context: Context, params: WorkerParameters) : Worker(con
                         DiagnosticsUploader.Result.ACKNOWLEDGED -> continue
                         // The report is gone; carry on with the rest.
                         DiagnosticsUploader.Result.TERMINAL -> { failure = DiagnosticsController.FailureReason.SERVER; continue }
-                        DiagnosticsUploader.Result.LIMITED -> failure = DiagnosticsController.FailureReason.LIMIT
                         DiagnosticsUploader.Result.PAUSED -> failure = DiagnosticsController.FailureReason.PAUSED
                         DiagnosticsUploader.Result.NO_TOKEN -> { failure = DiagnosticsController.FailureReason.UNAVAILABLE; retry = true }
                         DiagnosticsUploader.Result.OFFLINE -> { failure = DiagnosticsController.FailureReason.OFFLINE; retry = true }
@@ -155,7 +154,7 @@ class DiagnosticsWorker(context: Context, params: WorkerParameters) : Worker(con
             )
         }
 
-        /** Appends one run to the serialized chain; still bounded by the daily budget. */
+        /** Appends one run to the serialized chain. */
         fun requestNow(context: Context) = enqueue {
             WorkManager.getInstance(context).enqueueUniqueWork(
                 // APPEND keeps runs strictly sequential; OR_REPLACE restarts a failed or cancelled chain.

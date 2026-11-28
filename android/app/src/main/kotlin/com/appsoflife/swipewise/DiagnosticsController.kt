@@ -35,7 +35,7 @@ internal class DiagnosticsController internal constructor(
     },
     private val headerSource: () -> ReportHeader = { DiagnosticsEnvironment.capture(database.appContext) },
 ) {
-    /** Wall clock for every retention, budget and outcome time; boot/elapsed only end dead attempts. */
+    /** Wall clock for every retention and outcome time; boot/elapsed only end dead attempts. */
     internal interface ClaimClock {
         fun wall(): Long
         fun elapsed(): Long
@@ -45,7 +45,7 @@ internal class DiagnosticsController internal constructor(
     enum class Discovery(val wire: String) { UNKNOWN("unknown"), AVAILABLE("available"), CACHE_ONLY("cache_only"), UNAVAILABLE("unavailable") }
     enum class Registration(val wire: String) { UNKNOWN("unknown"), REGISTERED("registered"), PARTIAL("partial"), UNAVAILABLE("unavailable") }
     enum class Cache(val wire: String) { UNKNOWN("unknown"), HIT("hit"), MISS("miss"), EXPIRED("expired") }
-    enum class FailureReason { OFFLINE, SERVER, LIMIT, PAUSED, UNAVAILABLE }
+    enum class FailureReason { OFFLINE, SERVER, PAUSED, UNAVAILABLE }
 
     /** The last upload run that tried to send; [state] is idle, sending, sent or failed. */
     data class LastUpload(val state: String, val finishedAt: Long?, val failureReason: FailureReason?)
@@ -59,8 +59,6 @@ internal class DiagnosticsController internal constructor(
         val pendingReports: Int,
         val deletionReceipts: Int,
         val deletionStatus: String,
-        val budgetRemaining: Int,
-        val nextAvailableAt: Long?,
         val lastUpload: LastUpload,
         /** Sharing is on and was confirmed under an older disclosure: ask once again. */
         val reconfirmRequired: Boolean,
@@ -74,8 +72,6 @@ internal class DiagnosticsController internal constructor(
             "pendingReports" to pendingReports,
             "deletionReceipts" to deletionReceipts,
             "deletionStatus" to deletionStatus,
-            "budgetRemaining" to budgetRemaining,
-            "nextAvailableAt" to nextAvailableAt,
             "lastUpload" to mapOf(
                 "state" to lastUpload.state,
                 "finishedAt" to lastUpload.finishedAt,
@@ -216,32 +212,24 @@ internal class DiagnosticsController internal constructor(
         }
         fun count(sql: String): Int =
             db.rawQuery(sql, null).use { c -> c.moveToFirst(); c.getLong(0).coerceIn(0, 65535).toInt() }
-        val now = clock.wall()
-        val claims = claimTimes(db, now)
-        val remaining = (BUDGET - claims.size).coerceAtLeast(0)
         val last = db.rawQuery("SELECT state, finished_at, failure_reason FROM upload_outcome WHERE id=1", null).use { c ->
             if (!c.moveToFirst()) LastUpload("idle", null, null)
-            else LastUpload(c.getString(0), c.getLong(1), c.getString(2)?.let { FailureReason.valueOf(it) })
+            else LastUpload(c.getString(0), c.getLong(1), c.getString(2)?.let { name ->
+                FailureReason.entries.firstOrNull { it.name == name } ?: FailureReason.UNAVAILABLE
+            })
         }
         val deletes = count("SELECT COUNT(*) FROM receipts WHERE delete_requested=1")
         return State(
             auth.preference != false, disclosureRequired, effective, reason,
             count("SELECT (SELECT COUNT(*) FROM attempts) + (SELECT COALESCE(SUM(attempt_count),0) FROM outbox)"),
             count("SELECT COUNT(*) FROM outbox"),
-            count("SELECT COUNT(*) FROM receipts"),
+            // What Delete sent reports deletes on the server; unsent ones are only discarded.
+            count("SELECT COUNT(*) FROM receipts WHERE sent=1"),
             if (deletes == 0) "idle" else "queued",
-            remaining,
-            if (remaining == 0) claims.min() + DAY_MS else null,
             if (sending) LastUpload("sending", last.finishedAt, null) else last,
             auth.reconfirm && auth.preference != false,
         )
     }
-
-    /** Wall-clock times of uploads (batches) claimed in the trailing 24 h; >1 h in the future is ignored. */
-    private fun claimTimes(db: SQLiteDatabase, now: Long): List<Long> = db.rawQuery(
-        "SELECT claimed_at FROM budget_claims WHERE claimed_at>? AND claimed_at<=?",
-        arrayOf((now - DAY_MS).toString(), (now + CLOCK_SKEW_MS).toString()),
-    ).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
 
     /**
      * Only revoke() disables collection mid-mutation. The writer rechecks committed
@@ -660,16 +648,6 @@ internal class DiagnosticsController internal constructor(
     private fun encode(capability: ByteArray): String =
         Base64.encodeToString(capability, Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE)
 
-    /**
-     * The batch new reports join: the one already waiting unsent and not yet counted
-     * against the budget, else a new one. So everything pending is one upload.
-     */
-    private fun openBatch(db: SQLiteDatabase, now: Long): String = db.rawQuery(
-        "SELECT o.batch_id FROM outbox o WHERE NOT EXISTS (SELECT 1 FROM budget_claims b " +
-            "WHERE b.batch_id=o.batch_id AND b.claimed_at>? AND b.claimed_at<=?) LIMIT 1",
-        arrayOf((now - DAY_MS).toString(), (now + CLOCK_SKEW_MS).toString()),
-    ).use { if (it.moveToFirst()) it.getString(0) else UUID.randomUUID().toString() }
-
     /** Immutable payload and its privacy receipt commit together. */
     private fun insertReport(
         db: SQLiteDatabase,
@@ -688,7 +666,6 @@ internal class DiagnosticsController internal constructor(
             put("expires_at", expiresAt); put("payload", payload); put("attempt_count", content.attempts.size)
             put("one_shot", if (oneShot) 1 else 0)
             if (oneShot) put("one_shot_disclosure", auth.disclosure)
-            put("batch_id", openBatch(db, now))
         })
         db.insertOrThrow("receipts", null, ContentValues().apply {
             put("report_id", reportId); put("capability", capability); put("retain_until", now + RECEIPT_MS)
@@ -862,37 +839,29 @@ internal class DiagnosticsController internal constructor(
         fun bytes(): ByteArray = frozenBytes.clone()
     }
 
-    enum class Sendable { NONE, PAUSED, LIMITED, READY }
+    enum class Sendable { NONE, PAUSED, READY }
 
-    private class Candidate(val reportId: String, val payload: ByteArray, val batchId: String, val counted: Boolean)
+    private class Candidate(val reportId: String, val payload: ByteArray)
 
     private fun claimableArgs(auth: Authorization, effective: Boolean, now: Long) = arrayOf(
         now.toString(), now.toString(), auth.disclosure.toString(), auth.generation.toString(), if (effective) "1" else "0",
     )
 
-    /**
-     * Read-only. All or nothing: ready only if the budget covers every pending batch
-     * not yet counted (normally one), so an upload never goes out in part. Oldest first.
-     */
+    /** Read-only. The oldest sendable report; a run loops until there is none. */
     private fun next(db: SQLiteDatabase, now: Long): Pair<Sendable, Candidate?> {
         val auth = authorization(db)
         val effective = state(db).effectiveCollection
         val pending = db.rawQuery("SELECT 1 FROM outbox LIMIT 1", null).use { it.moveToFirst() }
-        if (auth.signedOut || auth.disclosure == 0 || auth.origin == null || !validOrigin(auth.origin)) {
-            return (if (pending) Sendable.PAUSED else Sendable.NONE) to null
-        }
-        val candidates = db.rawQuery(
-            "SELECT o.report_id, o.payload, o.batch_id, EXISTS (SELECT 1 FROM budget_claims b " +
-                "WHERE b.batch_id=o.batch_id AND b.claimed_at>? AND b.claimed_at<=?) " +
-                "$CLAIMABLE ORDER BY o.captured_at, o.rowid",
-            arrayOf((now - DAY_MS).toString(), (now + CLOCK_SKEW_MS).toString()) + claimableArgs(auth, effective, now),
-        ).use { c ->
-            buildList { while (c.moveToNext()) add(Candidate(c.getString(0), c.getBlob(1), c.getString(2), c.getInt(3) != 0)) }
-        }
-        if (candidates.isEmpty()) return (if (pending) Sendable.PAUSED else Sendable.NONE) to null
-        val needed = candidates.filterNot { it.counted }.map { it.batchId }.toSet().size
-        if (needed > (BUDGET - claimTimes(db, now).size).coerceAtLeast(0)) return Sendable.LIMITED to null
-        return Sendable.READY to candidates.first()
+        val candidate = if (auth.signedOut || auth.disclosure == 0 || auth.origin == null || !validOrigin(auth.origin)) null
+            else db.rawQuery(
+                "SELECT o.report_id, o.payload $CLAIMABLE ORDER BY o.captured_at, o.rowid LIMIT 1",
+                claimableArgs(auth, effective, now),
+            ).use { c -> if (c.moveToFirst()) Candidate(c.getString(0), c.getBlob(1)) else null }
+        return when {
+            candidate != null -> Sendable.READY
+            pending -> Sendable.PAUSED
+            else -> Sendable.NONE
+        } to candidate
     }
 
     /** Lets the uploader skip App Check (Play Integrity) when nothing could be claimed. */
@@ -900,8 +869,6 @@ internal class DiagnosticsController internal constructor(
 
     /**
      * Grant one prospective HTTP transmission and mark the receipt as possibly sent.
-     * The first claim of a batch spends one unit of the 24 h budget; every other
-     * report of that batch, and every retry, is free.
      * Token acquisition must happen before this call.
      */
     internal fun claimNextReport(): ReportClaim? = synchronized(lock) {
@@ -911,15 +878,8 @@ internal class DiagnosticsController internal constructor(
             val now = clock.wall()
             pruneOutbox(db, now)
             pruneReceipts(db, now)
-            db.delete("budget_claims", "claimed_at<=? OR claimed_at>?",
-                arrayOf((now - DAY_MS).toString(), (now + CLOCK_SKEW_MS).toString()))
             val candidate = next(db, now).second
             if (candidate != null) {
-                if (!candidate.counted) {
-                    db.insertOrThrow("budget_claims", null, ContentValues().apply {
-                        put("batch_id", candidate.batchId); put("claimed_at", now)
-                    })
-                }
                 check(db.update("receipts", ContentValues().apply { put("sent", 1) },
                     "report_id=? AND delete_requested=0", arrayOf(candidate.reportId)) == 1)
             }
@@ -1072,10 +1032,6 @@ internal class DiagnosticsController internal constructor(
         private const val SERVER_EXPIRY_MS = 90L * DAY_MS
         // Local content life + server life + its cleanup hour + its 60 s acceptance window.
         private const val RECEIPT_MS = RETENTION_MS + SERVER_EXPIRY_MS + 60 * 60 * 1000 + 60_000
-        // Uploads (batches) transmitted per trailing 24 h.
-        internal const val BUDGET = 8
-        // Claims recorded further ahead than this are a wrong clock: not counted, pruned.
-        private const val CLOCK_SKEW_MS = 60L * 60 * 1000
         // Generous size of everything in a report but its attempts.
         private const val ENVELOPE_BYTES = 2048
         private const val DISABLED = -1L

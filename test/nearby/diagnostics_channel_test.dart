@@ -15,12 +15,10 @@ void main() {
     'pendingReports': 0,
     'deletionReceipts': 2,
     'deletionStatus': 'queued',
-    'budgetRemaining': 0,
-    'nextAvailableAt': 1800000000000,
     'lastUpload': {
       'state': 'failed',
       'finishedAt': 1790000000000,
-      'failureReason': 'limit',
+      'failureReason': 'offline',
     },
     'reconfirmRequired': false,
   };
@@ -46,17 +44,12 @@ void main() {
       expect(result.effectiveCollection, isFalse);
       expect(result.deletionReceipts, 2);
       expect(result.pendingAttempts, 3);
-      expect(result.budgetRemaining, 0);
-      expect(
-        result.nextAvailableAt,
-        DateTime.fromMillisecondsSinceEpoch(1800000000000),
-      );
       expect(result.lastUploadState, 'failed');
       expect(
         result.lastUploadAt,
         DateTime.fromMillisecondsSinceEpoch(1790000000000),
       );
-      expect(result.lastUploadFailure, 'limit');
+      expect(result.lastUploadFailure, 'offline');
       expect(calls.single.method, 'diagnostics.getState');
       expect(calls.single.arguments, isNull);
     },
@@ -166,10 +159,15 @@ void main() {
       {'deletionStatus': 'unavailable'},
       {'effectiveCollection': 'true'},
       {'reportId': 'never-cross-the-channel'},
-      {'budgetRemaining': 9},
       {'reconfirmRequired': 'yes'},
-      {'budgetRemaining': 1}, // a next time only when the budget is spent
-      {'nextAvailableAt': null},
+      {'budgetRemaining': 8}, // the removed daily budget is not accepted
+      {
+        'lastUpload': {
+          'state': 'failed',
+          'finishedAt': 1,
+          'failureReason': 'limit',
+        },
+      },
       {'lastUpload': null},
       {
         'lastUpload': {

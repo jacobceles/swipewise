@@ -101,7 +101,6 @@ class DiagnosticsWorkerTest {
         assertEquals(0, state.pendingAttempts)
         assertEquals("sent", state.lastUpload.state)
         assertNull(state.lastUpload.failureReason)
-        assertEquals(7, state.budgetRemaining)
     }
 
     @Test fun `a split upload still goes out in one run`() {
@@ -128,7 +127,6 @@ class DiagnosticsWorkerTest {
         val state = controller.getState()
         assertEquals(0, state.pendingAttempts)
         assertEquals(0, state.pendingReports)
-        assertEquals(7, state.budgetRemaining) // one upload, one unit
         assertEquals("sent", state.lastUpload.state)
     }
 
@@ -143,10 +141,9 @@ class DiagnosticsWorkerTest {
         assertNotNull(state.lastUpload.finishedAt)
         assertEquals(3, state.pendingAttempts)
         assertEquals(1, state.pendingReports)
-        // The retry resends the same report without a second budget unit.
+        // The retry resends the same report.
         ackEveryReport()
         assertFalse(DiagnosticsWorker.run(controller, uploader(), { header }) { false })
-        assertEquals(7, controller.getState().budgetRemaining)
         assertEquals("sent", controller.getState().lastUpload.state)
     }
 
@@ -162,18 +159,6 @@ class DiagnosticsWorkerTest {
         assertFalse(DiagnosticsWorker.run(controller, uploader(), { header }) { false })
         assertEquals(DiagnosticsController.FailureReason.SERVER, controller.getState().lastUpload.failureReason)
         assertEquals(0, controller.getState().pendingReports)
-    }
-
-    @Test fun `an exhausted budget is reported as limit without retrying`() {
-        controller.configure(1, origin, DiagnosticsController.DisclosureAction.CONTINUE_WITH)
-        attempts(1)
-        val now = System.currentTimeMillis()
-        repeat(8) { db.writableDatabase.execSQL("INSERT INTO budget_claims VALUES (?, ?)", arrayOf<Any>("other-$it", now)) }
-        assertFalse(DiagnosticsWorker.run(controller, uploader(), { header }) { false })
-        assertEquals(0, server.requestCount)
-        val state = controller.getState()
-        assertEquals(DiagnosticsController.FailureReason.LIMIT, state.lastUpload.failureReason)
-        assertEquals(now + 24L * 60 * 60 * 1000, state.nextAvailableAt)
     }
 
     @Test fun `a failed deletion asks to retry and nothing to send leaves the outcome alone`() {

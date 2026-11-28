@@ -465,8 +465,6 @@ void main() {
               'pendingReports': 0,
               'deletionReceipts': 0,
               'deletionStatus': 'idle',
-              'budgetRemaining': 8,
-              'nextAvailableAt': null,
               'lastUpload': {
                 'state': 'idle',
                 'finishedAt': null,

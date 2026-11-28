@@ -92,6 +92,7 @@ class SettingsRow extends StatelessWidget {
     required this.title,
     this.titleColor,
     this.subtitle,
+    this.subtitleColor,
     this.value,
     this.trailing,
     this.chevron = false,
@@ -106,6 +107,9 @@ class SettingsRow extends StatelessWidget {
   final String title;
   final Color? titleColor;
   final String? subtitle;
+
+  /// Replaces the muted subtitle colour, e.g. for a success or failure status.
+  final Color? subtitleColor;
 
   /// Muted text before the chevron ("2 on", "Cards · Stores").
   final String? value;
@@ -142,7 +146,12 @@ class SettingsRow extends StatelessWidget {
                   ),
                   if (subtitle != null) ...[
                     const SizedBox(height: 2),
-                    Text(subtitle!, style: rowSubtitleStyle(palette)),
+                    Text(
+                      subtitle!,
+                      style: rowSubtitleStyle(
+                        palette,
+                      ).copyWith(color: subtitleColor),
+                    ),
                   ],
                 ],
               ),

@@ -33,8 +33,7 @@ when one would be over 128 KiB. All of them go out in the same upload run, so it
 is still one tap. The app keeps at most 128 attempts on the phone. A typical
 attempt is 1–2 KB, so a full phone is usually one or two reports. The worst case
 is about 11 KB per attempt (20 events, each with a capability snapshot), which
-makes up to 12 reports. All of them are one upload and count once against the
-daily budget.
+makes up to 12 reports.
 
 `unsupported_version` is retryable for v2, unlike v1: the app keeps the report
 and retries until it expires locally, in case the app ships before the server.
@@ -96,10 +95,8 @@ Method names and arguments are as in v1, with these changes:
 | `pendingReports` | int: packaged reports not yet sent |
 | `deletionReceipts` | int |
 | `deletionStatus` | `"idle"` \| `"queued"` |
-| `budgetRemaining` | int, 0–8 |
-| `nextAvailableAt` | int (epoch ms) or null; set only when `budgetRemaining` is 0 |
 | `reconfirmRequired` | bool: sharing is on and was confirmed under an older disclosure; the app asks once, and dismissing asks again next start. Switching off answers it; a restored "on" does not |
-| `lastUpload` | map: `state` `"idle"` \| `"sending"` \| `"sent"` \| `"failed"`; `finishedAt` int (epoch ms) or null; `failureReason` `"offline"` \| `"server"` \| `"limit"` \| `"paused"` \| `"unavailable"` or null |
+| `lastUpload` | map: `state` `"idle"` \| `"sending"` \| `"sent"` \| `"failed"`; `finishedAt` int (epoch ms) or null; `failureReason` `"offline"` \| `"server"` \| `"paused"` \| `"unavailable"` or null |
 
 `lastUpload` comes from the last upload run that actually tried to send, and is
 stored natively. `sending` is shown only while a run is sending in this process.
@@ -107,19 +104,22 @@ There is no push event: Dart reads the state again when the page opens or the
 app resumes, and every 2 seconds while `lastUpload.state` is `sending`. No
 report IDs, capabilities, generations or content ever reach Dart.
 
-## Budgets
+## Upload limits
 
-8 uploads in any trailing 24 hours. An upload is every report packaged while
-the upload is unsent: a split, a problem report and anything frozen while the
-phone was offline all join it. It counts once, at its first transmission, and
-finishing or retrying it costs nothing more. All or nothing: a run sends only
-when the budget covers every pending upload not yet counted. Otherwise it sends
-nothing, so no upload goes out in part. The count uses the wall-clock times of
-past claims. Times more than 1 hour in the future
-are dropped, so a clock set backwards cannot block sending. Content, and
-reports that were never sent, expire 48 hours after capture by the wall clock.
-Deletion has no daily budget. Failed deletions and transient upload failures
-(offline, 5xx, 429, no App Check token) retry with WorkManager backoff.
+There is no on-device daily limit. A run sends everything pending, and runs
+happen every 6 hours, on Send now, after a problem report, and as WorkManager
+retries of a failed run (5 attempts in all, with backoff). Abuse is bounded on the
+server: App Check, a per-IP rate limit sized for a full split run, and the
+body, row and stored-byte caps. Content, and reports that were never sent,
+expire 48 hours after capture by the wall clock. Failed deletions and transient
+upload failures (offline, 5xx, 429, no App Check token, `unsupported_version`)
+retry with that same backoff.
+
+The phone keeps at most 752 deletion receipts. A receipt lives up to 93 days
+(48 h on the phone, 90 days on the server, 1 h cleanup). Automatic uploads make
+about 4 reports a day, one per 6-hour run, which is 372 receipts, and the cap is
+about twice that, leaving room for Send now, problem reports and splits. At the
+cap the phone stops packaging new content rather than dropping a receipt.
 
 ## Fixtures and checks
 

@@ -204,6 +204,16 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage>
   String? _message;
   Timer? _poll;
 
+  /// Set on Send now (or a problem report) until a run's outcome newer than
+  /// [_requestedAt] arrives; only a real outcome may say "sent".
+  bool _awaitingRun = false;
+  DateTime? _requestedAt;
+  int _polls = 0;
+
+  /// The last outcome already on screen when the page opened or announced since.
+  DateTime? _seenFinish;
+  bool _baseline = false;
+
   SettingsRepository get _settings =>
       SettingsRepository(ref.read(dataRepositoryProvider));
 
@@ -238,10 +248,64 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage>
 
   void _show(DiagnosticsState state) {
     _state = state;
+    final finished = state.lastUploadAt;
+    if (!_baseline) {
+      _baseline = true;
+      _seenFinish = finished;
+    } else if (state.lastUploadState != 'sending' &&
+        finished != null &&
+        finished != _seenFinish) {
+      // A run finished while the page is open: say how, once.
+      _seenFinish = finished;
+      if (_awaitingRun && !finished.isBefore(_requestedAt!)) {
+        _awaitingRun = false;
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) => _announce(state));
+    }
     _poll?.cancel();
-    if (state.lastUploadState == 'sending') {
+    // Bounded: after two minutes the next resume or action reads it again.
+    if ((state.lastUploadState == 'sending' || _awaitingRun) && _polls < 60) {
+      _polls++;
       _poll = Timer(const Duration(seconds: 2), _refresh);
     }
+  }
+
+  void _awaitRun() {
+    _awaitingRun = true;
+    _requestedAt = DateTime.now();
+    _polls = 0;
+  }
+
+  void _announce(DiagnosticsState state) {
+    if (!mounted) return;
+    final palette = AppPalette.of(context);
+    final sent = state.lastUploadState == 'sent';
+    final (color, background, icon) = sent
+        ? (palette.green, palette.greenBg, LucideIcons.circleCheck)
+        : (palette.red, palette.redBg, LucideIcons.triangleAlert);
+    final text = sent
+        ? 'All reports sent'
+        : switch (state.lastUploadFailure) {
+            'offline' => "Couldn't send reports. Try again when online.",
+            'paused' => "Couldn't send reports while sharing is paused.",
+            'unavailable' =>
+              "Couldn't send reports right now. Try again later.",
+            _ => "Couldn't send reports. Try again later.",
+          };
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: background,
+        content: Row(
+          children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(text, style: AppText.bodySm(color: color)),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _refresh() async {
@@ -293,7 +357,7 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage>
     DiagnosticsFeedback feedback,
     DiagnosticsArrivalOffset offset,
   ) async {
-    final sent = await _perform(
+    final saved = await _perform(
       () => GeofenceChannel.diagnosticsReportIssue(
         label: feedback,
         arrivalOffsetBucket: offset,
@@ -301,21 +365,21 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage>
       ),
     );
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(sent ? 'Report sent' : _message!)));
-  }
-
-  Future<void> _sendNow() async {
-    final sent = await _perform(GeofenceChannel.diagnosticsSendNow);
-    if (!mounted) return;
+    // Native queues the upload; only its outcome may say it was sent.
+    if (saved && _state?.sharingPreference == true) setState(_awaitRun);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          sent ? "Sending reports. They go out once you're online." : _message!,
+          saved ? 'Report saved · it sends with your next upload' : _message!,
         ),
       ),
     );
+  }
+
+  Future<void> _sendNow() async {
+    setState(_awaitRun);
+    final queued = await _perform(GeofenceChannel.diagnosticsSendNow);
+    if (!queued && mounted) setState(() => _awaitingRun = false);
   }
 
   Future<void> _deleteSent() async {
@@ -324,7 +388,8 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage>
       builder: (context) => AlertDialog(
         title: const Text('Delete sent reports?'),
         content: const Text(
-          'Asks our server to delete the reports this phone already sent.',
+          'Asks our server to delete the reports this phone already sent. '
+          'Reports not sent yet are discarded too.',
         ),
         actions: [
           TextButton(
@@ -339,7 +404,20 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage>
       ),
     );
     if (confirmed != true || !mounted) return;
-    await _perform(GeofenceChannel.diagnosticsDeleteSent);
+    if (!await _perform(GeofenceChannel.diagnosticsDeleteSent) || !mounted) {
+      return;
+    }
+    final left = _state?.deletionReceipts ?? 0;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          left == 0
+              ? 'Unsent reports discarded.'
+              : 'Deleting ${countOf(left, 'sent report')}. It finishes in the '
+                    'background.',
+        ),
+      ),
+    );
   }
 
   @override
@@ -413,13 +491,7 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage>
               ),
             ),
             if (state != null && state.sharingPreference)
-              SettingsRow(
-                icon: LucideIcons.send,
-                title: 'Send reports now',
-                subtitle: "Don't wait for the automatic send",
-                enabled: !_busy,
-                onTap: _sendNow,
-              ),
+              _sendRow(state, palette),
             SettingsRow(
               iconTile: IconTile(
                 LucideIcons.trash2,
@@ -428,7 +500,13 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage>
               ),
               title: 'Delete sent reports',
               titleColor: palette.red,
-              enabled: !_busy,
+              subtitle: switch (state?.deletionReceipts ?? 0) {
+                0 => 'No sent reports',
+                final n when state?.deletionStatus == 'queued' =>
+                  'Deleting ${countOf(n, 'sent report')}…',
+                final n => countOf(n, 'sent report'),
+              },
+              enabled: !_busy && (state?.deletionReceipts ?? 0) > 0,
               onTap: _deleteSent,
             ),
           ],
@@ -457,24 +535,89 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage>
     );
   }
 
+  /// What is waiting, counted truthfully; null when nothing is.
+  static String? _waiting(DiagnosticsState state) => state.pendingAttempts > 0
+      ? '${countOf(state.pendingAttempts, 'alert check')} waiting'
+      : state.pendingReports > 0
+      ? '${countOf(state.pendingReports, 'report')} waiting'
+      : null;
+
+  /// The approved "Send reports now" states: sending, all sent, couldn't send,
+  /// unavailable (paused or nothing waiting), and ready.
+  Widget _sendRow(DiagnosticsState state, AppPalette palette) {
+    final waiting = _waiting(state);
+    final failure = switch (state.lastUploadFailure) {
+      'offline' => 'no internet connection',
+      'server' => "the server didn't respond",
+      'unavailable' => "reports aren't available right now",
+      _ => null,
+    };
+    final Widget tile;
+    final String subtitle;
+    Color? subtitleColor;
+    var enabled = true;
+    VoidCallback? onTap = _sendNow;
+    if (_awaitingRun || state.lastUploadState == 'sending') {
+      tile = const IconTile(LucideIcons.loader);
+      subtitle = 'Sending… continues in the background';
+      enabled = false;
+    } else if (!state.effectiveCollection) {
+      tile = const IconTile(LucideIcons.send);
+      subtitle = diagnosticsBlockedLabel(state.blockedReason);
+      enabled = false;
+    } else if (waiting == null && state.lastUploadState == 'sent') {
+      tile = IconTile(
+        LucideIcons.check,
+        color: palette.green,
+        background: palette.greenBg,
+      );
+      final at = state.lastUploadAt;
+      subtitle = at == null
+          ? 'All reports sent'
+          : 'All reports sent · ${_ago(at)}';
+      subtitleColor = palette.green;
+      onTap = null;
+    } else if (waiting == null) {
+      tile = const IconTile(LucideIcons.send);
+      subtitle = 'Nothing waiting to send';
+      enabled = false;
+    } else if (state.lastUploadState == 'failed' && failure != null) {
+      tile = IconTile(
+        LucideIcons.triangleAlert,
+        color: palette.red,
+        background: palette.redBg,
+      );
+      subtitle = "Couldn't send: $failure. Tap to try again.";
+      subtitleColor = palette.red;
+    } else {
+      tile = const IconTile(LucideIcons.send);
+      subtitle = "$waiting · don't wait for the automatic send";
+    }
+    return SettingsRow(
+      iconTile: tile,
+      title: 'Send reports now',
+      subtitle: subtitle,
+      subtitleColor: subtitleColor,
+      enabled: enabled && !_busy,
+      onTap: onTap,
+    );
+  }
+
+  static String _ago(DateTime at) {
+    final elapsed = DateTime.now().difference(at);
+    if (elapsed.inMinutes < 1) return 'just now';
+    if (elapsed.inHours < 1) return '${elapsed.inMinutes} min ago';
+    if (elapsed.inDays < 1) return '${elapsed.inHours} h ago';
+    return '${countOf(elapsed.inDays, 'day')} ago';
+  }
+
   Widget _statusLine(DiagnosticsState state, AppPalette palette) {
+    final waiting = _waiting(state);
     final (color, text) = !state.effectiveCollection
-        ? (palette.amber, diagnosticsBlockedLabel(state.blockedReason))
-        : state.lastUploadState == 'sending'
-        ? (palette.green, 'Sending now')
-        : state.pendingAttempts > 0
-        ? (
-            palette.green,
-            '${countOf(state.pendingAttempts, 'visit')} waiting · they send '
-                'on their own',
-          )
-        : state.pendingReports > 0
-        ? (
-            palette.green,
-            '${countOf(state.pendingReports, 'report')} waiting · they send '
-                'on their own',
-          )
-        : (palette.green, 'Nothing waiting to send');
+        ? (palette.amber, waiting ?? 'Nothing waiting')
+        : waiting == null
+        ? (palette.green, 'Nothing waiting')
+        : (palette.green, '$waiting · they send on their own');
     return Row(
       children: [
         Container(

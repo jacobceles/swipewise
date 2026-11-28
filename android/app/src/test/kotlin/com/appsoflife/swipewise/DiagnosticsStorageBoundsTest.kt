@@ -261,7 +261,6 @@ class DiagnosticsStorageBoundsTest {
             db.insertOrThrow("outbox", null, android.content.ContentValues().apply {
                 put("report_id", id); put("generation", 1); put("captured_at", System.currentTimeMillis())
                 put("expires_at", System.currentTimeMillis() + 60_000); put("payload", ByteArray(60_000))
-                put("batch_id", "fixture")
             })
             db.insertOrThrow("receipts", null, android.content.ContentValues().apply {
                 put("report_id", id); put("capability", ByteArray(32)); put("retain_until", Long.MAX_VALUE)

@@ -58,7 +58,6 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
         createAttempts(db)
         createOutbox(db)
         createReceipts(db)
-        createBudget(db)
         createUploadOutcome(db)
     }
 
@@ -67,7 +66,7 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
             """CREATE TABLE outbox (
                 report_id TEXT PRIMARY KEY, generation INTEGER NOT NULL, captured_at INTEGER NOT NULL,
                 payload BLOB NOT NULL, expires_at INTEGER NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0,
-                one_shot INTEGER NOT NULL DEFAULT 0, one_shot_disclosure INTEGER, batch_id TEXT NOT NULL
+                one_shot INTEGER NOT NULL DEFAULT 0, one_shot_disclosure INTEGER
             )""",
         )
     }
@@ -82,15 +81,6 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
                 sent INTEGER NOT NULL DEFAULT 0
             )""",
         )
-    }
-
-    /**
-     * One row per upload batch transmitted, at its first claim's wall-clock time. A
-     * batch is every report packaged while it is unsent (outbox.batch_id), so a split
-     * upload and its retries cost one unit.
-     */
-    private fun createBudget(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE budget_claims (batch_id TEXT PRIMARY KEY, claimed_at INTEGER NOT NULL)")
     }
 
     private fun createUploadOutcome(db: SQLiteDatabase) {
@@ -139,7 +129,6 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
             db.execSQL("DROP TABLE feedback")
             db.execSQL("DROP TABLE retention_clock")
             db.execSQL("DROP TABLE transmission_budget")
-            createBudget(db)
             createUploadOutcome(db)
             db.execSQL("ALTER TABLE receipts RENAME TO receipts_v1")
             createReceipts(db)
@@ -151,11 +140,9 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
             db.execSQL("ALTER TABLE outbox RENAME TO outbox_v1")
             createOutbox(db)
             db.execSQL(
-                "INSERT INTO outbox (report_id, generation, captured_at, payload, expires_at, one_shot, one_shot_disclosure, batch_id) " +
-                    "SELECT report_id, generation, captured_at, payload, expires_at, one_shot, one_shot_disclosure, ? " +
+                "INSERT INTO outbox (report_id, generation, captured_at, payload, expires_at, one_shot, one_shot_disclosure) " +
+                    "SELECT report_id, generation, captured_at, payload, expires_at, one_shot, one_shot_disclosure " +
                     "FROM outbox_v1 WHERE payload IS NOT NULL AND expires_at IS NOT NULL",
-                // Every unsent v1 report goes out as one upload.
-                arrayOf(java.util.UUID.randomUUID().toString()),
             )
             db.execSQL("DROP TABLE outbox_v1")
             val counts = mutableMapOf<String, Int>()
@@ -174,9 +161,10 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
     companion object {
         const val MAX_DATABASE_BYTES = 4L * 1024 * 1024
         const val MAX_CONTENT_USED_BYTES = 3L * 1024 * 1024
-        // 8/day over 93 rounded-up retention days (48 h local + 90 d server + 1 h)
-        // plus 8 frozen-but-unclaimed. At capacity, reject new content; never
-        // evict a live privacy receipt.
+        // A receipt lives up to 93 days (48 h local + 90 d server + 1 h). Automatic
+        // uploads make about 4 reports a day (one per 6-hour run): 372 receipts.
+        // 752 is about twice that, for Send now, problem reports and splits. At
+        // capacity, reject new content; never evict a live privacy receipt.
         const val MAX_RECEIPTS = 752
     }
 }

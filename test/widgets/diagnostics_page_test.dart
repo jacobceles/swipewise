@@ -8,6 +8,7 @@ import 'package:swipewise/api/settings_repository.dart';
 import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/screens/profile/diagnostics_page.dart';
+import 'package:swipewise/screens/profile/profile_ui.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
 void main() {
@@ -20,6 +21,10 @@ void main() {
   var pendingReports = 0;
   var upload = 'idle';
   var reconfirm = false;
+  DateTime? uploadAt;
+  String? failure;
+  var receipts = 1;
+  var deletion = 'idle';
   String? reason;
   late _FakeRepo repo;
   Map<String, Object?> state() => {
@@ -31,11 +36,13 @@ void main() {
         : reason ?? (sharing ? 'disclosure' : 'off'),
     'pendingAttempts': pending,
     'pendingReports': pendingReports,
-    'deletionReceipts': 1,
-    'deletionStatus': 'idle',
-    'budgetRemaining': 8,
-    'nextAvailableAt': null,
-    'lastUpload': {'state': upload, 'finishedAt': null, 'failureReason': null},
+    'deletionReceipts': receipts,
+    'deletionStatus': deletion,
+    'lastUpload': {
+      'state': upload,
+      'finishedAt': uploadAt?.millisecondsSinceEpoch,
+      'failureReason': failure,
+    },
     'reconfirmRequired': reconfirm && sharing,
   };
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
@@ -48,6 +55,10 @@ void main() {
     pendingReports = 0;
     upload = 'idle';
     reconfirm = false;
+    uploadAt = null;
+    failure = null;
+    receipts = 1;
+    deletion = 'idle';
     reason = null;
     repo = _FakeRepo();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -58,6 +69,7 @@ void main() {
             sharing = call.arguments['enabled'] as bool;
             if (!sharing) reconfirm = false;
           }
+          if (call.method == 'diagnostics.deleteSent') deletion = 'queued';
           if (call.method == 'diagnostics.configure' &&
               call.arguments['disclosureAction'] != 'none') {
             reconfirm = false;
@@ -174,10 +186,12 @@ void main() {
     tester,
   ) async {
     await openPage(tester);
+    expect(find.text('1 sent report'), findsOneWidget);
     calls.clear();
     await tester.tap(find.text('Delete sent reports'));
     await tester.pumpAndSettle();
     expect(find.text('Delete sent reports?'), findsOneWidget);
+    expect(find.textContaining('not sent yet are discarded'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(calls, isEmpty);
@@ -187,6 +201,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls.single.method, 'diagnostics.deleteSent');
     expect(sharing, isFalse);
+    expect(
+      find.text('Deleting 1 sent report. It finishes in the background.'),
+      findsOneWidget,
+    );
+    expect(find.text('Deleting 1 sent report…'), findsOneWidget);
+  });
+
+  testWidgets('delete sent is disabled with nothing sent', (tester) async {
+    receipts = 0;
+    await openPage(tester);
+    expect(find.text('No sent reports'), findsOneWidget);
+    await tester.tap(find.text('Delete sent reports'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
   });
 
   Future<void> openReportSheet(WidgetTester tester) async {
@@ -225,7 +253,12 @@ void main() {
       'arrivalOffsetBucket': 'unknown',
       'authorizeOneShot': true,
     });
-    expect(find.text('Report sent'), findsOneWidget);
+    // Saved, not delivered: only a finished run confirms delivery.
+    expect(
+      find.text('Report saved · it sends with your next upload'),
+      findsOne,
+    );
+    expect(find.text('Report sent'), findsNothing);
     expect(sharing, isFalse);
   });
 
@@ -282,32 +315,162 @@ void main() {
     expect(find.text('Send reports now'), findsNothing);
   });
 
-  testWidgets('send reports now sends at once, without a label or prompt', (
-    tester,
-  ) async {
-    sharing = true;
-    effective = true;
-    await openPage(tester);
-    calls.clear();
-    await tester.tap(find.text('Send reports now'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(calls.single.method, 'diagnostics.sendNow');
-    expect(
-      find.text("Sending reports. They go out once you're online."),
-      findsOneWidget,
-    );
-  });
+  group('send reports now', () {
+    String sub(WidgetTester tester) {
+      final row = tester.widget<SettingsRow>(
+        find.widgetWithText(SettingsRow, 'Send reports now'),
+      );
+      return row.subtitle!;
+    }
 
-  testWidgets('a failed send now says so', (tester) async {
-    sharing = true;
-    effective = true;
-    await openPage(tester);
-    unavailable = true;
-    await tester.tap(find.text('Send reports now'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Sending reports.'), findsNothing);
-    expect(find.textContaining('Alert reports unavailable.'), findsWidgets);
+    SettingsRow row(WidgetTester tester) => tester.widget<SettingsRow>(
+      find.widgetWithText(SettingsRow, 'Send reports now'),
+    );
+
+    setUp(() {
+      sharing = true;
+      effective = true;
+    });
+
+    testWidgets('waiting: counts alert checks and sends on tap', (
+      tester,
+    ) async {
+      pending = 3;
+      await openPage(tester);
+      expect(
+        sub(tester),
+        "3 alert checks waiting · don't wait for the automatic send",
+      );
+      expect(row(tester).enabled, isTrue);
+      calls.clear();
+      await tester.tap(find.text('Send reports now'));
+      await tester.pump();
+      expect(calls.single.method, 'diagnostics.sendNow');
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        find.text("Sending reports. They go out once you're online."),
+        findsNothing,
+      );
+    });
+
+    testWidgets('sending: disabled until the run really finishes, then sent', (
+      tester,
+    ) async {
+      pending = 3;
+      await openPage(tester);
+      await tester.tap(find.text('Send reports now'));
+      await tester.pump();
+      expect(sub(tester), 'Sending… continues in the background');
+      expect(row(tester).enabled, isFalse);
+      // Packaged and maybe sent, but no outcome recorded yet: still sending.
+      pending = 0;
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(sub(tester), 'Sending… continues in the background');
+      expect(find.textContaining('All reports sent'), findsNothing);
+      calls.clear();
+      await tester.tap(find.text('Send reports now'));
+      expect(calls.where((c) => c.method == 'diagnostics.sendNow'), isEmpty);
+      // The run's real outcome arrives.
+      upload = 'sent';
+      uploadAt = DateTime.now();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(sub(tester), 'All reports sent · just now');
+      expect(find.text('All reports sent'), findsOneWidget); // the toast
+      // Entrance, the 4 s display, then exit; polling has stopped, so it
+      // is never shown again.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 10));
+      expect(find.text('All reports sent'), findsNothing); // shown once
+    });
+
+    testWidgets('an old outcome is not announced and never claims a new send', (
+      tester,
+    ) async {
+      upload = 'sent';
+      uploadAt = DateTime.now().subtract(const Duration(minutes: 5));
+      await openPage(tester);
+      expect(sub(tester), 'All reports sent · 5 min ago');
+      expect(find.text('All reports sent'), findsNothing);
+    });
+
+    testWidgets('nothing waiting and no sent outcome is not all sent', (
+      tester,
+    ) async {
+      await openPage(tester);
+      expect(sub(tester), 'Nothing waiting to send');
+      expect(row(tester).enabled, isFalse);
+      expect(find.textContaining('All reports sent'), findsNothing);
+    });
+
+    testWidgets('couldn\'t send: plain reason, red, tap retries', (
+      tester,
+    ) async {
+      pending = 2;
+      upload = 'failed';
+      failure = 'offline';
+      uploadAt = DateTime.now();
+      await openPage(tester);
+      expect(
+        sub(tester),
+        "Couldn't send: no internet connection. Tap to try again.",
+      );
+      calls.clear();
+      await tester.tap(find.text('Send reports now'));
+      await tester.pump();
+      expect(calls.single.method, 'diagnostics.sendNow');
+    });
+
+    testWidgets('a failed run says so once, in plain words', (tester) async {
+      pending = 2;
+      await openPage(tester);
+      await tester.tap(find.text('Send reports now'));
+      await tester.pump();
+      upload = 'failed';
+      failure = 'offline';
+      uploadAt = DateTime.now();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(
+        find.text("Couldn't send reports. Try again when online."),
+        findsOneWidget,
+      );
+    });
+
+    for (final (reason, text) in [
+      ('server', "the server didn't respond"),
+      ('unavailable', "reports aren't available right now"),
+    ]) {
+      testWidgets('couldn\'t send because $reason', (tester) async {
+        pending = 1;
+        upload = 'failed';
+        failure = reason;
+        uploadAt = DateTime.now();
+        await openPage(tester);
+        expect(sub(tester), "Couldn't send: $text. Tap to try again.");
+      });
+    }
+
+    testWidgets('paused: disabled with the blocked reason', (tester) async {
+      effective = false;
+      reason = 'signed_out';
+      pending = 2;
+      await openPage(tester);
+      expect(sub(tester), 'Paused while signed out');
+      expect(row(tester).enabled, isFalse);
+    });
+
+    testWidgets('a failed send now call says so', (tester) async {
+      pending = 1;
+      await openPage(tester);
+      unavailable = true;
+      await tester.tap(find.text('Send reports now'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Alert reports unavailable.'), findsWidgets);
+    });
   });
 
   testWidgets('switching sharing on confirms it without a prompt', (
@@ -395,7 +558,7 @@ void main() {
   });
 
   group('status line when on', () {
-    testWidgets('pending visits', (tester) async {
+    testWidgets('counts every waiting alert check', (tester) async {
       sharing = true;
       effective = true;
       pending = 2;
@@ -403,12 +566,14 @@ void main() {
       await openPage(tester);
       expect(find.text('On · sent automatically'), findsOneWidget);
       expect(
-        find.text('2 visits waiting · they send on their own'),
+        find.text('2 alert checks waiting · they send on their own'),
         findsOneWidget,
       );
     });
 
-    testWidgets('a pending problem report without visits', (tester) async {
+    testWidgets('a pending problem report without alert checks', (
+      tester,
+    ) async {
       sharing = true;
       effective = true;
       pendingReports = 1;
@@ -423,20 +588,24 @@ void main() {
       sharing = true;
       effective = true;
       upload = 'sending';
+      pending = 1;
       await openPage(tester);
-      expect(find.text('Sending now'), findsOneWidget);
+      expect(find.text('Sending… continues in the background'), findsOne);
       upload = 'sent';
+      uploadAt = DateTime.now();
+      pending = 0;
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
       expect(calls.last.method, 'diagnostics.getState');
-      expect(find.text('Nothing waiting to send'), findsOneWidget);
+      expect(find.text('Nothing waiting'), findsOneWidget);
+      expect(find.text('All reports sent · just now'), findsOneWidget);
     });
 
     testWidgets('nothing pending', (tester) async {
       sharing = true;
       effective = true;
       await openPage(tester);
-      expect(find.text('Nothing waiting to send'), findsOneWidget);
+      expect(find.text('Nothing waiting'), findsOneWidget);
     });
 
     testWidgets('blocked shows a plain reason, never the raw value', (

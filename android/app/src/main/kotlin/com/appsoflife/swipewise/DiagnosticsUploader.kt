@@ -24,7 +24,7 @@ internal class DiagnosticsUploader(
     }
 
     /** OFFLINE, SERVER and NO_TOKEN are transient; TERMINAL dropped the report. */
-    enum class Result { NOTHING, PAUSED, LIMITED, NO_TOKEN, ACKNOWLEDGED, TERMINAL, OFFLINE, SERVER }
+    enum class Result { NOTHING, PAUSED, NO_TOKEN, ACKNOWLEDGED, TERMINAL, OFFLINE, SERVER }
 
     /** [body] is null unless the status is 200 or 400 and the body fits the bound. */
     private class Response(val code: Int, val body: ByteArray?)
@@ -40,14 +40,13 @@ internal class DiagnosticsUploader(
         when (controller.sendable()) {
             DiagnosticsController.Sendable.NONE -> return Result.NOTHING
             DiagnosticsController.Sendable.PAUSED -> return Result.PAUSED
-            DiagnosticsController.Sendable.LIMITED -> return Result.LIMITED
             DiagnosticsController.Sendable.READY -> {}
         }
         val token = tokens.token(false) ?: return Result.NO_TOKEN
         val claim = controller.claimNextReport() ?: return Result.NOTHING
         val response = send(claim, token)
         if (response?.code != 401) return finish(claim, response)
-        // One forced refresh; claiming the same report again spends no budget.
+        // One forced refresh of the token, then the same report once more.
         val fresh = tokens.token(true) ?: return Result.NO_TOKEN
         val retry = controller.claimNextReport()?.takeIf { it.reportId == claim.reportId } ?: return Result.SERVER
         return finish(retry, send(retry, fresh))

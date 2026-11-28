@@ -57,8 +57,8 @@ class DiagnosticsChannelTest {
     @Test fun `state crosses as the v2 map only`() {
         val state = call("diagnostics.getState") as Map<*, *>
         assertEquals(setOf("sharingPreference", "disclosureRequired", "effectiveCollection", "blockedReason",
-            "pendingAttempts", "pendingReports", "deletionReceipts", "deletionStatus", "budgetRemaining",
-            "nextAvailableAt", "lastUpload", "reconfirmRequired"), state.keys)
+            "pendingAttempts", "pendingReports", "deletionReceipts", "deletionStatus",
+            "lastUpload", "reconfirmRequired"), state.keys)
         assertEquals(true, state["effectiveCollection"])
         assertEquals(setOf("state", "finishedAt", "failureReason"), (state["lastUpload"] as Map<*, *>).keys)
     }

@@ -71,13 +71,13 @@ class DiagnosticsMigrationTest {
             assertEquals(2, db.version)
             val tables = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null)
                 .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
-            assertTrue(tables.containsAll(setOf("outbox", "receipts", "budget_claims", "upload_outcome")))
-            assertTrue(tables.none { it in setOf("feedback", "retention_clock", "transmission_budget", "outbox_v1", "receipts_v1") })
+            assertTrue(tables.containsAll(setOf("outbox", "receipts", "upload_outcome")))
+            assertTrue(tables.none { it in setOf("feedback", "retention_clock", "transmission_budget", "budget_claims",
+                "outbox_v1", "receipts_v1") })
             fun columns(table: String) = db.rawQuery("PRAGMA table_info($table)", null)
                 .use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } }
             assertEquals(listOf("report_id", "generation", "captured_at", "payload", "expires_at", "attempt_count",
-                "one_shot", "one_shot_disclosure", "batch_id"), columns("outbox"))
-            assertEquals(listOf("batch_id", "claimed_at"), columns("budget_claims"))
+                "one_shot", "one_shot_disclosure"), columns("outbox"))
             assertEquals(listOf("report_id", "capability", "retain_until", "delete_requested", "sent"), columns("receipts"))
             assertTrue("reconfirm" in columns("authorization"))
             db.rawQuery("SELECT payload, attempt_count FROM outbox WHERE report_id='pending'", null).use {
@@ -89,10 +89,9 @@ class DiagnosticsMigrationTest {
                 assertTrue(it.moveToNext()); assertEquals("pending", it.getString(0)); assertEquals(1, it.getInt(1))
                 assertTrue(it.moveToNext()); assertEquals("sent-delete", it.getString(0)); assertEquals(0, it.getInt(1)); assertEquals(1, it.getInt(2))
             }
-            // The old anti-tamper high-water mark no longer blocks a fresh budget.
+            // The old budget and its anti-tamper high-water mark are gone: it sends.
             val controller = DiagnosticsController(database, "https://diagnostics.example", Executor { it.run() })
             val state = controller.getState()
-            assertEquals(8, state.budgetRemaining)
             assertEquals(1, state.pendingAttempts)
             assertEquals(1, state.pendingReports)
             assertEquals("pending", requireNotNull(controller.claimNextReport()).reportId)

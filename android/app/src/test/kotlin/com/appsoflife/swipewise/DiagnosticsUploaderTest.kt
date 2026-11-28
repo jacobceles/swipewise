@@ -75,7 +75,6 @@ class DiagnosticsUploaderTest {
     private fun reportId() = db.readableDatabase.rawQuery("SELECT report_id FROM outbox", null).use {
         assertTrue(it.moveToFirst()); it.getString(0)
     }
-    private fun spent() = count("SELECT COUNT(*) FROM budget_claims")
     private fun extended() = count("SELECT COUNT(*) FROM receipts WHERE retain_until >= 2000000000000")
     private fun respond(code: Int, body: String = "") =
         server.enqueue(MockResponse.Builder().code(code).body(body).build())
@@ -130,17 +129,15 @@ class DiagnosticsUploaderTest {
         assertEquals(1, count("SELECT COUNT(*) FROM outbox"))
         respond(200, ack(reportId()))
         assertEquals(DiagnosticsUploader.Result.ACKNOWLEDGED, uploader().sendNextReport())
-        assertEquals(1, spent()) // the retry spent no second budget unit
     }
 
-    @Test fun `one forced refresh after 401 resends the same report without spending budget`() {
+    @Test fun `one forced refresh after 401 resends the same report`() {
         val id = reportId()
         respond(401, """{"schemaVersion":1,"error":"unauthorized"}""")
         respond(200, ack(id))
         assertEquals(DiagnosticsUploader.Result.ACKNOWLEDGED, uploader().sendNextReport())
         assertEquals(listOf(false, true), tokenCalls)
         assertEquals(2, server.requestCount)
-        assertEquals(1, spent())
     }
 
     @Test fun `second 401 retries later without a third request`() {
@@ -160,7 +157,6 @@ class DiagnosticsUploaderTest {
         // The fourth connection drops before a request line is recorded.
         repeat(3) { assertEquals(DiagnosticsUploader.REPORTS_PATH, server.takeRequest().url.encodedPath) }
         assertEquals(1, count("SELECT COUNT(*) FROM outbox"))
-        assertEquals(1, spent()) // four transmissions of one report
     }
 
     @Test fun `absolute deadline cancels a stalled response`() {
@@ -195,11 +191,11 @@ class DiagnosticsUploaderTest {
         assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(2))
     }
 
-    @Test fun `no token means no claim and no budget spent`() {
+    @Test fun `no token means no claim`() {
         token = null
         assertEquals(DiagnosticsUploader.Result.NO_TOKEN, uploader().sendNextReport())
         assertEquals(0, server.requestCount)
-        assertEquals(0, spent())
+        assertEquals(0, count("SELECT COUNT(*) FROM receipts WHERE sent=1"))
     }
 
     // Only transmitted receipts reach the server; never-sent ones are deleted locally.
@@ -244,7 +240,7 @@ class DiagnosticsUploaderTest {
         assertEquals(DiagnosticsUploader.Result.NOTHING, uploader().sendNextReport())
         assertTrue(tokenCalls.isEmpty())
         assertEquals(0, server.requestCount)
-        assertEquals(0, spent())
+        assertEquals(0, count("SELECT COUNT(*) FROM receipts WHERE sent=1"))
     }
 
     @Test fun `report ack string form never exposes the report id`() {
@@ -253,10 +249,4 @@ class DiagnosticsUploaderTest {
         assertFalse(parsed.toString().contains(id))
     }
 
-    @Test fun `exhausted daily budget sends nothing and fetches no token`() {
-        repeat(8) { db.writableDatabase.execSQL("INSERT INTO budget_claims VALUES (?, ?)", arrayOf<Any>("other-$it", clock.now)) }
-        assertEquals(DiagnosticsUploader.Result.LIMITED, uploader().sendNextReport())
-        assertEquals(0, server.requestCount)
-        assertTrue(tokenCalls.isEmpty())
-    }
 }

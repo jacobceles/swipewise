@@ -12,8 +12,6 @@ class DiagnosticsState {
     required this.pendingReports,
     required this.deletionReceipts,
     required this.deletionStatus,
-    required this.budgetRemaining,
-    required this.nextAvailableAt,
     required this.lastUploadState,
     required this.lastUploadAt,
     required this.lastUploadFailure,
@@ -35,19 +33,13 @@ class DiagnosticsState {
   /// 'idle' or 'queued'.
   final String deletionStatus;
 
-  /// Reports that may still be sent in the trailing 24 hours (0–8).
-  final int budgetRemaining;
-
-  /// When the next send is allowed; set only when [budgetRemaining] is 0.
-  final DateTime? nextAvailableAt;
-
   /// The last upload run that tried to send: 'idle', 'sending', 'sent' or
   /// 'failed'. 'sending' only while a run is transmitting.
   final String lastUploadState;
   final DateTime? lastUploadAt;
 
   /// Set only when [lastUploadState] is 'failed': 'offline', 'server',
-  /// 'limit', 'paused' or 'unavailable'.
+  /// 'paused' or 'unavailable'.
   final String? lastUploadFailure;
 
   /// Sharing is on and was confirmed under an older disclosure: ask once.
@@ -69,8 +61,6 @@ class DiagnosticsState {
       'pendingReports',
       'deletionReceipts',
       'deletionStatus',
-      'budgetRemaining',
-      'nextAvailableAt',
       'lastUpload',
       'reconfirmRequired',
     });
@@ -121,17 +111,11 @@ class DiagnosticsState {
         : category(upload['failureReason'], const {
             'offline',
             'server',
-            'limit',
             'paused',
             'unavailable',
           });
     if ((uploadState == 'failed') != (failure != null)) {
       throw const FormatException('Invalid diagnostics upload');
-    }
-    final budget = count('budgetRemaining', 8);
-    final next = time(map['nextAvailableAt']);
-    if ((budget == 0) != (next != null)) {
-      throw const FormatException('Invalid diagnostics budget');
     }
     return DiagnosticsState(
       sharingPreference: flag('sharingPreference'),
@@ -148,8 +132,6 @@ class DiagnosticsState {
       pendingReports: count('pendingReports'),
       deletionReceipts: count('deletionReceipts'),
       deletionStatus: category(map['deletionStatus'], const {'idle', 'queued'}),
-      budgetRemaining: budget,
-      nextAvailableAt: next,
       lastUploadState: uploadState,
       lastUploadAt: time(upload['finishedAt']),
       lastUploadFailure: failure,
