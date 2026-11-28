@@ -168,7 +168,12 @@ object VisitLock {
     const val RADIUS_M = 250.0
 
     const val PROVISIONAL_MS = 5L * 60L * 1000L
-    private const val CONFIRMATION_WINDOW_NANOS = 150_000_000_000L
+    internal const val CONFIRMATION_WINDOW_NANOS = 150_000_000_000L
+    /// Past this many spent candidates every candidate counts as spent (storage bound).
+    const val MAX_CONSUMED_CANDIDATES = 200
+    /// A departure fix must be at least this sharp and this recent.
+    const val DEPARTURE_MAX_ACCURACY_M = 100f
+    const val DEPARTURE_MAX_FIX_AGE_NANOS = 120_000L * 1_000_000L
 
     /// [fenceId]: the fence the visit alerted from. [merchantIds] / [advice]:
     /// the store(s) it named and their "card|rate", when a sharp fix named them.
@@ -280,7 +285,7 @@ object VisitLock {
         }
         val candidate = nextDoorCandidate(last, resolved)
         if (candidate != null) {
-            if (candidate in last.consumedCandidates || last.consumedCandidates.size >= 200) return last
+            if (candidate in last.consumedCandidates || last.consumedCandidates.size >= MAX_CONSUMED_CANDIDATES) return last
             if (last.nextDoorCandidateId != null && candidate != last.nextDoorCandidateId) return last
             if (candidate == last.nextDoorCandidateId && sampleNanos - last.candidateSampleNanos in 0..CONFIRMATION_WINDOW_NANOS) return last
             return last.copy(nextDoorCandidateId = candidate, candidateSampleNanos = sampleNanos,
@@ -351,7 +356,7 @@ object VisitLock {
         val visit = read(context) ?: return
         if (visit.departed || visit.createdAtMillis != attempt.confirmationAnchorCreatedAtMillis ||
             visit.merchantIds != attempt.confirmationAnchorMerchantIds ||
-            candidate in visit.consumedCandidates || visit.consumedCandidates.size >= 200) return
+            candidate in visit.consumedCandidates || visit.consumedCandidates.size >= MAX_CONSUMED_CANDIDATES) return
         val ownsCurrent = visit.nextDoorCandidateId == candidate &&
             visit.candidateSampleNanos == attempt.confirmationCandidateSampleNanos
         write(context, visit.copy(
@@ -424,9 +429,9 @@ object VisitLock {
     /// confirms departure; it is also used by the boundary receiver.
     fun observeDeparture(context: Context, fix: android.location.Location?) {
         if (fix == null || !fix.hasAccuracy() || !fix.accuracy.isFinite() || fix.accuracy <= 0f ||
-            fix.accuracy > 100f || !fix.latitude.isFinite() || !fix.longitude.isFinite()) return
+            fix.accuracy > DEPARTURE_MAX_ACCURACY_M || !fix.latitude.isFinite() || !fix.longitude.isFinite()) return
         val age = android.os.SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos
-        if (age !in 0..(120_000L * 1_000_000L)) return
+        if (age !in 0..DEPARTURE_MAX_FIX_AGE_NANOS) return
         val visit = read(context) ?: return
         if (fix.elapsedRealtimeNanos <= (visit.anchorObservation?.elapsedRealtimeNanos ?: 0L)) return
         if (distanceM(visit.lat, visit.lng, fix.latitude, fix.longitude) > RADIUS_M + fix.accuracy) {

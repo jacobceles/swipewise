@@ -159,7 +159,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             // Missing context is a degraded discovery, not proof of sparse streets.
             val dense = zone["dense"] as? Boolean ?: store.read(zone["geofence_id"] as String)?.dense ?: false
             val dwell = (zone["dwell_seconds"] as Number).toInt()
-            zone + mapOf("dense" to dense, "dwell_seconds" to if (dense) maxOf(dwell, 150) else dwell)
+            zone + mapOf("dense" to dense, "dwell_seconds" to if (dense) maxOf(dwell, ArrivalPolicy.DENSE_MIN_DWELL_SECONDS) else dwell)
         }
         @Suppress("UNCHECKED_CAST")
         val boundary = args["boundary"] as Map<String, Any?>?

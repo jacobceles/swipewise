@@ -50,8 +50,17 @@ object ArrivalPolicy {
     const val MAX_STABLE_FIX_ACCURACY_M = 25.0f
     const val MAX_COMBINED_STABILITY_UNCERTAINTY_M = 40.0f
     const val MAX_STATIONARY_UNCERTAINTY_RATE_MPS = 0.6f // Heuristic (disp + acc1 + acc2)/dt <= 0.6 m/s
-    const val MAX_FIX_AGE_NANOS = 15_000L * 1_000_000L // 15 seconds
+    const val MAX_FIX_AGE_MS = 15_000L
+    const val MAX_FIX_AGE_NANOS = MAX_FIX_AGE_MS * 1_000_000L // 15 seconds
     const val MAX_IN_FENCE_FIX_AGE_NANOS = 120_000L * 1_000_000L // 120 seconds for stationary coalesced in-fence fix
+    /// Oldest ENTER support that still permits uncertain fence advice. Coupled to
+    /// the default dwell: see TimingCouplingTest.
+    const val MAX_FALLBACK_SUPPORT_AGE_NANOS = 120_000L * 1_000_000L
+    /// Budget of one location acquisition (balanced request and fresh high-accuracy job).
+    const val FIX_BUDGET_MS = 8_000L
+    /// Minimum dwell on dense fences, applied only by native registration. Coupled
+    /// to [MAX_BASELINE_INTERVAL_NANOS]: see TimingCouplingTest.
+    const val DENSE_MIN_DWELL_SECONDS = 150
     const val FUTURE_SLACK_NANOS = 1_000L * 1_000_000L // 1 second
     const val SLACK_M = 50.0f
     const val MOVING_SPEED_MPS = 2.0f // Restore the working baseline's brisk-walk cutoff.

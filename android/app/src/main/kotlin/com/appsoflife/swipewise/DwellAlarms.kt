@@ -278,7 +278,7 @@ object DwellAlarms {
             entry.accuracyM <= StoreResolver.MAX_ACCURACY_M
         ) {
             val ageNanos = nowElapsedNanos - entry.elapsedRealtimeNanos
-            if (ageNanos in 0..(15_000L * 1_000_000L)) {
+            if (ageNanos in 0..ArrivalPolicy.MAX_FIX_AGE_NANOS) {
                 initLat = entry.lat
                 initLng = entry.lng
                 initAcc = entry.accuracyM

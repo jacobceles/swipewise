@@ -37,7 +37,7 @@ internal data class AcquisitionResult(
  * [requestCurrent], so tests replace only the fused SDK, never decision code.
  */
 internal object FreshLocationAcquisition {
-    private const val BUDGET_MS = 8_000L
+    private const val BUDGET_MS = ArrivalPolicy.FIX_BUDGET_MS
     private val handler = Handler(Looper.getMainLooper())
 
     @Volatile var requestCurrent: (Context, CurrentLocationRequest, CancellationToken) -> Task<Location> = ::current
