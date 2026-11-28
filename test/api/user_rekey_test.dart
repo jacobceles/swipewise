@@ -268,7 +268,6 @@ END
         'id': 'uid-bbbb',
         'identifier': 'Jacob',
         'email': 'someone@example.com',
-        'bank_customer_id': 'derived-customer-id',
         'auth_time': 1700000000,
       });
       for (final table in kUserScopedTables) {
@@ -383,11 +382,6 @@ END
         user['email'],
         isNull,
         reason: 'sign-out must clear the Google identity',
-      );
-      expect(
-        user['bank_customer_id'],
-        isNull,
-        reason: 'the derived Customer id is meaningless without the email',
       );
       // B signing in must not inherit ANY of A's wallet.
       await DatabaseHelper().reassignUserId(from: localId, to: 'uid-other');

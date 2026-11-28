@@ -912,4 +912,192 @@ void main() {
       expect(tables, isNot(contains('sync_state')));
     },
   );
+
+  group('v23→24 drops users.bank_customer_id by a table rebuild', () {
+    Future<Database> v23File(String path) async {
+      final db = await databaseFactoryFfi.openDatabase(path);
+      final fixture = File('test/fixtures/schema_v23.sql').readAsStringSync();
+      for (final stmt in fixture.split(RegExp(r';\s*\n\s*\n'))) {
+        final sql = stmt.trim().replaceAll(RegExp(r';$'), '');
+        if (sql.isNotEmpty) await db.execute(sql);
+      }
+      await db.execute('PRAGMA user_version = 23');
+      await db.execute('PRAGMA foreign_keys = ON');
+      return db;
+    }
+
+    /// Every user-scoped table that cascades from `users`, row for row.
+    Future<Map<String, List<Map<String, Object?>>>> children(
+      Database db,
+    ) async => {
+      for (final t in [
+        'bank_connections',
+        'cards',
+        'transactions',
+        'card_overrides',
+        'card_links',
+        'settings',
+        'financial_accounts',
+        'rotating_activations',
+        'sync_runs',
+      ])
+        t: await db.query(t, orderBy: 'rowid'),
+    };
+
+    test(
+      'through the real open path, every child row survives and FKs enforce',
+      () async {
+        final dir = Directory.systemTemp.createTempSync('swipewise_mig');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final path = '${dir.path}/v23.db';
+        final db = await v23File(path);
+        await db.insert('users', {
+          'id': 'uid',
+          'identifier': 'Owner',
+          'email': 'owner@example.com',
+          'bank_customer_id': 'uid',
+          'first_sync_completed_at': '2026-10-01T00:00:00Z',
+          'auth_time': 1700000000,
+        });
+        await db.insert('bank_connections', {
+          'user_institution_id': 'm-chase',
+          'user_id': 'uid',
+          'member_id': 'm-chase',
+          'institution_id': 'i-chase',
+          'institution_name': 'Chase',
+          'created_at': '2026-01-01 00:00:00',
+        });
+        await db.insert(
+          'financial_accounts',
+          await _minimalRowFor(db, 'financial_accounts', 'uid'),
+        );
+        await db.insert(
+          'rotating_activations',
+          await _minimalRowFor(db, 'rotating_activations', 'uid'),
+        );
+        await db.insert('sync_runs', {
+          'run_id': 'r1',
+          'user_id': 'uid',
+          'trigger': 'foreground',
+          'started_at': 1,
+        });
+        for (final id in ['bank:i-chase:1111:sapphire', 'manual:visa:5555']) {
+          await db.insert('cards', {
+            'id': id,
+            'user_id': 'uid',
+            'source': id.startsWith('bank:') ? 'bank' : 'manual',
+            'name': id,
+            'member_id': id.startsWith('bank:') ? 'm-chase' : null,
+          });
+          for (var i = 0; i < 3; i++) {
+            await db.insert('transactions', {
+              'id': '$id:$i',
+              'user_id': 'uid',
+              'card_id': id,
+              'amount': 5.0 + i,
+              'posted_at': '2026-01-0${i + 1}',
+            });
+          }
+          await db.insert('card_overrides', {
+            'card_id': id,
+            'user_id': 'uid',
+            'custom_name': 'mine $id',
+          });
+          await db.insert('card_links', {
+            'user_id': 'uid',
+            'card_id': id,
+            'card_product_id': 'p-$id',
+            'source': 'user',
+          });
+        }
+        await db.insert('settings', {
+          'user_id': 'uid',
+          'key': 'default_screen',
+          'value': 'advisor',
+        });
+        final before = await children(db);
+        for (final rows in before.values) {
+          expect(rows, isNotEmpty);
+        }
+        await db.close();
+
+        final upgraded = await DatabaseHelper.openWithAppOptionsForTesting(
+          databaseFactoryFfi,
+          path,
+        );
+        addTearDown(upgraded.close);
+
+        expect(await children(upgraded), before, reason: 'no cascade');
+        expect(await upgraded.query('users'), [
+          {
+            'id': 'uid',
+            'identifier': 'Owner',
+            'email': 'owner@example.com',
+            'first_sync_completed_at': '2026-10-01T00:00:00Z',
+            'auth_time': 1700000000,
+          },
+        ]);
+        expect(await upgraded.getVersion(), 24);
+        expect(await upgraded.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+        // Foreign keys are back on and point at the rebuilt table.
+        expect((await upgraded.rawQuery('PRAGMA foreign_keys')).single.values, [
+          1,
+        ]);
+        await expectLater(
+          upgraded.insert('settings', {
+            'user_id': 'nobody',
+            'key': 'k',
+            'value': 'v',
+          }),
+          throwsA(isA<DatabaseException>()),
+        );
+        await upgraded.delete('users');
+        expect(await upgraded.query('cards'), isEmpty, reason: 'cascade works');
+      },
+    );
+
+    test(
+      'refuses to rebuild with foreign keys on, leaving users intact',
+      () async {
+        final dir = Directory.systemTemp.createTempSync('swipewise_mig');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final db = await v23File('${dir.path}/v23.db');
+        addTearDown(db.close);
+        await db.insert('users', {'id': 'uid', 'identifier': 'Owner'});
+        await db.insert('cards', {
+          'id': 'c',
+          'user_id': 'uid',
+          'source': 'manual',
+          'name': 'c',
+        });
+
+        await expectLater(
+          DatabaseHelper.runUpgrade(db, 23, 24),
+          throwsA(isA<Exception>()),
+        );
+        expect(await db.query('users'), hasLength(1));
+        expect(await db.query('cards'), hasLength(1));
+      },
+    );
+  });
+}
+
+/// A row for [table] filling only its NOT NULL columns without defaults.
+Future<Map<String, Object?>> _minimalRowFor(
+  Database db,
+  String table,
+  String userId,
+) async {
+  final cols = await db.rawQuery('PRAGMA table_info($table)');
+  return {
+    for (final c in cols)
+      if (c['name'] == 'user_id')
+        'user_id': userId
+      else if (c['notnull'] == 1 && c['dflt_value'] == null)
+        c['name'] as String:
+            (c['type'] as String).toUpperCase().contains('INT') ||
+                (c['type'] as String).toUpperCase().contains('REAL')
+            ? 1
+            : 'x-${c['name']}',
+  };
 }
