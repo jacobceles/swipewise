@@ -107,7 +107,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 ActivitySubscriber.start(context)
                 result.success(null)
             }
-            "fireTestNotification" -> fireTestNotification(call, result)
+            "fireTestNotification" -> if (testNotificationsEnabled) fireTestNotification(call, result) else result.notImplemented()
             "walkinLog" -> {
                 WalkinLog.w(context, call.arguments as? String ?: "")
                 result.success(null)
@@ -440,6 +440,9 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 .edit().putLong("_account_epoch", next).commit()
             return next
         }
+
+        /// Debug builds only: a release build must not post fabricated store advice.
+        @Volatile internal var testNotificationsEnabled: Boolean = BuildConfig.DEBUG
 
         const val CHANNEL = "com.appsoflife/geofence"
         private const val REQ_MERCHANT = 1001

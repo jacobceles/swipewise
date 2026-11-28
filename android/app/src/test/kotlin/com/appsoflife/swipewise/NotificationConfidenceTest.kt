@@ -81,4 +81,27 @@ class NotificationConfidenceTest {
         assertTrue(completed)
         assertEquals("approximate", JSONObject(pendingPayload()).getString("confidence"))
     }
+
+    @Test fun `release build does not expose the test notification bridge`() {
+        val plugin = GeofencePlugin()
+        plugin.initialize(context, LocationServices.getGeofencingClient(context))
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.cancelAll()
+        var notImplemented = false
+        GeofencePlugin.testNotificationsEnabled = false
+        try {
+            plugin.onMethodCall(
+                MethodCall("fireTestNotification", mapOf("approximate" to true)),
+                object : MethodChannel.Result {
+                    override fun success(result: Any?) { fail("Release build posted a test notification") }
+                    override fun error(code: String, message: String?, details: Any?) { fail(code) }
+                    override fun notImplemented() { notImplemented = true }
+                },
+            )
+        } finally {
+            GeofencePlugin.testNotificationsEnabled = BuildConfig.DEBUG
+        }
+        assertTrue(notImplemented)
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
 }
