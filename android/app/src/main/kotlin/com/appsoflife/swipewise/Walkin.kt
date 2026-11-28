@@ -11,9 +11,16 @@ import kotlin.math.sqrt
 /// doubled notification on a connected phone can still be explained.
 ///
 /// No arrival text file is written any more: structured, consented diagnostics live in
-/// the private SQLite recorder. Captures written by earlier debug builds are left alone.
+/// the private SQLite recorder. Captures written by earlier debug builds
+/// (which may name stores) are deleted by [deleteLegacyFile].
 object WalkinLog {
     private const val TAG = "SW.walkin"
+    private const val LEGACY_FILE = "walkin.log"
+
+    /// One-time cleanup of the retired text capture; a no-op when absent.
+    fun deleteLegacyFile(context: Context) {
+        try { java.io.File(context.applicationContext.filesDir, LEGACY_FILE).delete() } catch (_: Exception) {}
+    }
 
     fun w(message: String) {
         Log.w(TAG, message)

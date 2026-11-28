@@ -71,7 +71,10 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             return
         }
         when (call.method) {
-            "registerSet" -> registerSet(call, result)
+            "registerSet" -> {
+                WalkinLog.deleteLegacyFile(context)
+                registerSet(call, result)
+            }
             "unregisterAll" -> unregisterAll(result, call.arguments as? Map<*, *>)
             "clearAccountState" -> {
                 incrementAccountEpoch(context)

@@ -400,10 +400,12 @@ object DwellAlarms {
 
     fun clearAll(context: Context) {
         context.deleteSharedPreferences(LEGACY_ARMED_PREFS)
+        WalkinLog.deleteLegacyFile(context)
         prefsAttempts(context).edit().clear().apply()
     }
 
     fun cancelAll(context: Context) {
+        WalkinLog.deleteLegacyFile(context)
         prefsAttempts(context).all.keys.toList().forEach { cancel(context, it) }
     }
 
