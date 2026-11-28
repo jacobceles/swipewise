@@ -893,7 +893,7 @@ class DwellReceiverLifecycleTest {
     }
 
     @Test
-    fun `expiry cleans obsolete record on access`() {
+    fun `attempt reads are pure and expiry is cleaned only by explicit invalidation`() {
         val enterLoc = mockLocation(accuracy = 15f)
         val attempt = DwellAlarms.arm(context, testGid, 60, triggeringLocation = enterLoc)!!
         assertNotNull(DwellAlarms.getAttempt(context, testGid))
@@ -901,10 +901,17 @@ class DwellReceiverLifecycleTest {
         // Time advances past total deadline
         SystemClock.sleep(300_000L)
 
-        // Accessing getAttempt or validateAttempt cleans the obsolete record
-        assertNull(DwellAlarms.getAttempt(context, testGid))
+        val raw = context.getSharedPreferences("swipewise_dwell_attempts", Context.MODE_PRIVATE)
+        repeat(3) {
+            assertNull(DwellAlarms.getAttempt(context, testGid))
+            assertNull(DwellAlarms.validateAttempt(context, testGid, attempt.token))
+            assertFalse(DwellAlarms.isArmed(context, testGid))
+        }
+        assertNotNull("Reads must not cancel or erase", raw.getString(testGid, null))
+
+        DwellAlarms.invalidateIfStale(context, testGid)
         // Raw preference entry must be removed!
-        assertNull(context.getSharedPreferences("swipewise_dwell_attempts", Context.MODE_PRIVATE).getString(testGid, null))
+        assertNull(raw.getString(testGid, null))
     }
 
     @Test

@@ -72,6 +72,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         WalkinState.migrate(context)
         val geofenceId = DwellAlarms.geofenceIdFromIntent(intent) ?: return
         val token = DwellAlarms.tokenFromIntent(intent)
+        DwellAlarms.invalidateIfStale(context, geofenceId)
         val attempt = DwellAlarms.validateAttempt(context, geofenceId, token)
         if (attempt == null) {
             WalkinLog.w(context, "dwell $geofenceId: invalid, overdue, or cancelled attempt (token=$token)")
@@ -130,6 +131,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 if (currentAttempt != null && currentAttempt.phase == fetchingAttempt.phase) {
                     block(currentAttempt)
                 } else {
+                    DwellAlarms.invalidateIfStale(context, geofenceId)
                     WalkinLog.w(context, "dwell $geofenceId: attempt invalidated or phase mismatch mid-flight (token=$token)")
                 }
             } finally {

@@ -751,6 +751,7 @@ class WalkinReliabilityR2RegressionTest {
         val confirmation = pendingConfirmation()
         val wait = confirmation.deadlineElapsedNanos - SystemClock.elapsedRealtimeNanos() + 31_000_000_000L
         SystemClock.sleep((wait + 999_999L) / 1_000_000L)
+        DwellAlarms.invalidateIfStale(context, fence)
         assertNull(DwellAlarms.getAttempt(context, fence))
         assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
         assertEquals("neighbor", VisitLock.read(context)!!.nextDoorCandidateId)

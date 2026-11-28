@@ -56,6 +56,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
         WalkinState.migrate(context)
         val store = GeofenceMetadataStore(context)
         val now = SystemClock.elapsedRealtimeNanos()
+        triggeredGeofenceIds.forEach { DwellAlarms.invalidateIfStale(context, it, now) }
         val observation = triggeringLocation?.observation()
         RecentMotionStore.observe(context, observation, now)
         WalkinLog.w(

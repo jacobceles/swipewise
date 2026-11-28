@@ -181,20 +181,18 @@ object DwellAlarms {
         return DwellAttempt.fromJson(raw)
     }
 
+    /// Pure read: the live attempt, or null. Never cancels or notifies; stale
+    /// records are discarded only by [invalidateIfStale].
     fun getAttempt(
         context: Context,
         geofenceId: String,
         nowElapsedNanos: Long = SystemClock.elapsedRealtimeNanos(),
     ): DwellAttempt? {
         val attempt = getAttemptRaw(context, geofenceId) ?: return null
-        if (isExpiredOrInvalid(context, geofenceId, attempt, nowElapsedNanos)) {
-            ArrivalObserver.invalidated(context, attempt, nowElapsedNanos)
-            cancel(context, geofenceId, attempt.token)
-            return null
-        }
-        return attempt
+        return attempt.takeUnless { isExpiredOrInvalid(context, geofenceId, it, nowElapsedNanos) }
     }
 
+    /// Pure read: the live attempt owned by [token], or null.
     fun validateAttempt(
         context: Context,
         geofenceId: String,
@@ -202,15 +200,20 @@ object DwellAlarms {
         nowElapsedNanos: Long = SystemClock.elapsedRealtimeNanos(),
     ): DwellAttempt? {
         if (token == 0L) return null
-        val attempt = getAttemptRaw(context, geofenceId) ?: return null
-        if (attempt.token != token) return null // Never cancel a newer token on mismatch
-        if (isExpiredOrInvalid(context, geofenceId, attempt, nowElapsedNanos)) {
-            // Owned attempt failed validation: discard/cancel THAT token only
-            ArrivalObserver.invalidated(context, attempt, nowElapsedNanos)
-            cancel(context, geofenceId, attempt.token)
-            return null
-        }
-        return attempt
+        return getAttempt(context, geofenceId, nowElapsedNanos)?.takeIf { it.token == token }
+    }
+
+    /// The one place a stale attempt is discarded: reports it and cancels that
+    /// token only. Called at lifecycle entry points (alarm, fence transition, arm).
+    fun invalidateIfStale(
+        context: Context,
+        geofenceId: String,
+        nowElapsedNanos: Long = SystemClock.elapsedRealtimeNanos(),
+    ) {
+        val attempt = getAttemptRaw(context, geofenceId) ?: return
+        if (!isExpiredOrInvalid(context, geofenceId, attempt, nowElapsedNanos)) return
+        ArrivalObserver.invalidated(context, attempt, nowElapsedNanos)
+        cancel(context, geofenceId, attempt.token)
     }
 
     fun updatePhase(
@@ -247,15 +250,11 @@ object DwellAlarms {
             return null
         }
 
+        invalidateIfStale(context, geofenceId, nowElapsedNanos)
         val existing = getAttemptRaw(context, geofenceId)
-        if (existing != null) {
-            if (isExpiredOrInvalid(context, geofenceId, existing, nowElapsedNanos)) {
-                ArrivalObserver.invalidated(context, existing, nowElapsedNanos)
-                cancel(context, geofenceId, existing.token)
-            } else if (!recheck && !nextDoor && isArmed(context, geofenceId, nowElapsedNanos)) {
-                WalkinLog.w(context, "dwell arm $geofenceId: already active with token ${existing.token}; keeping dwell countdown")
-                return existing
-            }
+        if (existing != null && !recheck && !nextDoor && isArmed(context, geofenceId, nowElapsedNanos)) {
+            WalkinLog.w(context, "dwell arm $geofenceId: already active with token ${existing.token}; keeping dwell countdown")
+            return existing
         }
 
         val token = if (recheck && existing != null) existing.token else generateToken()
