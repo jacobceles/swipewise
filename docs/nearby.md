@@ -218,6 +218,8 @@ callbacks returning one cached fix. A fresh, accurate next-door sample that reso
 registered store is a definite rejection (the candidate is consumed), not a missing fix.
 Only such "not at this candidate" decisions spend a candidate; expiry, metadata rewrites,
 missing/timed-out fixes and permission loss end the confirmation without spending it.
+Spent candidates hold the visit for at most its own window plus linger (2 h 20 min after
+the last verified anchor observation), never until reboot.
 Candidate checks do not move the original anchor or
 extend its stay. An automatic confirmation cannot create an endless chain of further
 confirmations. An unidentified legacy visit has a fixed five-minute correction window:

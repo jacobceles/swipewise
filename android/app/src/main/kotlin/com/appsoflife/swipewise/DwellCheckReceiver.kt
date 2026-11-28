@@ -606,15 +606,15 @@ class DwellCheckReceiver : BroadcastReceiver() {
             done(context, attempt, meta, DwellOutcome.SAME_VISIT, fix)
             return
         }
-        if (lastVisit != null && !lastVisit.departed && candidate != null &&
-            (candidate in lastVisit.consumedCandidates || lastVisit.consumedCandidates.size >= 200)) {
+        if (VisitLock.holdsSpentCandidates(lastVisit, now) && candidate != null &&
+            (candidate in lastVisit!!.consumedCandidates || lastVisit.consumedCandidates.size >= 200)) {
             DwellAlarms.reject(context, attempt.geofenceId, attempt.token)
             done(context, attempt, meta, DwellOutcome.SAME_VISIT, fix)
             return
         }
         val candidateInVisit = lastVisit != null && visitLat != null && visitLng != null &&
             (VisitLock.isActive(lastVisit, now, visitLat, visitLng) ||
-                (!lastVisit.departed && lastVisit.consumedCandidates.isNotEmpty() &&
+                (VisitLock.holdsSpentCandidates(lastVisit, now) &&
                     distanceM(lastVisit.lat, lastVisit.lng, visitLat, visitLng) < VisitLock.RADIUS_M)) && candidate != null
         if (candidateInVisit && lastVisit != null && candidate != null) {
             if (observation != null && lastVisit.anchorObservation != null &&

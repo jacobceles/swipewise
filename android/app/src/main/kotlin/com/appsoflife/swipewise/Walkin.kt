@@ -206,6 +206,12 @@ object VisitLock {
         return age < WINDOW_MS || (last.fenceId != null && !last.left && age < WINDOW_MS + LINGER_MS)
     }
 
+    /// Spent next-door candidates hold a visit no longer than the visit's own
+    /// longest lock (window + linger since its last verified observation), not until reboot.
+    fun holdsSpentCandidates(last: Visit?, nowMillis: Long): Boolean =
+        last != null && !last.departed && last.consumedCandidates.isNotEmpty() &&
+            nowMillis - last.atMillis in 0 until WINDOW_MS + LINGER_MS
+
     fun isActive(last: Visit?, nowMillis: Long, lat: Double, lng: Double): Boolean =
         isActive(last, nowMillis) && distanceM(last!!.lat, last.lng, lat, lng) < RADIUS_M
 
@@ -235,7 +241,7 @@ object VisitLock {
     ): Boolean {
         if (last == null || last.departed) return false
         if (distanceM(last.lat, last.lng, lat, lng) >= RADIUS_M) return false
-        if (!isActive(last, nowMillis) && last.consumedCandidates.isEmpty()) return false
+        if (!isActive(last, nowMillis) && !holdsSpentCandidates(last, nowMillis)) return false
         if (!last.confirmed || last.merchantIds.isEmpty()) return true
         if (!resolved.isNullOrEmpty() &&
             (resolved.any { it.merchantId in last.merchantIds } || resolved.any { it.brandId != null && it.brandId in last.brandIds })
