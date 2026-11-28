@@ -1,5 +1,9 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
+import 'package:http/http.dart' as http;
 
 import '../util/logger.dart';
 import 'app_check_service.dart';
@@ -44,8 +48,12 @@ class AccountApi {
   /// cached answer, reports "couldn't back up"), so the failure is still
   /// visible: logged, and sent to Crashlytics as non-fatal under [reason].
   /// Only the error goes out — never headers or tokens.
+  ///
+  /// Being offline is expected, not a fault, so those errors are logged only:
+  /// otherwise every launch on a plane files a report.
   static void reportFailure(String reason, Object error, StackTrace stack) {
     Log.w('account-api', reason, error);
+    if (isOffline(error)) return;
     // ignore: unawaited_futures
     FirebaseCrashlytics.instance.recordError(
       error,
@@ -54,4 +62,12 @@ class AccountApi {
       fatal: false,
     );
   }
+
+  /// No connection, or no answer in time. An `http.ClientException` is only
+  /// thrown when no response arrived at all — a reply with an error status
+  /// is a response, not an exception.
+  static bool isOffline(Object error) =>
+      error is SocketException ||
+      error is TimeoutException ||
+      error is http.ClientException;
 }
