@@ -188,6 +188,19 @@ void main() {
     );
   }
 
+  test(
+    'fresh install with an unreadable cache falls back to the bundled catalog',
+    () async {
+      await seedUser('u1');
+      final result = await CatalogLoader(
+        remote: _InlineCatalogService('{broken'),
+      ).hydrateIfNeeded('u1');
+      expect(result, CatalogLoadResult.loaded);
+      final counts = await CatalogRepository(DatabaseHelper()).catalogCounts();
+      expect(counts['card_products'], greaterThan(0));
+    },
+  );
+
   test('a cache miss falls back to the bundled offline floor', () async {
     await seedUser('u1');
     expect(

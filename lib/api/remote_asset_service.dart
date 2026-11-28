@@ -145,9 +145,14 @@ class RemoteAssetService {
     return f.readAsStringSync();
   }
 
+  /// Writes to a staging file, then renames it over the cache. The rename is
+  /// atomic, so a crash mid-write never leaves a truncated cache that the next
+  /// launch reads instead of the last good one.
   Future<void> _writeCache(String key, String body) async {
     final f = await _cacheFile(key);
-    await f.writeAsString(body);
+    final tmp = File('${f.path}.tmp');
+    await tmp.writeAsString(body, flush: true);
+    await tmp.rename(f.path);
   }
 
   Future<void> _writeEtag(String key, String etag) async {

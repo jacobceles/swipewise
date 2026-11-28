@@ -87,6 +87,28 @@ void main() {
     expect(await fetch(http.Response('', 304)), isNull);
     await expectOldCache();
   });
+
+  test('the cached body is replaced only by a completed write', () async {
+    // Block the staging file so the write fails part-way. The live cache must
+    // still be the old, whole file — never a truncated one the next launch
+    // fails to parse.
+    final staging = Directory('${directory.path}/catalog.json.tmp');
+    await staging.create();
+    expect(
+      await fetch(
+        http.Response('{"dataVersion":2}', 200, headers: {'etag': 'new-tag'}),
+      ),
+      isNull,
+    );
+    expect(await service.readCached('catalog'), oldBody);
+
+    await staging.delete();
+    await fetch(
+      http.Response('{"dataVersion":2}', 200, headers: {'etag': 'new-tag'}),
+    );
+    expect(await service.readCached('catalog'), '{"dataVersion":2}');
+    expect(File('${directory.path}/catalog.json.tmp').existsSync(), isFalse);
+  });
 }
 
 class _Paths extends PathProviderPlatform {
