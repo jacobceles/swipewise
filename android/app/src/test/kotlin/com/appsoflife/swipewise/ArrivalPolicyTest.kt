@@ -439,4 +439,19 @@ class ArrivalPolicyTest {
         assertEquals(ArrivalVerdict.VERIFIED, decision.verdict)
         assertEquals(DwellOutcome.POSTED, decision.outcome)
     }
+
+    @Test
+    fun `motion recheck is a typed decision field not a reason string`() {
+        val moving = ArrivalPolicy.evaluate(fix(speedMps = 3f), null, fence, null, false, false, baseNanos)
+        assertEquals(ArrivalVerdict.RECHECK, moving.verdict)
+        assertEquals(true, moving.motionRecheck)
+        val drivingEarlier = ArrivalPolicy.evaluate(fix(), null, fence,
+            activity(DetectedActivity.IN_VEHICLE, elapsedNanos = baseNanos - 40L * 60L * 1_000_000_000L),
+            false, false, baseNanos)
+        assertEquals(ArrivalVerdict.RECHECK, drivingEarlier.verdict)
+        assertEquals(true, drivingEarlier.motionRecheck)
+        val coarse = ArrivalPolicy.evaluate(fix(acc = 80f), null, fence, null, false, false, baseNanos)
+        assertEquals(ArrivalVerdict.RECHECK, coarse.verdict)
+        assertEquals(false, coarse.motionRecheck)
+    }
 }

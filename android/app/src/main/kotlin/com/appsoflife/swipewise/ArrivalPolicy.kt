@@ -37,6 +37,8 @@ data class ArrivalDecision(
     val distanceM: Float,
     val allowedM: Float,
     val reason: String,
+    /// The recheck is owed to motion evidence; the receiver records a motion boundary.
+    val motionRecheck: Boolean = false,
 )
 
 object ArrivalPolicy {
@@ -103,7 +105,8 @@ object ArrivalPolicy {
         reason: String,
         dist: Float = 0f,
         allowed: Float = 0f,
-    ) = ArrivalDecision(verdict, outcome, dist, allowed, reason)
+        motionRecheck: Boolean = false,
+    ) = ArrivalDecision(verdict, outcome, dist, allowed, reason, motionRecheck)
 
     fun evaluate(
         currentFix: FixObservation,
@@ -223,7 +226,8 @@ object ArrivalPolicy {
         if (hasDefiniteMotion) {
             val (verdict, reason) = if (!isRecheck) ArrivalVerdict.RECHECK to "definite_motion_initial"
             else ArrivalVerdict.REJECT to "definite_motion_recheck_rejected"
-            return decision(verdict, DwellOutcome.MOVING_RECHECK, reason, distance, allowed)
+            return decision(verdict, DwellOutcome.MOVING_RECHECK, reason, distance, allowed,
+                motionRecheck = verdict == ArrivalVerdict.RECHECK)
         }
 
         val isStaleDriving = activity != null &&
@@ -238,7 +242,8 @@ object ArrivalPolicy {
         if (isStaleDriving) {
             val (verdict, reason) = if (!isRecheck) ArrivalVerdict.RECHECK to "stale_driving_recheck"
             else ArrivalVerdict.REJECT to "stale_driving_rejected"
-            return decision(verdict, DwellOutcome.MOVING_RECHECK, reason, distance, allowed)
+            return decision(verdict, DwellOutcome.MOVING_RECHECK, reason, distance, allowed,
+                motionRecheck = verdict == ArrivalVerdict.RECHECK)
         }
 
         if (currentFix.accuracyM > MAX_ACCURACY_M) {

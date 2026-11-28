@@ -379,8 +379,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                     attempt = attempt,
                     priorObservation = currentObs,
                     nowElapsedNanos = nowElapsedNanos,
-                    motionRecheck = decision.reason == "definite_motion_initial" ||
-                        decision.reason == "stale_driving_recheck",
+                    motionRecheck = decision.motionRecheck,
                 )
                 if (rearmed != null) {
                     done(context, attempt, meta, decision.outcome, measured)
