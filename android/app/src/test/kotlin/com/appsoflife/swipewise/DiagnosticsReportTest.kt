@@ -93,7 +93,8 @@ class DiagnosticsReportTest {
         val attemptId = "00000000-0000-4000-8000-000000000012"
         val laterId = "00000000-0000-4000-8000-000000000013"
         val events = listOf(
-            DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0, fixAge = DiagnosticsReport.FixAge.S15_60, fixAccuracy = DiagnosticsReport.FixAccuracy.M0_25),
+            DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0, fixAge = DiagnosticsReport.FixAge.S15_60, fixAccuracy = DiagnosticsReport.FixAccuracy.M0_25,
+                enterLag = DiagnosticsReport.EnterLag.S15_30),
             DiagnosticsReport.Event(DiagnosticsReport.Stage.ARM, 0, scheduledDelayMs = 30000, outcome = DiagnosticsReport.Outcome.ARMED),
             DiagnosticsReport.Event(DiagnosticsReport.Stage.ALARM, 31000, scheduledDelayMs = 30000),
             DiagnosticsReport.Event(DiagnosticsReport.Stage.ACQUISITION_START, 31000),

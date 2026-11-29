@@ -62,7 +62,9 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
         WalkinLog.w("fence ${if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) "ENTER" else "EXIT"} " +
                 triggeredGeofenceIds.joinToString(",") { id ->
                     id + if (store.read(id) == null) "(no_meta)" else ""
-                } + " acc=${triggeringLocation?.accuracy?.toInt()}",
+                } + " acc=${triggeringLocation?.accuracy?.toInt()}" +
+                if (transition == Geofence.GEOFENCE_TRANSITION_ENTER)
+                    " lag=${ArrivalObserver.enterLagBucket(triggeringLocation, now).name.lowercase()}" else "",
         )
 
         when (transition) {

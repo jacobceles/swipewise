@@ -54,7 +54,8 @@
             "stage": "enter",
             "elapsedMs": 0,
             "fixAgeBucket": "s15_60",
-            "fixAccuracyBucket": "m0_25"
+            "fixAccuracyBucket": "m0_25",
+            "enterLagBucket": "s15_30"
           },
           {
             "seq": 1,

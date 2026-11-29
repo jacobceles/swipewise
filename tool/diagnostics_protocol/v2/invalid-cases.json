@@ -14,5 +14,7 @@
   {"name": "free text feedback forbidden", "base": "valid-feedback-only.json", "definition": "reportRequest", "path": ["content", "feedback", "text"], "value": "synthetic-forbidden"},
   {"name": "dangling attempt reference", "base": "valid-feedback-only.json", "definition": "reportRequest", "path": ["content", "feedback", "attemptId"], "value": "00000000-0000-4000-8000-000000000012"},
   {"name": "unknown nested capability", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "capabilities", "oemSetting"], "value": "unknown"},
-  {"name": "relative timing overflow", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 0, "elapsedMs"], "value": 3600001}
+  {"name": "relative timing overflow", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 0, "elapsedMs"], "value": 3600001},
+  {"name": "unknown enter lag bucket", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 0, "enterLagBucket"], "value": "s120_300"},
+  {"name": "raw enter lag duration forbidden", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 0, "enterLagBucket"], "value": 42000}
 ]

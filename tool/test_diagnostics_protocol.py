@@ -400,6 +400,7 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         del mutant["attempt"]["properties"]["startedOffsetSeconds"]
         mutant["attempt"]["required"].remove("startedOffsetSeconds")
         mutant["content"]["properties"]["attempts"]["maxItems"] = 32
+        del mutant["event"]["properties"]["enterLagBucket"]
         mutant["reportRequest"]["properties"]["schemaVersion"] = {"const": 1}
         self.assertEqual(mutant, {key: SCHEMA["$defs"][key] for key in mutant})
 

@@ -83,7 +83,8 @@ internal object ArrivalObserver {
         val controller = recorder(context)
         controller.beginAttempt(attempt.token, start)
         val first = if (attempt.isNextDoor) DiagnosticsReport.Stage.NEXT_DOOR else DiagnosticsReport.Stage.ENTER
-        controller.observeAttemptEvent(attempt.token, DiagnosticsReport.Event(first, ms(attempt, attempt.entryReceiptNanos)))
+        controller.observeAttemptEvent(attempt.token, DiagnosticsReport.Event(first, ms(attempt, attempt.entryReceiptNanos),
+            enterLag = if (attempt.isNextDoor) null else enterLagBucket(entry, attempt.entryReceiptNanos)))
         controller.observeAttemptEvent(attempt.token, DiagnosticsReport.Event(DiagnosticsReport.Stage.ARM,
             ms(attempt, attempt.entryReceiptNanos), scheduledDelayMs = ms(attempt, attempt.scheduledDueElapsedNanos)))
     }
@@ -185,6 +186,20 @@ internal object ArrivalObserver {
             receiptNanos - fix.elapsedRealtimeNanos > ArrivalPolicy.MAX_FIX_AGE_NANOS -> DiagnosticsReport.EntryQuality.STALE
             fix.accuracyM > ArrivalPolicy.MAX_ACCURACY_M -> DiagnosticsReport.EntryQuality.COARSE
             else -> DiagnosticsReport.EntryQuality.COMPATIBLE
+        }
+    }
+
+    /** ENTER receipt minus the triggering location's time, both on the monotonic clock. */
+    internal fun enterLagBucket(entry: Location?, receiptNanos: Long): DiagnosticsReport.EnterLag {
+        val sample = entry?.elapsedRealtimeNanos ?: return DiagnosticsReport.EnterLag.UNKNOWN
+        val lag = receiptNanos - sample
+        return when {
+            sample <= 0L || lag < 0L -> DiagnosticsReport.EnterLag.UNKNOWN
+            lag <= 15_000L * NANOS_PER_MS -> DiagnosticsReport.EnterLag.S0_15
+            lag <= 30_000L * NANOS_PER_MS -> DiagnosticsReport.EnterLag.S15_30
+            lag <= 60_000L * NANOS_PER_MS -> DiagnosticsReport.EnterLag.S30_60
+            lag <= 120_000L * NANOS_PER_MS -> DiagnosticsReport.EnterLag.S60_120
+            else -> DiagnosticsReport.EnterLag.OVER120
         }
     }
 

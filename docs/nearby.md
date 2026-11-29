@@ -336,7 +336,10 @@ trigger registration refresh. Picks live separately in `store_picks` (newest 500
 ## Diagnostics and verification
 
 `SW.walkin` logs decisions, exact/inexact scheduling, request failure kind/status,
-fix/activity ages, attempts and notification channel/submission state. Activity events
+fix/activity ages, attempts and notification channel/submission state. Each fence ENTER
+logs, and its diagnostics `enter` event carries, how late Android delivered it
+(`enterLagBucket`: receipt minus the triggering location's time, as a bucket from
+`s0_15` to `over120`, or `unknown`). Activity events
 use event monotonic time and ignore old/future-invalid batches; a saved old STILL is not
 an all-clear. Silence alone does not prove a transition subscription failed.
 

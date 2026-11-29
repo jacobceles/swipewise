@@ -223,6 +223,16 @@
             "unknown"
           ]
         },
+        "enterLagBucket": {
+          "enum": [
+            "s0_15",
+            "s15_30",
+            "s30_60",
+            "s60_120",
+            "over120",
+            "unknown"
+          ]
+        },
         "acquisitionCompletion": {
           "enum": [
             "current",

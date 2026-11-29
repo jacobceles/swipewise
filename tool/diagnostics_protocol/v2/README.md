@@ -15,6 +15,7 @@ shapes (still `schemaVersion: 1`), the forbidden-content list, and the
 | Body cap (actual bytes) | 65,536 | 131,072 (128 KiB) |
 | Attempts per report | 0–32 | 0–1,000 |
 | Attempt field `startedOffsetSeconds` | none | required |
+| Event field `enterLagBucket` | none | optional (see below) |
 
 The 128 KiB cap keeps a report's server CPU low: parsing, validating and
 hashing a 128 KiB report took about 2.7 ms on a laptop, against the Workers free
@@ -73,6 +74,23 @@ asked again: sharing that was on is confirmed under version 2 at the next app
 start, and an off choice stays off. Pending content collected under version 1
 is discarded.
 The server checks only the 1–65,535 range, so version 2 needs no server change.
+
+## `enterLagBucket` and privacy
+
+An `enter` event may carry `enterLagBucket`: how late Android delivered the
+fence ENTER, measured on the phone's monotonic clock as the ENTER's receipt
+minus the time of the location that triggered it. Only the bucket is sent:
+`s0_15`, `s15_30`, `s30_60`, `s60_120`, `over120` (seconds; each upper bound
+inclusive), or `unknown` when there was no usable triggering location.
+
+It is a duration bucket, not a time: neither the receipt nor the location's
+timestamp is sent, and it carries no coordinate. It says nothing about when
+the visit happened beyond what `startedOffsetSeconds` already says. It is the
+same kind of value as `fixAgeBucket` (how old a location was, as a range), so
+`disclosureVersion` stays 2.
+
+The field is optional. Apps before 1.0.30 omit it, and the server must accept
+reports with and without it. The server deploys first.
 
 ## Native ↔ Flutter state (replaces the v1 State map)
 

@@ -150,6 +150,41 @@ class ArrivalObserverTest {
             ArrivalObserver.completionOf(exhausted.copy(end = AcquisitionEnd.SAMPLE, accepted = true)))
     }
 
+    @Test fun `ENTER lag buckets follow their boundaries`() {
+        val receipt = SystemClock.elapsedRealtimeNanos()
+        fun lag(ms: Long) = ArrivalObserver.enterLagBucket(Location("t").apply {
+            latitude = 40.0; longitude = -74.0; accuracy = 10f; elapsedRealtimeNanos = receipt - ms * 1_000_000L
+        }, receipt)
+        assertEquals(DiagnosticsReport.EnterLag.UNKNOWN, ArrivalObserver.enterLagBucket(null, receipt))
+        assertEquals(DiagnosticsReport.EnterLag.UNKNOWN, ArrivalObserver.enterLagBucket(Location("t"), receipt))
+        assertEquals(DiagnosticsReport.EnterLag.UNKNOWN, lag(-1))
+        assertEquals(DiagnosticsReport.EnterLag.S0_15, lag(0))
+        assertEquals(DiagnosticsReport.EnterLag.S0_15, lag(15_000))
+        assertEquals(DiagnosticsReport.EnterLag.S15_30, lag(15_001))
+        assertEquals(DiagnosticsReport.EnterLag.S15_30, lag(30_000))
+        assertEquals(DiagnosticsReport.EnterLag.S30_60, lag(30_001))
+        assertEquals(DiagnosticsReport.EnterLag.S30_60, lag(60_000))
+        assertEquals(DiagnosticsReport.EnterLag.S60_120, lag(60_001))
+        assertEquals(DiagnosticsReport.EnterLag.S60_120, lag(120_000))
+        assertEquals(DiagnosticsReport.EnterLag.OVER120, lag(120_001))
+    }
+
+    @Test fun `ENTER event records only how late Android delivered it`() {
+        for (entry in listOf(fix(ageMillis = 40_000), null)) {
+            val attempt = DwellAlarms.arm(context, "obs", 60, triggeringLocation = entry)!!
+            ArrivalObserver.cancelled(context, attempt, Outcome.CANCELLED_INVALIDATED)
+            DwellAlarms.clearAll(context)
+        }
+        val next = DwellAlarms.arm(context, "obs", 60, nextDoor = true, triggeringLocation = fix(ageMillis = 40_000))!!
+        ArrivalObserver.cancelled(context, next, Outcome.CANCELLED_INVALIDATED)
+        val firstEvents = attempts().let { a -> (0 until a.length()).map { events(a.getJSONObject(it)).first() } }
+        assertEquals(listOf("enter", "enter", "next_door"), firstEvents.map { it.getString("stage") })
+        assertEquals("s30_60", firstEvents[0].getString("enterLagBucket"))
+        assertEquals("unknown", firstEvents[1].getString("enterLagBucket"))
+        assertFalse(firstEvents[2].has("enterLagBucket"))
+        assertEquals(setOf("seq", "stage", "elapsedMs", "enterLagBucket"), firstEvents[0].keys().asSequence().toSet())
+    }
+
     @Test fun `verified post finishes one attempt with its timeline`() {
         val attempt = arriveAndCheck()
         assertEquals(1, notifications.postedMetas.size)

@@ -2,14 +2,14 @@
   "schemaVersion": 2,
   "v1FreezeId": "9790c7fc1fea70d85546c907b15dabf2d6721bfa3e172eb06a07016e892cddc5",
   "files": {
-    "README.md": "a127f014f3d49f1563e8c3e8511345e5f8981e3f51daa14fc5a557ee06c5e398",
-    "invalid-cases.json": "866af31767a9fa7b2e83d3cc0a6f77af720b6220771d1d5687a0e9798c63418e",
-    "schema.json": "20791f5e0a7a06078d8ef016df36c294c1c93c2fa12008dd6862ec8a749646f9",
+    "README.md": "c9f725341ca610e1decd9257e3ed7b8424babc642b4200681b412470288c00fc",
+    "invalid-cases.json": "9e427acd815cb6bf4abc341e767b1ad02c7bd119ab9c2edbb1e1e173cb3769c8",
+    "schema.json": "eb0863e90ab33e84369362c7e15295e5be50dd416b06fa53f842f3c708f37876",
     "valid-feedback-only.json": "7a2d5d27aad523e6a529e7003c568712a95f243b6feedda5e830659118871ab7",
-    "valid-report.json": "a71cc16239540077553cadfa7564a7fd23dc4d5b0e369101e0d8b66af64af592"
+    "valid-report.json": "c5ce90580c2d91d1ff0210623c2efaf8bb1f3b86a584d766817892cefe896aa3"
   },
   "canonicalReportHashes": {
-    "valid-report.json": "b997776553a2c9f9f166a09e3e9177a62c1709e13e76df8d4cab838f8315c682",
+    "valid-report.json": "85f626c43c66b7e8f7a05684f529cd11d499f02163986ec50a3a4d5acaca7bf5",
     "valid-feedback-only.json": "922c03f57c9de065a89f3798f985c227c1dc3187774b38d877e539cdbadf7996"
   }
 }

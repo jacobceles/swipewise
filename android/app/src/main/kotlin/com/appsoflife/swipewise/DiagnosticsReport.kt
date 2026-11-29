@@ -19,6 +19,8 @@ internal object DiagnosticsReport {
     enum class Check { INITIAL, RECHECK, NEXT_DOOR }
     enum class FixAge { MISSING, INVALID, FUTURE, S0_15, S15_60, S60_120, OVER120, UNKNOWN }
     enum class FixAccuracy { MISSING, INVALID, M0_25, M25_50, OVER50, UNKNOWN }
+    /** How late Android delivered a fence ENTER, as a duration bucket; never a time. */
+    enum class EnterLag { S0_15, S15_30, S30_60, S60_120, OVER120, UNKNOWN }
     enum class AcquisitionCompletion { CURRENT, ACTIVE_UPDATE, NULL, TIMEOUT, ACTIVE_UNAVAILABLE, SECURITY, API_ERROR, CANCELLED }
     enum class Outcome {
         ARMED, RECHECK_SCHEDULED, VERIFIED, APPROXIMATE, REJECTED_NO_SUPPORT, REJECTED_MOTION,
@@ -84,6 +86,7 @@ internal object DiagnosticsReport {
         val acquisitionCompletion: AcquisitionCompletion? = null,
         val outcome: Outcome? = null,
         val capabilities: Capabilities? = null,
+        val enterLag: EnterLag? = null,
     ) {
         init {
             require(elapsedMs in 0..3_600_000)
@@ -98,6 +101,7 @@ internal object DiagnosticsReport {
                 acquisitionMs?.let { put("acquisitionMs", it) }
                 fixAge?.let { put("fixAgeBucket", it.wire()) }
                 fixAccuracy?.let { put("fixAccuracyBucket", it.wire()) }
+                enterLag?.let { put("enterLagBucket", it.wire()) }
                 acquisitionCompletion?.let { put("acquisitionCompletion", it.wire()) }
                 outcome?.let { put("outcome", it.wire()) }
                 capabilities?.let { put("capabilities", it.json()) }
@@ -208,6 +212,7 @@ internal object DiagnosticsReport {
                 if (event.has("acquisitionCompletion")) enumValue(event.getString("acquisitionCompletion")) else null,
                 if (event.has("outcome")) enumValue(event.getString("outcome")) else null,
                 if (event.has("capabilities")) capabilitiesFromStored(event.getJSONObject("capabilities")) else null,
+                if (event.has("enterLagBucket")) enumValue(event.getString("enterLagBucket")) else null,
             )
         }
         return Attempt(
