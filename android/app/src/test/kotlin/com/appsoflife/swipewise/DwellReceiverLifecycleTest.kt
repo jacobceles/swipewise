@@ -127,16 +127,16 @@ class FakeNotificationPoster : NotificationPoster {
 class DwellReceiverLifecycleTest {
 
     @Test fun `coarse venue exit and uncertain neighbour do not restart a confirmed visit`() {
-        val anchor = VisitLock.Visit(testLat, testLng, System.currentTimeMillis(),
+        // SystemClock.sleep does not age the wall clock, so backdate the visit past its 20-minute window.
+        val anchor = VisitLock.Visit(testLat, testLng, System.currentTimeMillis() - 30 * 60_000L,
             fenceId = testGid, merchantIds = listOf("venue"))
         VisitLock.write(context, anchor)
-        SystemClock.sleep(30 * 60_000L)
         MerchantGeofenceReceiver().handleTransition(context, Geofence.GEOFENCE_TRANSITION_EXIT,
             listOf(testGid), mockLocation(accuracy = 135f))
         assertFalse(VisitLock.read(context)!!.left)
 
         // A no-fix observation of a different business must not replace the venue.
-        val attempt = DwellAlarms.arm(context, testGid, 30)!!
+        val attempt = DwellAlarms.arm(context, testGid, 30, triggeringLocation = mockLocation())!!
         SystemClock.sleep(30_000L)
         fakeLocationProvider.nextFix = null
         DwellCheckReceiver().receive(context, dwellIntent(attempt.token), fakeLocationProvider)
