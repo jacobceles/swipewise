@@ -13,6 +13,7 @@ import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/entitlement_provider.dart';
 import 'package:swipewise/screens/cards/cards_screen.dart';
 import 'package:swipewise/theme/app_theme.dart';
+import '../support/entitlement_fakes.dart';
 
 CardSummary _bank(String id, String member) => CardSummary(
   cardId: id,
@@ -73,7 +74,7 @@ void main() {
       ProviderScope(
         overrides: [
           authProvider.overrideWith(_SignedIn.new),
-          proEntitlementProvider.overrideWith(_Pro.new),
+          proEntitlementProvider.overrideWith(ProUser.new),
           bankClientProvider.overrideWithValue(client),
           dataRepositoryProvider.overrideWithValue(repo),
           cardsProvider.overrideWith(
@@ -143,9 +144,4 @@ class _SignedIn extends AuthNotifier {
   @override
   AuthState build() =>
       AuthState(isLoggedIn: true, userId: 'u1', email: 'u1@example.com');
-}
-
-class _Pro extends ProEntitlementNotifier {
-  @override
-  bool build() => true;
 }

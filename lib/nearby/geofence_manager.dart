@@ -120,7 +120,7 @@ class GeofenceManager {
   static String discoveryFailureClass(Object error) => switch (error) {
     PlacesNetworkTransient() => 'network_transient',
     MerchantSearchUnavailable() => 'cooldown',
-    MissingPlacesApiKey() => 'missing_config',
+    PlacesProxyNotConfigured() => 'missing_config',
     PlacesUpstreamError() => 'upstream',
     _ => 'unknown',
   };

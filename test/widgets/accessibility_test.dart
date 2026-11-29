@@ -15,6 +15,7 @@ import 'package:swipewise/screens/onboarding/onboarding_ui.dart';
 import 'package:swipewise/theme/app_theme.dart';
 import 'package:swipewise/widgets/app_tab_bar.dart';
 import 'package:swipewise/widgets/round_icon_button.dart';
+import '../support/entitlement_fakes.dart';
 
 /// Icon-only controls are named and big enough to hit; tabs say which one
 /// is selected; the setup tracker speaks words, not enum names.
@@ -144,7 +145,7 @@ void main() {
             bankConnectionsByInstitutionIdProvider.overrideWith(
               (ref) async => const {},
             ),
-            proEntitlementProvider.overrideWith(_Free.new),
+            proEntitlementProvider.overrideWith(FreeUser.new),
           ],
           child: app(const CardsScreen()),
         ),
@@ -179,11 +180,6 @@ void main() {
       handle.dispose();
     });
   });
-}
-
-class _Free extends ProEntitlementNotifier {
-  @override
-  bool build() => false;
 }
 
 class _StoresView extends AdvisorViewNotifier {

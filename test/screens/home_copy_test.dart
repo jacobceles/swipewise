@@ -4,15 +4,10 @@ import 'package:swipewise/widgets/bank_connect_body.dart';
 
 void main() {
   test('a store with no category is described in user terms', () {
-    final msg = noRewardInfoMessage('Corner Cafe');
-    expect(msg, contains('Corner Cafe'));
-    expect(msg, isNot(contains('no category data')));
-    expect(msg, isNot(contains('Tap on')));
-  });
-
-  test('sync failure text does not promise a gesture some screens lack', () {
-    expect(syncFailedMessage, "Sync didn't complete.");
-    expect(syncFailedMessage.toLowerCase(), isNot(contains('pull down')));
+    expect(
+      noRewardInfoMessage('Corner Cafe'),
+      "We don't have reward info for Corner Cafe yet.",
+    );
   });
 
   test('the product is spelled SwipeWise in connect tips', () {

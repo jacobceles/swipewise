@@ -12,6 +12,7 @@ import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/entitlement_provider.dart';
 import 'package:swipewise/providers/popular_banks_cache_provider.dart';
 import 'package:swipewise/router.dart';
+import '../support/entitlement_fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -43,7 +44,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           authProvider.overrideWith(_Auth.new),
-          proEntitlementProvider.overrideWith(_Pro.new),
+          proEntitlementProvider.overrideWith(ProUser.new),
           popularBanksCacheProvider.overrideWith(_CountingCache.new),
           // Not under test here, and its inputs read the database.
           geofenceBootstrapProvider.overrideWith((_) {}),
@@ -98,11 +99,6 @@ class _Auth extends AuthNotifier {
   AuthState build() => AuthState(isLoggedIn: true, userId: 'a');
 
   void switchTo(String id) => state = AuthState(isLoggedIn: true, userId: id);
-}
-
-class _Pro extends ProEntitlementNotifier {
-  @override
-  bool build() => true;
 }
 
 var _refreshes = 0;

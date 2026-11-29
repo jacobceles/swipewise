@@ -132,7 +132,6 @@ void main() {
       repo: repo,
       client: client,
       proxyUrl: proxyUrl,
-      apiKey: '',
     ),
     location: LocationService(),
     repo: repo,
@@ -390,7 +389,7 @@ void main() {
         ),
         'cooldown',
       ),
-      (MissingPlacesApiKey(), 'missing_config'),
+      (PlacesProxyNotConfigured(), 'missing_config'),
       (PlacesUpstreamError('401 secret'), 'upstream'),
       (StateError('timeout secret'), 'unknown'),
     ]) {

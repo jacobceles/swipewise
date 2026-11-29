@@ -1,4 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:swipewise/api/data_repository.dart';
+import 'package:swipewise/api/database_helper.dart';
 import 'package:swipewise/api/settings_repository.dart';
 
 import 'package:swipewise/screens/home_screen.dart';
@@ -35,16 +38,33 @@ void main() {
     expect(tabs, hasLength(DefaultScreen.values.length));
   });
 
-  test('the shipped default names a tab free does NOT have', () {
+  test('the shipped default names a tab free does NOT have', () async {
+    sqfliteFfiInit();
+    DatabaseHelper.setTestDatabaseFactory(
+      () => databaseFactoryFfi.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: 1,
+          onCreate: (db, _) => DatabaseHelper.bootstrapSchema(db),
+        ),
+      ),
+    );
+    addTearDown(() async {
+      await (await DatabaseHelper().database).close();
+      DatabaseHelper.setTestDatabaseFactory(null);
+    });
+    // A user who never chose: the real default, not a literal.
+    final shipped = await SettingsRepository(
+      DataRepository(),
+    ).getDefaultScreen('nobody');
     // The reason `HomeScreen` can't just seed `_active` from the shipped
     // default: it is `transactions`, and free has no such tab. If this ever
     // changes, the seeding comment there is stale.
     expect(
-      shellTabs(
-        false,
-      ).contains(shellTabForDefaultScreen(DefaultScreen.transactions)),
+      shellTabs(false).contains(shellTabForDefaultScreen(shipped)),
       isFalse,
     );
+    expect(shellTabs(true).contains(shellTabForDefaultScreen(shipped)), isTrue);
   });
 
   test('Advisor is available as the fallback landing tab', () {
