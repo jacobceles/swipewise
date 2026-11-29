@@ -2,7 +2,6 @@ package com.appsoflife.swipewise
 
 import android.content.Context
 import android.content.Intent
-import android.database.sqlite.SQLiteDatabase
 import android.location.Location
 import android.os.SystemClock
 import com.google.android.gms.location.ActivityTransition
@@ -40,12 +39,7 @@ class MvpArrivalRegressionTest {
         store.write(meta)
         ActivityState.clear(context)
         ArrivalDiagnostics.clear(context)
-        context.getSharedPreferences("swipewise_visit_lock", Context.MODE_PRIVATE).edit().clear().commit()
-        val path = context.getDatabasePath("swipewise.db")
-        path.parentFile?.mkdirs()
-        SQLiteDatabase.openOrCreateDatabase(path, null).use {
-            it.execSQL("CREATE TABLE IF NOT EXISTS merchant_notification_cooldown (merchant_id TEXT PRIMARY KEY, last_notified_at INTEGER)")
-        }
+        resetArrivalPersistence(context)
         location.install()
         DwellCheckReceiver.notificationPoster = notifications
     }
