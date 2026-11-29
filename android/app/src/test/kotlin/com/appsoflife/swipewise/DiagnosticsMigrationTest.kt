@@ -11,7 +11,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/** The v1 database shipped to internal testers (1.0.25–1.0.27). */
+/** The databases shipped to internal testers: v1 (1.0.25–1.0.27) and v2 (1.0.28). */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class DiagnosticsMigrationTest {
@@ -68,7 +68,7 @@ class DiagnosticsMigrationTest {
         val database = DiagnosticsDatabase(context)
         try {
             val db = database.writableDatabase
-            assertEquals(2, db.version)
+            assertEquals(3, db.version)
             val tables = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null)
                 .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
             assertTrue(tables.containsAll(setOf("outbox", "receipts", "upload_outcome")))
@@ -79,7 +79,8 @@ class DiagnosticsMigrationTest {
             assertEquals(listOf("report_id", "generation", "captured_at", "payload", "expires_at", "attempt_count",
                 "one_shot", "one_shot_disclosure"), columns("outbox"))
             assertEquals(listOf("report_id", "capability", "retain_until", "delete_requested", "sent"), columns("receipts"))
-            assertTrue("reconfirm" in columns("authorization"))
+            assertEquals(listOf("id", "preference", "disclosure_version", "eligible_version", "origin", "signed_out",
+                "generation"), columns("authorization"))
             db.rawQuery("SELECT payload, attempt_count FROM outbox WHERE report_id='pending'", null).use {
                 assertTrue(it.moveToFirst())
                 assertArrayEquals(v1Report, it.getBlob(0)) // v1 bytes stay sendable: the server still accepts v1
@@ -95,6 +96,73 @@ class DiagnosticsMigrationTest {
             assertEquals(1, state.pendingAttempts)
             assertEquals(1, state.pendingReports)
             assertEquals("pending", requireNotNull(controller.claimNextReport()).reportId)
+        } finally {
+            database.close()
+        }
+    }
+
+    /** The exact authorization table of v2 (1.0.28); its other tables are as in v3. */
+    private fun createV2(db: SQLiteDatabase) {
+        createV1(db)
+        db.execSQL("DROP TABLE authorization")
+        db.execSQL("""CREATE TABLE authorization (id INTEGER PRIMARY KEY CHECK (id = 1), preference INTEGER,
+            disclosure_version INTEGER NOT NULL DEFAULT 0, eligible_version INTEGER NOT NULL DEFAULT 0, origin TEXT,
+            signed_out INTEGER NOT NULL DEFAULT 0, generation INTEGER NOT NULL DEFAULT 1,
+            reconfirm INTEGER NOT NULL DEFAULT 0)""")
+        db.execSQL("INSERT INTO authorization (id) VALUES (1)")
+        listOf("feedback", "retention_clock", "transmission_budget", "outbox", "receipts").forEach { db.execSQL("DROP TABLE $it") }
+        db.execSQL("""CREATE TABLE outbox (report_id TEXT PRIMARY KEY, generation INTEGER NOT NULL, captured_at INTEGER NOT NULL,
+            payload BLOB NOT NULL, expires_at INTEGER NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0,
+            one_shot INTEGER NOT NULL DEFAULT 0, one_shot_disclosure INTEGER)""")
+        db.execSQL("""CREATE TABLE receipts (report_id TEXT PRIMARY KEY, capability BLOB NOT NULL,
+            retain_until INTEGER NOT NULL, delete_requested INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0)""")
+        db.execSQL("""CREATE TABLE upload_outcome (id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL,
+            finished_at INTEGER NOT NULL, failure_reason TEXT)""")
+        db.version = 2
+    }
+
+    /** 1.0.28 asked a confirmed-v1 user to reconfirm; that prompt is gone, so the app confirms on start. */
+    @Test fun `v2 install waiting on the removed reconfirm prompt drops the flag and keeps its choice`() {
+        file.delete()
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+            createV2(db)
+            // What 1.0.28's bump left behind: on, version 2 shown, not confirmed, reconfirm pending.
+            db.execSQL("UPDATE authorization SET preference=1, disclosure_version=2, eligible_version=0, origin=?, " +
+                "generation=7, reconfirm=1", arrayOf("https://diagnostics.example"))
+        }
+        val database = DiagnosticsDatabase(context)
+        try {
+            val db = database.writableDatabase
+            assertEquals(3, db.version)
+            val columns = db.rawQuery("PRAGMA table_info(authorization)", null)
+                .use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } }
+            assertEquals(listOf("id", "preference", "disclosure_version", "eligible_version", "origin", "signed_out",
+                "generation"), columns)
+            val controller = DiagnosticsController(database, "https://diagnostics.example", Executor { it.run() })
+            val state = controller.configure(2, "https://diagnostics.example", DiagnosticsController.DisclosureAction.NONE)
+            assertTrue(state.sharingPreference)
+            assertTrue(state.disclosureRequired) // startDiagnostics confirms this silently
+            val confirmed = controller.configure(2, "https://diagnostics.example", DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+            assertTrue(confirmed.effectiveCollection)
+            assertEquals("none", confirmed.blockedReason)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test fun `v2 install with sharing off stays off`() {
+        file.delete()
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+            createV2(db)
+            db.execSQL("UPDATE authorization SET preference=0, disclosure_version=2, eligible_version=2, origin=?",
+                arrayOf("https://diagnostics.example"))
+        }
+        val database = DiagnosticsDatabase(context)
+        try {
+            val controller = DiagnosticsController(database, "https://diagnostics.example", Executor { it.run() })
+            val state = controller.configure(2, "https://diagnostics.example", DiagnosticsController.DisclosureAction.NONE)
+            assertFalse(state.sharingPreference)
+            assertEquals("off", state.blockedReason)
         } finally {
             database.close()
         }

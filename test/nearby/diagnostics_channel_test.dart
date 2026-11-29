@@ -20,7 +20,6 @@ void main() {
       'finishedAt': 1790000000000,
       'failureReason': 'offline',
     },
-    'reconfirmRequired': false,
   };
   final calls = <MethodCall>[];
   setUp(() {
@@ -159,7 +158,7 @@ void main() {
       {'deletionStatus': 'unavailable'},
       {'effectiveCollection': 'true'},
       {'reportId': 'never-cross-the-channel'},
-      {'reconfirmRequired': 'yes'},
+      {'reconfirmRequired': false}, // the removed update prompt's key
       {'budgetRemaining': 8}, // the removed daily budget is not accepted
       {
         'lastUpload': {

@@ -473,7 +473,6 @@ void main() {
                 'finishedAt': null,
                 'failureReason': null,
               },
-              'reconfirmRequired': false,
             };
           });
     });

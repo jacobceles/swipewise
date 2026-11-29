@@ -12,8 +12,8 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     File(context.noBackupFilesDir, "diagnostics-v1.db").absolutePath,
     null,
-    // v1 shipped to internal testers (1.0.25–1.0.27); onUpgrade migrates it.
-    2,
+    // v1 (1.0.25–1.0.27) and v2 (1.0.28) shipped to internal testers; onUpgrade migrates them.
+    3,
     { throw SQLiteException("Diagnostics database corrupt") },
 ) {
     internal val appContext = context.applicationContext
@@ -30,18 +30,7 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL(
-            """CREATE TABLE authorization (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                preference INTEGER,
-                disclosure_version INTEGER NOT NULL DEFAULT 0,
-                eligible_version INTEGER NOT NULL DEFAULT 0,
-                origin TEXT,
-                signed_out INTEGER NOT NULL DEFAULT 0,
-                generation INTEGER NOT NULL DEFAULT 1,
-                reconfirm INTEGER NOT NULL DEFAULT 0
-            )""",
-        )
+        createAuthorization(db)
         db.execSQL("INSERT INTO authorization (id) VALUES (1)")
         db.execSQL(
             """CREATE TABLE health_events (
@@ -59,6 +48,20 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
         createOutbox(db)
         createReceipts(db)
         createUploadOutcome(db)
+    }
+
+    private fun createAuthorization(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE authorization (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                preference INTEGER,
+                disclosure_version INTEGER NOT NULL DEFAULT 0,
+                eligible_version INTEGER NOT NULL DEFAULT 0,
+                origin TEXT,
+                signed_out INTEGER NOT NULL DEFAULT 0,
+                generation INTEGER NOT NULL DEFAULT 1
+            )""",
+        )
     }
 
     private fun createOutbox(db: SQLiteDatabase) {
@@ -122,10 +125,12 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
      * v1 → v2: drops lease, boot and retention-clock bookkeeping. Keeps every receipt
      * (deletion capabilities) and every frozen report, which v1 servers still accept.
      * Recreates tables rather than DROP COLUMN, which needs SQLite 3.35.
+     *
+     * v2 → v3: drops 1.0.28's `reconfirm` flag (the update prompt is gone). An install
+     * still waiting on it is on and unconfirmed, which the app confirms at start.
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
-            db.execSQL("ALTER TABLE authorization ADD COLUMN reconfirm INTEGER NOT NULL DEFAULT 0")
             db.execSQL("DROP TABLE feedback")
             db.execSQL("DROP TABLE retention_clock")
             db.execSQL("DROP TABLE transmission_budget")
@@ -155,6 +160,15 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
             counts.forEach { (id, n) ->
                 db.execSQL("UPDATE outbox SET attempt_count=? WHERE report_id=?", arrayOf<Any>(n, id))
             }
+        }
+        if (oldVersion == 2) {
+            db.execSQL("ALTER TABLE authorization RENAME TO authorization_v2")
+            createAuthorization(db)
+            db.execSQL(
+                "INSERT INTO authorization (id, preference, disclosure_version, eligible_version, origin, signed_out, generation) " +
+                    "SELECT id, preference, disclosure_version, eligible_version, origin, signed_out, generation FROM authorization_v2",
+            )
+            db.execSQL("DROP TABLE authorization_v2")
         }
     }
 

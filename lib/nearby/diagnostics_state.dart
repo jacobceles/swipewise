@@ -15,7 +15,6 @@ class DiagnosticsState {
     required this.lastUploadState,
     required this.lastUploadAt,
     required this.lastUploadFailure,
-    required this.reconfirmRequired,
   });
 
   final bool sharingPreference;
@@ -42,9 +41,6 @@ class DiagnosticsState {
   /// 'paused' or 'unavailable'.
   final String? lastUploadFailure;
 
-  /// Sharing is on and was confirmed under an older disclosure: ask once.
-  final bool reconfirmRequired;
-
   factory DiagnosticsState.fromMap(Map<Object?, Object?> map) {
     void exactKeys(Map<Object?, Object?> value, Set<String> keys) {
       if (value.length != keys.length || !keys.every(value.containsKey)) {
@@ -62,7 +58,6 @@ class DiagnosticsState {
       'deletionReceipts',
       'deletionStatus',
       'lastUpload',
-      'reconfirmRequired',
     });
     bool flag(String key) {
       final value = map[key];
@@ -135,7 +130,6 @@ class DiagnosticsState {
       lastUploadState: uploadState,
       lastUploadAt: time(upload['finishedAt']),
       lastUploadFailure: failure,
-      reconfirmRequired: flag('reconfirmRequired'),
     );
   }
 }

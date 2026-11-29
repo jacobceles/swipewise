@@ -68,9 +68,10 @@ What it reveals:
 v1's README rules out any time reference across attempts. v2 adds this one on
 purpose, and the owner approved it with a disclosure update: the app sends
 `disclosureVersion` 2. "What's in a report" lists "Rough timing of each alert
-check (minutes, not dates)". Someone who confirmed version 1 and still has
-sharing on is asked once more (`reconfirmRequired`), and nothing is recorded
-until they answer. Pending content collected under version 1 is discarded.
+check (minutes, not dates)", and the privacy policy covers it. No one is
+asked again: sharing that was on is confirmed under version 2 at the next app
+start, and an off choice stays off. Pending content collected under version 1
+is discarded.
 The server checks only the 1–65,535 range, so version 2 needs no server change.
 
 ## Native ↔ Flutter state (replaces the v1 State map)
@@ -95,7 +96,6 @@ Method names and arguments are as in v1, with these changes:
 | `pendingReports` | int: packaged reports not yet sent |
 | `deletionReceipts` | int |
 | `deletionStatus` | `"idle"` \| `"queued"` |
-| `reconfirmRequired` | bool: sharing is on and was confirmed under an older disclosure; the app asks once, and dismissing asks again next start. Switching off answers it; a restored "on" does not |
 | `lastUpload` | map: `state` `"idle"` \| `"sending"` \| `"sent"` \| `"failed"`; `finishedAt` int (epoch ms) or null; `failureReason` `"offline"` \| `"server"` \| `"paused"` \| `"unavailable"` or null |
 
 `lastUpload` comes from the last upload run that actually tried to send, and is

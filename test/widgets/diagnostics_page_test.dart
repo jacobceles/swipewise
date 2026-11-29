@@ -20,7 +20,6 @@ void main() {
   var pending = 0;
   var pendingReports = 0;
   var upload = 'idle';
-  var reconfirm = false;
   DateTime? uploadAt;
   String? failure;
   var receipts = 1;
@@ -43,7 +42,6 @@ void main() {
       'finishedAt': uploadAt?.millisecondsSinceEpoch,
       'failureReason': failure,
     },
-    'reconfirmRequired': reconfirm && sharing,
   };
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
   setUp(() {
@@ -54,7 +52,6 @@ void main() {
     pending = 0;
     pendingReports = 0;
     upload = 'idle';
-    reconfirm = false;
     uploadAt = null;
     failure = null;
     receipts = 1;
@@ -67,13 +64,8 @@ void main() {
           if (unavailable) throw PlatformException(code: 'unavailable');
           if (call.method == 'diagnostics.setSharing') {
             sharing = call.arguments['enabled'] as bool;
-            if (!sharing) reconfirm = false;
           }
           if (call.method == 'diagnostics.deleteSent') deletion = 'queued';
-          if (call.method == 'diagnostics.configure' &&
-              call.arguments['disclosureAction'] != 'none') {
-            reconfirm = false;
-          }
           return state();
         });
   });
@@ -115,58 +107,38 @@ void main() {
     expect(calls.first.arguments['disclosureVersion'], 2);
   });
 
+  // Native reports a confirmed-v1 user with sharing on after the bump to 2 (and
+  // a 1.0.28 install left waiting on the removed prompt) as on + unconfirmed.
   group('after a disclosure update', () {
-    testWidgets(
-      'a user who had confirmed is asked once, and keeping confirms',
-      (tester) async {
-        sharing = true;
-        reconfirm = true;
-        await openPage(tester);
-        expect(find.text(diagnosticsUpdateTitle), findsOneWidget);
-        expect(
-          calls.where(
-            (c) => c.arguments?['disclosureAction'] == 'continue_with',
-          ),
-          isEmpty,
-        );
-        calls.clear();
-        await tester.tap(find.text('Keep sharing'));
-        await tester.pumpAndSettle();
-        expect(calls.map((c) => c.method), [
-          'diagnostics.setSharing',
-          'diagnostics.configure',
-        ]);
-        expect(calls.last.arguments['disclosureAction'], 'continue_with');
-        expect(repo.values['diagnostics_sharing'], 'on');
-        expect(find.text(diagnosticsUpdateTitle), findsNothing);
-        expect(find.text('On · sent automatically'), findsOneWidget);
-      },
-    );
-
-    testWidgets('turning off from the prompt is an explicit off', (
+    testWidgets('sharing on is confirmed silently, with no prompt', (
       tester,
     ) async {
       sharing = true;
-      reconfirm = true;
       await openPage(tester);
-      await tester.tap(find.text('Turn off'));
-      await tester.pumpAndSettle();
-      expect(calls.last.method, 'diagnostics.setSharing');
-      expect(calls.last.arguments, {'enabled': false});
-      expect(repo.values['diagnostics_sharing'], 'off');
-      expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+      expect(calls.last.arguments['disclosureAction'], 'continue_with');
+      expect(calls.last.arguments['disclosureVersion'], 2);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Keep sharing'), findsNothing);
     });
 
-    test('no start or restore confirms it silently', () async {
+    test('every start and a restored on confirm it', () async {
       sharing = true;
-      reconfirm = true;
-      final state = await startDiagnostics(SettingsRepository(repo), 'u1');
-      expect(state.reconfirmRequired, isTrue);
+      await startDiagnostics(SettingsRepository(repo), 'u1');
+      expect(calls.last.arguments['disclosureAction'], 'continue_with');
+      calls.clear();
       await applyDiagnosticsSharing(true);
+      expect(calls.last.arguments['disclosureAction'], 'continue_with');
+    });
+
+    testWidgets('sharing off stays off', (tester) async {
+      repo.values['diagnostics_sharing'] = 'off';
+      await openPage(tester);
       expect(
         calls.where((c) => c.arguments?['disclosureAction'] == 'continue_with'),
         isEmpty,
       );
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
     });
   });
 

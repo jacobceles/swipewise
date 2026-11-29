@@ -72,8 +72,9 @@ now**); installations set up before that question default on with no prompt. Whi
 records and uploads automatically; switching it off stops new recording and uploads. The
 explicit on/off choice travels in the wallet backup. Signing out clears pending content; an off
 choice survives. Store alerts work with diagnostics on or off. When what a report holds
-changes (disclosure version 2 added each check's rough timing), someone who had sharing on
-is asked once to keep sharing or turn it off. Nothing is recorded until they answer.
+changes (disclosure version 2 added each check's rough timing), no one is asked again:
+sharing that was on stays on under the new version, and an off choice stays off. Content
+collected under the old version is discarded.
 
 - **Collected:** alert timing, coarse location-quality buckets, motion-derived outcomes,
   Android capability states (notifications, permissions, battery/background restrictions),
