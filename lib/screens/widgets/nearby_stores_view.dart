@@ -211,7 +211,7 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
     if (e is LocationDenied || e is LocationServiceDisabled) {
       return LucideIcons.mapPinOff;
     }
-    if (e is MissingPlacesApiKey) return LucideIcons.keyRound;
+    if (e is PlacesProxyNotConfigured) return LucideIcons.keyRound;
     if (e is MerchantSearchUnavailable) return LucideIcons.cloudOff;
     return LucideIcons.triangleAlert;
   }

@@ -162,7 +162,7 @@ abstract class MerchantSearchProvider {
   Future<void> resetCircuitBreaker() async {}
 }
 
-class MissingPlacesApiKey implements Exception {
+class PlacesProxyNotConfigured implements Exception {
   @override
   String toString() =>
       'PLACES_PROXY_URL not configured. Run with --dart-define-from-file=keys.free.json.';

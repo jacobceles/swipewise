@@ -62,7 +62,7 @@ void main() {
         }),
       ).nearby(lat: 40.748, lng: -73.986, radiusMi: 1, categoryIds: const {}),
       throwsA(
-        isA<MissingPlacesApiKey>().having(
+        isA<PlacesProxyNotConfigured>().having(
           (e) => e.toString(),
           'message',
           contains('PLACES_PROXY_URL'),

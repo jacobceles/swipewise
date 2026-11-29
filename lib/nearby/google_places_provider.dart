@@ -88,7 +88,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
     required int radiusMi,
     Set<String>? categoryIds,
   }) async {
-    if (_proxyUrl.isEmpty) throw MissingPlacesApiKey();
+    if (_proxyUrl.isEmpty) throw PlacesProxyNotConfigured();
     final breakerState = await _repo.getCircuitBreaker(_serviceName);
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     if (breakerState.openedUntil != null && breakerState.openedUntil! > nowMs) {

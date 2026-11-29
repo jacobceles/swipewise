@@ -389,7 +389,7 @@ void main() {
         ),
         'cooldown',
       ),
-      (MissingPlacesApiKey(), 'missing_config'),
+      (PlacesProxyNotConfigured(), 'missing_config'),
       (PlacesUpstreamError('401 secret'), 'upstream'),
       (StateError('timeout secret'), 'unknown'),
     ]) {
