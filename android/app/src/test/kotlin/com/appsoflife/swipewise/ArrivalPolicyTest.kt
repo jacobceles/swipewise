@@ -37,6 +37,17 @@ class ArrivalPolicyTest {
     )
 
     @Test
+    fun `exit is reliable only when the whole accuracy circle is outside the fence`() {
+        val now = baseNanos
+        // ~130 m from the centre, 100 m fence: the accuracy circle must clear the edge.
+        assertEquals(true, ArrivalPolicy.reliableExit(fix(lat = 40.50257, acc = 10f), fence, now))
+        assertEquals(false, ArrivalPolicy.reliableExit(fix(lat = 40.50257, acc = 45f), fence, now))
+        assertEquals(false, ArrivalPolicy.reliableExit(fix(acc = 10f), fence, now))
+        assertEquals(false, ArrivalPolicy.reliableExit(fix(lat = 40.50257, acc = 10f), fence, now + 60_000_000_000L))
+        assertEquals(false, ArrivalPolicy.reliableExit(null, fence, now))
+    }
+
+    @Test
     fun `missing metadata geometry fails closed with NO_META`() {
         val decision = ArrivalPolicy.evaluate(
             currentFix = fix(),

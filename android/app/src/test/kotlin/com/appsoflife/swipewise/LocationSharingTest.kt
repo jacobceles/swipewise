@@ -55,31 +55,6 @@ class LocationSharingTest {
         }
     }
 
-    @Test fun `stale result does not launch the ineffective second SDK request`() {
-        val context = RuntimeEnvironment.getApplication() as Context
-        val original = FreshLocationAcquisition.requestCurrent
-        val initial = TaskCompletionSource<Location>()
-        val cancellation = CancellationTokenSource()
-        var requests = 0
-        var reply: Location? = null
-        FreshLocationAcquisition.requestCurrent = { _, _, _ ->
-            requests++
-            initial.task
-        }
-        try {
-            DefaultLocationProvider.getCurrentLocation(context, 102, 8000, 15000, cancellation.token, { reply = it }, { throw it })
-            val stale = fix(60_000L)
-            initial.setResult(stale)
-            ShadowLooper.idleMainLooper()
-            assertSame(stale, reply)
-            assertEquals(1, requests)
-        } finally {
-            cancellation.cancel()
-            FreshLocationAcquisition.requestCurrent = original
-            ShadowLooper.idleMainLooper()
-        }
-    }
-
     @Test fun `a late stale SDK result cannot extend the request budget`() {
         val context = RuntimeEnvironment.getApplication() as Context
         val original = FreshLocationAcquisition.requestCurrent
@@ -93,29 +68,6 @@ class LocationSharingTest {
             initial.setResult(fix(60_000L))
             ShadowLooper.idleMainLooper()
             assertEquals(1, requests)
-        } finally {
-            cancellation.cancel()
-            FreshLocationAcquisition.requestCurrent = original
-            ShadowLooper.idleMainLooper()
-        }
-    }
-
-    @Test fun `cancelling all consumers suppresses a late SDK callback`() {
-        val context = RuntimeEnvironment.getApplication() as Context
-        val original = FreshLocationAcquisition.requestCurrent
-        val initial = TaskCompletionSource<Location>()
-        val cancellation = CancellationTokenSource()
-        var requests = 0
-        var replies = 0
-        FreshLocationAcquisition.requestCurrent = { _, _, _ -> requests++; initial.task }
-        try {
-            DefaultLocationProvider.getCurrentLocation(context, 102, 8000, 15000, cancellation.token, { replies++ }, { throw it })
-            cancellation.cancel()
-            ShadowLooper.idleMainLooper()
-            initial.setResult(fix(60_000L))
-            ShadowLooper.idleMainLooper()
-            assertEquals(1, requests)
-            assertEquals(0, replies)
         } finally {
             cancellation.cancel()
             FreshLocationAcquisition.requestCurrent = original

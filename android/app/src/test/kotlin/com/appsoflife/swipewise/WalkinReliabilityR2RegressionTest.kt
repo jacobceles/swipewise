@@ -42,14 +42,7 @@ class WalkinReliabilityR2RegressionTest {
         store.clear()
         ActivityState.clear(context)
         ArrivalDiagnostics.clear(context)
-        context.getSharedPreferences("swipewise_visit_lock", Context.MODE_PRIVATE).edit().clear().commit()
-        context.getSharedPreferences("swipewise_resident", Context.MODE_PRIVATE).edit().clear().commit()
-        val path = context.getDatabasePath("swipewise.db")
-        path.parentFile?.mkdirs()
-        SQLiteDatabase.openOrCreateDatabase(path, null).use {
-            it.execSQL("CREATE TABLE IF NOT EXISTS merchant_notification_cooldown (merchant_id TEXT PRIMARY KEY, last_notified_at INTEGER)")
-            it.execSQL("DELETE FROM merchant_notification_cooldown")
-        }
+        resetArrivalPersistence(context)
         store.write(MerchantMeta(fence, listOf(
             MerchantOption("r2_shop", "Synthetic Shop", "Dining", "Synthetic Card", 3.0, lat = lat, lng = lng),
         ), lat, lng, 100f, dwellSeconds = 30))

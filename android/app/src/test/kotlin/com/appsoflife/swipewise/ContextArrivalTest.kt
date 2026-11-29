@@ -3,7 +3,6 @@ package com.appsoflife.swipewise
 import android.app.Application
 import android.content.Context
 import android.content.Intent
-import android.database.sqlite.SQLiteDatabase
 import android.location.Location
 import android.os.SystemClock
 import com.google.android.gms.location.ActivityTransition
@@ -45,14 +44,7 @@ class ContextArrivalTest {
         DwellAlarms.clearAll(context)
         GeofenceMetadataStore(context).clear()
         ActivityState.clear(context)
-        context.getSharedPreferences("swipewise_visit_lock", Context.MODE_PRIVATE).edit().clear().commit()
-        context.getSharedPreferences("swipewise_resident", Context.MODE_PRIVATE).edit().clear().commit()
-        val dbPath = context.getDatabasePath("swipewise.db")
-        dbPath.parentFile?.mkdirs()
-        SQLiteDatabase.openOrCreateDatabase(dbPath, null).use { db ->
-            db.execSQL("CREATE TABLE IF NOT EXISTS merchant_notification_cooldown (merchant_id TEXT PRIMARY KEY, last_notified_at INTEGER)")
-            db.execSQL("DELETE FROM merchant_notification_cooldown")
-        }
+        resetArrivalPersistence(context)
         provider.install()
         DwellCheckReceiver.notificationPoster = poster
     }

@@ -162,10 +162,14 @@ class DwellReceiverLifecycleTest {
     }
 
     @Test fun `approximate neighbour cannot replace recently confirmed visit after precise exit`() {
-        VisitLock.write(context, VisitLock.Visit(testLat, testLng, System.currentTimeMillis(),
+        // 30 min old and exited: past its 20-minute window, so only the linger
+        // (near-anchor) rule can hold it; the plain same-visit check cannot.
+        val visitedAt = System.currentTimeMillis() - 30 * 60_000L
+        VisitLock.write(context, VisitLock.Visit(testLat, testLng, visitedAt,
             fenceId = testGid, merchantIds = listOf("venue"), left = true))
-        SystemClock.sleep(30 * 60_000L)
-        val attempt = DwellAlarms.arm(context, testGid, 30)!!
+        // ENTER supplies the support that uncertain advice needs, so only the
+        // near-anchor rule can hold this one back.
+        val attempt = DwellAlarms.arm(context, testGid, 30, triggeringLocation = mockLocation())!!
         SystemClock.sleep(30_000L)
         fakeLocationProvider.nextFix = null
         DwellCheckReceiver().receive(context, dwellIntent(attempt.token), fakeLocationProvider)
@@ -207,15 +211,7 @@ class DwellReceiverLifecycleTest {
         DwellAlarms.clearAll(context)
         GeofenceMetadataStore(context).clear()
         ActivityState.clear(context)
-        context.getSharedPreferences("swipewise_visit_lock", Context.MODE_PRIVATE).edit().clear().commit()
-        context.getSharedPreferences("swipewise_resident", Context.MODE_PRIVATE).edit().clear().commit()
-
-        val dbPath = context.getDatabasePath("swipewise.db")
-        dbPath.parentFile?.mkdirs()
-        SQLiteDatabase.openOrCreateDatabase(dbPath, null).use { db ->
-            db.execSQL("CREATE TABLE IF NOT EXISTS merchant_notification_cooldown (merchant_id TEXT PRIMARY KEY, last_notified_at INTEGER)")
-            db.execSQL("DELETE FROM merchant_notification_cooldown")
-        }
+        resetArrivalPersistence(context)
 
         val options = listOf(
             MerchantOption(
@@ -1167,6 +1163,53 @@ class DwellReceiverLifecycleTest {
 
         val cooldown = CooldownStore(context)
         assertNotNull(cooldown.lastMerchantNotified("store_1"))
+    }
+
+    private fun verifiedCheck() {
+        ActivityState.set(context, DetectedActivity.STILL, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+            SystemClock.elapsedRealtimeNanos() - 10_000_000_000L, System.currentTimeMillis())
+        val attempt = DwellAlarms.arm(context, testGid, 60)!!
+        SystemClock.sleep(60_000L)
+        fakeLocationProvider.nextFix = mockLocation()
+        DwellCheckReceiver().receive(context, dwellIntent(attempt.token), fakeLocationProvider)
+    }
+
+    @Test
+    fun `a merchant alerted within six hours is not alerted again until the cooldown ends`() {
+        CooldownStore(context).markNotified(GeofenceMetadataStore(context).read(testGid)!!.options.first(),
+            System.currentTimeMillis() - 5 * 3600_000L)
+        verifiedCheck()
+        assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
+
+        CooldownStore(context).markNotified(GeofenceMetadataStore(context).read(testGid)!!.options.first(),
+            System.currentTimeMillis() - 7 * 3600_000L)
+        verifiedCheck()
+        assertEquals(1, fakeNotificationPoster.postedMetas.size)
+    }
+
+    @Test
+    fun `a muted nearest store suppresses the alert instead of naming its unmuted neighbour`() {
+        val store = GeofenceMetadataStore(context)
+        val near = store.read(testGid)!!.options.first()
+        store.write(store.read(testGid)!!.copy(options = listOf(near,
+            near.copy(merchantId = "store_2", name = "Neighbour", lat = testLat + 0.00018))))
+        SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath("swipewise.db"), null).use { db ->
+            db.execSQL("CREATE TABLE IF NOT EXISTS muted_merchants (merchant_id TEXT PRIMARY KEY)")
+            db.execSQL("INSERT OR REPLACE INTO muted_merchants VALUES ('store_1')")
+        }
+        verifiedCheck()
+        assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
+    }
+
+    @Test
+    fun `known driving blocks uncertain advice even with ENTER support`() {
+        ActivityState.set(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+            SystemClock.elapsedRealtimeNanos() - 10_000_000_000L, System.currentTimeMillis())
+        val attempt = DwellAlarms.arm(context, testGid, 60, triggeringLocation = mockLocation())!!
+        SystemClock.sleep(60_000L)
+        fakeLocationProvider.nextFix = null
+        DwellCheckReceiver().receive(context, dwellIntent(attempt.token), fakeLocationProvider)
+        assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
     }
 
     @Test
