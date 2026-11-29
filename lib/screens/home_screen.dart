@@ -84,16 +84,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         SettingsRepository(ref.read(dataRepositoryProvider)),
         ref.read(authProvider).userId,
       );
-    } catch (_) {
-      // A missing/broken recorder must never block normal store alerts.
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Alert reports unavailable. Check Profile → Improve store alerts.',
-          ),
-        ),
-      );
+    } catch (e) {
+      // A missing/broken recorder must never block normal store alerts, and
+      // alert reports are only ever raised in setup or on their own page
+      // (which shows this failure when opened), so nothing is shown here.
+      Log.w('home', 'diagnostics start failed', e);
     }
   }
 

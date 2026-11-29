@@ -196,6 +196,56 @@ void main() {
     expect(find.text('Update the app to restore this backup.'), findsOneWidget);
   });
 
+  testWidgets('Home never raises alert reports, even when the recorder fails', (
+    tester,
+  ) async {
+    // The geofence channel is not mocked here, so starting diagnostics fails.
+    // Alert reports are only raised in setup and on their own page.
+    final container = ProviderContainer(
+      overrides: [
+        authProvider.overrideWith(_Guest.new),
+        proEntitlementProvider.overrideWith(FreeUser.new),
+        backupSupportedProvider.overrideWithValue(false),
+        walletBackupControllerProvider.overrideWithValue(_NoBackup()),
+        paymentReminderControllerProvider.overrideWithValue(
+          _NoPaymentReminders(),
+        ),
+        activationReminderControllerProvider.overrideWithValue(
+          _NoActivationReminders(),
+        ),
+        catalogReadyProvider.overrideWith(
+          (_) async => CatalogLoadResult.upToDate,
+        ),
+        categoryTilesProvider.overrideWith((_) async => []),
+        brandTilesProvider.overrideWith((_) async => []),
+        nearbyMerchantsProvider.overrideWith((_) async => []),
+        alertChecksProvider.overrideWith((_) async => {}),
+        locationReducedAccuracyProvider.overrideWith((_) async => false),
+        cardsProvider.overrideWith((ref) async => []),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(theme: darkTheme(), home: const HomeScreen()),
+      ),
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+    for (var i = 0; i < 60; i++) {
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      await tester.pump();
+    }
+    expect(container.read(permissionGateCompleteProvider), isTrue);
+    expect(find.textContaining('Alert reports'), findsNothing);
+    expect(find.textContaining('Improve store alerts'), findsNothing);
+  });
+
   testWidgets('a failed sync offers Retry, which runs the sync again', (
     tester,
   ) async {
