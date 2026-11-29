@@ -92,7 +92,7 @@ Method names and arguments are as in v1, with these changes:
 |---|---|
 | `sharingPreference`, `disclosureRequired`, `effectiveCollection` | bool |
 | `blockedReason` | `"none"` \| `"off"` \| `"disclosure"` \| `"configuration"` \| `"signed_out"` |
-| `pendingAttempts` | int: attempts not yet packaged, plus attempts in packaged reports not yet sent |
+| `pendingAttempts` | int: exactly what the next upload sends: finished attempts of the current generation within the 48-hour window, plus attempts in packaged reports not yet sent. In-progress attempts count once finished |
 | `pendingReports` | int: packaged reports not yet sent |
 | `deletionReceipts` | int |
 | `deletionStatus` | `"idle"` \| `"queued"` |

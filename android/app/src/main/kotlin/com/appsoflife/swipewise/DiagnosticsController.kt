@@ -206,8 +206,8 @@ internal class DiagnosticsController internal constructor(
             bootGeneration = resolved
             rejected.updateAndGet { if (it.generation == UNKNOWN) it.copy(generation = resolved) else it }
         }
-        fun count(sql: String): Int =
-            db.rawQuery(sql, null).use { c -> c.moveToFirst(); c.getLong(0).coerceIn(0, 65535).toInt() }
+        fun count(sql: String, args: Array<String>? = null): Int =
+            db.rawQuery(sql, args).use { c -> c.moveToFirst(); c.getLong(0).coerceIn(0, 65535).toInt() }
         val last = db.rawQuery("SELECT state, finished_at, failure_reason FROM upload_outcome WHERE id=1", null).use { c ->
             if (!c.moveToFirst()) LastUpload("idle", null, null)
             else LastUpload(c.getString(0), c.getLong(1), c.getString(2)?.let { name ->
@@ -217,7 +217,9 @@ internal class DiagnosticsController internal constructor(
         val deletes = count("SELECT COUNT(*) FROM receipts WHERE delete_requested=1")
         return State(
             auth.preference != false, disclosureRequired, effective, reason,
-            count("SELECT (SELECT COUNT(*) FROM attempts) + (SELECT COALESCE(SUM(attempt_count),0) FROM outbox)"),
+            // Exactly what an upload sends: packageable attempts plus those already packaged.
+            count("SELECT (SELECT COUNT(*) $SENDABLE_ATTEMPTS) + (SELECT COALESCE(SUM(attempt_count),0) FROM outbox)",
+                sendableArgs(auth.generation, clock.wall())),
             count("SELECT COUNT(*) FROM outbox"),
             // What Delete sent reports deletes on the server; unsent ones are only discarded.
             count("SELECT COUNT(*) FROM receipts WHERE sent=1"),
@@ -507,8 +509,8 @@ internal class DiagnosticsController internal constructor(
                 arrayOf<Any>(expired, expired, row),
             )
         }
-        db.delete("attempts", "captured_at < ? OR captured_at > ?",
-            arrayOf((now - RETENTION_MS).toString(), now.toString()))
+        // Other generations are never sent (revoke deletes them; older builds may not have).
+        db.delete("attempts", "generation<>? OR captured_at < ? OR captured_at > ?", args)
     }
 
     private fun pruneOutbox(db: SQLiteDatabase, now: Long) {
@@ -699,10 +701,9 @@ internal class DiagnosticsController internal constructor(
         val window = arrayOf(generation, (now - RETENTION_MS).toString(), now.toString())
         val rows = mutableListOf<Selected>()
         db.rawQuery(
-            "SELECT id, captured_at, summary, outcome, notification, incomplete, dropped_events FROM attempts " +
-                "WHERE generation=? AND captured_at>=? AND captured_at<=? AND finished=1 " +
-                "ORDER BY id LIMIT ${DiagnosticsReport.MAX_ATTEMPTS}",
-            window,
+            "SELECT id, captured_at, summary, outcome, notification, incomplete, dropped_events " +
+                "$SENDABLE_ATTEMPTS ORDER BY id LIMIT ${DiagnosticsReport.MAX_ATTEMPTS}",
+            sendableArgs(auth.generation, now),
         ).use { c ->
             while (c.moveToNext()) {
                 val events = JSONArray()
@@ -1024,6 +1025,12 @@ internal class DiagnosticsController internal constructor(
         // Generous size of everything in a report but its attempts.
         private const val ENVELOPE_BYTES = 2048
         private const val DISABLED = -1L
+        // The attempts a freeze packages, and so the only ones counted as waiting.
+        // Unfinished attempts are sent once finished. Args from sendableArgs.
+        private const val SENDABLE_ATTEMPTS =
+            "FROM attempts WHERE generation=? AND captured_at>=? AND captured_at<=? AND finished=1"
+        private fun sendableArgs(generation: Long, now: Long) =
+            arrayOf(generation.toString(), (now - RETENTION_MS).toString(), now.toString())
         private const val UNKNOWN = -2L
         // Shared by next() and canStartClaim; args from claimableArgs. One-shot reports
         // outlive a generation change (turning sharing on); automatic ones do not.

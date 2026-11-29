@@ -129,6 +129,12 @@ class DiagnosticsMigrationTest {
             // What 1.0.28's bump left behind: on, version 2 shown, not confirmed, reconfirm pending.
             db.execSQL("UPDATE authorization SET preference=1, disclosure_version=2, eligible_version=0, origin=?, " +
                 "generation=7, reconfirm=1", arrayOf("https://diagnostics.example"))
+            // Rows of an older generation no upload would ever send, and one current row.
+            listOf(5L to 1L, 6L to 2L, 7L to 3L).forEach { (generation, token) ->
+                db.execSQL("INSERT INTO attempts (id, token, generation, captured_at, summary, outcome, notification, finished) " +
+                    "VALUES (?,?,?,?,'{}','verified','not_attempted',1)", arrayOf<Any>(token, token, generation, System.currentTimeMillis()))
+                db.execSQL("INSERT INTO attempt_events (attempt_id, seq, elapsed_ms, payload) VALUES (?,0,0,'{}')", arrayOf<Any>(token))
+            }
         }
         val database = DiagnosticsDatabase(context)
         try {
@@ -138,6 +144,9 @@ class DiagnosticsMigrationTest {
                 .use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } }
             assertEquals(listOf("id", "preference", "disclosure_version", "eligible_version", "origin", "signed_out",
                 "generation"), columns)
+            fun ids(sql: String) = db.rawQuery(sql, null).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+            assertEquals(listOf(3L), ids("SELECT token FROM attempts"))
+            assertEquals(listOf(3L), ids("SELECT attempt_id FROM attempt_events"))
             val controller = DiagnosticsController(database, "https://diagnostics.example", Executor { it.run() })
             val state = controller.configure(2, "https://diagnostics.example", DiagnosticsController.DisclosureAction.NONE)
             assertTrue(state.sharingPreference)

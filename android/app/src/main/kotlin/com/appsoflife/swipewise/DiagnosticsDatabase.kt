@@ -127,7 +127,8 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
      * Recreates tables rather than DROP COLUMN, which needs SQLite 3.35.
      *
      * v2 → v3: drops 1.0.28's `reconfirm` flag (the update prompt is gone). An install
-     * still waiting on it is on and unconfirmed, which the app confirms at start.
+     * still waiting on it is on and unconfirmed, which the app confirms at start. Also
+     * deletes attempts of earlier generations, which no upload sends.
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
@@ -169,6 +170,10 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
                     "SELECT id, preference, disclosure_version, eligible_version, origin, signed_out, generation FROM authorization_v2",
             )
             db.execSQL("DROP TABLE authorization_v2")
+        }
+        if (oldVersion < 3) {
+            db.execSQL("DELETE FROM attempts WHERE generation <> (SELECT generation FROM authorization WHERE id=1)")
+            db.execSQL("DELETE FROM attempt_events WHERE attempt_id NOT IN (SELECT id FROM attempts)")
         }
     }
 

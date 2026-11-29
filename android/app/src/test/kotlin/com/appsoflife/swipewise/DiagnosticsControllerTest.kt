@@ -883,6 +883,59 @@ class DiagnosticsControllerTest {
         assertEquals("off", bumped.blockedReason)
     }
 
+    /** A finished attempt row of another generation, as left on a phone by an older build. */
+    private fun insertStranded(generation: Long, token: Long) {
+        database.writableDatabase.execSQL(
+            "INSERT INTO attempts (token, generation, captured_at, summary, outcome, notification, finished) " +
+                "VALUES (?,?,?,'{}','verified','not_attempted',1)",
+            arrayOf<Any>(token, generation, System.currentTimeMillis()),
+        )
+    }
+    private fun generation(): Long = database.readableDatabase
+        .rawQuery("SELECT generation FROM authorization WHERE id=1", null).use { it.moveToFirst(); it.getLong(0) }
+
+    // Field bug (1.0.28): "3 alert checks waiting", Send now, "All reports sent", still 3.
+    @Test fun `waiting counts exactly what an upload sends and a run clears it`() {
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        completeAttempt(1)
+        completeAttempt(2)
+        controller.beginAttempt(3, start()) // in progress: sent once it finishes
+        drain()
+        insertStranded(generation() - 1, 4)
+        assertEquals(2, controller.getState().pendingAttempts)
+        assertTrue(controller.freezePendingReports(header()) >= 1)
+        assertEquals(2, controller.getState().pendingAttempts) // packaged, not yet sent
+        upload()
+        controller.recordUpload(null)
+        val after = controller.getState()
+        assertEquals("sent", after.lastUpload.state)
+        assertEquals(0, after.pendingAttempts)
+        assertEquals(0, after.pendingReports)
+        // No stranded rows: only the in-progress attempt of this generation is kept.
+        database.readableDatabase.rawQuery("SELECT token, generation, finished FROM attempts", null).use {
+            assertTrue(it.moveToFirst())
+            assertEquals(3, it.getLong(0)); assertEquals(generation(), it.getLong(1)); assertEquals(0, it.getInt(2))
+            assertFalse(it.moveToNext())
+        }
+        // An upload with nothing new keeps the count at 0.
+        assertEquals(0, controller.freezePendingReports(header()))
+        upload()
+        assertEquals(0, controller.getState().pendingAttempts)
+        controller.finishAttempt(3, DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.NOT_ATTEMPTED)
+        drain()
+        assertEquals(1, controller.getState().pendingAttempts)
+    }
+
+    @Test fun `an attempt outside the retention window is not waiting`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        completeAttempt(1)
+        drain()
+        database.writableDatabase.execSQL("UPDATE attempts SET captured_at=?",
+            arrayOf<Any>(System.currentTimeMillis() + 60 * 60 * 1000)) // a clock set back
+        assertEquals(0, controller.getState().pendingAttempts)
+    }
+
     @Test fun `claim marks the receipt sent and a retry resends the same report`() {
         val clock = FakeClaimClock()
         claimController(clock)
