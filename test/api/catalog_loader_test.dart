@@ -381,8 +381,16 @@ void main() {
       source: 'user_confirmed',
     );
     final perks = await catalog.perksForCard('u1', 'c1');
-    expect(perks, isNotEmpty);
-    expect(perks.first.title, isNotNull);
+    final stored = await db.query(
+      'product_perks',
+      where: 'card_product_id = ?',
+      whereArgs: [productId],
+    );
+    expect(perks, hasLength(stored.length));
+    expect(
+      perks.map((p) => p.title).toSet(),
+      stored.map((r) => r['title']).toSet(),
+    );
   });
 
   test(

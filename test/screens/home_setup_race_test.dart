@@ -21,6 +21,7 @@ import 'package:swipewise/providers/settings_provider.dart';
 import 'package:swipewise/screens/home_screen.dart';
 import 'package:swipewise/screens/onboarding/setup_flow.dart';
 import 'package:swipewise/theme/app_theme.dart';
+import '../support/entitlement_fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -64,7 +65,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         authProvider.overrideWith(_Guest.new),
-        proEntitlementProvider.overrideWith(_Free.new),
+        proEntitlementProvider.overrideWith(FreeUser.new),
         backupSupportedProvider.overrideWithValue(false),
         walletBackupControllerProvider.overrideWithValue(_NoBackup()),
         paymentReminderControllerProvider.overrideWithValue(
@@ -149,7 +150,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         authProvider.overrideWith(_Guest.new),
-        proEntitlementProvider.overrideWith(_Free.new),
+        proEntitlementProvider.overrideWith(FreeUser.new),
         backupSupportedProvider.overrideWithValue(false),
         walletBackupControllerProvider.overrideWithValue(
           _NoBackup(RestoreOutcome.needsAppUpdate),
@@ -202,7 +203,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         authProvider.overrideWith(_Guest.new),
-        proEntitlementProvider.overrideWith(_Pro.new),
+        proEntitlementProvider.overrideWith(ProUser.new),
         bankSyncProvider.overrideWith(() => sync),
         backupSupportedProvider.overrideWithValue(false),
         walletBackupControllerProvider.overrideWithValue(_NoBackup()),
@@ -265,11 +266,6 @@ class _Guest extends AuthNotifier {
   AuthState build() => AuthState(isLoggedIn: true, userId: 'u1');
 }
 
-class _Free extends ProEntitlementNotifier {
-  @override
-  bool build() => false;
-}
-
 class _NoBackup implements WalletBackupController {
   _NoBackup([this.outcome = RestoreOutcome.nothingToRestore]);
   final RestoreOutcome outcome;
@@ -291,11 +287,6 @@ class _NoActivationReminders implements ActivationReminderController {
   Future<void> reschedule() async {}
   @override
   Future<void> waitUntilIdle() async {}
-}
-
-class _Pro extends ProEntitlementNotifier {
-  @override
-  bool build() => true;
 }
 
 class _FakeSync extends BankSyncNotifier {

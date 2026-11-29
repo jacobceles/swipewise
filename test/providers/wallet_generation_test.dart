@@ -13,6 +13,7 @@ import 'package:swipewise/sync/bank_sync_engine.dart';
 import 'package:swipewise/sync/sync_progress_event.dart';
 import 'package:swipewise/sync/wallet_backup_client.dart';
 import 'package:swipewise/sync/wallet_snapshot.dart';
+import '../support/entitlement_fakes.dart';
 
 /// Data providers cache what they read. After a sync or a restore rewrites the
 /// wallet's tables, they must read again — without anyone listing them.
@@ -45,7 +46,7 @@ void main() {
     final c = ProviderContainer(
       overrides: [
         authProvider.overrideWith(_SignedIn.new),
-        proEntitlementProvider.overrideWith(_Pro.new),
+        proEntitlementProvider.overrideWith(ProUser.new),
         bankSyncEngineProvider.overrideWithValue(_WritesACard()),
         backupSupportedProvider.overrideWithValue(true),
         walletBackupClientProvider.overrideWithValue(_Backup()),
@@ -89,11 +90,6 @@ class _SignedIn extends AuthNotifier {
   @override
   AuthState build() =>
       AuthState(isLoggedIn: true, userId: 'u1', email: 'u1@example.com');
-}
-
-class _Pro extends ProEntitlementNotifier {
-  @override
-  bool build() => true;
 }
 
 /// Stands in for a bank sync: writes one card and reports success.

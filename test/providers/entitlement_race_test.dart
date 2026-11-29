@@ -59,6 +59,52 @@ void main() {
       expect(await settings.getProCached('a'), isFalse);
     },
   );
+
+  Future<(bool shown, bool cached)> settle({
+    required bool? answer,
+    required bool cachedBefore,
+  }) async {
+    final settings = SettingsRepository(DataRepository());
+    await settings.setProCached('a', cachedBefore);
+    final container = ProviderContainer(
+      overrides: [
+        authProvider.overrideWith(_Auth.new),
+        entitlementClientProvider.overrideWithValue(
+          _Client(Future.value(answer)),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final sub = container.listen(proEntitlementProvider, (_, _) {});
+    addTearDown(sub.close);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    return (
+      container.read(proEntitlementProvider),
+      await settings.getProCached('a'),
+    );
+  }
+
+  test('a server yes turns Pro on and is cached', () async {
+    expect(await settle(answer: true, cachedBefore: false), (true, true));
+  });
+
+  test(
+    'an explicit server no downgrades a cached yes, state and cache',
+    () async {
+      expect(await settle(answer: false, cachedBefore: true), (false, false));
+    },
+  );
+
+  test(
+    'no answer (offline) keeps a cached yes, trusted indefinitely',
+    () async {
+      expect(await settle(answer: null, cachedBefore: true), (true, true));
+    },
+  );
+
+  test('no answer and no cache stays free', () async {
+    expect(await settle(answer: null, cachedBefore: false), (false, false));
+  });
 }
 
 class _Auth extends AuthNotifier {

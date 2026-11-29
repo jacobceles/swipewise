@@ -11,6 +11,7 @@ import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/entitlement_provider.dart';
 import 'package:swipewise/screens/cards/cards_screen.dart';
 import 'package:swipewise/theme/app_theme.dart';
+import '../support/entitlement_fakes.dart';
 
 CardSummary _bank(String id, String member, {String inst = 'chase'}) =>
     CardSummary(
@@ -102,7 +103,7 @@ void main() {
           bankConnectionsByInstitutionIdProvider.overrideWith(
             (ref) async => conns,
           ),
-          proEntitlementProvider.overrideWith(_Pro.new),
+          proEntitlementProvider.overrideWith(ProUser.new),
         ],
         child: MaterialApp.router(theme: darkTheme(), routerConfig: router),
       ),
@@ -219,9 +220,4 @@ void main() {
       expect(sectionKeyFor(_manual('a'), two), manualSectionKey);
     });
   });
-}
-
-class _Pro extends ProEntitlementNotifier {
-  @override
-  bool build() => true;
 }

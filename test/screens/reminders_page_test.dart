@@ -57,7 +57,7 @@ void main() {
     await pump(tester, activation: () async => true);
     await tester.pumpAndSettle();
     expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.byType(Switch), findsWidgets);
+    expect(find.byType(Switch), findsNWidgets(2));
   });
 
   testWidgets('a failed save says so and the switch shows the stored value', (

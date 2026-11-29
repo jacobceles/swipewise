@@ -429,6 +429,9 @@ void main() {
 
   for (final (status, outcome) in [
     (BackupStatus.empty, RestoreOutcome.nothingToRestore),
+    // `ok` that carries no snapshot is nothing to restore, not a success.
+    (BackupStatus.ok, RestoreOutcome.nothingToRestore),
+    (BackupStatus.needsAppUpdate, RestoreOutcome.needsAppUpdate),
     (BackupStatus.failed, RestoreOutcome.failed),
     (BackupStatus.unavailable, RestoreOutcome.unavailable),
   ]) {

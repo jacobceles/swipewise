@@ -8,6 +8,7 @@ import 'package:swipewise/providers/bank_sync_provider.dart';
 import 'package:swipewise/providers/entitlement_provider.dart';
 import 'package:swipewise/sync/bank_sync_engine.dart';
 import 'package:swipewise/sync/sync_progress_event.dart';
+import '../support/entitlement_fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -38,7 +39,7 @@ void main() {
     final c = ProviderContainer(
       overrides: [
         authProvider.overrideWith(_Auth.new),
-        proEntitlementProvider.overrideWith(_Pro.new),
+        proEntitlementProvider.overrideWith(ProUser.new),
       ],
     );
     addTearDown(c.dispose);
@@ -93,7 +94,7 @@ void main() {
     final c = ProviderContainer(
       overrides: [
         authProvider.overrideWith(_LocalAuth.new),
-        proEntitlementProvider.overrideWith(_Pro.new),
+        proEntitlementProvider.overrideWith(ProUser.new),
       ],
     );
     addTearDown(c.dispose);
@@ -158,9 +159,4 @@ class _Auth extends AuthNotifier {
 class _LocalAuth extends AuthNotifier {
   @override
   AuthState build() => AuthState(isLoggedIn: true, userId: 'u1');
-}
-
-class _Pro extends ProEntitlementNotifier {
-  @override
-  bool build() => true;
 }

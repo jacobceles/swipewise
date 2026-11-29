@@ -9,6 +9,7 @@ import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/entitlement_provider.dart';
 import 'package:swipewise/screens/cards/cards_screen.dart';
 import 'package:swipewise/theme/app_theme.dart';
+import '../support/entitlement_fakes.dart';
 
 void main() {
   setUpAll(() {
@@ -58,7 +59,7 @@ void main() {
         bankConnectionsByInstitutionIdProvider.overrideWith(
           (ref) async => const {},
         ),
-        proEntitlementProvider.overrideWith(_Free.new),
+        proEntitlementProvider.overrideWith(FreeUser.new),
       ],
     );
     addTearDown(container.dispose);
@@ -89,9 +90,4 @@ class _Wallet extends Notifier<List<CardSummary>> {
   @override
   List<CardSummary> build() => initial;
   void set(List<CardSummary> v) => state = v;
-}
-
-class _Free extends ProEntitlementNotifier {
-  @override
-  bool build() => false;
 }
