@@ -67,18 +67,20 @@ internal class FirebaseAppCheckTokens(
  * never overlap. A run sends deletions, freezes everything pending (normally one
  * report) and sends every pending report. The periodic request and any
  * request without [KEY_RUN] (also those queued by older versions) only enqueue that
- * chain.
+ * chain, as a periodic run: only a periodic run also sends the daily health check.
  */
 class DiagnosticsWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
         if (!inputData.getBoolean(KEY_RUN, false)) {
-            requestNow(applicationContext)
+            requestNow(applicationContext, periodic = true)
             return Result.success()
         }
         val retry = try {
             val controller = DiagnosticsController.get(applicationContext)
             val uploader = DiagnosticsUploader(controller, FirebaseAppCheckTokens(applicationContext), client)
-            run(controller, uploader, { DiagnosticsEnvironment.capture(applicationContext) }) { isStopped }
+            val healthCheck = if (!inputData.getBoolean(KEY_PERIODIC, false)) null
+                else { { DiagnosticsEnvironment.healthCheck(applicationContext) } }
+            run(controller, uploader, { DiagnosticsEnvironment.capture(applicationContext) }, healthCheck) { isStopped }
         } catch (_: Exception) {
             // Diagnostics failures never affect arrivals; the periodic run tries again.
             false
@@ -88,11 +90,15 @@ class DiagnosticsWorker(context: Context, params: WorkerParameters) : Worker(con
     }
 
     companion object {
-        /** Returns true when a transient failure (offline, server, no token, deletion) should retry. */
+        /**
+         * Returns true when a transient failure (offline, server, no token, deletion) should retry.
+         * [healthCheck] is set only on periodic runs.
+         */
         internal fun run(
             controller: DiagnosticsController,
             uploader: DiagnosticsUploader,
             header: () -> DiagnosticsController.ReportHeader,
+            healthCheck: (() -> DiagnosticsReport.HealthCheck)? = null,
             stopped: () -> Boolean,
         ): Boolean {
             // Deletions first and isolated: a failing freeze or upload must never block them.
@@ -123,6 +129,11 @@ class DiagnosticsWorker(context: Context, params: WorkerParameters) : Worker(con
                 controller.setSending(false)
             }
             if (tried) controller.recordUpload(failure)
+            // After the shown upload state is final, and outside it: the health check's outcome
+            // never reaches the app, and a failed one waits for the next periodic run, not a retry.
+            if (healthCheck != null && !stopped()) {
+                try { if (controller.healthCheckDue()) uploader.sendHealthCheck(healthCheck()) } catch (_: Exception) {}
+            }
             return retry
         }
 
@@ -141,6 +152,7 @@ class DiagnosticsWorker(context: Context, params: WorkerParameters) : Worker(con
         private const val PERIODIC = "swipewise.diagnostics.periodic"
         private const val WORK = "swipewise.diagnostics"
         internal const val KEY_RUN = "run"
+        private const val KEY_PERIODIC = "periodic"
         private const val MAX_ATTEMPTS = 5
         // One client per process: shared connection pool and dispatcher across runs.
         private val client by lazy { OkHttpClient() }
@@ -154,13 +166,13 @@ class DiagnosticsWorker(context: Context, params: WorkerParameters) : Worker(con
             )
         }
 
-        /** Appends one run to the serialized chain. */
-        fun requestNow(context: Context) = enqueue {
+        /** Appends one run to the serialized chain; only the periodic request passes [periodic]. */
+        fun requestNow(context: Context, periodic: Boolean = false) = enqueue {
             WorkManager.getInstance(context).enqueueUniqueWork(
                 // APPEND keeps runs strictly sequential; OR_REPLACE restarts a failed or cancelled chain.
                 WORK, ExistingWorkPolicy.APPEND_OR_REPLACE,
                 OneTimeWorkRequestBuilder<DiagnosticsWorker>()
-                    .setInputData(workDataOf(KEY_RUN to true))
+                    .setInputData(workDataOf(KEY_RUN to true, KEY_PERIODIC to periodic))
                     .setConstraints(network)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
                     .build(),

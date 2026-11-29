@@ -31,6 +31,8 @@ internal object DiagnosticsReport {
     }
     enum class FeedbackLabel { HELPFUL_CORRECT, LATE, MISSED, UNWANTED_WRONG_PLACE, DUPLICATE, UNKNOWN }
     enum class Offset { UNDER1M, M1_5, M5_15, OVER15M, UNKNOWN }
+    /** Whether the app has store areas registered; never how many or which. */
+    enum class StoreAreas { REGISTERED, NOT_REGISTERED, UNKNOWN }
 
     data class Capabilities(
         val notifications: Availability,
@@ -172,6 +174,30 @@ internal object DiagnosticsReport {
             .put("androidApi", androidApi).put("capabilities", capabilities.json()).put("health", health.json())
             .put("attempts", JSONArray().apply { attempts.forEach { put(it.json()) } })
             .apply { feedback?.let { put("feedback", it.json()) } }
+    }
+
+    /**
+     * The daily health check: setup state only. It has no visit, alert, timing, place or
+     * ID field, and no deletion capability (tool/diagnostics_protocol/v2/README.md).
+     */
+    data class HealthCheck(
+        val appBuild: Int,
+        val manufacturer: Manufacturer,
+        val androidApi: Int,
+        val capabilities: Capabilities,
+        val storeAreas: StoreAreas,
+    ) {
+        init { require(appBuild > 0 && androidApi in 23..99) }
+
+        /** [reportId] is fresh and random for every send; it only makes a retry idempotent. */
+        fun serialize(reportId: String): ByteArray {
+            require(uuid.matches(reportId))
+            val content = JSONObject().put("appBuild", appBuild).put("manufacturer", manufacturer.wire())
+                .put("androidApi", androidApi).put("capabilities", capabilities.json())
+                .put("storeAreas", storeAreas.wire())
+            return JSONObject().put("schemaVersion", 2).put("kind", "health").put("reportId", reportId)
+                .put("content", content).toString().toByteArray(Charsets.UTF_8)
+        }
     }
 
     const val MAX_ATTEMPTS = 1000

@@ -101,6 +101,28 @@ collected under the old version is discarded.
   waiting, "Sending…" until the run really ends, then "All reports sent" or why it couldn't
   send (tap to retry). It is disabled while paused or when nothing is waiting.
 
+#### Daily health check
+
+Separately from alert reports, the app sends one health check a day: whether the phone is
+still set up so that store alerts can work. It is **always on**: sent whether or not *Share
+alert reports* is on, before setup's question, and signed out. Only the build's diagnostics
+origin gates it. It holds the app build, Android version, manufacturer category, the on/off
+state of notifications (app and alert channel), location access (while using / all the time,
+precise / approximate), physical activity, alarms & reminders, battery saver, background
+restriction and battery-optimization exemption, and whether store areas are currently
+registered. It never holds location, store names or how many store areas there are, visits,
+alerts or their timing, cards, account/installation/advertising IDs or anything typed. Its
+only ID is random per check; it has no deletion capability, nothing is kept for it on the
+phone but the time of the last acknowledged check, and the server expires it 90 days after
+receipt.
+
+The 6-hour periodic run sends it once 24 hours (wall clock) have passed since the last
+acknowledged check, so a fresh install sends its first on its first periodic run; a failed
+check waits for the next periodic run. Alerts, **Send reports now** and **Report a problem**
+never trigger one. The app never shows it: it is in no count, status, "What's in a report"
+or **Delete sent reports**. Native code: `DiagnosticsWorker.run` (after the shown upload
+state is final), `DiagnosticsUploader.sendHealthCheck`, `DiagnosticsEnvironment.healthCheck`.
+
 Wire format, limits and deletion semantics:
 [`tool/diagnostics_protocol/v1/README.md`](../tool/diagnostics_protocol/v1/README.md) (frozen, still
 accepted) and [`tool/diagnostics_protocol/v2/README.md`](../tool/diagnostics_protocol/v2/README.md)

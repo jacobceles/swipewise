@@ -81,4 +81,17 @@ internal object DiagnosticsEnvironment {
             DiagnosticsReport.Capabilities(notifications, channel, location, activity, exact, battery, restricted, ignored),
         )
     }
+
+    /** The daily health check: the header's setup state plus whether store areas are registered. */
+    fun healthCheck(context: Context): DiagnosticsReport.HealthCheck {
+        val header = capture(context)
+        val storeAreas = try {
+            if (GeofenceMetadataStore(context.applicationContext).count() > 0) DiagnosticsReport.StoreAreas.REGISTERED
+            else DiagnosticsReport.StoreAreas.NOT_REGISTERED
+        } catch (_: Exception) {
+            DiagnosticsReport.StoreAreas.UNKNOWN
+        }
+        return DiagnosticsReport.HealthCheck(header.appBuild, header.manufacturer, header.androidApi,
+            header.capabilities, storeAreas)
+    }
 }

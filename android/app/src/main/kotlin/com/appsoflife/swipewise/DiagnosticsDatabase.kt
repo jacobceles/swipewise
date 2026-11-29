@@ -12,8 +12,8 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     File(context.noBackupFilesDir, "diagnostics-v1.db").absolutePath,
     null,
-    // v1 (1.0.25–1.0.27) and v2 (1.0.28) shipped to internal testers; onUpgrade migrates them.
-    3,
+    // v1 (1.0.25–1.0.27), v2 (1.0.28) and v3 (1.0.29–1.0.30) shipped; onUpgrade migrates them.
+    4,
     { throw SQLiteException("Diagnostics database corrupt") },
 ) {
     internal val appContext = context.applicationContext
@@ -48,6 +48,13 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
         createOutbox(db)
         createReceipts(db)
         createUploadOutcome(db)
+        createHealthCheck(db)
+    }
+
+    // When the last daily health check was acknowledged (wall-clock ms). Not consent
+    // state and not content: revocation and Delete sent reports leave it alone.
+    private fun createHealthCheck(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE health_check (id INTEGER PRIMARY KEY CHECK(id=1), sent_at INTEGER NOT NULL)")
     }
 
     private fun createAuthorization(db: SQLiteDatabase) {
@@ -129,6 +136,8 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
      * v2 → v3: drops 1.0.28's `reconfirm` flag (the update prompt is gone). An install
      * still waiting on it is on and unconfirmed, which the app confirms at start. Also
      * deletes attempts of earlier generations, which no upload sends.
+     *
+     * v3 → v4: adds the health-check table; the first check is then due at once.
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
@@ -175,6 +184,7 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
             db.execSQL("DELETE FROM attempts WHERE generation <> (SELECT generation FROM authorization WHERE id=1)")
             db.execSQL("DELETE FROM attempt_events WHERE attempt_id NOT IN (SELECT id FROM attempts)")
         }
+        if (oldVersion < 4) createHealthCheck(db)
     }
 
     companion object {

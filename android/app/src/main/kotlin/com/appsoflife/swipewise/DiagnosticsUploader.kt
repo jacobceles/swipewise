@@ -1,7 +1,9 @@
 package com.appsoflife.swipewise
 
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -78,29 +80,61 @@ internal class DiagnosticsUploader(
         return Result.ACKNOWLEDGED
     }
 
-    /** [NOT_STARTED] when revoked or unconfigured; null when no response came (cancelled, network, timeout). */
-    private fun send(claim: DiagnosticsController.ReportClaim, token: String): Response? {
-        val origin = controller.trustedReportOrigin() ?: return NOT_STARTED
+    /**
+     * The daily health check. Gated only by the build's diagnostics origin: not by sharing,
+     * disclosure or sign-in. Nothing is stored for it and it has no receipt; an acknowledged
+     * check records only its time. Any other outcome leaves it due for the next periodic run.
+     */
+    fun sendHealthCheck(check: DiagnosticsReport.HealthCheck): Result {
+        val origin = controller.deletionOrigin() ?: return Result.PAUSED
+        val token = tokens.token(false) ?: return Result.NO_TOKEN
+        val reportId = UUID.randomUUID().toString()
+        val bytes = check.serialize(reportId)
+        var response = execute(reportCall(origin, bytes, token))
+        if (response?.code == 401) {
+            // One forced refresh of the token, then the same check once more.
+            val fresh = tokens.token(true) ?: return Result.NO_TOKEN
+            response = execute(reportCall(origin, bytes, fresh))
+        }
+        if (response == null) return Result.OFFLINE
+        if (response.code == 200 && response.body != null && DiagnosticsResponse.reportAck(response.body, reportId) != null) {
+            controller.recordHealthCheckSent()
+            return Result.ACKNOWLEDGED
+        }
+        return Result.SERVER
+    }
+
+    private fun reportCall(origin: String, bytes: ByteArray, token: String): Call {
         val request = Request.Builder()
             .url("$origin$REPORTS_PATH")
             .header("X-Firebase-AppCheck", token)
-            .post(claim.bytes().toRequestBody(JSON))
+            .post(bytes.toRequestBody(JSON))
             .build()
-        val call = client.newCall(request)
         // Absolute deadline covering DNS, connect, write and read.
-        call.timeout().timeout(deadlineMs, TimeUnit.MILLISECONDS)
+        return client.newCall(request).also { it.timeout().timeout(deadlineMs, TimeUnit.MILLISECONDS) }
+    }
+
+    /** Null when no response came (cancelled, network, timeout). */
+    private fun execute(call: Call): Response? = try {
+        call.execute().use { response ->
+            val body = if (response.code != 200 && response.code != 400) null else response.body.source().let { source ->
+                if (source.request(MAX_BODY + 1L)) null else source.buffer.readByteArray()
+            }
+            Response(response.code, body)
+        }
+    } catch (_: IOException) {
+        null
+    }
+
+    /** [NOT_STARTED] when revoked or unconfigured; null when no response came (cancelled, network, timeout). */
+    private fun send(claim: DiagnosticsController.ReportClaim, token: String): Response? {
+        val origin = controller.trustedReportOrigin() ?: return NOT_STARTED
+        val call = reportCall(origin, claim.bytes(), token)
         // attachClaimCall rechecks the claim under the controller lock and registers the
         // cancel, so a revocation from then on cancels the call (even before execute).
         if (!controller.attachClaimCall(claim) { call.cancel() }) return NOT_STARTED
         return try {
-            call.execute().use { response ->
-                val body = if (response.code != 200 && response.code != 400) null else response.body.source().let { source ->
-                    if (source.request(MAX_BODY + 1L)) null else source.buffer.readByteArray()
-                }
-                Response(response.code, body)
-            }
-        } catch (_: IOException) {
-            null
+            execute(call)
         } finally {
             controller.detachClaimCall(claim)
         }

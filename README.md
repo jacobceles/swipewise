@@ -85,6 +85,12 @@ What leaves your phone, and what doesn't:
   with no coordinates, stores, routes, account IDs, cards or raw logs, and aren't linked to your
   account. Pending data stays on your phone up to 48 h; sent reports expire after 90 days, and you
   can request deletion. See [docs/nearby.md](docs/nearby.md#store-alert-diagnostics).
+- **Daily health check (always on).** Once a day, on a fixed schedule and whether or not alert
+  reports are shared, the app sends its build, Android version, manufacturer category, the on/off
+  state of the permissions and battery settings store alerts need, and whether store areas are
+  registered. No location, stores, visits, alerts or their timing, cards or IDs; not tied to your
+  account or install; expires 90 days after receipt. See
+  [docs/nearby.md](docs/nearby.md#daily-health-check).
 - **Location.** Foreign-travel checks use offline US/Canada country polygons where confident;
   uncertain locations may send precise coordinates to the OS geocoder. Nearby-store searches
   send a location rounded to about 110 m through our service to Google Places.

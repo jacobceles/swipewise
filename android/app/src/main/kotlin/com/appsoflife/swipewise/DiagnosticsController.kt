@@ -890,8 +890,30 @@ internal class DiagnosticsController internal constructor(
             claimableArgs(auth, effective, clock.wall()) + claim.reportId).use { it.moveToFirst() }
     }
 
-    /** Build-time public origin; independent of sign-in, consent or Dart configuration. */
+    /**
+     * Build-time public origin; independent of sign-in, consent or Dart configuration.
+     * Deletions and the daily health check use it.
+     */
     internal fun deletionOrigin(): String? = expectedOrigin.takeIf { validOrigin(it) }
+
+    /**
+     * The daily health check is due once 24 h (wall clock) have passed since the last
+     * acknowledged one, or at once if there was none or the clock went back before it.
+     * Not consent-gated and never part of [State]: the app does not show it.
+     */
+    internal fun healthCheckDue(): Boolean = synchronized(lock) {
+        val now = clock.wall()
+        database.readableDatabase.rawQuery("SELECT sent_at FROM health_check WHERE id=1", null).use { c ->
+            !c.moveToFirst() || c.getLong(0) > now || now - c.getLong(0) >= DAY_MS
+        }
+    }
+
+    /** Call only after a verified ACK of a health check. */
+    internal fun recordHealthCheckSent(): Unit = synchronized(lock) {
+        database.writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO health_check (id, sent_at) VALUES (1, ?)", arrayOf<Any>(clock.wall()),
+        )
+    }
 
     internal fun trustedReportOrigin(): String? = synchronized(lock) {
         val auth = authorization(database.readableDatabase)

@@ -39,6 +39,8 @@ class DiagnosticsFixtureTest {
             .put("schemaVersion", report.get("schemaVersion"))
             .put("reportId", report.get("reportId"))
             .put("content", report.get("content"))
+        // kind only when present, so alert reports keep their pre-health hashes.
+        if (report.has("kind")) input.put("kind", report.get("kind"))
         return digest(canonical(input).toByteArray(Charsets.UTF_8))
     }
 
@@ -51,7 +53,7 @@ class DiagnosticsFixtureTest {
 
     @Test fun `v2 manifest pins every fixture and the v1 freeze it extends`() {
         val manifestBytes = fixture("manifest.json", "v2")
-        assertEquals("8c5dcfb7f626616fdbbb5312b1df2fcd29235e3cdcb3ab0df6ec8aa7fea2c550", digest(manifestBytes))
+        assertEquals("93d019f1da30b31ae6cdf356e93fa9c49f08f44bb8291539ddaa6181885a355d", digest(manifestBytes))
         val manifest = JSONObject(String(manifestBytes, Charsets.UTF_8))
         assertEquals(digest(fixture("manifest.json")), manifest.getString("v1FreezeId"))
         val files = manifest.getJSONObject("files")
@@ -67,6 +69,15 @@ class DiagnosticsFixtureTest {
                 assertEquals(name, hashes.getString(name), reportHash(report))
             }
         }
+    }
+
+    @Test fun `a health check fixture is pinned and its hash covers the kind`() {
+        val manifest = JSONObject(String(fixture("manifest.json", "v2"), Charsets.UTF_8))
+        val report = JSONObject(String(fixture("valid-health-check.json", "v2"), Charsets.UTF_8))
+        val hash = reportHash(report)
+        assertEquals(manifest.getJSONObject("canonicalReportHashes").getString("valid-health-check.json"), hash)
+        report.put("kind", "other")
+        assertNotEquals(hash, reportHash(report))
     }
 
     @Test fun `capability is excluded but content remains covered`() {

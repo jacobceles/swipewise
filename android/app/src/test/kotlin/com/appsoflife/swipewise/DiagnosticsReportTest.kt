@@ -47,6 +47,23 @@ class DiagnosticsReportTest {
         assertEquals(canonical(fixture("valid-feedback-only.json")), canonical(JSONObject(String(bytes, Charsets.UTF_8))))
     }
 
+    @Test fun `typed health check projection matches frozen fixture`() {
+        val cap = DiagnosticsReport.Capabilities(
+            A.ENABLED, A.ENABLED, DiagnosticsReport.LocationPermission.BACKGROUND_PRECISE, A.ENABLED,
+            A.DISABLED, A.DISABLED, A.DISABLED, A.DISABLED,
+        )
+        val check = DiagnosticsReport.HealthCheck(45, DiagnosticsReport.Manufacturer.SAMSUNG, 35, cap,
+            DiagnosticsReport.StoreAreas.REGISTERED)
+        val bytes = check.serialize("00000000-0000-4000-8000-000000000021")
+        assertEquals(canonical(fixture("valid-health-check.json")), canonical(JSONObject(String(bytes, Charsets.UTF_8))))
+        for (state in DiagnosticsReport.StoreAreas.entries) {
+            val wire = JSONObject(String(check.copy(storeAreas = state).serialize("00000000-0000-4000-8000-000000000021")))
+            assertEquals(state.name.lowercase(), wire.getJSONObject("content").getString("storeAreas"))
+        }
+        assertThrows(IllegalArgumentException::class.java) { check.serialize("not-a-uuid") }
+        assertThrows(IllegalArgumentException::class.java) { check.copy(androidApi = 22) }
+    }
+
     @Test fun `typed attempt projects only allowlisted fields and validates semantics`() {
         val cap = DiagnosticsReport.Capabilities(
             A.ENABLED, A.ENABLED, DiagnosticsReport.LocationPermission.BACKGROUND_PRECISE,

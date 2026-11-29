@@ -53,7 +53,7 @@ What leaves the device, and under what conditions.
 | Financial info → User payment info | Yes | No | Optional | App functionality | **Yes** |
 | Financial info → Other financial info | Yes | No | Optional | App functionality | **Yes** |
 | App info and performance → Crash logs | Yes | No | **Required** | **Analytics** | No |
-| App info and performance → Diagnostics | Yes | No | **Required** | **Analytics** | No |
+| App info and performance → Diagnostics | Yes | No | **Required** | **App functionality**, **Analytics** | No |
 | Device or other IDs | Yes | No | **Required** | **Analytics** | No |
 
 Everything else **No**. Nothing is **Ephemeral**.
@@ -69,8 +69,9 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
   option asserts it about the whole path, and Places' retention is not ours to promise.
 - **Crash data is Analytics**, not App functionality — Google's definition is "diagnose and fix bugs
   or crashes". Location stays App functionality; there the data *is* the feature.
-- **Crash data is Required, everything else Optional.** Crashlytics has no in-app toggle (the
-  store-alert diagnostics do, but they sit under the same Required category). Location
+- **Crash data and Diagnostics are Required, everything else Optional.** Crashlytics and the
+  daily health check have no in-app toggle (the store-alert reports do, but they sit under the
+  same Required category). Location
   has a permission the user can decline. The Personal info rows need sign-in; the Financial info
   rows need sign-in **and** backup switched on.
 - **Financial info is declared** because a backup carries last-four digits and the manual credit
@@ -87,6 +88,23 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
   receipt (+≤1 h cleanup, provider recovery history separate); deletable in-app via *Delete sent
   diagnostics*. Because Crashlytics is required in every distributed version, the Diagnostics row
   stays **Required** — the opt-out does not change the form.
+- **The daily health check is inside the Diagnostics row too, and is always on** (1.0.31+). Once a
+  day, on a fixed schedule, whether or not *Share alert reports* is on: app build, Android version,
+  manufacturer category, the on/off state of notifications, location access, physical activity,
+  alarms & reminders, battery saver and battery restrictions, and whether store areas are
+  registered. No location, store names, visits, alerts or their timing, cards or IDs. Not linked
+  (no account, install or advertising ID; App Check, not identity); not shared; encrypted in
+  transit; expires 90 days after receipt; not user-deletable because nothing ties it to a user.
+  It makes the row **Required** on its own, and adds the **App functionality** purpose: it
+  checks that store alerts can still work. No other row changes. Play Console changes for
+  1.0.31, all in App content → Data safety → App info and performance → Diagnostics:
+  1. *Is this data collected, shared, or both?* — unchanged: **Collected** only.
+  2. *Is this data processed ephemerally?* — unchanged: **No**.
+  3. *Is this data required for your app, or can users choose whether it's collected?* —
+     unchanged: **Required** (now true of the health check itself, not only of Crashlytics).
+  4. *Why is this user data collected?* — **add App functionality**; keep **Analytics**.
+  5. Encrypted in transit and the deletion answer stay as they are (deletion covers
+     account data and *Delete sent reports*; health checks expire on their own).
 - **Health and fitness is not declared.** The app holds `ACTIVITY_RECOGNITION`; the raw reading
   stays on the device, but the diagnostics above can carry motion-derived *outcomes* (for example
   "rejected as moving"). Those are coarse alert outcomes, not activity history or fitness data, so

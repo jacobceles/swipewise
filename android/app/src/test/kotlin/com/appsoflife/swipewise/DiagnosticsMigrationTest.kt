@@ -68,7 +68,7 @@ class DiagnosticsMigrationTest {
         val database = DiagnosticsDatabase(context)
         try {
             val db = database.writableDatabase
-            assertEquals(3, db.version)
+            assertEquals(4, db.version)
             val tables = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null)
                 .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
             assertTrue(tables.containsAll(setOf("outbox", "receipts", "upload_outcome")))
@@ -139,7 +139,7 @@ class DiagnosticsMigrationTest {
         val database = DiagnosticsDatabase(context)
         try {
             val db = database.writableDatabase
-            assertEquals(3, db.version)
+            assertEquals(4, db.version)
             val columns = db.rawQuery("PRAGMA table_info(authorization)", null)
                 .use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } }
             assertEquals(listOf("id", "preference", "disclosure_version", "eligible_version", "origin", "signed_out",
@@ -156,6 +156,27 @@ class DiagnosticsMigrationTest {
             assertEquals("none", confirmed.blockedReason)
         } finally {
             database.close()
+        }
+    }
+
+    /** v3 (1.0.29–1.0.30) is the current schema without the health-check table. */
+    @Test fun `v3 database gains an empty health-check table and keeps everything else`() {
+        file.delete()
+        DiagnosticsDatabase(context).use { database ->
+            val db = database.writableDatabase
+            db.execSQL("INSERT INTO receipts (report_id, capability, retain_until, sent) VALUES ('kept', ?, 1, 1)", arrayOf<Any>(ByteArray(32)))
+            db.execSQL("DROP TABLE health_check")
+            db.version = 3
+        }
+        DiagnosticsDatabase(context).use { database ->
+            val db = database.writableDatabase
+            assertEquals(4, db.version)
+            assertEquals(listOf("id", "sent_at"), db.rawQuery("PRAGMA table_info(health_check)", null)
+                .use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } })
+            assertEquals(0, db.rawQuery("SELECT COUNT(*) FROM health_check", null).use { it.moveToFirst(); it.getInt(0) })
+            assertEquals(1, db.rawQuery("SELECT COUNT(*) FROM receipts WHERE report_id='kept'", null).use { it.moveToFirst(); it.getInt(0) })
+            // A health check is due at once after the update.
+            assertTrue(DiagnosticsController(database, "https://diagnostics.example", Executor { it.run() }).healthCheckDue())
         }
     }
 
