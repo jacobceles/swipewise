@@ -16,5 +16,19 @@
   {"name": "unknown nested capability", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "capabilities", "oemSetting"], "value": "unknown"},
   {"name": "relative timing overflow", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 0, "elapsedMs"], "value": 3600001},
   {"name": "unknown enter lag bucket", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 0, "enterLagBucket"], "value": "s120_300"},
-  {"name": "raw enter lag duration forbidden", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 0, "enterLagBucket"], "value": 42000}
+  {"name": "raw enter lag duration forbidden", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 0, "enterLagBucket"], "value": 42000},
+  {"name": "health check with attempts forbidden", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "attempts"], "value": []},
+  {"name": "health check attempt offset forbidden", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "startedOffsetSeconds"], "value": 60},
+  {"name": "health check enter lag forbidden", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "enterLagBucket"], "value": "s0_15"},
+  {"name": "health check alert summary forbidden", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "health"], "value": {"discovery": "unknown", "registration": "registered", "cache": "unknown", "observedAttempts": 0, "droppedAttempts": 0, "droppedEvents": 0, "incomplete": false}},
+  {"name": "health check feedback forbidden", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "feedback"], "value": {"label": "missed"}},
+  {"name": "health check deletion capability forbidden", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["deletionCapability"], "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+  {"name": "health check installation ID forbidden", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "installationId"], "value": "synthetic-forbidden"},
+  {"name": "health check capture time forbidden", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "capturedAtEpochSeconds"], "value": 1800000000},
+  {"name": "health check coordinates forbidden", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "latitude"], "value": 40.0},
+  {"name": "health check store count forbidden", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "storeAreas"], "value": 12},
+  {"name": "health check missing store areas", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "storeAreas"], "remove": true},
+  {"name": "unknown report kind", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["kind"], "value": "alert"},
+  {"name": "health check under v1", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["schemaVersion"], "value": 1},
+  {"name": "alert report claiming the health kind", "base": "valid-report.json", "definition": "reportRequest", "path": ["kind"], "value": "health"}
 ]

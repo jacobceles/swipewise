@@ -16,7 +16,7 @@ SCHEMA_V2 = json.loads((PROTOCOL_V2 / "schema.json").read_text())
 SUPPORTED = {
     "$schema", "$defs", "$ref", "title", "type", "enum", "const", "pattern",
     "minimum", "maximum", "required", "properties", "additionalProperties",
-    "minItems", "maxItems", "items", "multipleOf",
+    "minItems", "maxItems", "items", "multipleOf", "oneOf",
 }
 
 
@@ -25,7 +25,8 @@ def load(name, protocol=PROTOCOL):
 
 
 def canonical_report_hash(report):
-    content = {k: report[k] for k in ("schemaVersion", "reportId", "content")}
+    # kind only when present, so alert reports keep their pre-health hashes.
+    content = {k: report[k] for k in ("schemaVersion", "kind", "reportId", "content") if k in report}
     # JSON Schema integers are integer-valued numbers, not a lexical spelling.
     def normalize(value):
         if isinstance(value, dict):
@@ -48,6 +49,17 @@ def validate(value, schema, root=SCHEMA):
         prefix = "#/$defs/"
         assert schema["$ref"].startswith(prefix)
         validate(value, root["$defs"][schema["$ref"][len(prefix):]], root)
+        return
+    if "oneOf" in schema:
+        matches = 0
+        for branch in schema["oneOf"]:
+            try:
+                validate(value, branch, root)
+                matches += 1
+            except ValueError:
+                pass
+        if matches != 1:
+            raise ValueError("oneOf")
         return
     if "const" in schema:
         if type(value) is not type(schema["const"]) or value != schema["const"]:
@@ -108,7 +120,11 @@ def validate_body(body, definition, schema=SCHEMA):
 
     value = json.loads(body.decode("utf-8"), object_pairs_hook=pairs,
                        parse_constant=invalid_constant, parse_float=integer_number)
-    validate(value, schema["$defs"][definition], schema)
+    # The v2 report route takes either an alert report or a daily health check.
+    route = "request" if schema is SCHEMA_V2 and definition == "reportRequest" else definition
+    validate(value, schema["$defs"][route], schema)
+    if definition == "reportRequest" and value.get("kind") == "health":
+        return value
     if definition == "reportRequest":
         content = value["content"]
         attempts = content["attempts"]
@@ -336,6 +352,7 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
             self.assertEqual(digest, canonical_report_hash(load(name, PROTOCOL_V2)))
 
     def test_valid_bodies_and_v1_bodies_stay_v1(self):
+        validate_body((PROTOCOL_V2 / "valid-health-check.json").read_bytes(), "reportRequest", SCHEMA_V2)
         for name in ("valid-report.json", "valid-feedback-only.json"):
             with self.subTest(name=name):
                 validate_body((PROTOCOL_V2 / name).read_bytes(), "reportRequest", SCHEMA_V2)
@@ -402,7 +419,44 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         mutant["content"]["properties"]["attempts"]["maxItems"] = 32
         del mutant["event"]["properties"]["enterLagBucket"]
         mutant["reportRequest"]["properties"]["schemaVersion"] = {"const": 1}
+        for added in ("healthCheckContent", "healthCheckRequest", "request"):
+            del mutant[added]
         self.assertEqual(mutant, {key: SCHEMA["$defs"][key] for key in mutant})
+
+    def test_health_check_is_a_closed_branch_without_a_capability(self):
+        defs = SCHEMA_V2["$defs"]
+        self.assertEqual("#/$defs/request", SCHEMA_V2["$ref"])
+        self.assertEqual([{"$ref": "#/$defs/reportRequest"}, {"$ref": "#/$defs/healthCheckRequest"}],
+                         defs["request"]["oneOf"])
+        request = defs["healthCheckRequest"]
+        self.assertEqual({"schemaVersion", "kind", "reportId", "content"}, set(request["properties"]))
+        self.assertEqual(set(request["properties"]), set(request["required"]))
+        content = defs["healthCheckContent"]
+        self.assertEqual({"appBuild", "manufacturer", "androidApi", "capabilities", "storeAreas"},
+                         set(content["properties"]))
+        self.assertEqual(set(content["properties"]), set(content["required"]))
+        # The header fields are the alert report's own definitions, not a drifting copy.
+        for field in ("appBuild", "manufacturer", "androidApi", "capabilities"):
+            self.assertEqual(defs["content"]["properties"][field], content["properties"][field])
+
+    def test_one_of_needs_exactly_one_branch(self):
+        root = {"$defs": {"a": {"enum": [1, 2]}, "b": {"enum": [2, 3]}}}
+        rule = {"oneOf": [{"$ref": "#/$defs/a"}, {"$ref": "#/$defs/b"}]}
+        validate(1, rule, root)
+        validate(3, rule, root)
+        for value in (2, 4):
+            with self.assertRaises(ValueError):
+                validate(value, rule, root)
+
+    def test_health_check_hash_covers_kind_and_alert_hashes_are_unchanged(self):
+        report = load("valid-health-check.json", PROTOCOL_V2)
+        digest = canonical_report_hash(report)
+        report["kind"] = "other"
+        self.assertNotEqual(digest, canonical_report_hash(report))
+        alert = load("valid-report.json", PROTOCOL_V2)
+        self.assertNotIn("kind", alert)
+        self.assertEqual(load("manifest.json", PROTOCOL_V2)["canonicalReportHashes"]["valid-report.json"],
+                         canonical_report_hash(alert))
 
 
 if __name__ == "__main__":

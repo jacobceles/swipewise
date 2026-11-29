@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 2,
+  "kind": "health",
+  "reportId": "00000000-0000-4000-8000-000000000021",
+  "content": {
+    "appBuild": 45,
+    "manufacturer": "samsung",
+    "androidApi": 35,
+    "capabilities": {
+      "notifications": "enabled",
+      "notificationChannel": "enabled",
+      "locationPermission": "background_precise",
+      "activityPermission": "enabled",
+      "exactAlarm": "disabled",
+      "batterySaver": "disabled",
+      "backgroundRestricted": "disabled",
+      "ignoresBatteryOptimizations": "disabled"
+    },
+    "storeAreas": "registered"
+  }
+}

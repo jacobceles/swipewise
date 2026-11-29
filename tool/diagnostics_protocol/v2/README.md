@@ -16,16 +16,19 @@ shapes (still `schemaVersion: 1`), the forbidden-content list, and the
 | Attempts per report | 0–32 | 0–1,000 |
 | Attempt field `startedOffsetSeconds` | none | required |
 | Event field `enterLagBucket` | none | optional (see below) |
+| Report kinds | alert reports | alert reports, plus the daily health check (`"kind": "health"`, see below) |
 
 The 128 KiB cap keeps a report's server CPU low: parsing, validating and
 hashing a 128 KiB report took about 2.7 ms on a laptop, against the Workers free
 plan's 10 ms per request; about 1 MiB took 22 ms. The 1,000-attempt schema limit
 is never the binding one: 128 KiB holds at most about 230 attempts.
 
-`schema.json` defines only `reportRequest` and the definitions it uses. The
-semantic checks are the same as in v1: unique attempt IDs, attempt coverage,
-drops imply `incomplete`, contiguous `seq`, nondecreasing `elapsedMs`, and no
-dangling feedback reference.
+`schema.json` defines only `request` (exactly one of `reportRequest`, the
+alert report, or `healthCheckRequest`) and the definitions they use. `oneOf` is
+the only keyword v2 adds to v1's vocabulary. The semantic checks on alert
+reports are the same as in v1: unique attempt IDs, attempt coverage, drops
+imply `incomplete`, contiguous `seq`, nondecreasing `elapsedMs`, and no
+dangling feedback reference. A health check has no cross-field rules.
 
 ## One report per send
 
@@ -91,6 +94,56 @@ same kind of value as `fixAgeBucket` (how old a location was, as a range), so
 
 The field is optional. Apps before 1.0.30 omit it, and the server must accept
 reports with and without it. The server deploys first.
+
+## Daily health check and privacy
+
+Once a day, on a fixed schedule, the app sends a health check: whether the
+phone is still set up so that store alerts can work. It is sent whether or not
+*Share alert reports* is on, needs no disclosure and no sign-in, and is gated
+only by the build's diagnostics origin. It goes to the same route, is checked
+by the same validator and is stored in the same table, and it expires 90 days
+after the server receives it, like any report.
+
+```json
+{"schemaVersion": 2, "kind": "health", "reportId": "<random UUID>",
+ "content": {"appBuild": 45, "manufacturer": "samsung", "androidApi": 35,
+             "capabilities": {...}, "storeAreas": "registered"}}
+```
+
+What it holds: app build, Android version, manufacturer category, the eight
+on/off `capabilities` an alert report also carries (notifications for the app
+and for the alert channel, location access while-using or all-the-time and
+precise or approximate, physical activity, alarms & reminders, battery saver,
+background restriction, battery-optimization exemption), and `storeAreas`:
+whether the app currently has store areas registered (`registered`,
+`not_registered`, `unknown`).
+
+What it never holds: location or coordinates, store or place names, how many
+store areas there are, visits, alerts or their timing (no attempts, no
+`startedOffsetSeconds`, no `enterLagBucket`, no discovery or cache state, no
+attempt counts), feedback, cards, account, installation or advertising IDs,
+and nothing typed. The schema closes every object, so any of these is
+`invalid_report`.
+
+Why it is unlinkable: `reportId` is a fresh random UUID for each check and is
+the only ID; it lets a retry be acknowledged idempotently. There is no
+`deletionCapability`, so there is nothing per-user to delete and no receipt on
+the phone, and the server has no deletion path for it. App Check proves the
+request came from the app; it carries no identity. The server keeps only
+`received_at`, needed for expiry. With one check a day, receipt time says
+nothing about any visit.
+
+Schedule: the 6-hour periodic run sends a check when 24 hours have passed (by
+the wall clock) since the last acknowledged one, so a fresh install sends its
+first check on its first periodic run. A failed check is tried again on the
+next periodic run. Send now, problem reports and store alerts never trigger
+one. Nothing about it reaches Dart or the `State` map below: not in any count,
+not in `lastUpload`, not in *Delete sent reports*.
+
+The canonical hash covers `kind` when it is present, so alert reports keep
+their hashes. Apps before 1.0.31 never send a health check. The server deploys
+first: an older server answers a health check `invalid_report`, which the app
+treats like any failed check.
 
 ## Native ↔ Flutter state (replaces the v1 State map)
 
