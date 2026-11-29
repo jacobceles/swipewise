@@ -117,6 +117,8 @@ class DwellCheckReceiver : BroadcastReceiver() {
         val cts = CancellationTokenSource()
         val handler = Handler(Looper.getMainLooper())
         var finished = false
+        // Set by a block that needs one more (fresh) acquisition before the attempt settles.
+        var continuation: (() -> Unit)? = null
 
         fun finishOnce(block: (DwellAttempt) -> Unit) {
             if (finished) return
@@ -130,9 +132,39 @@ class DwellCheckReceiver : BroadcastReceiver() {
                     WalkinLog.w("dwell $geofenceId: attempt invalidated or phase mismatch mid-flight (token=$token)")
                 }
             } finally {
-                activeAcquisitions.remove(geofenceId to token)
-                cts.cancel()
-                pending?.finish()
+                val next = continuation
+                continuation = null
+                if (next != null) {
+                    finished = false
+                    next()
+                } else {
+                    activeAcquisitions.remove(geofenceId to token)
+                    cts.cancel()
+                    pending?.finish()
+                }
+            }
+        }
+
+        // The balanced fix predates ENTER, so it cannot verify this arrival: decide on a
+        // fresh high-accuracy fix taken after ENTER, or fall back as a stale fix would.
+        fun freshAfterEntry() {
+            val startNanos = SystemClock.elapsedRealtimeNanos()
+            FreshLocationAcquisition.acquire(context,
+                { DwellAlarms.validateAttempt(context, geofenceId, token)?.let { maxOf(it.entryReceiptNanos, it.lastUncertainExitNanos) }
+                    ?: Long.MAX_VALUE },
+                { ArrivalPolicy.MAX_FIX_AGE_NANOS },
+                cts.token) { result ->
+                finishOnce { current ->
+                    ArrivalObserver.acquired(context, attempt, startNanos, result.fix, ArrivalObserver.completionOf(result))
+                    when {
+                        result.end == AcquisitionEnd.SECURITY -> verdictWithoutFix(context, meta, current, DwellOutcome.NO_FIX_SECURITY)
+                        result.fix != null && result.accepted -> verdictWithFix(context, meta, result.fix, current)
+                        else -> {
+                            RecentMotionStore.observe(context, result.fix?.observation())
+                            fallbackAdvice(context, current, DwellOutcome.STALE_FIX)
+                        }
+                    }
+                }
             }
         }
 
@@ -234,7 +266,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                         if (fix == null) {
                             verdictWithoutFix(context, meta, current, DwellOutcome.NO_FIX_NULL)
                         } else {
-                            verdictWithFix(context, meta, fix, current)
+                            verdictWithFix(context, meta, fix, current) { continuation = ::freshAfterEntry }
                         }
                     }
                 },
@@ -264,6 +296,9 @@ class DwellCheckReceiver : BroadcastReceiver() {
         meta: MerchantMeta,
         fix: Location,
         attempt: DwellAttempt,
+        /// Non-null only for the balanced first check: asks for a fresh fix instead of
+        /// treating a fix from before ENTER as stale.
+        requestFreshFix: (() -> Unit)? = null,
     ) {
         val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
         val currentObs = FixObservation(
@@ -353,6 +388,12 @@ class DwellCheckReceiver : BroadcastReceiver() {
             dense = meta.dense,
             entryReceiptNanos = attempt.entryReceiptNanos,
         )
+        if (requestFreshFix != null && decision.verdict == ArrivalVerdict.FALLBACK &&
+            decision.outcome == DwellOutcome.STALE_FIX && currentObs.elapsedRealtimeNanos <= attempt.entryReceiptNanos) {
+            WalkinLog.w("dwell ${meta.geofenceId}: fix predates ENTER -> fresh fix")
+            requestFreshFix()
+            return
+        }
 
         QualificationObserver.emit(QualificationObserver.Event(QualificationObserver.Stage.DECISION,
             attempt.geofenceId, attempt.token, decision.verdict, decision.outcome))

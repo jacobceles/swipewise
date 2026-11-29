@@ -250,6 +250,76 @@ class WalkinReliabilityR2RegressionTest {
         assertFalse(notifications.postedMetas.single().approximate)
     }
 
+    // Nov 29 field visit: the balanced request returned the 15-60 s old ENTER fix,
+    // which predates ENTER, so the check takes a fresh fix and decides on that.
+    @Test fun `pre-ENTER cached fix asks for a fresh fix and a fresh in-fence fix is a precise alert`() {
+        var postedAtMs = -1L
+        DwellCheckReceiver.notificationPoster = object : NotificationPoster {
+            override fun postDwell(context: Context, meta: MerchantMeta, verifiedAtMillis: Long): Boolean {
+                postedAtMs = SystemClock.elapsedRealtime()
+                return notifications.postDwell(context, meta, verifiedAtMillis)
+            }
+        }
+        val entryFix = fix(ageMillis = 5_000L)
+        val enteredAtMs = SystemClock.elapsedRealtime()
+        val attempt = enter(entryFix)
+        location.highAccuracyFix = { fix() }
+        fire(attempt, Location(entryFix))
+        assertEquals(2, location.callCount)
+        assertEquals(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, location.lastPriority)
+        assertEquals(0L, location.lastMaxUpdateAge)
+        assertEquals(ArrivalPolicy.FIX_BUDGET_MS, location.lastDuration)
+        assertEquals("r2_shop", notifications.postedMetas.single().primary.merchantId)
+        assertFalse(notifications.postedMetas.single().approximate)
+        assertTrue("posted within dwell + one fix budget", postedAtMs - enteredAtMs <= 30_000L + ArrivalPolicy.FIX_BUDGET_MS)
+    }
+
+    @Test fun `pre-ENTER cached fix then a fresh fix outside the fence posts nothing`() {
+        val entryFix = fix(ageMillis = 5_000L)
+        val attempt = enter(entryFix)
+        location.highAccuracyFix = { fix(atLat = lat + 0.003) }
+        fire(attempt, Location(entryFix))
+        assertEquals(2, location.callCount)
+        assertTrue(notifications.postedMetas.isEmpty())
+        assertNull(DwellAlarms.getAttempt(context, fence))
+    }
+
+    @Test fun `pre-ENTER cached fix and no fresh fix within the budget falls back to uncertain advice`() {
+        val entryFix = fix(ageMillis = 5_000L)
+        val attempt = enter(entryFix)
+        location.highAccuracyFix = { null }
+        fire(attempt, Location(entryFix))
+        assertEquals(2, location.callCount)
+        assertEquals("r2_shop", notifications.postedMetas.single().primary.merchantId)
+        assertTrue(notifications.postedMetas.single().approximate)
+    }
+
+    @Test fun `a fresh request returning a fix from before ENTER cannot verify`() {
+        store.write(store.read(fence)!!.copy(dwellSeconds = 10))
+        val cached = fix(ageMillis = 20_000L) // 30 s old at the 10 s check
+        val beforeEntry = fix(ageMillis = 2_000L) // 12 s old at the check: fresh by age, but pre-ENTER
+        val attempt = enter(fix(ageMillis = 5_000L))
+        location.highAccuracyFix = { Location(beforeEntry) }
+        fire(attempt, cached)
+        assertEquals(2, location.callCount)
+        assertTrue(notifications.postedMetas.single().approximate)
+    }
+
+    // Drive-by: the cached in-fence fix from before ENTER alone never yields a precise alert.
+    @Test fun `drive-by pre-ENTER in-fence fix with a moving fresh fix never alerts`() {
+        val entryFix = fix(ageMillis = 5_000L)
+        val attempt = enter(entryFix)
+        location.highAccuracyFix = { fix(atLat = lat + 0.0005, speed = 15f) }
+        fire(attempt, Location(entryFix))
+        assertTrue(notifications.postedMetas.isEmpty())
+        val recheck = DwellAlarms.getAttempt(context, fence)!!
+        assertEquals(AttemptPhase.RECHECK_ARMED, recheck.phase)
+        location.highAccuracyFix = { fix(atLat = lat + 0.004, speed = 15f) }
+        fire(recheck, null)
+        assertTrue(notifications.postedMetas.isEmpty())
+        assertNull(DwellAlarms.getAttempt(context, fence))
+    }
+
     @Test fun `default acquisition cannot verify stale sparse recheck after updates exhaust`() {
         val attempt = enter(null)
         val fetching = DwellAlarms.updatePhase(context, fence, attempt.token, AttemptPhase.FETCHING_INITIAL)!!

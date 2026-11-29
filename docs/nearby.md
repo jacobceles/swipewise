@@ -185,7 +185,10 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
 3. A location request has an eight-second budget and asks for a cached age of at most 15 s;
    the policy still judges each fix by its own age (see **Fix age** below), because the
    balanced provider can return an older fix. The delayed recheck uses higher accuracy. There is no immediate stale-result
-   retry: on the field-tested phone it returned another stale result within milliseconds.
+   retry of the balanced request: on the field-tested phone it returned another stale result within milliseconds.
+   The one exception is a sparse first check whose balanced fix predates ENTER: it takes one
+   fresh high-accuracy fix instead (see **Fix age**), so a precise alert can still arrive at
+   the first check: after the wait plus at most two budgets (balanced, then fresh).
    Overlapping requests with identical bounds share one in-flight SDK request; cancelling
    one consumer cannot cancel another, and the shared fix never counts as two timed samples.
    A consumer joining an in-flight high-accuracy request (within its first eight seconds)
@@ -224,7 +227,7 @@ coordinates excepted).
 
 | Check | Fix accepted for a **precise** alert | Older fix |
 |---|---|---|
-| Sparse first check (balanced request) | ≤ 15 s; or ≤ 120 s and newer than the ENTER receipt, evaluated as if fresh; a fix > 15 s old reporting speed > 2 m/s is rejected | Uncertain advice if eligible (none while driving); this includes a 15–120 s fix from before ENTER, such as the cached ENTER fix |
+| Sparse first check (balanced request) | ≤ 15 s; or ≤ 120 s and newer than the ENTER receipt, evaluated as if fresh; a fix > 15 s old reporting speed > 2 m/s is rejected | A fix > 15 s old from before ENTER (such as the cached ENTER fix) is never used for a precise alert: the check asks for a fresh high-accuracy fix (one 8 s budget) newer than ENTER and decides on that with the normal motion and visit rules; with none, uncertain advice if eligible (none while driving). Any other older fix: uncertain advice if eligible |
 | Sparse next-door check | ≤ 120 s | No alert (a confirmation rechecks once) |
 | Sparse recheck | ≤ 15 s (fresh high-accuracy request) | Uncertain advice if eligible |
 | Any check after an uncertain EXIT | ≤ 15 s and newer than that EXIT | One more recheck, never uncertain advice |

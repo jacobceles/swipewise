@@ -52,7 +52,14 @@ class FakeLocationProvider {
     var holdCallback: Boolean = false
     /** Completes a held current-location request and settles. */
     var heldSuccessCallback: ((Location?) -> Unit)? = null
+    /** When set, high-accuracy requests (current and active updates) see this fix instead of [nextFix]. */
+    var highAccuracyFix: (() -> Location?)? = null
     private var updates: LocationCallback? = null
+
+    private fun fixFor(priority: Int): Location? {
+        val override = highAccuracyFix
+        return if (override != null && priority == Priority.PRIORITY_HIGH_ACCURACY) override() else nextFix
+    }
 
     private val oldCurrent = FreshLocationAcquisition.requestCurrent
     private val oldUpdates = FreshLocationAcquisition.requestUpdates
@@ -70,13 +77,13 @@ class FakeLocationProvider {
                     heldSuccessCallback = { source.trySetResult(it); settle() }
                 }.task
                 shouldFail -> Tasks.forException(failureException)
-                else -> Tasks.forResult(nextFix)
+                else -> Tasks.forResult(fixFor(request.priority))
             }
         }
         // Active updates repeat the device's current fix twice; with no fix they stay silent.
-        FreshLocationAcquisition.requestUpdates = { _, _, callback ->
+        FreshLocationAcquisition.requestUpdates = { _, request, callback ->
             updates = callback
-            nextFix?.let { fix ->
+            fixFor(request.priority)?.let { fix ->
                 repeat(2) {
                     Handler(Looper.getMainLooper()).post {
                         if (updates === callback) callback.onLocationResult(LocationResult.create(listOf(Location(fix))))
