@@ -180,8 +180,10 @@ report IDs, capabilities, generations or content ever reach Dart.
 There is no on-device daily limit. A run sends everything pending, and runs
 happen every 6 hours, on Send now, after a problem report, and as WorkManager
 retries of a failed run (5 attempts in all, with backoff). Abuse is bounded on the
-server: App Check, a per-IP rate limit sized for a full split run, and the
-body, row and stored-byte caps. Content, and reports that were never sent,
+server: App Check, a per-IP rate limit sized for a full split run, the body
+cap, and the stored-byte budget, which also charges a fixed cost per stored
+row. There is no row cap, for alert reports or health checks; the server's
+only count cap is on deletion tombstones for unknown IDs. Content, and reports that were never sent,
 expire 48 hours after capture by the wall clock. Failed deletions and transient
 upload failures (offline, 5xx, 429, no App Check token, `unsupported_version`)
 retry with that same backoff.
