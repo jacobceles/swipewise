@@ -69,7 +69,7 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
   option asserts it about the whole path, and Places' retention is not ours to promise.
 - **Crash data is Analytics**, not App functionality — Google's definition is "diagnose and fix bugs
   or crashes". Location stays App functionality; there the data *is* the feature.
-- **Crash data and Diagnostics are Required, everything else Optional.** Crashlytics and the
+- **Crash data, Diagnostics and Device or other IDs are Required, everything else Optional.** Crashlytics and the
   daily health check have no in-app toggle (the store-alert reports do, but they sit under the
   same Required category). Location
   has a permission the user can decline. The Personal info rows need sign-in; the Financial info
