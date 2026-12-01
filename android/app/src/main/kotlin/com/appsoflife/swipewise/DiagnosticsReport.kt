@@ -12,6 +12,7 @@ internal object DiagnosticsReport {
     enum class LocationPermission { NONE, FOREGROUND_COARSE, FOREGROUND_PRECISE, BACKGROUND_COARSE, BACKGROUND_PRECISE, UNKNOWN }
     enum class Manufacturer { GOOGLE, SAMSUNG, ONEPLUS, OPPO, VIVO, XIAOMI, MOTOROLA, SONY, NOTHING, OTHER, UNKNOWN }
     enum class Context { BASELINE, DENSE, GAS, UNKNOWN }
+    /** BALANCED: the sparse first check, which accepts a cached fix up to 15 s old. Its request is high accuracy since arrival policy 2; the wire name is frozen. */
     enum class VerificationMode { BALANCED, FRESH_REQUIRED, NONE, UNKNOWN }
     enum class EntryQuality { COMPATIBLE, MISSING, INVALID, FUTURE, STALE, COARSE, UNKNOWN }
     enum class Notification { NOT_ATTEMPTED, SUBMITTED, DISABLED, FAILED, UNKNOWN }

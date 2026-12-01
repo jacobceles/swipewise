@@ -218,7 +218,7 @@ class DiagnosticsFeedbackTest {
         val header = DiagnosticsEnvironment.capture(context)
         assertEquals(39, header.appBuild)
         assertEquals(DiagnosticsReport.LocationPermission.FOREGROUND_COARSE, header.capabilities.locationPermission)
-        assertEquals(1, header.arrivalPolicyVersion)
+        assertEquals(2, header.arrivalPolicyVersion)
     }
 
     @Test fun `off racing a one shot claim prevents any post revoke start`() {

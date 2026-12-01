@@ -480,4 +480,22 @@ class ArrivalPolicyTest {
         assertEquals(ArrivalVerdict.RECHECK, age(16, dense = true).verdict)
         assertEquals(ArrivalVerdict.REJECT, age(16, dense = true, recheck = true).verdict)
     }
+
+    /**
+     * With the 15 s sparse wait, a cached fix taken at (or just before) ENTER is at most 15 s
+     * old at the first check: fresh by age, but not a sample taken after the user was seen
+     * entering. Freshness is the fix's timestamp against ENTER, not its age or the request.
+     */
+    @Test
+    fun `a fix fresh by age that does not postdate ENTER cannot verify a sparse arrival`() {
+        val entry = baseNanos - 14_000_000_000L
+        fun at(fixNanos: Long, nextDoor: Boolean = false) = ArrivalPolicy.evaluate(fix(elapsedNanos = fixNanos), null,
+            fence, null, isRecheck = false, isNextDoor = nextDoor, nowElapsedNanos = baseNanos, entryReceiptNanos = entry)
+        assertEquals(ArrivalVerdict.FALLBACK, at(entry).verdict)
+        assertEquals(DwellOutcome.STALE_FIX, at(entry).outcome)
+        assertEquals(ArrivalVerdict.FALLBACK, at(entry - 1_000_000_000L).verdict)
+        assertEquals(ArrivalVerdict.VERIFIED, at(entry + 1L).verdict)
+        // Next-door checks run during a visit; ENTER is not their reference.
+        assertEquals(ArrivalVerdict.VERIFIED, at(entry, nextDoor = true).verdict)
+    }
 }

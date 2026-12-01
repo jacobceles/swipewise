@@ -234,13 +234,15 @@ class SettingsRepository {
       _repo.setSetting(userId, _kNearbyRadiusMi, miles.toString());
 
   /// How long the user must stay at a store before its alert, by kind. Fixed;
-  /// read by `GeofenceManager` for each fence.
+  /// read by `GeofenceManager` for each fence. Indoor 15 s (30 s until 1.0.32:
+  /// alerts landed 30-38 s after ENTER); native mirror:
+  /// `MerchantMeta.DEFAULT_DWELL_SECONDS`.
   static const Map<String, int> defaultDwellSeconds = {
-    'Dining': 30,
-    'Coffee': 30,
-    'Shopping': 30,
-    'Big-box': 30,
-    'Grocery': 30,
+    'Dining': 15,
+    'Coffee': 15,
+    'Shopping': 15,
+    'Big-box': 15,
+    'Grocery': 15,
     'Gas': 10,
   };
 

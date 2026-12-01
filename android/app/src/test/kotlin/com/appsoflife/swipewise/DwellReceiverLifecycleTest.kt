@@ -825,6 +825,16 @@ class DwellReceiverLifecycleTest {
         assertTrue(bootReregisterEnqueued)
     }
 
+    /** Stored fences keep the old build's waits until a registration rewrites them. */
+    @Test
+    fun `app update re-registers fences without ending live attempts`() {
+        val attempt = DwellAlarms.arm(context, testGid, 60)!!
+        BootReceiver().onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+        assertTrue(bootReregisterEnqueued)
+        assertTrue(PendingReregister.isPending(context))
+        assertEquals(attempt.token, DwellAlarms.validateAttempt(context, testGid, attempt.token)?.token)
+    }
+
     @Test
     fun `metadata clear erases stored attempt records and cancels alarms`() {
         val enterLoc = mockLocation(accuracy = 15f)

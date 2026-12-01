@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swipewise/api/reward_category_mapper.dart';
+import 'package:swipewise/api/settings_repository.dart';
 import 'package:swipewise/models/insights.dart';
 import 'package:swipewise/models/reward_category.dart';
 import 'package:swipewise/nearby/geofence_manager.dart';
@@ -70,11 +71,11 @@ void main() {
       dense: dense,
     );
     final sparse = payload(false);
-    expect(sparse.map((m) => m['dwell_seconds']), [30, 10]);
+    expect(sparse.map((m) => m['dwell_seconds']), [15, 10]);
     expect(sparse.every((m) => m['dense'] == false), isTrue);
     final dense = payload(true);
     // Dart passes the user's wait; native GeofencePlugin applies the dense minimum.
-    expect(dense.map((m) => m['dwell_seconds']), [30, 10]);
+    expect(dense.map((m) => m['dwell_seconds']), [15, 10]);
     expect(dense.every((m) => m['dense'] == true), isTrue);
     expect(payload(null).every((m) => !m.containsKey('dense')), isTrue);
   });
@@ -164,8 +165,21 @@ void main() {
     },
   );
 
+  // Play build 45: 30 s indoor waits put alerts 30-38 s after ENTER. 15 s is the
+  // measured middle ground; gas stays 10 s (dense waits are applied natively).
+  test('indoor kinds wait 15 s and gas 10 s', () {
+    expect(SettingsRepository.defaultDwellSeconds, const {
+      'Dining': 15,
+      'Coffee': 15,
+      'Shopping': 15,
+      'Big-box': 15,
+      'Grocery': 15,
+      'Gas': 10,
+    });
+    expect(GeofenceManager.fallbackDwellSeconds, 15);
+  });
+
   test('Big-box stores take the Big-box wait; unknown kinds fall back', () {
-    expect(GeofenceManager.fallbackDwellSeconds, 30);
     const dwell = {'Big-box': 300, 'Shopping': 120};
     expect(dwellSecondsFor('Department Stores', dwell), 300);
     expect(dwellSecondsFor('Wholesale', dwell), 300);
@@ -268,7 +282,7 @@ void main() {
       expect(payload.length, 3);
       for (final fence in payload) {
         expect(fence['radius_m'], 180);
-        expect(fence['dwell_seconds'], 30);
+        expect(fence['dwell_seconds'], 15);
         final options = (fence['options'] as List).cast<Map>();
         expect(options.single['footprint_m'], 80);
         expect(options.single['category_enum'], 'departmentStores');

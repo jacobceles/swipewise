@@ -76,6 +76,8 @@
                      direct-boot), so LOCKED_BOOT_COMPLETED could never be
                      delivered nor acted on. -->
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <!-- Rewrites stored fence waits after an app update. -->
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
             </intent-filter>
         </receiver>
         <receiver

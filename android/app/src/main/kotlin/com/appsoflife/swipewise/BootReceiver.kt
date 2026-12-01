@@ -31,6 +31,15 @@ object DefaultBootWorkScheduler : BootWorkScheduler {
 /// reregister entrypoint, and bail.
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            // An update keeps OS fences and their stored waits; registering rewrites
+            // them with this build's waits instead of waiting for the next app open,
+            // reboot or boundary EXIT. Live attempts are left alone.
+            WalkinLog.w("update: enqueueing re-register")
+            PendingReregister.request(context, 0L, "update")
+            workScheduler.scheduleBootReregister(context)
+            return
+        }
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         WalkinLog.w("boot: restarting activity recognition, enqueueing re-register")
         ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.BOOT)

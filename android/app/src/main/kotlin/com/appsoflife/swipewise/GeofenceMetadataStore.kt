@@ -84,7 +84,8 @@ data class MerchantMeta(
     val isCluster: Boolean get() = options.size > 1
 
     companion object {
-        const val DEFAULT_DWELL_SECONDS = 30
+        /** Mirrors the indoor wait in `settings_repository.dart`. */
+        const val DEFAULT_DWELL_SECONDS = 15
     }
 }
 

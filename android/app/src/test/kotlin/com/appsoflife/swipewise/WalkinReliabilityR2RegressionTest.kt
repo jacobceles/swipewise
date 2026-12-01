@@ -317,6 +317,18 @@ class WalkinReliabilityR2RegressionTest {
         assertFalse(notifications.postedMetas.single().approximate)
     }
 
+    // A high-accuracy request may still hand back a cached fix at once. At the 15 s wait the
+    // fix taken at ENTER is exactly 15 s old (fresh by age) but proves nothing after ENTER.
+    @Test fun `at the 15 s wait a cached fix taken at ENTER cannot verify`() {
+        store.write(store.read(fence)!!.copy(dwellSeconds = 15))
+        val entryFix = fix()
+        val attempt = enter(Location(entryFix))
+        location.highAccuracyFix = { null }
+        fire(attempt, Location(entryFix))
+        assertEquals("asked for a sample newer than ENTER", 2, location.callCount)
+        assertTrue(notifications.postedMetas.single().approximate)
+    }
+
     // Drive-by: the cached in-fence fix from before ENTER alone never yields a precise alert.
     @Test fun `drive-by pre-ENTER in-fence fix with a moving fresh fix never alerts`() {
         val entryFix = fix(ageMillis = 5_000L)

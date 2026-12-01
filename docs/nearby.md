@@ -161,7 +161,8 @@ searches if needed, ranks merchants and calls native `registerSet`.
 - Merchant fences default to 100 m; big-box footprints add 80 m. Resolution measures to the
   estimated footprint edge rather than blindly comparing pins. The cluster uses the shortest
   wait among its stores. Waits are fixed per kind (`SettingsRepository.defaultDwellSeconds`:
-  30 s, Gas 10 s; Department Stores/Wholesale take the Big-box entry); there is no user setting.
+  15 s, Gas 10 s; Department Stores/Wholesale take the Big-box entry); there is no user setting.
+  An app update re-registers, so fences stored by an older build pick up the current waits.
 - A boundary tripwire is clamped to 300 m–10 km. The minimum is for practical geofencing,
   **not a claim of 300 m search completeness**. Coverage is checked at the rounded boundary
   centre and against the merchant cap. Inadequate coverage explicitly leaves recovery owed.
@@ -194,7 +195,7 @@ register an empty merchant set **with a current boundary**, avoiding a stranded 
 [`DwellAlarms.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/DwellAlarms.kt)
 and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
 
-1. ENTER arms the fence's dwell (30 s; 10 s for gas; at least 150 s when dense). Android
+1. ENTER arms the fence's dwell (15 s; 10 s for gas; at least 150 s when dense). Android
    detection/delivery may be later than the physical arrival. A repeated ENTER preserves the
    token/deadline, including while a location request is in flight. A fresh ENTER location
    may seed a baseline observation.
@@ -204,13 +205,15 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    evidence before posting. Tokens, phase, account epoch, metadata
    revision, boot count and in-flight process ownership guard late callbacks and retries.
    Replayed initial intents cannot trigger a recheck early. An overdue episode is discarded.
-3. A location request has an eight-second budget and asks for a cached age of at most 15 s;
-   the policy still judges each fix by its own age (see **Fix age** below), because the
-   balanced provider can return an older fix. The delayed recheck uses higher accuracy. There is no immediate stale-result
-   retry of the balanced request: on the field-tested phone it returned another stale result within milliseconds.
-   The one exception is a sparse first check whose balanced fix predates ENTER: it takes one
-   fresh high-accuracy fix instead (see **Fix age**), so a precise alert can still arrive at
-   the first check: after the wait plus at most two budgets (balanced, then fresh).
+3. A location request has an eight-second budget. The sparse first check asks high accuracy
+   with a cached age of at most 15 s (balanced power found no new sample within the budget in
+   about a third of field checks); the policy still judges each fix by its own time (see
+   **Fix age** below), because the provider can return a cached or older fix at once. Rechecks
+   and other fresh checks ask high accuracy with zero cached age. There is no immediate
+   stale-result retry of the first request: on the field-tested phone it returned another stale
+   result within milliseconds. The one exception is a sparse first check whose fix predates
+   ENTER: it takes one fresh high-accuracy fix instead (see **Fix age**), so a precise alert can
+   still arrive at the first check: after the wait plus at most two budgets (first, then fresh).
    Overlapping requests with identical bounds share one in-flight SDK request; cancelling
    one consumer cannot cancel another, and the shared fix never counts as two timed samples.
    A consumer joining an in-flight high-accuracy request (within its first eight seconds)
@@ -249,7 +252,7 @@ coordinates excepted).
 
 | Check | Fix accepted for a **precise** alert | Older fix |
 |---|---|---|
-| Sparse first check (balanced request) | ≤ 15 s; or ≤ 120 s and newer than the ENTER receipt, evaluated as if fresh; a fix > 15 s old reporting speed > 2 m/s is rejected | A fix > 15 s old from before ENTER (such as the cached ENTER fix) is never used for a precise alert: the check asks for a fresh high-accuracy fix (one 8 s budget) newer than ENTER and decides on that with the normal motion and visit rules; with none, uncertain advice if eligible (none while driving). Any other older fix: uncertain advice if eligible |
+| Sparse first check (high-accuracy request, cached age ≤ 15 s) | Newer than the ENTER receipt and ≤ 120 s, evaluated as if fresh; a fix > 15 s old reporting speed > 2 m/s is rejected | A fix not newer than ENTER (such as the cached ENTER fix, which a 15 s wait leaves at most 15 s old) is never used for a precise alert, whatever its age: the check asks for a fresh high-accuracy fix (one 8 s budget) newer than ENTER and decides on that with the normal motion and visit rules; with none, uncertain advice if eligible (none while driving). Any other older fix: uncertain advice if eligible |
 | Sparse next-door check | ≤ 120 s | No alert (a confirmation rechecks once) |
 | Sparse recheck | ≤ 15 s (fresh high-accuracy request) | Uncertain advice if eligible |
 | Any check after an uncertain EXIT | ≤ 15 s and newer than that EXIT | One more recheck, never uncertain advice |
@@ -267,7 +270,7 @@ second sample. `TimingCouplingTest` pins these numbers.
 out, stale as above, or coarse on the recheck). It is never used on dense fences, on
 next-door checks or while known to be driving, and it needs support: a fix at most 60 s
 old when an ENTER delivered it (or a later fresh in-fence fix), accuracy ≤ 75 m, compatible
-with the fence, and at most 120 s old when the advice is posted, with no motion since. With the 30 s default wait this covers the
+with the fence, and at most 120 s old when the advice is posted, with no motion since. With the 15 s default wait this covers the
 first check; a long wait or a recheck can outlive the support, which then ends the attempt
 without an alert.
 
