@@ -145,7 +145,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             }
         }
 
-        // The balanced fix predates ENTER, so it cannot verify this arrival: decide on a
+        // The first check's fix predates ENTER, so it cannot verify this arrival: decide on a
         // fresh high-accuracy fix taken after ENTER, or fall back as a stale fix would.
         fun freshAfterEntry() {
             val startNanos = SystemClock.elapsedRealtimeNanos()
@@ -252,9 +252,12 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 }
                 return
             }
+            // High accuracy so the 8 s budget can produce a new sample: balanced power timed
+            // out in 25 of 67 field acquisitions (Play build 45). It may still return a cached
+            // fix at once; ArrivalPolicy judges that fix by its own time against ENTER.
             DefaultLocationProvider.getCurrentLocation(
                 context = context,
-                priority = Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                priority = Priority.PRIORITY_HIGH_ACCURACY,
                 durationMillis = ArrivalPolicy.FIX_BUDGET_MS,
                 maxUpdateAgeMillis = ArrivalPolicy.MAX_FIX_AGE_MS,
                 cancellationToken = cts.token,
@@ -296,7 +299,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         meta: MerchantMeta,
         fix: Location,
         attempt: DwellAttempt,
-        /// Non-null only for the balanced first check: asks for a fresh fix instead of
+        /// Non-null only for the sparse first check: asks for a fresh fix instead of
         /// treating a fix from before ENTER as stale.
         requestFreshFix: (() -> Unit)? = null,
     ) {

@@ -305,6 +305,18 @@ class WalkinReliabilityR2RegressionTest {
         assertTrue(notifications.postedMetas.single().approximate)
     }
 
+    // Play build 45: the balanced first-check request found no new sample within its
+    // 8 s budget in 25 of 67 acquisitions, downgrading alerts to uncertain advice.
+    @Test fun `sparse first check asks for a new high accuracy sample within one budget`() {
+        val attempt = enterAndWaitDwell(null)
+        fire(attempt, fix())
+        assertEquals(1, location.callCount)
+        assertEquals(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, location.lastPriority)
+        assertEquals(ArrivalPolicy.FIX_BUDGET_MS, location.lastDuration)
+        assertEquals(ArrivalPolicy.MAX_FIX_AGE_MS, location.lastMaxUpdateAge)
+        assertFalse(notifications.postedMetas.single().approximate)
+    }
+
     // Drive-by: the cached in-fence fix from before ENTER alone never yields a precise alert.
     @Test fun `drive-by pre-ENTER in-fence fix with a moving fresh fix never alerts`() {
         val entryFix = fix(ageMillis = 5_000L)

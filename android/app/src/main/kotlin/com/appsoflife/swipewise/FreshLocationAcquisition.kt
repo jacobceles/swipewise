@@ -33,7 +33,7 @@ internal data class AcquisitionResult(
 /**
  * The receiver and all fused callbacks are serialized on the main looper.
  * [requestCurrent], [requestUpdates] and [removeUpdates] are the only location
- * seam: DefaultLocationProvider's shared balanced request also calls
+ * seam: DefaultLocationProvider's shared first-check request also calls
  * [requestCurrent], so tests replace only the fused SDK, never decision code.
  */
 internal object FreshLocationAcquisition {

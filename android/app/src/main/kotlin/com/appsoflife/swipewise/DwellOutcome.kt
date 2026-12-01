@@ -11,7 +11,7 @@ enum class DwellOutcome(val wire: String) {
     NO_META("no_meta"),
 
     /// The verification fix put the user outside the fence. The prime suspect for
-    /// eaten visits: the fix is BALANCED-power and taken indoors, and rural fences
+    /// eaten visits: the fix is taken indoors, and rural fences
     /// often sit on a business's registered address rather than its storefront.
     OUTSIDE_FENCE("outside_fence"),
 
