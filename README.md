@@ -93,7 +93,7 @@ What leaves your phone, and what doesn't:
   [docs/nearby.md](docs/nearby.md#daily-health-check).
 - **Location.** Foreign-travel checks use offline US/Canada country polygons where confident;
   uncertain locations may send precise coordinates to the OS geocoder. Nearby-store searches
-  send a location rounded to about 110 m through our service to Google Places.
+  send a location rounded to about 11 m through our service to Google Places.
 - **Assets and fonts.** Card art may load from issuer CDNs or our catalog service and be cached; fonts (Inter and
   JetBrains Mono) load via Google Fonts at runtime.
 

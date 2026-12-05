@@ -18,7 +18,7 @@ Privacy isn't a promise. It's the architecture:
 • No bank connection in the free app. SwipeWise never asks for your bank login, card numbers, or transactions to recommend the right card.
 • Local wallet. Your wallet and rewards data are stored on your phone; enabling backup uploads your wallet and preferences, not your transactions.
 • No tracking, no ads. SwipeWise doesn't track which cards you view, which notifications fire, or what you tap. There is no advertising. Diagnostic and crash reports via Firebase Crashlytics carry an anonymous install ID and session starts with stack traces and device model — no wallet or location data is ever attached.
-• Location. Nearby searches send a location rounded to ~110 m through our service to Google Places. Travel mode may send precise coordinates to the OS geocoder; updated builds first check offline US/Canada country polygons. Nearby caches and arrival diagnostics stay on your phone, not in crash reports.
+• Location. Nearby searches send a location rounded to ~11 m through our service to Google Places. Travel mode may send precise coordinates to the OS geocoder; updated builds first check offline US/Canada country polygons. Nearby caches stay on your phone. Optional store-alert reports and a daily alert health check carry no account, store names or location.
 • Fonts and card art. Card art may load via issuer CDNs or our catalog service and be cached; fonts load via Google Fonts.
 
 OPEN SOURCE

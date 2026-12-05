@@ -61,8 +61,8 @@ Everything else **No**. Nothing is **Ephemeral**.
 "Collected" means *transmitted off the device* — to us or to anyone else. It does not mean stored:
 everything in `swipewise.db` stays on the phone unless the user signs in and switches backup on.
 
-- **Precise, not Approximate** — the coordinate is rounded to ~110 m, but Google's "approximate"
-  means an area of ≥3 km². 110 m is ~0.04 km², and the app requests `ACCESS_FINE_LOCATION`.
+- **Precise, not Approximate** — the coordinate is rounded to ~11 m, and Google's "approximate"
+  means an area of ≥3 km², and the app requests `ACCESS_FINE_LOCATION`.
 - **Only location is Shared.** Sharing means transfer to a third party; Google Places is one.
   Firebase and Cloudflare process on our behalf, which is collection, not sharing.
 - **Nothing is Ephemeral.** Our own service holds location in memory and stores nothing, but that
@@ -186,8 +186,8 @@ when the user opens it and pulls to refresh.
 
 > Detection runs on the device. SwipeWise registers native Android geofences for nearby stores
 > and the operating system performs the dwell detection; the app is woken only when an arrival
-> fires. To find which stores are nearby, a latitude/longitude rounded to three decimal places
-> (~110 m) is sent to a stateless SwipeWise lookup service, which forwards it to the Google
+> fires. To find which stores are nearby, a latitude/longitude rounded to four decimal places
+> (~11 m) is sent to a stateless SwipeWise lookup service, which forwards it to the Google
 > Places API and returns the results; that service exists so the Google API key is held on a
 > server rather than inside the app, and it stores and logs nothing it receives. No location
 > history is retained anywhere: the only position stored at rest is a single row on the device
