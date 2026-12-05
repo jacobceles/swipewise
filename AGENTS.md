@@ -78,6 +78,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 * `context_search` (CCE) is the preferred way to explore code, but it's a guideline, not a hard rule — when you need a file's exact or whole content, just `Read` it. Use judgment; don't fight the tool.
 * Search with `rg` (ripgrep); use `ast-grep` (`sg`) for structural / AST-aware search and refactors. Pull up-to-date docs for any GitHub repo from the `gitmcp` MCP instead of guessing APIs.
 * Before committing, run `./.claude/quality-check.sh` — the auto-detected lint/analyze gate.
+* Local notes in `analysis/` (git-ignored): before editing `analysis/WALKIN.md`, read and follow the editing rules at its top. Keep it to decisions, open issues, rules, traps and one-line field history; no status tables, change logs, exports, logs or new evaluation files.
 
 ## 6. Subagent Orchestration & Worktree Workflow
 
