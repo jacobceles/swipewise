@@ -86,6 +86,23 @@ class RecoverySchedulingTest {
         assertEquals(2, calls)
     }
 
+    @Test fun `alerts off - resume does not subscribe activity recognition`() {
+        org.robolectric.Shadows.shadowOf(context as android.app.Application)
+            .grantPermissions("android.permission.ACTIVITY_RECOGNITION")
+        var calls = 0
+        ActivitySubscriber.requestUpdates = { _, _, _ ->
+            calls++
+            com.google.android.gms.tasks.Tasks.forResult<Void>(null)
+        }
+        GeofenceMetadataStore(context).clear() // unregisterAll / sign-out leave no boundary.
+        ActivitySubscriber.startIfAlertsOn(context)
+        assertEquals(0, calls)
+
+        GeofenceMetadataStore(context).writeBoundary(40.50, -74.85, 1000f)
+        ActivitySubscriber.startIfAlertsOn(context)
+        assertEquals(1, calls)
+    }
+
     @Test fun `denied activity permission never calls the SDK`() {
         org.robolectric.Shadows.shadowOf(context as android.app.Application)
             .denyPermissions("android.permission.ACTIVITY_RECOGNITION")
@@ -117,6 +134,7 @@ class RecoverySchedulingTest {
         store.writeBoundary(40.50, -74.85, 1000f)
 
         FootReregister.mark(context, SystemClock.elapsedRealtime())
+        SystemClock.sleep(FootReregister.BYPASS_MIN_MS)
         assertTrue(FootReregister.remaining(context) > 0L)
 
         val baseNanos = 100_000_000_000L
@@ -146,5 +164,87 @@ class RecoverySchedulingTest {
         assertEquals("post_drive", PendingReregister.reason(context))
         assertTrue(PendingReregister.isPending(context))
         assertEquals(1, enqueued)
+    }
+
+    private fun vehicle(transition: Int, nanos: Long) = com.google.android.gms.location.ActivityTransitionEvent(
+        com.google.android.gms.location.DetectedActivity.IN_VEHICLE, transition, nanos)
+
+    private fun drivingWithFences() {
+        GeofenceMetadataStore(context).writeBoundary(40.50, -74.85, 1000f)
+        ActivityState.set(context, com.google.android.gms.location.DetectedActivity.IN_VEHICLE,
+            com.google.android.gms.location.ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+            SystemClock.elapsedRealtimeNanos() - 600_000_000_000L, System.currentTimeMillis())
+    }
+
+    @Test fun `IN_VEHICLE EXIT alone triggers re-registration`() {
+        drivingWithFences()
+        val now = SystemClock.elapsedRealtimeNanos()
+        ActivityTransitionReceiver().handleTransitions(context,
+            listOf(vehicle(com.google.android.gms.location.ActivityTransition.ACTIVITY_TRANSITION_EXIT, now - 1_000_000_000L)), now)
+
+        assertEquals(1, enqueued)
+        assertEquals("post_drive", PendingReregister.reason(context))
+    }
+
+    @Test fun `highway IN_VEHICLE EXIT flaps enqueue at most once a minute`() {
+        drivingWithFences()
+        val exit = com.google.android.gms.location.ActivityTransition.ACTIVITY_TRANSITION_EXIT
+        val enter = com.google.android.gms.location.ActivityTransition.ACTIVITY_TRANSITION_ENTER
+        fun flap(transition: Int) {
+            SystemClock.sleep(10_000L)
+            val now = SystemClock.elapsedRealtimeNanos()
+            ActivityTransitionReceiver().handleTransitions(context, listOf(vehicle(transition, now - 1L)), now)
+        }
+        flap(exit)
+        flap(enter)
+        flap(exit)
+        flap(enter)
+        flap(exit)
+        assertEquals("Flaps within 60 s of the last run must not search again", 1, enqueued)
+        SystemClock.sleep(FootReregister.BYPASS_MIN_MS)
+        flap(enter)
+        flap(exit)
+        assertEquals(2, enqueued)
+    }
+
+    @Test fun `settle does not run a coverage refresh before its backoff is due`() {
+        val generation = PendingReregister.request(context, 0L, "coverage")
+        PendingReregister.retryLater(context, "coverage", generation)
+        SystemClock.sleep(FootReregister.COOLDOWN_MS - 1_000L)
+        val now = SystemClock.elapsedRealtimeNanos()
+        ActivityTransitionReceiver().handleTransitions(context, listOf(com.google.android.gms.location.ActivityTransitionEvent(
+            com.google.android.gms.location.DetectedActivity.WALKING,
+            com.google.android.gms.location.ActivityTransition.ACTIVITY_TRANSITION_ENTER, now - 1L)), now)
+        assertEquals(0, enqueued)
+    }
+
+    /// Advances the backoff twice so the next retry would wait 60 min unless reset.
+    private fun backedOff(): Long {
+        repeat(2) { PendingReregister.retryLater(context, "coverage", PendingReregister.generation(context)) }
+        return PendingReregister.generation(context)
+    }
+
+    private fun assertBackoffReset() {
+        PendingReregister.retryLater(context, "coverage", PendingReregister.generation(context))
+        assertEquals(SystemClock.elapsedRealtime() + FootReregister.COOLDOWN_MS, PendingReregister.due(context))
+    }
+
+    @Test fun `settling after a drive resets the coverage backoff`() {
+        backedOff()
+        drivingWithFences()
+        val now = SystemClock.elapsedRealtimeNanos()
+        ActivityTransitionReceiver().handleTransitions(context,
+            listOf(vehicle(com.google.android.gms.location.ActivityTransition.ACTIVITY_TRANSITION_EXIT, now - 1L)), now)
+        assertBackoffReset()
+    }
+
+    @Test fun `boundary EXIT resets the coverage backoff`() {
+        backedOff()
+        val exit = Intent().putExtra("com.google.android.location.intent.extra.transition",
+            com.google.android.gms.location.Geofence.GEOFENCE_TRANSITION_EXIT)
+            .putExtra("com.google.android.location.intent.extra.geofence_list", ArrayList<ByteArray>())
+        assertNotNull(com.google.android.gms.location.GeofencingEvent.fromIntent(exit))
+        BoundaryGeofenceReceiver().onReceive(context, exit)
+        assertBackoffReset()
     }
 }

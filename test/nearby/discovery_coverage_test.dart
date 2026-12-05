@@ -101,7 +101,7 @@ void main() {
   );
   test('footprints per cell are bounded', () async {
     final cache = TileCache();
-    for (var i = 0; i < 12; i++) {
+    for (var i = 0; i < TileCache.maxFootprintsPerCell + 4; i++) {
       await cache.write(
         lat: 40,
         lng: -100,
@@ -114,6 +114,78 @@ void main() {
       hasLength(TileCache.maxFootprintsPerCell),
     );
   });
+  test('cached stores are ordered from the real position', () async {
+    final cache = TileCache();
+    NearbyMerchant at(String id, double lat) =>
+        NearbyMerchant(id: id, name: id, lat: lat, lng: -100, distanceMi: 0);
+    await cache.write(
+      lat: 40,
+      lng: -100,
+      result: NearbySearchResult(
+        centerLat: 40,
+        centerLng: -100,
+        coveredM: 1000,
+        merchants: [at('a', 39.99998), at('b', 40.00008)],
+      ),
+    );
+    // 4.4 m from b and 6.7 m from a; the rounded point (40.0000) is nearer a.
+    final read = (await cache.read(lat: 40.00004, lng: -100))!;
+    expect(read.merchants.map((m) => m.id), ['b', 'a']);
+    expect(
+      read.merchants.first.distanceMi * 1609.34,
+      closeTo(distanceMeters(40.00004, -100, 40.00008, -100), 0.01),
+    );
+  });
+  test('degraded reuse matches the search point at four decimals', () async {
+    final cache = TileCache();
+    await cache.write(
+      lat: 40.0001,
+      lng: -100,
+      result: area('one', 40.0001, coverage: 42),
+    );
+    expect(
+      await cache.read(lat: 40.00012, lng: -100, allowDegraded: true),
+      isNotNull,
+    );
+    expect(
+      await cache.read(lat: 40.0002, lng: -100, allowDegraded: true),
+      isNull,
+    );
+  });
+  test(
+    'walking a city block keeps every footprint within the boundary',
+    () async {
+      // Worst case: a saturated (42 m) search at every four-decimal point while
+      // walking east along a ~280 m block, the finer longitude axis (~8.5 m per
+      // step at 40°), all in one cell. Every footprint centred within the 150 m
+      // re-registration boundary of the walker must survive eviction.
+      const boundaryM = 150.0;
+      final cache = TileCache();
+      for (var step = 0; step <= 33; step++) {
+        final lng = double.parse((-100 + step * 0.0001).toStringAsFixed(4));
+        await cache.write(
+          lat: 40,
+          lng: lng,
+          result: NearbySearchResult(
+            centerLat: 40,
+            centerLng: lng,
+            coveredM: 42,
+            merchants: const [],
+          ),
+        );
+        final kept = {
+          for (final r in await db.query('merchant_search_cache'))
+            r['center_lng'] as double,
+        };
+        for (var back = 0; back <= step; back++) {
+          final past = double.parse((-100 + back * 0.0001).toStringAsFixed(4));
+          if (distanceMeters(40, lng, 40, past) <= boundaryM) {
+            expect(kept, contains(past), reason: 'step $step lost $back');
+          }
+        }
+      }
+    },
+  );
   test(
     'v21 upgrade creates cache without clearing wallet or user choices',
     () async {
@@ -194,6 +266,114 @@ void main() {
     );
   }
 
+  test(
+    'two saturated batches: both refined breadth-first, smallest coverage first, halves in parallel',
+    () async {
+      final requests = <List<String>>[];
+      var inFlight = 0, maxRefineInFlight = 0;
+      String? marker;
+      final provider = GooglePlacesProvider(
+        proxyUrl: 'https://example.invalid/places/nearby',
+        client: MockClient((request) async {
+          final body = jsonDecode(request.body) as Map;
+          final types = (body['includedTypes'] as List).cast<String>();
+          final center = body['locationRestriction']['circle']['center'] as Map;
+          final call = requests.length;
+          requests.add(types);
+          // The second base batch's first type: its subsets cover least.
+          if (requests.length == 2) marker = types.first;
+          inFlight++;
+          if (requests.length > 2) {
+            maxRefineInFlight = inFlight > maxRefineInFlight
+                ? inFlight
+                : maxRefineInFlight;
+          }
+          await Future<void>.delayed(Duration.zero);
+          inFlight--;
+          final step = types.contains(marker) ? 0.000002 : 0.00001;
+          return http.Response(
+            jsonEncode({
+              'places': [
+                for (var i = 0; i < 20; i++)
+                  {
+                    'id': '$call-$i',
+                    'displayName': {'text': 'Store'},
+                    'location': {
+                      'latitude': (center['latitude'] as num) + i * step,
+                      'longitude': center['longitude'],
+                    },
+                  },
+              ],
+            }),
+            200,
+          );
+        }),
+      );
+      final result = await provider.nearbyCovered(
+        lat: 40,
+        lng: -100,
+        radiusMi: 1,
+      );
+      expect(
+        requests,
+        hasLength(2 + GooglePlacesProvider.maxRefinementRequests),
+      );
+      final base = requests.sublist(0, 2);
+      final extra = requests.sublist(2);
+      bool within(List<String> sub, List<String> of) => sub.every(of.contains);
+      // Breadth-first: both base batches are split before any half is.
+      expect(within(extra[0], base[1]) && within(extra[1], base[1]), isTrue);
+      expect(within(extra[2], base[0]) && within(extra[3], base[0]), isTrue);
+      // Then the half with the least coverage is split.
+      final narrowest = extra[0].contains(marker) ? extra[0] : extra[1];
+      expect(
+        within(extra[4], narrowest) && within(extra[5], narrowest),
+        isTrue,
+      );
+      expect(maxRefineInFlight, 2);
+      expect(result.partial, isFalse);
+      expect(result.coveredM, lessThan(300));
+    },
+  );
+
+  test('lookups and refinements are rounded to four decimals', () async {
+    final centers = <Map>[];
+    final provider = GooglePlacesProvider(
+      proxyUrl: 'https://example.invalid/places/nearby',
+      client: MockClient((request) async {
+        centers.add(
+          (jsonDecode(request.body)
+                  as Map)['locationRestriction']['circle']['center']
+              as Map,
+        );
+        return http.Response(
+          jsonEncode({
+            'places': [
+              for (var i = 0; i < 20; i++)
+                {
+                  'id': '${centers.length}-$i',
+                  'displayName': {'text': 'Store'},
+                  'location': {'latitude': 40.1234, 'longitude': -100.1235},
+                },
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+    final result = await provider.nearbyCovered(
+      lat: 40.12344,
+      lng: -100.12346,
+      radiusMi: 1,
+    );
+    for (final c in centers) {
+      expect(c['latitude'], 40.1234);
+      expect(c['longitude'], -100.1235);
+    }
+    expect(result.centerLat, 40.1234);
+    expect(result.centerLng, -100.1235);
+  });
+
   test('partial batch failure cannot claim complete coverage', () async {
     var calls = 0;
     final provider = GooglePlacesProvider(
@@ -225,7 +405,13 @@ void main() {
     expect(result.coveredM, 0);
   });
 
-  for (final kind in ['dense', 'partial-empty', 'complete-empty', 'capped']) {
+  for (final kind in [
+    'dense',
+    'partial',
+    'partial-empty',
+    'complete-empty',
+    'capped',
+  ]) {
     test('$kind registration preserves explicit recovery contract', () async {
       await db.insert('users', {'id': 'u', 'identifier': 'User'});
       await db.insert('cards', {
@@ -245,6 +431,8 @@ void main() {
             if (call.method == 'accountEpoch') return 7;
             if (call.method == 'recoveryGeneration') return 11;
             if (call.method == 'requestRefresh') {
+              // Native replaces this run's placeholder due with the backoff.
+              expect((call.arguments as Map)['recovery_generation'], 11);
               refreshes++;
               return null;
             }
@@ -277,7 +465,10 @@ void main() {
         expect(refreshes, 1);
       } else {
         expect(registrations.single['recovery_generation'], 11);
-        if (kind != 'capped') expect(refreshes, kind == 'dense' ? 1 : 0);
+        // Only a partial or failed search asks for a refresh: small honest
+        // coverage in a dense area is not a reason to search again (no loop).
+        expect(refreshes, kind == 'partial' ? 1 : 0);
+        expect(registrations.single['needs_refresh'], kind == 'partial');
         if (kind == 'complete-empty') {
           expect(registrations.single['zones'], isEmpty);
         }
@@ -304,11 +495,12 @@ void main() {
             .reduce((a, b) => a > b ? a : b);
         expect(
           boundary['radius_m'],
-          (farthest - shift).clamp(300, 10000).round(),
+          (farthest - shift).clamp(150, 10000).round(),
         );
-        if (farthest - shift < 300) expect(refreshes, 1);
       }
       if (kind == 'dense') {
+        final boundary = registrations.single['boundary'] as Map;
+        expect(boundary['radius_m'], 150);
         expect(await run(), isTrue);
         expect(
           search.calls,
@@ -330,10 +522,69 @@ void main() {
           options.any((o) => (o as Map)['merchant_id'] == 'place-40.002'),
           isTrue,
         );
-        expect(refreshes, 3);
+        expect(refreshes, 0);
       }
     });
   }
+
+  test(
+    'walking 200 m in a saturated dense area leaves the 4-decimal boundary',
+    () async {
+      await db.insert('users', {'id': 'u', 'identifier': 'User'});
+      await db.insert('cards', {
+        'id': 'c',
+        'user_id': 'u',
+        'name': 'Card',
+        'source': 'manual',
+      });
+      final location = _MovingLocation()..lat = 40.00012345;
+      final registrations = <Map<Object?, Object?>>[];
+      const channel = MethodChannel('com.appsoflife/geofence');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'accountEpoch') return 7;
+            if (call.method == 'recoveryGeneration') return 11;
+            if (call.method == 'registerSet') {
+              registrations.add(call.arguments as Map<Object?, Object?>);
+              return 1;
+            }
+            return null;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+      final manager = GeofenceManager(
+        cache: TileCache(),
+        search: _AreaSearch('dense'),
+        location: location,
+        repo: DataRepository(),
+      );
+      expect(
+        await manager.ensureRegistered(
+          userId: 'u',
+          enabled: true,
+          radiusMi: 1,
+          trigger: 'background',
+        ),
+        isTrue,
+      );
+      final boundary = registrations.single['boundary'] as Map;
+      expect(boundary['lat'], 40.0001);
+      expect(boundary['lng'], -100.0);
+      // 200 m north of where the fences were registered.
+      final walked = location.lat + 200 / 111320;
+      expect(
+        distanceMeters(
+          boundary['lat'] as double,
+          boundary['lng'] as double,
+          walked,
+          -100,
+        ),
+        greaterThan(boundary['radius_m'] as int),
+      );
+    },
+  );
 
   test(
     'cached registration does not requestRefresh when coverage >= boundary radius',
@@ -410,47 +661,6 @@ void main() {
       );
     },
   );
-
-  test(
-    'dense cache hit uses coarse coordinates to stabilize merchant ordering across GPS jitter',
-    () async {
-      final cache = TileCache();
-      final merchants = [
-        for (var i = 0; i < 60; i++)
-          NearbyMerchant(
-            id: 'm_$i',
-            name: 'Merchant $i',
-            lat: 40.0 + (i * 0.00005),
-            lng: -100.0,
-            distanceMi: 0,
-          ),
-      ];
-      await cache.write(
-        lat: 40.0,
-        lng: -100.0,
-        result: NearbySearchResult(
-          centerLat: 40.0,
-          centerLng: -100.0,
-          coveredM: 1000,
-          merchants: merchants,
-        ),
-      );
-
-      final readJitter1 = await cache.read(lat: 40.0001, lng: -100.0001);
-      final readJitter2 = await cache.read(lat: 40.0004, lng: -100.0004);
-      expect(readJitter1, isNotNull);
-      expect(readJitter2, isNotNull);
-
-      final order1 = readJitter1!.merchants.map((m) => m.id).toList();
-      final order2 = readJitter2!.merchants.map((m) => m.id).toList();
-      expect(order1, equals(order2));
-
-      final readNewCoarse = await cache.read(lat: 40.002, lng: -100.0);
-      expect(readNewCoarse, isNotNull);
-      final orderNewCoarse = readNewCoarse!.merchants.map((m) => m.id).toList();
-      expect(orderNewCoarse, isNot(equals(order1)));
-    },
-  );
 }
 
 class _MovingLocation extends LocationService {
@@ -478,8 +688,8 @@ class _AreaSearch extends MerchantSearchProvider {
     return NearbySearchResult(
       centerLat: lat,
       centerLng: lng,
-      coveredM: kind == 'dense' ? 42 : 1000,
-      partial: kind == 'partial-empty',
+      coveredM: kind == 'dense' ? 42 : (kind == 'partial' ? 0 : 1000),
+      partial: kind == 'partial-empty' || kind == 'partial',
       merchants: kind == 'capped'
           ? [
               for (var y = -4; y < 4; y++)
@@ -500,7 +710,7 @@ class _AreaSearch extends MerchantSearchProvider {
                         1609.34,
                   ),
             ]
-          : kind == 'dense'
+          : kind == 'dense' || kind == 'partial'
           ? [
               NearbyMerchant(
                 id: 'place-$lat',

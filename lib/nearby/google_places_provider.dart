@@ -43,8 +43,8 @@ class PlacesUpstreamError implements Exception {
 ///   - `places.businessStatus` — free
 ///
 /// Distance is computed client-side via Haversine — the API doesn't return it.
-/// Privacy coarsening: lat/lng sent to the API is rounded to 3 decimal places
-/// (~110 m).
+/// Privacy coarsening: lat/lng sent to the API is rounded to 4 decimal places
+/// (~11 m).
 ///
 /// Circuit breaker state lives in SQLite (`api_circuit_breakers` table,
 /// shared between isolates) so the foreground UI and the background geofence
@@ -140,9 +140,9 @@ class GooglePlacesProvider extends MerchantSearchProvider {
     Set<String>? rootIds,
   }) async {
     final radiusM = (radiusMi * 1609.34).clamp(0, 50000).toDouble();
-    // Privacy: coarsen to 3 decimal places (~110 m).
-    final coarseLat = double.parse(lat.toStringAsFixed(3));
-    final coarseLng = double.parse(lng.toStringAsFixed(3));
+    // Privacy: coarsen to 4 decimal places (~11 m).
+    final coarseLat = double.parse(lat.toStringAsFixed(4));
+    final coarseLng = double.parse(lng.toStringAsFixed(4));
 
     final effectiveRootIds = (rootIds == null || rootIds.isEmpty)
         ? defaultEnabledPlaceRootIds
@@ -216,54 +216,62 @@ class GooglePlacesProvider extends MerchantSearchProvider {
     }
 
     final targetM = 300 + distanceMeters(lat, lng, coarseLat, coarseLng);
-    var partial = outcomes.any((o) => o.error != null);
+    final partial = outcomes.any((o) => o.error != null);
     var extra = 0;
     final known = outcomes.expand((o) => o.merchants).toList();
-    final typeBudget = maxRefinementRequests - math.min(2, batches.length);
-    Future<({List<NearbyMerchant> merchants, double coveredM})> fetchExtra(
-      List<String> subset,
-    ) {
-      extra++;
-      return _fetchBatch(
-        coarseLat: coarseLat,
-        coarseLng: coarseLng,
-        radiusM: radiusM,
-        originLat: lat,
-        originLng: lng,
-        types: subset,
-      );
-    }
-
-    Future<double> refine(List<String> subset, double coverage) async {
-      if (coverage >= targetM || subset.length < 2 || extra + 2 > typeBudget) {
-        return coverage;
-      }
-      final middle = subset.length ~/ 2;
-      final halves = [subset.sublist(0, middle), subset.sublist(middle)];
-      final covered = <double>[];
-      for (final half in halves) {
-        try {
-          final r = await fetchExtra(half);
-          known.addAll(r.merchants);
-          covered.add(r.coveredM);
-        } catch (_) {
-          covered.add(coverage); // Parent still proves this smaller circle.
-        }
-      }
-      for (var i = 0; i < halves.length; i++) {
-        covered[i] = await refine(halves[i], covered[i]);
-      }
-      return covered.reduce(math.min);
-    }
-
+    // Saturated type sets are split into halves breadth-first, so every base
+    // batch is refined before any half is; within a level the smallest
+    // coverage goes first, as it bounds the result.
+    var level = [
+      for (var i = 0; i < outcomes.length; i++)
+        if (outcomes[i].error == null)
+          (types: batches[i], coveredM: outcomes[i].coveredM),
+    ];
     final coverage = <double>[];
-    for (var i = 0; i < outcomes.length; i++) {
-      coverage.add(
-        outcomes[i].error != null
-            ? 0
-            : await refine(batches[i], outcomes[i].coveredM),
-      );
+    while (level.isNotEmpty) {
+      level.sort((a, b) => a.coveredM.compareTo(b.coveredM));
+      final next = <({List<String> types, double coveredM})>[];
+      for (final node in level) {
+        if (node.coveredM >= targetM ||
+            node.types.length < 2 ||
+            extra + 2 > maxRefinementRequests) {
+          coverage.add(node.coveredM);
+          continue;
+        }
+        extra += 2;
+        final middle = node.types.length ~/ 2;
+        final halves = [
+          node.types.sublist(0, middle),
+          node.types.sublist(middle),
+        ];
+        next.addAll(
+          await Future.wait(
+            halves.map((half) async {
+              try {
+                final r = await _fetchBatch(
+                  coarseLat: coarseLat,
+                  coarseLng: coarseLng,
+                  radiusM: radiusM,
+                  originLat: lat,
+                  originLng: lng,
+                  types: half,
+                );
+                known.addAll(r.merchants);
+                return (types: half, coveredM: r.coveredM);
+              } catch (_) {
+                // Parent still proves this smaller circle.
+                return (types: half, coveredM: node.coveredM);
+              }
+            }),
+          ),
+        );
+      }
+      level = next;
     }
+    // A failed batch covered nothing for its types.
+    final coveredM = partial || coverage.isEmpty
+        ? 0.0
+        : coverage.reduce(math.min);
 
     // Merge, dedup by place id, preserve closest occurrence.
     final seen = <String, NearbyMerchant>{};
@@ -277,15 +285,14 @@ class GooglePlacesProvider extends MerchantSearchProvider {
       merchants: seen.values.toList(),
       centerLat: coarseLat,
       centerLng: coarseLng,
-      // A failed batch covered nothing for its types.
-      coveredM: coverage.isEmpty ? 0 : coverage.reduce(math.min),
+      coveredM: coveredM,
       partial: partial,
       arrivalContext: [
         ArrivalContextEvidence(
           queryKey: nearbyQueryKey(rootIds, radiusMi),
           centerLat: coarseLat,
           centerLng: coarseLng,
-          coveredM: coverage.isEmpty ? 0 : coverage.reduce(math.min),
+          coveredM: coveredM,
           partial: partial,
           fetchedAt: DateTime.now(),
         ),

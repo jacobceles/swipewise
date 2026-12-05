@@ -598,6 +598,11 @@ final cardLinksProvider = FutureProvider<List<LinkedCard>>((ref) async {
   return repo.catalog.linkedCards(auth.userId!);
 });
 
+/// A country is the same minutes later: travel ranking accepts an older
+/// last-known fix than store-alert registration
+/// ([LocationService.maxLastKnownAge], 60 s).
+const _travelMaxLastKnownAge = Duration(minutes: 5);
+
 /// A fully-assembled [EngineRanker], or null when not logged in / the catalog
 /// isn't hydrated / the user has no linked cards (nothing for the engine to
 /// rank). Built from the snapshot, links, activations, and preference order.
@@ -613,9 +618,7 @@ final travelIsForeignProvider = FutureProvider<bool>((ref) async {
   try {
     final repo = ref.watch(dataRepositoryProvider);
     final fix = await LocationService().lastKnown();
-    if (fix == null ||
-        fix.age > LocationService.maxLastKnownAge ||
-        !ref.mounted) {
+    if (fix == null || fix.age > _travelMaxLastKnownAge || !ref.mounted) {
       return false;
     }
     final offline = await OfflineCountry.countryAt(fix.lat, fix.lng);

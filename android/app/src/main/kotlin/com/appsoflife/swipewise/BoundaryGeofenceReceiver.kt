@@ -21,6 +21,7 @@ class BoundaryGeofenceReceiver : BroadcastReceiver() {
         }
         if (event.geofenceTransition != Geofence.GEOFENCE_TRANSITION_EXIT) return
         VisitLock.observeDeparture(context, event.triggeringLocation)
+        PendingReregister.resetBackoff(context) // A new area: its search gets the short wait again.
 
         // Don't re-register mid-drive — you'd cross each new boundary again and
         // again on a long trip. Instead defer: remember a re-registration is

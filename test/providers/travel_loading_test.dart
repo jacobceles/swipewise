@@ -133,6 +133,12 @@ void main() {
       container.invalidate(travelIsForeignProvider);
       expect(await container.read(travelIsForeignProvider.future), isTrue);
       expect(geocoder.calls, 2);
+
+      // Travel keeps its 5-minute last-known limit; the 60 s limit is only
+      // for registering store alerts. Relative to now so it never ages out.
+      location.age = const Duration(minutes: 3);
+      container.invalidate(travelIsForeignProvider);
+      expect(await container.read(travelIsForeignProvider.future), isTrue);
     },
   );
 }
@@ -145,13 +151,14 @@ class _Guest extends AuthNotifier {
 class _Location extends GeolocatorPlatform {
   double lat = 49.001;
   double lng = -110;
+  Duration age = Duration.zero;
   @override
   Future<Position?> getLastKnownPosition({
     bool forceLocationManager = false,
   }) async => Position(
     latitude: lat,
     longitude: lng,
-    timestamp: DateTime.now(),
+    timestamp: DateTime.now().subtract(age),
     accuracy: 5,
     altitude: 0,
     altitudeAccuracy: 0,

@@ -26,7 +26,8 @@ class MvpArrivalRegressionTest {
     private lateinit var diagnostics: AuthorizedDiagnosticsFixture
     private val meta = MerchantMeta("mvp", listOf(
         MerchantOption("shop", "Shop", "Dining", "Card A", 3.0, lat = 40.0, lng = -74.0),
-    ), lat = 40.0, lng = -74.0, radiusM = 100f, dwellSeconds = 60)
+    ), lat = 40.0, lng = -74.0, radiusM = 100f, dwellSeconds = MerchantMeta.DEFAULT_DWELL_SECONDS)
+    private val wait = MerchantMeta.DEFAULT_DWELL_SECONDS
 
     @Before fun setUp() {
         diagnostics = AuthorizedDiagnosticsFixture(context)
@@ -65,7 +66,7 @@ class MvpArrivalRegressionTest {
     }
 
     private fun arm(supported: Boolean = false): DwellAttempt =
-        DwellAlarms.arm(context, "mvp", 60, triggeringLocation = if (supported) fix() else null)!!.also { SystemClock.sleep(60_000L) }
+        DwellAlarms.arm(context, "mvp", wait, triggeringLocation = if (supported) fix() else null)!!.also { SystemClock.sleep(wait * 1_000L) }
 
     @Test fun `minute-old outside SDK fix without supported entry cannot invent advice`() {
         val attempt = arm()
@@ -193,13 +194,13 @@ class MvpArrivalRegressionTest {
     }
 
     @Test fun `advice-only update preserves countdown and posts latest card`() {
-        val attempt = DwellAlarms.arm(context, "mvp", 60, triggeringLocation = fix())!!
-        SystemClock.sleep(30_000L)
+        val attempt = DwellAlarms.arm(context, "mvp", wait, triggeringLocation = fix())!!
+        SystemClock.sleep(wait * 500L)
         store.write(meta.copy(options = meta.options.map { it.copy(bestCardName = "Card B") }))
         val preserved = DwellAlarms.validateAttempt(context, "mvp", attempt.token)
         assertNotNull(preserved)
         assertEquals(attempt.scheduledDueElapsedNanos, preserved!!.scheduledDueElapsedNanos)
-        SystemClock.sleep(30_000L)
+        SystemClock.sleep(wait * 500L)
         location.nextFix = null
         DwellCheckReceiver().receive(context, intent(attempt.token), location)
         assertEquals("Card B", notifications.postedMetas.single().primary.bestCardName)

@@ -31,13 +31,17 @@ internal data class AcquisitionResult(
 )
 
 /**
+ * The one location acquisition for every dwell check: a high-accuracy current
+ * request that may return a cached fix up to the job's max age, then new samples
+ * for the rest of the 8 s budget. Jobs are keyed by max age, so 15 s and 120 s
+ * checks never share a request.
  * The receiver and all fused callbacks are serialized on the main looper.
  * [requestCurrent], [requestUpdates] and [removeUpdates] are the only location
- * seam: DefaultLocationProvider's shared first-check request also calls
- * [requestCurrent], so tests replace only the fused SDK, never decision code.
+ * seam, so tests replace only the fused SDK, never decision code.
  */
 internal object FreshLocationAcquisition {
     private const val BUDGET_MS = ArrivalPolicy.FIX_BUDGET_MS
+    private const val CURRENT_BUDGET_MS = 2_500L
     private val handler = Handler(Looper.getMainLooper())
 
     @Volatile var requestCurrent: (Context, CurrentLocationRequest, CancellationToken) -> Task<Location> = ::current
@@ -58,7 +62,6 @@ internal object FreshLocationAcquisition {
 
     private data class Consumer(
         val minimumNanos: () -> Long,
-        val maxAgeNanos: () -> Long,
         val token: CancellationToken,
         val accepts: (Location) -> Boolean,
         val complete: (AcquisitionResult) -> Unit,
@@ -68,35 +71,34 @@ internal object FreshLocationAcquisition {
         var rejected: Location? = null
     }
 
-    private class Job(val context: Context, val startedMs: Long) {
+    private class Job(val context: Context, val startedMs: Long, val maxAgeMs: Long) {
         val cts = CancellationTokenSource()
         val consumers = mutableListOf<Consumer>()
         var latest: Location? = null
         var latestSource: AcquisitionSource? = null
         var currentEnd: CurrentLocationEnd? = null
-        // One current result and at most two update deliveries. A coarse result
-        // must not erase an earlier precise contradiction for another consumer.
+        // The first three usable samples. A coarse result must not erase an
+        // earlier precise contradiction for another consumer.
         val retainedEvidence = mutableListOf<Location>()
         var callback: LocationCallback? = null
         var updatesStarted = false
-        var deliveries = 0
         var closed = false
         var started = false
         lateinit var timeout: Runnable
     }
 
-    private var active: Job? = null
+    private val active = mutableMapOf<Long, Job>()
 
-    fun acquire(context: Context, minimumNanos: () -> Long, maxAgeNanos: () -> Long,
+    fun acquire(context: Context, minimumNanos: () -> Long, maxAgeMs: Long,
         token: CancellationToken, accepts: (Location) -> Boolean = { true },
         complete: (AcquisitionResult) -> Unit) {
         val nowMs = SystemClock.elapsedRealtime()
-        active?.let { expire(it) }
+        active[maxAgeMs]?.let { expire(it) }
         // Requests are shared only within one budget of the job's start, which
         // bounds a job's lifetime to two budgets.
-        val job = active?.takeIf { !it.closed && nowMs - it.startedMs < BUDGET_MS }
-            ?: Job(context.applicationContext, nowMs).also { active = it }
-        val consumer = Consumer(minimumNanos, maxAgeNanos, token, accepts, complete, nowMs + BUDGET_MS)
+        val job = active[maxAgeMs]?.takeIf { !it.closed && nowMs - it.startedMs < BUDGET_MS }
+            ?: Job(context.applicationContext, nowMs, maxAgeMs).also { active[maxAgeMs] = it }
+        val consumer = Consumer(minimumNanos, token, accepts, complete, nowMs + BUDGET_MS)
         job.consumers.add(consumer)
         token.onCanceledRequested { handler.post { cancel(job, consumer) } }
         if (!job.started) start(job)
@@ -125,7 +127,7 @@ internal object FreshLocationAcquisition {
         job.timeout = Runnable { expire(job) }
         handler.postDelayed(job.timeout, BUDGET_MS)
         val request = CurrentLocationRequest.Builder().setPriority(Priority.PRIORITY_HIGH_ACCURACY)
-            .setDurationMillis(BUDGET_MS).setMaxUpdateAgeMillis(0L).build()
+            .setDurationMillis(CURRENT_BUDGET_MS).setMaxUpdateAgeMillis(job.maxAgeMs).build()
         try {
             requestCurrent(job.context, request, job.cts.token)
                 .addOnSuccessListener { location ->
@@ -159,14 +161,12 @@ internal object FreshLocationAcquisition {
         job.updatesStarted = true
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1_000L)
             .setMinUpdateIntervalMillis(1_000L).setMaxUpdateAgeMillis(0L)
-            .setMaxUpdateDelayMillis(0L).setMaxUpdates(2).setDurationMillis(remaining).build()
+            .setMaxUpdateDelayMillis(0L).setDurationMillis(remaining).build()
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 for (location in result.locations) {
                     if (job.closed) return
-                    job.deliveries++
                     observe(job, location, AcquisitionSource.ACTIVE_UPDATE)
-                    if (!job.closed && job.deliveries >= 2) finish(job, AcquisitionEnd.UPDATES_EXHAUSTED)
                 }
             }
         }
@@ -201,7 +201,7 @@ internal object FreshLocationAcquisition {
         val eligible = mutableListOf<Consumer>()
         for (consumer in job.consumers) {
             val usable = !consumer.token.isCancellationRequested && fix.elapsedRealtimeNanos > consumer.minimumNanos() &&
-                now - fix.elapsedRealtimeNanos in 0..consumer.maxAgeNanos() &&
+                now - fix.elapsedRealtimeNanos in 0..job.maxAgeMs * 1_000_000L &&
                 fix.accuracyM <= ArrivalPolicy.MAX_ACCURACY_M
             if (!usable) continue
             if (consumer.accepts(location)) eligible.add(consumer) else consumer.rejected = Location(location)
@@ -234,7 +234,7 @@ internal object FreshLocationAcquisition {
     private fun close(job: Job) {
         if (job.closed) return
         job.closed = true
-        if (active === job) active = null
+        if (active[job.maxAgeMs] === job) active.remove(job.maxAgeMs)
         if (job.started) handler.removeCallbacks(job.timeout)
         job.cts.cancel()
         job.callback?.let {

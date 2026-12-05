@@ -48,25 +48,30 @@ object ArrivalPolicy {
     /// value; every location-confirmed path keeps [MAX_ACCURACY_M].
     const val MAX_APPROXIMATE_SUPPORT_ACCURACY_M = 75.0f
     const val MAX_STABLE_FIX_ACCURACY_M = 25.0f
-    const val MAX_COMBINED_STABILITY_UNCERTAINTY_M = 40.0f
-    const val MAX_STATIONARY_UNCERTAINTY_RATE_MPS = 0.6f // Heuristic (disp + acc1 + acc2)/dt <= 0.6 m/s
     const val MAX_FIX_AGE_MS = 15_000L
     const val MAX_FIX_AGE_NANOS = MAX_FIX_AGE_MS * 1_000_000L // 15 seconds
-    const val MAX_IN_FENCE_FIX_AGE_NANOS = 120_000L * 1_000_000L // 120 seconds for stationary coalesced in-fence fix
+    const val MAX_IN_FENCE_FIX_AGE_MS = 120_000L
+    const val MAX_IN_FENCE_FIX_AGE_NANOS = MAX_IN_FENCE_FIX_AGE_MS * 1_000_000L // 120 seconds for stationary coalesced in-fence fix
     /// Oldest ENTER support that still permits uncertain fence advice. Coupled to
     /// the default dwell: see TimingCouplingTest.
     const val MAX_FALLBACK_SUPPORT_AGE_NANOS = 120_000L * 1_000_000L
     /// Budget of one location acquisition (first check's request and fresh high-accuracy job).
     const val FIX_BUDGET_MS = 8_000L
-    /// Minimum dwell on dense fences, applied only by native registration. Coupled
-    /// to [MAX_BASELINE_INTERVAL_NANOS]: see TimingCouplingTest.
-    const val DENSE_MIN_DWELL_SECONDS = 150
+    /// Minimum dwell on dense fences, applied only by native registration. Its 30 s
+    /// recheck must pair with the first check: see TimingCouplingTest.
+    const val DENSE_MIN_DWELL_SECONDS = 60
     const val FUTURE_SLACK_NANOS = 1_000L * 1_000_000L // 1 second
     const val SLACK_M = 50.0f
     const val MOVING_SPEED_MPS = 2.0f // Restore the working baseline's brisk-walk cutoff.
     const val STATIONARY_SPEED_CEILING_MPS = 0.5f
     const val MAX_STABLE_DISPLACEMENT_M = 20.0
-    const val MAX_STABLE_IMPLIED_SPEED_MPS = 0.4f
+    const val MAX_STABLE_IMPLIED_SPEED_MPS = 0.67f // 20 m over the 30 s dense recheck
+    /// Post-drive recheck: the second look may be this far from the first check.
+    const val MAX_POST_DRIVE_DISPLACEMENT_M = 25.0
+    /// Post-drive recheck while still IN_VEHICLE: the first check must have been this slow.
+    const val MAX_POST_DRIVE_PRIOR_SPEED_MPS = 1.0f
+    /// A single-sample dense stop needs STILL no older than this before the entry fix.
+    const val STILL_BEFORE_ENTRY_NANOS = 30_000L * 1_000_000L
     const val MIN_INDEPENDENT_INTERVAL_NANOS = 10_000L * 1_000_000L // 10 seconds
     const val MAX_BASELINE_INTERVAL_NANOS = 150_000L * 1_000_000L // 150 seconds baseline ceiling
     const val AR_MOTION_WINDOW_NANOS = 30L * 60L * 1_000_000_000L // Walking transition may lag a stop.
@@ -92,10 +97,8 @@ object ArrivalPolicy {
         val displacement = distanceM(prior.lat, prior.lng, current.lat, current.lng)
         return prior.accuracyM <= MAX_STABLE_FIX_ACCURACY_M &&
             current.accuracyM <= MAX_STABLE_FIX_ACCURACY_M &&
-            prior.accuracyM + current.accuracyM <= MAX_COMBINED_STABILITY_UNCERTAINTY_M &&
             displacement <= MAX_STABLE_DISPLACEMENT_M &&
             displacement / seconds <= MAX_STABLE_IMPLIED_SPEED_MPS &&
-            (displacement + prior.accuracyM + current.accuracyM) / seconds <= MAX_STATIONARY_UNCERTAINTY_RATE_MPS &&
             (current.speedMps == null || current.speedMps <= STATIONARY_SPEED_CEILING_MPS)
     }
 
@@ -127,6 +130,12 @@ object ArrivalPolicy {
         nowElapsedNanos: Long,
         dense: Boolean = false,
         entryReceiptNanos: Long = 0L,
+        /// Latest motion evidence for this attempt (RecentMotionStore.boundary); 0 when none.
+        latestMotionNanos: Long = 0L,
+        /// A walking-then-STILL stop after [latestMotionNanos], with a compatible fresh fix.
+        orderedStop: Boolean = false,
+        /// Sample time of the ENTER fix (its receipt when there was none).
+        entryFixNanos: Long = entryReceiptNanos,
     ): ArrivalDecision {
         if (fence == null || isInvalidFence(fence)) {
             return decision(ArrivalVerdict.REJECT, DwellOutcome.NO_META, "missing_or_invalid_fence_geometry")
@@ -207,24 +216,29 @@ object ArrivalPolicy {
         }
 
         val hasDefiniteMotion = hasDefiniteHighSpeed || isFreshDriving || hasDisplacementMotion
+        // A pair proves a stop only if its first sample came after the latest motion.
+        val stableAfterMotion = isIndependentlyStable && priorFix!!.elapsedRealtimeNanos > latestMotionNanos
 
         if (dense) {
             // Dense streets take minutes to cross. Neither a surviving timer nor
             // the same cached entry fix proves the user stopped at a business.
             // Vehicle EXIT is deliberately not an exemption (trains do that too).
+            // STILL holds until a newer transition replaces it, unless motion was seen after it.
             val still = activity != null && activity.type == DetectedActivity.STILL &&
                 activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
-                nowElapsedNanos - activity.elapsedRealtimeNanos in 0..AR_WALK_WINDOW_NANOS
+                activity.elapsedRealtimeNanos <= nowElapsedNanos &&
+                activity.elapsedRealtimeNanos > latestMotionNanos &&
+                activity.elapsedRealtimeNanos >= entryFixNanos - STILL_BEFORE_ENTRY_NANOS
             val freshStop = ageNanos <= MAX_FIX_AGE_NANOS &&
                 currentFix.accuracyM <= MAX_ACCURACY_M && still &&
-                currentFix.speedMps != null && currentFix.speedMps <= STATIONARY_SPEED_CEILING_MPS
+                (currentFix.speedMps == null || currentFix.speedMps <= STATIONARY_SPEED_CEILING_MPS)
             // Independent samples can supersede an older walking transition,
             // but not one that began during or after their stability interval.
             val walkingAfterBaseline = isFreshWalking &&
                 (priorFix == null || activity!!.elapsedRealtimeNanos >= priorFix.elapsedRealtimeNanos)
             val stopped = ageNanos <= MAX_FIX_AGE_NANOS &&
                 !walkingAfterBaseline && !hasDefiniteHighSpeed && !hasDisplacementMotion && !isFreshDriving &&
-                (isIndependentlyStable || freshStop)
+                (stableAfterMotion || freshStop)
             if (stopped) {
                 return decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED,
                     "verified_dense_stop", distance, allowed)
@@ -235,27 +249,45 @@ object ArrivalPolicy {
             )
         }
 
-        if (hasDefiniteMotion) {
-            val (verdict, reason) = if (!isRecheck) ArrivalVerdict.RECHECK to "definite_motion_initial"
-            else ArrivalVerdict.REJECT to "definite_motion_recheck_rejected"
-            return decision(verdict, DwellOutcome.MOVING_RECHECK, reason, distance, allowed,
-                motionRecheck = verdict == ArrivalVerdict.RECHECK)
-        }
-
         val isStaleDriving = activity != null &&
             activity.type == DetectedActivity.IN_VEHICLE &&
             activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
             (nowElapsedNanos - activity.elapsedRealtimeNanos) < AR_DRIVE_LONG_WINDOW_NANOS
+
+        if (isRecheck && (hasDefiniteMotion || isStaleDriving || latestMotionNanos > 0L)) {
+            // The one recheck owed to motion: a stationary sample near the first check, with
+            // no newer motion. Still IN_VEHICLE, the first check itself must have been stationary.
+            val initialNanos = priorFix?.elapsedRealtimeNanos ?: 0L
+            val drivingOk = !isStaleDriving || priorFix != null &&
+                activity!!.elapsedRealtimeNanos <= initialNanos &&
+                (priorFix.speedMps == null || priorFix.speedMps <= MAX_POST_DRIVE_PRIOR_SPEED_MPS)
+            val arrived = ageNanos <= MAX_FIX_AGE_NANOS && currentFix.accuracyM <= MAX_ACCURACY_M &&
+                (isNextDoor || distance <= fence.radiusM + currentFix.accuracyM) &&
+                (currentFix.speedMps == null || currentFix.speedMps <= STATIONARY_SPEED_CEILING_MPS) &&
+                latestMotionNanos <= initialNanos && drivingOk &&
+                (priorFix == null || distanceM(priorFix.lat, priorFix.lng, currentFix.lat, currentFix.lng) <=
+                    MAX_POST_DRIVE_DISPLACEMENT_M)
+            return if (arrived) decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED, "verified_post_drive_recheck", distance, allowed)
+            else decision(ArrivalVerdict.REJECT, DwellOutcome.MOVING_RECHECK, "post_drive_recheck_rejected", distance, allowed)
+        }
+
+        if (latestMotionNanos > 0L && !stableAfterMotion && !orderedStop) {
+            return decision(ArrivalVerdict.RECHECK, DwellOutcome.MOVING_RECHECK, "motion_before_stop_initial",
+                distance, allowed, motionRecheck = true)
+        }
+
+        if (hasDefiniteMotion) {
+            return decision(ArrivalVerdict.RECHECK, DwellOutcome.MOVING_RECHECK, "definite_motion_initial",
+                distance, allowed, motionRecheck = true)
+        }
 
         if (isIndependentlyStable) {
             return decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED, "verified_independently_stable", distance, allowed)
         }
 
         if (isStaleDriving) {
-            val (verdict, reason) = if (!isRecheck) ArrivalVerdict.RECHECK to "stale_driving_recheck"
-            else ArrivalVerdict.REJECT to "stale_driving_rejected"
-            return decision(verdict, DwellOutcome.MOVING_RECHECK, reason, distance, allowed,
-                motionRecheck = verdict == ArrivalVerdict.RECHECK)
+            return decision(ArrivalVerdict.RECHECK, DwellOutcome.MOVING_RECHECK, "stale_driving_recheck",
+                distance, allowed, motionRecheck = true)
         }
 
         if (currentFix.accuracyM > MAX_ACCURACY_M) {

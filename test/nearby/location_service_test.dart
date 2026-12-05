@@ -145,7 +145,7 @@ void main() {
     final fresh = _pos(
       lat: 5,
       lng: 6,
-      timestamp: DateTime.now().subtract(const Duration(minutes: 1)),
+      timestamp: DateTime.now().subtract(const Duration(seconds: 30)),
     );
     final fake = _FakeGeolocator(
       lastKnown: fresh,
@@ -159,6 +159,28 @@ void main() {
     expect(fix.lng, 6);
     // Only the initial attempt ran; a fresh fallback must NOT trigger a retry.
     expect(fake.currentCalls, 1);
+  });
+
+  test('last-known older than 60 s is not used for registration', () async {
+    final minuteOld = _pos(
+      lat: 5,
+      lng: 6,
+      timestamp: DateTime.now().subtract(const Duration(seconds: 90)),
+    );
+    final retryFix = _pos(lat: 7, lng: 8, timestamp: DateTime.now());
+    final fake = _FakeGeolocator(
+      lastKnown: minuteOld,
+      onGetCurrent: (accuracy) async {
+        if (accuracy == LocationAccuracy.high) return retryFix;
+        throw TimeoutException('cold gps');
+      },
+    );
+    GeolocatorPlatform.instance = fake;
+
+    final fix = await LocationService().getOneShot();
+
+    expect(fix.lat, 7);
+    expect(fake.currentCalls, 2);
   });
 
   test('timeout + STALE last-known → retries once at high accuracy', () async {

@@ -129,8 +129,8 @@ class GeofenceRegistrationRecoveryTest {
         ShadowLooper.idleMainLooper()
         val store = GeofenceMetadataStore(context)
         assertTrue(store.read(gid)!!.dense)
-        assertEquals(150, store.read(gid)!!.dwellSeconds)
-        val attempt = DwellAlarms.arm(context, gid, 150)!!
+        assertEquals(ArrivalPolicy.DENSE_MIN_DWELL_SECONDS, store.read(gid)!!.dwellSeconds)
+        val attempt = DwellAlarms.arm(context, gid, ArrivalPolicy.DENSE_MIN_DWELL_SECONDS)!!
         client.clearCalls()
 
         // A degraded result omits density and carries a short base wait.
@@ -139,7 +139,7 @@ class GeofenceRegistrationRecoveryTest {
         assertEquals(1, result.value)
         assertTrue(client.adds.isEmpty())
         assertTrue(store.read(gid)!!.dense)
-        assertEquals(150, store.read(gid)!!.dwellSeconds)
+        assertEquals(ArrivalPolicy.DENSE_MIN_DWELL_SECONDS, store.read(gid)!!.dwellSeconds)
         assertEquals(attempt, DwellAlarms.getAttempt(context, gid))
 
         // Only positively known sparse coverage can downgrade it.
@@ -376,6 +376,206 @@ class GeofenceRegistrationRecoveryTest {
         assertEquals(setOf("BB", "synthetic-boundary"), client.activeIds())
     }
 
+    @Test fun `failed add after removing merchant fences leaves no merchant metadata`() {
+        registerInitialSet()
+        client.clearCalls()
+        val result = register(zones = listOf(zone + ("geofence_id" to "synthetic-other-fence")))
+        ShadowLooper.idleMainLooper()
+        assertTrue(client.removals.any { shadowOf(it).savedIntent.action == MerchantGeofenceReceiver.ACTION })
+        client.adds.forEach { it.completion.setException(IllegalStateException("synthetic GMS rejection")) }
+        ShadowLooper.idleMainLooper()
+
+        assertEquals("ADD_FAILED", result.errorCode)
+        assertEquals("The OS holds no merchant fences, so no metadata may claim one", 0,
+            GeofenceMetadataStore(context).count())
+        assertNull(GeofenceMetadataStore(context).readLastHash())
+    }
+
+    @Test fun `boundary add failure with kept merchant fences keeps their metadata`() {
+        registerInitialSet()
+        client.clearCalls()
+        val newAdvice = zone + ("options" to listOf(mapOf(
+            "merchant_id" to "synthetic-merchant", "name" to "Synthetic Cafe",
+            "category" to "Dining", "best_card_name" to "Unacknowledged Card", "best_rate" to 5.0,
+        )))
+        val result = register(zones = listOf(newAdvice), boundary = boundary + ("radius_m" to 1200.0))
+        ShadowLooper.idleMainLooper()
+        assertEquals(setOf("synthetic-boundary"), client.addedIds())
+        client.adds.single().completion.setException(IllegalStateException("synthetic GMS rejection"))
+        ShadowLooper.idleMainLooper()
+
+        val store = GeofenceMetadataStore(context)
+        assertEquals("ADD_FAILED", result.errorCode)
+        assertEquals("Synthetic Card", store.read(gid)!!.primary.bestCardName)
+        assertEquals(1000f, store.readBoundary()!!.radiusM)
+        assertNull(store.readLastHash())
+        assertNull(store.readLastMerchantHash())
+    }
+
+    @Test fun `changed set without boundary applies metadata and returns the real fence count`() {
+        registerInitialSet()
+        client.clearCalls()
+        val newAdvice = zone + ("options" to listOf(mapOf(
+            "merchant_id" to "synthetic-merchant", "name" to "Synthetic Cafe",
+            "category" to "Dining", "best_card_name" to "Newer Card", "best_rate" to 4.0,
+        )))
+        val result = register(zones = listOf(newAdvice), boundary = null)
+        ShadowLooper.idleMainLooper()
+
+        assertTrue(client.adds.isEmpty())
+        assertEquals(1, result.value)
+        assertEquals("Newer Card", GeofenceMetadataStore(context).read(gid)!!.primary.bestCardName)
+    }
+
+    @Test fun `unchanged registration still applies advice and mute updates`() {
+        registerInitialSet()
+        client.clearCalls()
+        val muted = zone + ("options" to listOf(mapOf(
+            "merchant_id" to "synthetic-merchant", "name" to "Synthetic Cafe", "muted" to true,
+            "category" to "Dining", "best_card_name" to "Muted Advice Card", "best_rate" to 2.0,
+        )))
+        val result = register(zones = listOf(muted))
+        ShadowLooper.idleMainLooper()
+
+        assertTrue(client.adds.isEmpty())
+        assertEquals(1, result.value)
+        val option = GeofenceMetadataStore(context).read(gid)!!.primary
+        assertTrue(option.muted)
+        assertEquals("Muted Advice Card", option.bestCardName)
+    }
+
+    @Test fun `boundary fires at once when already outside and fences use no responsiveness delay`() {
+        register()
+        ShadowLooper.idleMainLooper()
+        val boundaryAdd = client.adds.single { add -> add.request.geofences.any { it.requestId == "synthetic-boundary" } }
+        assertEquals(GeofencingRequest.INITIAL_TRIGGER_EXIT, boundaryAdd.request.initialTrigger)
+        val merchantAdd = client.adds.single { add -> add.request.geofences.any { it.requestId == gid } }
+        assertEquals(GeofencingRequest.INITIAL_TRIGGER_ENTER, merchantAdd.request.initialTrigger)
+        assertEquals(GeofencePlugin.registrationSignature(listOf(zone), boundary, 0),
+            GeofencePlugin.registrationSignature(listOf(zone), boundary))
+    }
+
+    @Test fun `partial searches back off 5 then 15 then 60 minutes until a healthy registration`() {
+        registerInitialSet()
+        val minute = 60_000L
+        partialRun(registers = true)
+        assertEquals(SystemClock.elapsedRealtime() + 5 * minute, PendingReregister.due(context))
+        fallbackFiresAtDue()
+        partialRun(registers = false) // An empty partial search skips registerSet.
+        assertEquals(SystemClock.elapsedRealtime() + 15 * minute, PendingReregister.due(context))
+        fallbackFiresAtDue()
+        partialRun(registers = true)
+        assertEquals(SystemClock.elapsedRealtime() + 60 * minute, PendingReregister.due(context))
+        fallbackFiresAtDue()
+        partialRun(registers = true)
+        assertEquals(SystemClock.elapsedRealtime() + 60 * minute, PendingReregister.due(context))
+
+        fallbackFiresAtDue()
+        val healthy = register(needsRefresh = false)
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, healthy.value)
+        assertFalse(PendingReregister.isPending(context))
+        partialRun(registers = false)
+        assertEquals(SystemClock.elapsedRealtime() + 5 * minute, PendingReregister.due(context))
+    }
+
+    @Test fun `coverage refresh keeps an earlier due from a newer boundary request`() {
+        registerInitialSet()
+        partialRun(registers = true)
+        fallbackFiresAtDue()
+        val served = PendingReregister.generation(context)
+        PendingReregister.request(context, 1_000L, "boundary")
+        requestRefresh(served)
+        assertEquals(SystemClock.elapsedRealtime() + 1_000L, PendingReregister.due(context))
+    }
+
+    @Test fun `registration succeeding after unregisterAll resubscribes activity recognition`() {
+        shadowOf(context as Application).grantPermissions("android.permission.ACTIVITY_RECOGNITION")
+        var subscribes = 0
+        var unsubscribes = 0
+        val originalRequest = ActivitySubscriber.requestUpdates
+        val originalRemove = ActivitySubscriber.removeUpdates
+        ActivitySubscriber.requestUpdates = { _, _, _ -> subscribes++; Tasks.forResult(null) }
+        ActivitySubscriber.removeUpdates = { _, _ -> unsubscribes++; Tasks.forResult(null) }
+        try {
+            registerInitialSet()
+            assertEquals(1, subscribes)
+            val off = ChannelResult()
+            plugin.onMethodCall(MethodCall("unregisterAll", null), off)
+            ShadowLooper.idleMainLooper()
+            assertEquals(1, off.calls)
+            assertEquals(1, unsubscribes)
+
+            // Dart reads the epoch that unregisterAll advanced.
+            val again = register(epoch = GeofencePlugin.currentAccountEpoch(context))
+            ShadowLooper.idleMainLooper()
+            client.completeAdds()
+            ShadowLooper.idleMainLooper()
+            assertEquals(1, again.value)
+            assertEquals(2, subscribes)
+        } finally {
+            ActivitySubscriber.requestUpdates = originalRequest
+            ActivitySubscriber.removeUpdates = originalRemove
+        }
+    }
+
+    @Test fun `sign-out before the add aborts registration and cleans up after it`() {
+        registerInitialSet()
+        client.clearCalls()
+        PendingReregister.request(context, 60_000L, "coverage")
+        ActivityState.set(context, com.google.android.gms.location.DetectedActivity.STILL,
+            com.google.android.gms.location.ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+            SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
+        context.getSharedPreferences("swipewise_recent_motion", Context.MODE_PRIVATE).edit()
+            .putLong("sample", 1L).commit()
+        val result = register(boundary = boundary + ("radius_m" to 1200.0))
+        val signOut = ChannelResult()
+        plugin.onMethodCall(MethodCall("clearAccountState", null), signOut)
+        ShadowLooper.idleMainLooper()
+
+        assertEquals("STALE_ACCOUNT", result.errorCode)
+        assertTrue("No fence may be added for the signed-out account", client.adds.isEmpty())
+        assertEquals(1, signOut.calls)
+        assertNull(shadowOf(context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager).nextScheduledAlarm)
+        assertTrue(context.getSharedPreferences("swipewise_activity_state", Context.MODE_PRIVATE).all.isEmpty())
+        assertTrue(context.getSharedPreferences("swipewise_recent_motion", Context.MODE_PRIVATE).all.isEmpty())
+    }
+
+    @Test fun `account change while the add is in flight does not accept the registration`() {
+        val result = register()
+        ShadowLooper.idleMainLooper()
+        GeofencePlugin.incrementAccountEpoch(context)
+        client.completeAdds()
+        ShadowLooper.idleMainLooper()
+
+        assertEquals("STALE_ACCOUNT", result.errorCode)
+        // The sign-out or disable that moved the epoch clears the store behind this run.
+        assertNull(GeofenceMetadataStore(context).readLastHash())
+        assertNull(GeofenceMetadataStore(context).readBoundary())
+    }
+
+    @Test fun `ENTER delivered before the add callback arms a dwell for a new zone`() {
+        registerInitialSet()
+        client.clearCalls()
+        val newGid = "synthetic-new-fence"
+        val result = register(zones = listOf(zone + ("geofence_id" to newGid)))
+        ShadowLooper.idleMainLooper()
+        assertTrue(newGid in client.addedIds())
+        assertEquals(0, result.calls)
+
+        // The initial ENTER for a user already inside the store can beat the add callback.
+        MerchantGeofenceReceiver().handleTransition(context,
+            com.google.android.gms.location.Geofence.GEOFENCE_TRANSITION_ENTER, listOf(newGid), null)
+        assertNotNull("The ENTER must not be dropped as no_meta", DwellAlarms.getAttempt(context, newGid))
+        assertNotNull("Dropped ids go only after the OS accepted the new set", GeofenceMetadataStore(context).read(gid))
+
+        client.completeAdds()
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, result.value)
+        assertNull(GeofenceMetadataStore(context).read(gid))
+        assertNotNull(DwellAlarms.getAttempt(context, newGid))
+    }
+
     private fun registerInitialSet() {
         val result = register()
         ShadowLooper.idleMainLooper()
@@ -426,12 +626,44 @@ class GeofenceRegistrationRecoveryTest {
 
     private fun register(
         zones: List<Map<String, Any?>> = listOf(zone),
-        boundary: Map<String, Any?> = this.boundary,
+        boundary: Map<String, Any?>? = this.boundary,
+        needsRefresh: Boolean = false,
+        generation: Long = PendingReregister.generation(context),
+        epoch: Long = 41L,
     ): ChannelResult = ChannelResult().also { result ->
         plugin.onMethodCall(MethodCall("registerSet", mapOf(
             "zones" to zones, "boundary" to boundary, "user_id" to "synthetic-user",
-            "account_epoch" to 41L, "recovery_generation" to PendingReregister.generation(context),
+            "account_epoch" to epoch, "recovery_generation" to generation, "needs_refresh" to needsRefresh,
         )), result)
+    }
+
+    private fun requestRefresh(generation: Long) = ChannelResult().also { result ->
+        plugin.onMethodCall(MethodCall("requestRefresh", mapOf(
+            "user_id" to "synthetic-user", "account_epoch" to 41L, "recovery_generation" to generation,
+        )), result)
+        assertEquals(1, result.calls)
+        assertNull(result.errorCode)
+    }
+
+    /// One Dart run: reads the generation, optionally registers, then asks for a refresh.
+    private fun partialRun(registers: Boolean) {
+        val generation = PendingReregister.generation(context)
+        if (registers) {
+            val result = register(needsRefresh = true, generation = generation)
+            ShadowLooper.idleMainLooper()
+            client.completeAdds()
+            ShadowLooper.idleMainLooper()
+            assertEquals(1, result.value)
+        }
+        requestRefresh(generation)
+    }
+
+    /// The fallback alarm fires at the due time and enqueues the worker.
+    private fun fallbackFiresAtDue() {
+        SystemClock.sleep(PendingReregister.due(context) - SystemClock.elapsedRealtime())
+        val before = dispatches.size
+        ReregisterFallbackReceiver().onReceive(context, Intent())
+        assertEquals(before + 1, dispatches.size)
     }
 
     private class ChannelResult : MethodChannel.Result {

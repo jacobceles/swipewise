@@ -251,7 +251,7 @@ class WalkinReliabilityR2RegressionTest {
     }
 
     // Nov 29 field visit: the balanced request returned the 15-60 s old ENTER fix,
-    // which predates ENTER, so the check takes a fresh fix and decides on that.
+    // which predates ENTER, so the check waits for a new sample and decides on that.
     @Test fun `pre-ENTER cached fix asks for a fresh fix and a fresh in-fence fix is a precise alert`() {
         var postedAtMs = -1L
         DwellCheckReceiver.notificationPoster = object : NotificationPoster {
@@ -265,10 +265,9 @@ class WalkinReliabilityR2RegressionTest {
         val attempt = enter(entryFix)
         location.highAccuracyFix = { fix() }
         fire(attempt, Location(entryFix))
-        assertEquals(2, location.callCount)
+        assertEquals(1, location.callCount)
         assertEquals(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, location.lastPriority)
-        assertEquals(0L, location.lastMaxUpdateAge)
-        assertEquals(ArrivalPolicy.FIX_BUDGET_MS, location.lastDuration)
+        assertEquals(0L, location.lastUpdatesRequest!!.maxUpdateAgeMillis)
         assertEquals("r2_shop", notifications.postedMetas.single().primary.merchantId)
         assertFalse(notifications.postedMetas.single().approximate)
         assertTrue("posted within dwell + one fix budget", postedAtMs - enteredAtMs <= 30_000L + ArrivalPolicy.FIX_BUDGET_MS)
@@ -279,7 +278,7 @@ class WalkinReliabilityR2RegressionTest {
         val attempt = enter(entryFix)
         location.highAccuracyFix = { fix(atLat = lat + 0.003) }
         fire(attempt, Location(entryFix))
-        assertEquals(2, location.callCount)
+        assertEquals(1, location.callCount)
         assertTrue(notifications.postedMetas.isEmpty())
         assertNull(DwellAlarms.getAttempt(context, fence))
     }
@@ -289,7 +288,7 @@ class WalkinReliabilityR2RegressionTest {
         val attempt = enter(entryFix)
         location.highAccuracyFix = { null }
         fire(attempt, Location(entryFix))
-        assertEquals(2, location.callCount)
+        assertEquals(1, location.callCount)
         assertEquals("r2_shop", notifications.postedMetas.single().primary.merchantId)
         assertTrue(notifications.postedMetas.single().approximate)
     }
@@ -301,7 +300,7 @@ class WalkinReliabilityR2RegressionTest {
         val attempt = enter(fix(ageMillis = 5_000L))
         location.highAccuracyFix = { Location(beforeEntry) }
         fire(attempt, cached)
-        assertEquals(2, location.callCount)
+        assertEquals(1, location.callCount)
         assertTrue(notifications.postedMetas.single().approximate)
     }
 
@@ -312,8 +311,8 @@ class WalkinReliabilityR2RegressionTest {
         fire(attempt, fix())
         assertEquals(1, location.callCount)
         assertEquals(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, location.lastPriority)
-        assertEquals(ArrivalPolicy.FIX_BUDGET_MS, location.lastDuration)
-        assertEquals(ArrivalPolicy.MAX_FIX_AGE_MS, location.lastMaxUpdateAge)
+        assertEquals(2_500L, location.lastDuration)
+        assertEquals(ArrivalPolicy.MAX_IN_FENCE_FIX_AGE_MS, location.lastMaxUpdateAge)
         assertFalse(notifications.postedMetas.single().approximate)
     }
 
@@ -325,7 +324,7 @@ class WalkinReliabilityR2RegressionTest {
         val attempt = enter(Location(entryFix))
         location.highAccuracyFix = { null }
         fire(attempt, Location(entryFix))
-        assertEquals("asked for a sample newer than ENTER", 2, location.callCount)
+        assertEquals("asked for a sample newer than ENTER", 0L, location.lastUpdatesRequest!!.maxUpdateAgeMillis)
         assertTrue(notifications.postedMetas.single().approximate)
     }
 
@@ -344,7 +343,7 @@ class WalkinReliabilityR2RegressionTest {
         assertNull(DwellAlarms.getAttempt(context, fence))
     }
 
-    @Test fun `default acquisition cannot verify stale sparse recheck after updates exhaust`() {
+    @Test fun `default acquisition cannot verify stale sparse recheck when the budget ends`() {
         val attempt = enter(null)
         val fetching = DwellAlarms.updatePhase(context, fence, attempt.token, AttemptPhase.FETCHING_INITIAL)!!
         val recheck = DwellAlarms.armRecheck(context, fence, 30, fetching, null)!!
@@ -368,6 +367,7 @@ class WalkinReliabilityR2RegressionTest {
                     listOf(fix(ageMillis = 60_000 - it.toLong())),
                 ))
             }
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(ArrivalPolicy.FIX_BUDGET_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
             assertTrue("Rejected retained quality cannot become a verified fix", notifications.postedMetas.isEmpty())
             assertNull(DwellAlarms.getAttempt(context, fence))
         } finally {
@@ -406,6 +406,7 @@ class WalkinReliabilityR2RegressionTest {
                         else fix(ageMillis = 20_000L, atLat = atLat, speed = speed)),
                 ))
             }
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(ArrivalPolicy.FIX_BUDGET_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
             return notifications.postedMetas.toList()
         } finally {
             FreshLocationAcquisition.requestCurrent = oldCurrent
@@ -507,7 +508,8 @@ class WalkinReliabilityR2RegressionTest {
         assertNull(DwellAlarms.getAttempt(context, fence))
     }
 
-    @Test fun `failed next door confirmation is consumed across a repeated enter`() {
+    // An unstable candidate is not evidence of absence: it is cleared, not spent (1.0.33).
+    @Test fun `unstable next door confirmation is cleared not spent across a repeated enter`() {
         val neighbourLat = lat + 0.0006
         store.write(store.read(fence)!!.copy(options = listOf(
             store.read(fence)!!.primary,
@@ -522,9 +524,11 @@ class WalkinReliabilityR2RegressionTest {
         val recheck = DwellAlarms.getAttempt(context, fence)!!
         assertTrue(recheck.isRecheck)
         fire(recheck, fix(atLat = neighbourLat, accuracy = 30f))
-        assertTrue("failed candidate is remembered", "r2_neighbour" in VisitLock.read(context)!!.consumedCandidates)
+        val visit = VisitLock.read(context)!!
+        assertFalse("r2_neighbour" in visit.consumedCandidates)
+        assertNull(visit.nextDoorCandidateId)
         fire(enterAndWaitDwell(null), fix(atLat = neighbourLat, accuracy = 10f))
-        assertNull(DwellAlarms.getAttempt(context, fence))
+        assertTrue("a sharp return names it again and needs a new confirmation", DwellAlarms.getAttempt(context, fence)!!.confirmation)
         assertTrue(notifications.postedMetas.isEmpty())
     }
 
@@ -614,7 +618,8 @@ class WalkinReliabilityR2RegressionTest {
             }
             notifications.postedMetas.clear()
             store.write(store.read(fence)!!.copy(dwellSeconds = 60))
-            val attempt = enter(fix(ageMillis = 60_000L))
+            // A missing fix is decided when the 8 s acquisition budget ends: 120 s of support age then.
+            val attempt = enter(fix(ageMillis = 60_000L - ArrivalPolicy.FIX_BUDGET_MS))
             SystemClock.sleep(60_000L + extraDelay)
             fire(attempt, null)
             assertEquals("post age", if (extraDelay == 0L) 1 else 0, notifications.postedMetas.size)

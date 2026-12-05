@@ -289,4 +289,40 @@ void main() {
       }
     },
   );
+
+  test('supermarkets get no big-box footprint; dense big-box is capped', () {
+    applyCategoriesJson(
+      File('assets/vocab/categories.json').readAsStringSync(),
+    );
+    const lookup = BestCardLookup(byCategory: {}, byBrand: {});
+    NearbyMerchant store(String id, String type) => NearbyMerchant(
+      id: id,
+      name: 'Store $id',
+      placeType: type,
+      lat: 40,
+      lng: -100,
+      distanceMi: 0,
+    );
+    int footprint(String type, {required bool dense}) {
+      final fence = buildPayloadForTest(
+        merchants: [store(type, type)],
+        lookup: lookup,
+        dense: dense,
+      ).single;
+      final m = (fence['options'] as List).cast<Map>().single;
+      expect(
+        fence['radius_m'],
+        GeofenceManager.defaultMerchantRadiusM + (m['footprint_m'] as int),
+      );
+      return m['footprint_m'] as int;
+    }
+
+    for (final dense in [false, true]) {
+      expect(footprint('supermarket', dense: dense), 0);
+      expect(footprint('discount_store', dense: dense), 0);
+    }
+    expect(footprint('department_store', dense: false), 80);
+    expect(footprint('department_store', dense: true), lessThanOrEqualTo(25));
+    expect(footprint('department_store', dense: true), greaterThan(0));
+  });
 }

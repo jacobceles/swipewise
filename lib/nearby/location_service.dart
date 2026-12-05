@@ -27,11 +27,11 @@ class LocationServiceDisabled implements Exception {
 
 class LocationService {
   /// A last-known fix older than this is too stale to register area-level
-  /// geofences around: at highway speed 5 min ≈ 6 mi of drift, enough to
-  /// fence the town you already left. RC1 froze a Nevada fix
-  /// (39.696,-119.441) across five cross-state re-registrations because the
-  /// fallback had no age bound; this is that bound.
-  static const Duration maxLastKnownAge = Duration(minutes: 5);
+  /// geofences around: a dense boundary is only 150 m, which a minute of
+  /// driving crosses. RC1 froze a Nevada fix (39.696,-119.441) across five
+  /// cross-state re-registrations because the fallback had no age bound;
+  /// this is that bound.
+  static const Duration maxLastKnownAge = Duration(seconds: 60);
 
   /// Current location grant. `always` is the only state where background
   /// geofences fire; `whileInUse` silently doesn't — the signal the beacon

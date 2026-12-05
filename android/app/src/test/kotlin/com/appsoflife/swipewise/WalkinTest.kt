@@ -23,7 +23,7 @@ class WalkinTest {
             assertEquals(listOf(shop), StoreResolver.capped(listOf(transit, shop), null, null))
             val candidates = listOf(StoreResolver.Candidate(transit, 0.0), StoreResolver.Candidate(shop, 20.0))
             assertEquals(listOf(shop), StoreResolver.resolveAtStore(candidates, 5.0))
-            assertTrue(StoreResolver.resolve(listOf(StoreResolver.Candidate(transit, 0.0))).isEmpty())
+            assertTrue(StoreResolver.resolve(listOf(StoreResolver.Candidate(transit, 0.0)), 10.0).isEmpty())
             assertTrue(StoreResolver.capped(listOf(transit), 40.0, -74.0).isEmpty())
         }
         assertTrue(store("train").copy(placeType = "train_station").walkinEligible)
@@ -37,14 +37,28 @@ class WalkinTest {
     @Test
     fun `clearly closest store is named alone`() {
         // Kyoto 12 m away, the ATM and Lenny's next door well beyond the ambiguity band.
-        val picked = StoreResolver.resolve(listOf(c("atm", 60.0), c("kyoto", 12.0), c("lennys", 75.0)))
+        val picked = StoreResolver.resolve(listOf(c("atm", 60.0), c("kyoto", 12.0), c("lennys", 75.0)), 25.0)
         assertEquals(listOf("kyoto"), picked.map { it.merchantId })
+    }
+
+    @Test
+    fun `the ambiguity window follows the fix accuracy, clamped to 12-25 m`() {
+        val stores = listOf(c("a", 4.0), c("b", 22.0), c("c", 30.0))
+        fun ids(accuracyM: Double) = StoreResolver.resolveAtStore(stores, accuracyM)!!.map { it.merchantId }
+        assertEquals(listOf("a"), ids(10.0))
+        assertEquals(listOf("a", "b"), ids(25.0))
+        assertEquals(listOf("a", "b"), ids(18.0))
+        // Clamped: a 50 m fix allows at most 25 m, a 5 m fix still 12 m.
+        assertEquals(listOf("a", "b"), ids(50.0))
+        val close = listOf(c("a", 0.0), c("d", 11.0))
+        assertEquals(listOf("a", "d"), StoreResolver.resolveAtStore(close, 5.0)!!.map { it.merchantId })
     }
 
     @Test
     fun `stores too close to tell apart become a short list, closest first`() {
         val picked = StoreResolver.resolve(
-            listOf(c("b", 30.0), c("a", 20.0), c("c", 50.0), c("far", 90.0)),
+            listOf(c("b", 30.0), c("a", 20.0), c("c", 44.0), c("far", 90.0)),
+            25.0,
         )
         assertEquals(listOf("a", "b", "c"), picked.map { it.merchantId })
     }
@@ -53,13 +67,14 @@ class WalkinTest {
     fun `the list is capped and de-duplicated across overlapping fences`() {
         val picked = StoreResolver.resolve(
             listOf(c("a", 1.0), c("a", 2.0), c("b", 3.0), c("c", 4.0), c("d", 5.0), c("e", 6.0)),
+            10.0,
         )
         assertEquals(listOf("a", "b", "c", "d"), picked.map { it.merchantId })
     }
 
     @Test
     fun `nothing within reach resolves to nothing`() {
-        assertTrue(StoreResolver.resolve(emptyList()).isEmpty())
+        assertTrue(StoreResolver.resolve(emptyList(), 10.0).isEmpty())
     }
 
     @Test
@@ -144,7 +159,7 @@ class WalkinTest {
     }
 
     @Test
-    fun `an expired visit lock does not suppress a later visit even for the same store`() {
+    fun `the same store is held within the visit lock and alerts again once window and linger expire`() {
         val s = store("store_a")
         val last = VisitLock.Visit(
             40.5014, -74.8549, 1_000_000L, "m_a",
@@ -172,7 +187,7 @@ class WalkinTest {
     fun `inside a big-box store, the store beats the pad site out front`() {
         // User at 40.5014. Target's pin ~150 m north, Starbucks ~90 m south.
         val opts = listOf(at("target", 40.50275, footprint = 80.0), at("starbucks", 40.50059))
-        val picked = StoreResolver.resolve(StoreResolver.candidates(opts, 40.5014, -74.8549, 200.0))
+        val picked = StoreResolver.resolve(StoreResolver.candidates(opts, 40.5014, -74.8549, 200.0), 10.0)
         assertEquals("target", picked.first().merchantId)
     }
 
@@ -182,7 +197,7 @@ class WalkinTest {
         // Desi Halal Meat & Fish at 9 m, the store the user was in.
         val plaza = at("jpa-plaza", 40.5014, footprint = 80.0).copy(plaza = true)
         val opts = listOf(plaza, at("desi-halal", 40.50148))
-        val picked = StoreResolver.resolve(StoreResolver.candidates(opts, 40.5014, -74.8549, 200.0))
+        val picked = StoreResolver.resolve(StoreResolver.candidates(opts, 40.5014, -74.8549, 200.0), 10.0)
         assertEquals(listOf("desi-halal"), picked.map { it.merchantId })
         assertEquals(listOf("desi-halal"), StoreResolver.capped(opts, 40.5014, -74.8549).map { it.merchantId })
         // Alone, it is still offered.
@@ -249,9 +264,10 @@ class WalkinTest {
         val picked = StoreResolver.resolve(
             listOf(
                 StoreResolver.Candidate(advised("costco", "Costco Visa", 2.0).copy(brandId = "costco", mainStore = true), 0.0),
-                StoreResolver.Candidate(advised("bakery", "Costco Visa", 2.0).copy(brandId = "costco"), 29.0),
+                StoreResolver.Candidate(advised("bakery", "Costco Visa", 2.0).copy(brandId = "costco"), 24.0),
                 StoreResolver.Candidate(advised("starbucks", "Gold", 4.0), 20.0),
             ),
+            25.0,
         )
         assertEquals(listOf("costco", "starbucks"), picked.map { it.merchantId })
     }
@@ -267,6 +283,7 @@ class WalkinTest {
                 StoreResolver.Candidate(shoprite("pharmacy", false), 14.0),
                 StoreResolver.Candidate(shoprite("supermarket", true), 14.0),
             ),
+            10.0,
         )
         assertEquals(listOf("supermarket"), picked.map { it.merchantId })
         // Another brand's main store with the same card never takes the place
@@ -277,6 +294,7 @@ class WalkinTest {
                 StoreResolver.Candidate(shoprite("pharmacy", false), 10.0),
                 StoreResolver.Candidate(acme, 20.0),
             ),
+            10.0,
         )
         assertEquals(listOf("pharmacy", "acme"), other.map { it.merchantId })
     }
@@ -287,7 +305,7 @@ class WalkinTest {
             StoreResolver.Candidate(advised("thai", "Dining Card", 3.0), 0.0),
             StoreResolver.Candidate(advised("chicken", "Dining Card", 3.0), 5.6),
             StoreResolver.Candidate(advised("pizza", "Dining Card", 3.0).copy(brandId = "pizza", mainStore = true), 11.0),
-        ))
+        ), 10.0)
         assertEquals(listOf("thai", "chicken", "pizza"), picked.map { it.merchantId })
     }
 

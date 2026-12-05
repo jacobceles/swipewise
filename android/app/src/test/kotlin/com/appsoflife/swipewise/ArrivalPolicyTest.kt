@@ -213,7 +213,7 @@ class ArrivalPolicyTest {
 
     @Test
     fun `live dwell does not require a perfect uncertainty-rate pair`() {
-        // (0 + 20 + 20)/10 = 4.0 m/s > 0.6 m/s uncertainty rate ceiling
+        // (0 + 20 + 20)/10 = 4.0 m/s: the old uncertainty-rate rule is gone (1.0.33)
         val prior = fix(lat = 40.50140, lng = -74.85490, acc = 20f, elapsedNanos = baseNanos - 10_000_000_000L)
         val current = fix(lat = 40.50140, lng = -74.85490, acc = 20f, elapsedNanos = baseNanos)
 
@@ -433,6 +433,29 @@ class ArrivalPolicyTest {
         )
         assertEquals(ArrivalVerdict.VERIFIED, decision.verdict)
         assertEquals(DwellOutcome.POSTED, decision.outcome)
+        assertEquals("verified_independently_stable", decision.reason)
+
+        // Without the stable pair the same stale driving AR owes a recheck...
+        val single = ArrivalPolicy.evaluate(current, null, fence, staleDriveAR, false, false, baseNanos)
+        assertEquals(ArrivalVerdict.RECHECK, single.verdict)
+        assertEquals("stale_driving_recheck", single.reason)
+        // ...which posts only if the first check was stationary and the second stays near it.
+        fun recheck(prior: FixObservation) = ArrivalPolicy.evaluate(current, prior, fence, staleDriveAR, true, false, baseNanos)
+        assertEquals(ArrivalVerdict.VERIFIED, recheck(prior.copy(speedMps = 0.8f)).verdict)
+        assertEquals(ArrivalVerdict.REJECT, recheck(prior.copy(speedMps = 1.5f)).verdict)
+        assertEquals(ArrivalVerdict.REJECT, recheck(prior.copy(lat = 40.50120, speedMps = 0f)).verdict)
+    }
+
+    @Test
+    fun `stable pair tolerates 20 m at 0 point 67 mps with 25 m fixes and no more`() {
+        val prior = fix(acc = 25f, elapsedNanos = baseNanos - 30_000_000_000L)
+        fun stable(northM: Double, acc: Float = 25f, priorFix: FixObservation = prior) =
+            ArrivalPolicy.independentlyStable(priorFix, fix(lat = 40.5014 + northM / 111_195.0, acc = acc))
+        assertEquals(true, stable(19.9))
+        assertEquals(false, stable(20.5))
+        assertEquals(false, stable(5.0, acc = 26f))
+        // 19.9 m over 29.6 s is above 0.67 m/s.
+        assertEquals(false, stable(19.9, priorFix = prior.copy(elapsedRealtimeNanos = baseNanos - 29_600_000_000L)))
     }
 
     @Test

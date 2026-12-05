@@ -17,13 +17,16 @@ object WalkinLog {
     private const val TAG = "SW.walkin"
     private const val LEGACY_FILE = "walkin.log"
 
+    /// Lines name stores and Place IDs, so release builds write none.
+    @Volatile internal var enabled: Boolean = BuildConfig.DEBUG
+
     /// One-time cleanup of the retired text capture; a no-op when absent.
     fun deleteLegacyFile(context: Context) {
         try { java.io.File(context.applicationContext.filesDir, LEGACY_FILE).delete() } catch (_: Exception) {}
     }
 
     fun w(message: String) {
-        Log.w(TAG, message)
+        if (enabled) Log.w(TAG, message)
     }
 }
 
@@ -36,13 +39,15 @@ object WalkinLog {
 /// short "one of these" list only when stores are genuinely too close to tell
 /// apart at the fix's accuracy.
 object StoreResolver {
-    /// A second store this much farther than the closest one is ruled out.
-    const val AMBIGUITY_M = 35.0
+    /// A second store farther than the closest one by more than the fix's
+    /// accuracy, clamped to this range, is ruled out.
+    const val MIN_AMBIGUITY_M = 12.0
+    const val MAX_AMBIGUITY_M = 25.0
 
     /// At most this many stores in a "you may be at one of these" list.
     const val MAX_OPTIONS = 4
 
-    /// A fix worse than this can't order stores 35 m apart; name the fence's
+    /// A fix worse than this can't order stores 25 m apart; name the fence's
     /// own stores instead (capped, closest first).
     const val MAX_ACCURACY_M = 50f
 
@@ -89,15 +94,16 @@ object StoreResolver {
     /// mid-lot with a big-box footprint, so it always measured closest and led
     /// the list ahead of the store the user was in (2026-10-19: "JPA Plaza ·
     /// Desi Halal Meat & Fish"). It stays only when it is all there is.
-    fun resolve(all: List<Candidate>): List<MerchantOption> {
+    fun resolve(all: List<Candidate>, accuracyM: Double): List<MerchantOption> {
         val eligible = all.filter { it.option.walkinEligible }
         if (eligible.isEmpty()) return emptyList()
         val candidates = eligible.filterNot { it.option.plaza }.ifEmpty { eligible }
         val sorted = candidates.sortedBy { it.distanceM }
         val nearest = sorted.first().distanceM
+        val window = accuracyM.coerceIn(MIN_AMBIGUITY_M, MAX_AMBIGUITY_M)
         return foldSameAdvice(
             sorted
-                .takeWhile { it.distanceM <= nearest + AMBIGUITY_M }
+                .takeWhile { it.distanceM <= nearest + window }
                 .map { it.option },
         ).take(MAX_OPTIONS)
     }
@@ -107,7 +113,7 @@ object StoreResolver {
     /// empty (caller falls back to fence options), `null` when the nearest
     /// non-plaza store is too far (`not_at_store`), or the resolved list.
     fun resolveAtStore(all: List<Candidate>, accuracyM: Double): List<MerchantOption>? {
-        val picked = resolve(all)
+        val picked = resolve(all, accuracyM)
         if (picked.isEmpty()) return emptyList()
         val eligible = all.filter { it.option.walkinEligible }
         val nearest = eligible.filterNot { it.option.plaza }.ifEmpty { eligible }.minOf { it.distanceM }

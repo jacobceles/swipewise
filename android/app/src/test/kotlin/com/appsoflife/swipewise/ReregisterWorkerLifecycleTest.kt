@@ -62,6 +62,7 @@ class ReregisterWorkerLifecycleTest {
         val result = finish(worker)
 
         assertEquals(Result.success(), result)
+        assertFalse("A successful run leaves nothing owed", PendingReregister.isPending(context))
         assertEquals(1 to 1, worker.engine.destroyCount to worker.completion.releases)
         assertEquals(Looper.getMainLooper(), worker.prepareLooper)
         assertEquals(Looper.getMainLooper(), worker.engine.createLooper)
@@ -74,18 +75,61 @@ class ReregisterWorkerLifecycleTest {
             { it.success(false) }, { it.error("synthetic_error", null, null) }, { it.notImplemented() },
         )
         for (reply in replies) {
+            context.getSharedPreferences("swipewise_reregister", Context.MODE_PRIVATE).edit().clear().commit()
             val worker = startWorker()
             reply(worker.engine.callback)
-            assertEquals(Result.retry(), finish(worker))
+            assertEquals(Result.success(), finish(worker))
+            assertOwedWithBackoff()
             assertEquals(1 to 1, worker.engine.destroyCount to worker.completion.releases)
         }
+    }
+
+    /// WorkManager never retries: the failure is owed to the fallback alarm at the backoff.
+    private fun assertOwedWithBackoff() {
+        assertTrue(PendingReregister.isPending(context))
+        assertEquals(SystemClock.elapsedRealtime() + FootReregister.COOLDOWN_MS, PendingReregister.due(context))
+        assertNotNull(shadowOf(context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager).nextScheduledAlarm)
+    }
+
+    @Test fun `worker startup subscribes activity recognition only while alerts are on`() {
+        shadowOf(context as Application).grantPermissions("android.permission.ACTIVITY_RECOGNITION")
+        val original = ActivitySubscriber.requestUpdates
+        var calls = 0
+        ActivitySubscriber.requestUpdates = { _, _, _ -> calls++; com.google.android.gms.tasks.Tasks.forResult(null) }
+        try {
+            GeofenceMetadataStore(context).clear()
+            finish(startWorker().also { it.engine.callback.success(true) })
+            assertEquals("Alerts off: no boundary is registered", 0, calls)
+
+            GeofenceMetadataStore(context).writeBoundary(40.5, -74.85, 1000f)
+            finish(startWorker().also { it.engine.callback.success(true) })
+            assertEquals(1, calls)
+        } finally {
+            ActivitySubscriber.requestUpdates = original
+        }
+    }
+
+    @Test fun `failed periodic run with nothing owed is retried by the fallback alarm`() {
+        val worker = startWorker()
+        worker.engine.callback.success(false)
+        assertEquals(Result.success(), finish(worker))
+        assertOwedWithBackoff()
+    }
+
+    @Test fun `failed boot run keeps forced recovery owed at the backoff`() {
+        PendingReregister.request(context, 0L, "boot", force = true)
+        val worker = startWorker()
+        worker.engine.callback.error("synthetic_error", null, null)
+        assertEquals(Result.success(), finish(worker))
+        assertOwedWithBackoff()
+        assertTrue(PendingReregister.forceRecovery(context))
     }
 
     @Test fun `never callback timeout destroys engine and releases completion while recovery remains owed`() {
         val generation = PendingReregister.request(context, 0L, "os_recovery", force = true)
         val worker = startWorker()
 
-        assertEquals(Result.retry(), finish(worker)) // Controlled wait returns at the production timeout boundary.
+        assertEquals(Result.success(), finish(worker)) // Controlled wait returns at the production timeout boundary.
         assertTrue(PendingReregister.isPending(context))
         assertTrue(PendingReregister.forceRecovery(context))
         assertEquals(generation, PendingReregister.generation(context))
@@ -95,7 +139,7 @@ class ReregisterWorkerLifecycleTest {
 
     @Test fun `late callback after timeout cannot complete or destroy again`() {
         val worker = startWorker()
-        assertEquals(Result.retry(), finish(worker))
+        assertEquals(Result.success(), finish(worker))
         val terminalCounts = worker.engine.destroyCount to worker.completion.releases
 
         worker.engine.callback.success(true)
@@ -136,7 +180,8 @@ class ReregisterWorkerLifecycleTest {
         worker.engine.callback.success(true)
 
         assertTrue(worker.isStopped)
-        assertEquals("A callback after stop must not turn cancelled work into success", Result.retry(), finish(worker))
+        assertEquals(Result.success(), finish(worker))
+        assertTrue("A callback after stop must not drop the owed work", PendingReregister.isPending(context))
         assertEquals(1 to 1, worker.engine.destroyCount to worker.completion.releases)
     }
 
@@ -157,7 +202,7 @@ class ReregisterWorkerLifecycleTest {
         worker.engine.callback.success(true)
         worker.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP)
 
-        assertEquals(Result.retry(), finish(worker))
+        assertEquals(Result.success(), finish(worker))
         assertEquals(1 to 1, worker.engine.destroyCount to worker.completion.releases)
     }
 
@@ -174,7 +219,7 @@ class ReregisterWorkerLifecycleTest {
     @Test fun `initialization failure after engine creation retries and destroys engine`() {
         val worker = startWorker(runFailure = IllegalStateException("synthetic channel initialization failure"))
 
-        assertEquals(Result.retry(), finish(worker))
+        assertEquals(Result.success(), finish(worker))
         assertEquals(1, worker.created)
         assertEquals("An engine acquired before initialization failure still needs teardown", 1 to 1,
             worker.engine.destroyCount to worker.completion.releases)
@@ -183,7 +228,7 @@ class ReregisterWorkerLifecycleTest {
     @Test fun `failure before engine creation retries without phantom teardown`() {
         val worker = startWorker(createFailure = IllegalStateException("synthetic loader failure"))
 
-        assertEquals(Result.retry(), finish(worker))
+        assertEquals(Result.success(), finish(worker))
         assertEquals(0, worker.created)
         assertEquals(0 to 1, worker.engine.destroyCount to worker.completion.releases)
     }
@@ -212,7 +257,7 @@ class ReregisterWorkerLifecycleTest {
     @Test fun `timeout before main initialization cannot create a new engine`() {
         val worker = startWorker(drainMain = false)
 
-        assertEquals(Result.retry(), finish(worker))
+        assertEquals(Result.success(), finish(worker))
 
         assertEquals(0, worker.created)
         assertEquals(0 to 1, worker.engine.destroyCount to worker.completion.releases)
@@ -224,7 +269,7 @@ class ReregisterWorkerLifecycleTest {
 
         worker.thread.interrupt()
 
-        assertEquals(Result.retry(), worker.future.get(5, TimeUnit.SECONDS))
+        assertEquals(Result.success(), worker.future.get(5, TimeUnit.SECONDS))
         ShadowLooper.idleMainLooper()
         assertTrue(worker.waitInterrupted)
         assertTrue(worker.interruptedOnReturn)
@@ -248,7 +293,7 @@ class ReregisterWorkerLifecycleTest {
 
         worker.engine.callback.success(true)
 
-        assertEquals(Result.retry(), finish(worker))
+        assertEquals(Result.success(), finish(worker))
         assertEquals(1 to 1, worker.engine.destroyCount to worker.completion.releases)
         assertEquals(Looper.getMainLooper(), worker.engine.destroyLooper)
     }
@@ -256,7 +301,7 @@ class ReregisterWorkerLifecycleTest {
     @Test fun `reentrant stop during engine creation destroys acquired engine without running Dart`() {
         val worker = startWorker(onCreate = { it.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP) })
 
-        assertEquals(Result.retry(), finish(worker))
+        assertEquals(Result.success(), finish(worker))
         assertEquals(1, worker.created)
         assertNull(worker.engine.runLooper)
         assertEquals(1 to 1, worker.engine.destroyCount to worker.completion.releases)
@@ -266,10 +311,10 @@ class ReregisterWorkerLifecycleTest {
     @Test fun `timeout during engine creation destroys acquired engine without running Dart`() {
         val worker = startWorker(onCreate = {
             it.releaseWait.countDown()
-            assertEquals(Result.retry(), it.future.get(5, TimeUnit.SECONDS))
+            assertEquals(Result.success(), it.future.get(5, TimeUnit.SECONDS))
         })
 
-        assertEquals(Result.retry(), finish(worker))
+        assertEquals(Result.success(), finish(worker))
         assertEquals(1, worker.created)
         assertNull(worker.engine.runLooper)
         assertEquals(1 to 1, worker.engine.destroyCount to worker.completion.releases)
@@ -279,7 +324,7 @@ class ReregisterWorkerLifecycleTest {
     @Test fun `engine preparation failure releases completion without creating engine`() {
         val worker = startWorker(prepareFailure = IllegalStateException("synthetic injector failure"))
 
-        assertEquals(Result.retry(), finish(worker))
+        assertEquals(Result.success(), finish(worker))
         assertEquals(0, worker.created)
         assertEquals(0 to 1, worker.engine.destroyCount to worker.completion.releases)
     }
@@ -287,7 +332,7 @@ class ReregisterWorkerLifecycleTest {
     @Test fun `stop during loader preparation cannot construct an engine`() {
         val worker = startWorker(onPrepare = { it.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP) })
 
-        assertEquals(Result.retry(), finish(worker))
+        assertEquals(Result.success(), finish(worker))
         assertEquals(1, worker.prepared)
         assertEquals(Looper.getMainLooper(), worker.prepareLooper)
         assertEquals(0, worker.created)
@@ -297,10 +342,10 @@ class ReregisterWorkerLifecycleTest {
     @Test fun `timeout during loader preparation cannot construct an engine`() {
         val worker = startWorker(onPrepare = {
             it.releaseWait.countDown()
-            assertEquals(Result.retry(), it.future.get(5, TimeUnit.SECONDS))
+            assertEquals(Result.success(), it.future.get(5, TimeUnit.SECONDS))
         })
 
-        assertEquals(Result.retry(), finish(worker))
+        assertEquals(Result.success(), finish(worker))
         assertEquals(1, worker.prepared)
         assertEquals(0, worker.created)
         assertEquals(0 to 1, worker.engine.destroyCount to worker.completion.releases)
@@ -310,7 +355,8 @@ class ReregisterWorkerLifecycleTest {
         val worker = ControlledWorker(context, parameters())
         worker.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP)
 
-        assertEquals(Result.retry(), worker.doWork())
+        assertEquals(Result.success(), worker.doWork())
+        assertOwedWithBackoff()
         assertEquals(0, worker.prepared)
         assertEquals(0, worker.created)
         assertEquals(0 to 0, worker.engine.destroyCount to worker.completion.releases)
@@ -324,7 +370,7 @@ class ReregisterWorkerLifecycleTest {
 
         assertTrue(worker.isStopped)
         assertEquals("Queued main-thread initialization must not outlive stopped work", 0, worker.created)
-        assertEquals(Result.retry(), finish(worker))
+        assertEquals(Result.success(), finish(worker))
     }
 
     @Test fun `driving defers without constructing engine and preserves forced recovery`() {
@@ -338,6 +384,7 @@ class ReregisterWorkerLifecycleTest {
         assertEquals(0, worker.created)
         assertTrue(PendingReregister.isPending(context))
         assertTrue(PendingReregister.forceRecovery(context))
+        assertEquals("The settle after the drive must bypass the foot cooldown", "driving", PendingReregister.reason(context))
     }
 
     private fun startWorker(

@@ -54,11 +54,12 @@ object ReregisterScheduler {
 }
 
 /// When the last re-registration on foot (boundary EXIT, not driving) ran.
-/// In a dense area the boundary is only ~300 m, so walking — or slow city
+/// In a dense area the boundary is only 150–300 m, so walking — or slow city
 /// traffic that activity recognition calls walking — crossed it every minute
 /// and ran a fresh Places search each time (4 in 4 min, 2026-10-17).
 object FootReregister {
     const val COOLDOWN_MS = 5L * 60L * 1000L
+    const val BYPASS_MIN_MS = 60_000L
     private const val PREFS = "swipewise_reregister"
     private const val KEY_AT = "foot_at"
 
@@ -84,11 +85,8 @@ object FootReregister {
 object PendingReregister {
     private const val PREFS = "swipewise_reregister"
     private const val KEY_PENDING = "pending"
-
-    fun set(context: Context, pending: Boolean) {
-        if (pending) request(context, FootReregister.COOLDOWN_MS, "recovery")
-        else complete(context, generation(context))
-    }
+    private const val KEY_BACKOFF = "backoff_step"
+    private val BACKOFF_MS = longArrayOf(5L * 60_000L, 15L * 60_000L, 60L * 60_000L)
 
     fun generation(context: Context): Long = prefs(context).getLong("generation", 0L)
 
@@ -112,13 +110,40 @@ object PendingReregister {
         return next
     }
 
+    /// A partial search or a failed worker: retry at 5, then 15, then 60 min. The due
+    /// replaces the placeholder of the run that just finished ([servedGeneration]); a
+    /// newer request that arrived meanwhile keeps its earlier due and reason.
+    fun retryLater(context: Context, reason: String, servedGeneration: Long,
+        now: Long = android.os.SystemClock.elapsedRealtime()) {
+        val p = prefs(context)
+        val step = p.getInt(KEY_BACKOFF, 0)
+        val delay = BACKOFF_MS[minOf(step, BACKOFF_MS.lastIndex)]
+        val owed = isPending(context)
+        val newer = owed && generation(context) != servedGeneration
+        val edit = p.edit().putBoolean(KEY_PENDING, true)
+            .putLong("due", if (newer) minOf(due(context, now), now + delay) else now + delay)
+            .putInt("boot", BootIdentity.getBootCount(context))
+            .putInt(KEY_BACKOFF, step + 1)
+        if (!newer) edit.putString("reason", reason)
+        if (!owed) edit.putLong("generation", generation(context) + 1L)
+        edit.commit()
+        ReregisterFallbackReceiver.arm(context)
+    }
+
+    /// A healthy registration, a boundary EXIT or a settle after a drive.
+    fun resetBackoff(context: Context) {
+        prefs(context).edit().remove(KEY_BACKOFF).commit()
+    }
+
     fun defer(context: Context, delayMs: Long, now: Long = android.os.SystemClock.elapsedRealtime()) {
         prefs(context).edit().putLong("due", now + delayMs)
             .putInt("boot", BootIdentity.getBootCount(context)).commit()
         ReregisterFallbackReceiver.arm(context)
     }
 
-    fun complete(context: Context, expectedGeneration: Long): Boolean {
+    /// [healthy] false (a partial search or stale fallback) keeps the coverage backoff.
+    fun complete(context: Context, expectedGeneration: Long, healthy: Boolean = true): Boolean {
+        if (healthy) resetBackoff(context)
         if (generation(context) != expectedGeneration) return false
         prefs(context).edit().putBoolean(KEY_PENDING, false).remove("due").remove("force").remove("reason").commit()
         ReregisterFallbackReceiver.cancel(context)

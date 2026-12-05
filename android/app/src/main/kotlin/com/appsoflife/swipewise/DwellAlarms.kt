@@ -36,6 +36,8 @@ data class DwellAttempt(
     val initialLng: Double? = null,
     val initialAccuracyM: Float? = null,
     val initialElapsedNanos: Long? = null,
+    /// Reported speed of the initial sample, so the recheck's prior is the real first check.
+    val initialSpeedMps: Float? = null,
     val entryObservation: FixObservation? = null,
     val entryReceiptNanos: Long = 0L,
     val supportingObservation: FixObservation? = null,
@@ -67,6 +69,7 @@ data class DwellAttempt(
         if (initialLng != null) put("initialLng", initialLng)
         if (initialAccuracyM != null) put("initialAccuracyM", initialAccuracyM.toDouble())
         if (initialElapsedNanos != null) put("initialElapsedNanos", initialElapsedNanos)
+        if (initialSpeedMps != null) put("initialSpeedMps", initialSpeedMps.toDouble())
         entryObservation?.let { put("entryObservation", it.json()) }
         put("entryReceiptNanos", entryReceiptNanos)
         supportingObservation?.let { put("supportingObservation", it.json()) }
@@ -102,6 +105,7 @@ data class DwellAttempt(
                 initialLng = if (o.has("initialLng") && !o.isNull("initialLng")) o.getDouble("initialLng") else null,
                 initialAccuracyM = if (o.has("initialAccuracyM") && !o.isNull("initialAccuracyM")) o.getDouble("initialAccuracyM").toFloat() else null,
                 initialElapsedNanos = if (o.has("initialElapsedNanos") && !o.isNull("initialElapsedNanos")) o.getLong("initialElapsedNanos") else null,
+                initialSpeedMps = if (o.has("initialSpeedMps") && !o.isNull("initialSpeedMps")) o.getDouble("initialSpeedMps").toFloat() else null,
                 entryObservation = observationFromJson(o.optJSONObject("entryObservation")),
                 entryReceiptNanos = o.optLong("entryReceiptNanos", 0L),
                 supportingObservation = observationFromJson(o.optJSONObject("supportingObservation")),
@@ -274,6 +278,7 @@ object DwellAlarms {
         var initLng: Double? = null
         var initAcc: Float? = null
         var initElapsed: Long? = null
+        var initSpeed: Float? = null
         val entry = triggeringLocation?.observation()?.takeUnless { ArrivalPolicy.isInvalidFix(it) }
 
         if (entry != null && entry.accuracyM <= StoreResolver.MAX_ACCURACY_M) {
@@ -283,6 +288,7 @@ object DwellAlarms {
                 initLng = entry.lng
                 initAcc = entry.accuracyM
                 initElapsed = entry.elapsedRealtimeNanos
+                initSpeed = entry.speedMps
             }
         }
 
@@ -304,6 +310,7 @@ object DwellAlarms {
             initialLng = initLng,
             initialAccuracyM = initAcc,
             initialElapsedNanos = initElapsed,
+            initialSpeedMps = initSpeed,
             entryObservation = entry,
             entryReceiptNanos = nowElapsedNanos,
             supportingObservation = support,
@@ -337,8 +344,11 @@ object DwellAlarms {
             initialLng = priorObservation?.lng ?: validated.initialLng,
             initialAccuracyM = priorObservation?.accuracyM ?: validated.initialAccuracyM,
             initialElapsedNanos = priorObservation?.elapsedRealtimeNanos ?: validated.initialElapsedNanos,
+            initialSpeedMps = if (priorObservation != null) priorObservation.speedMps else validated.initialSpeedMps,
+            // Only a real reported speed marks motion; activity or displacement alone does not.
             motionBoundaryNanos = maxOf(RecentMotionStore.boundary(context, validated),
-                if (motionRecheck) priorObservation?.elapsedRealtimeNanos ?: nowElapsedNanos else 0L),
+                if (motionRecheck && priorObservation?.speedMps != null &&
+                    priorObservation.speedMps > ArrivalPolicy.MOVING_SPEED_MPS) priorObservation.elapsedRealtimeNanos else 0L),
             motionRecheck = validated.motionRecheck || motionRecheck,
         )
         saveAttempt(context, updated)

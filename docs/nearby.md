@@ -9,20 +9,22 @@ arrival verifier. A nearby pin, elapsed timer, missing location or silent activi
 [`google_places_provider.dart`](../lib/nearby/google_places_provider.dart) calls
 `places:searchNearby`, normally through the authenticated Places proxy. The field mask is
 `id`, `displayName`, `location`, `primaryType` and `businessStatus`. Coordinates sent to the
-service, including refinement centres, are rounded to three decimals (roughly 110 m).
+service, including refinement centres, are rounded to four decimals (roughly 11 m).
 
 - Requests contain at most 50 types and return at most 20 nearest results, with no next page.
   Base batches interleave the selected types. A saturated batch proves coverage only to its
   farthest result; a failed batch proves none for its types.
-- Dense searches subdivide type batches, then use coarse offset queries to find additional
-  known places, with **at most six extra requests per search**. Sparse searches incur none.
-  Offset discoveries do not enlarge the original complete circle. Extra requests cost API
+- Dense searches split saturated type batches into halves, breadth-first: every base batch
+  is split before any half, and within a level the smallest coverage goes first. Both halves
+  are requested in parallel, up to `maxRefinementRequests` (six) extra requests per search.
+  Sparse searches incur none. A partial search proves zero coverage. Extra requests cost API
   quota; the budget is deliberately finite, not an exhaustive-city guarantee.
 - `NearbySearchResult` separates known merchants, a conservative covered circle and partial
   failure. A partial result can provide useful fences but must remain retryable.
 - [`tile_cache.dart`](../lib/nearby/tile_cache.dart) stores bounded snapshots in
-  `merchant_search_cache` (DB v22): seven-day TTL, 200-cell LRU and at most eight footprints
-  per approximately 1 km cell. The query identity includes selected types and radius.
+  `merchant_search_cache` (DB v22): seven-day TTL, 200-cell LRU and at most 18 footprints
+  per approximately 1 km cell (a block walked with a search at every rounded point keeps
+  every footprint within 150 m). The query identity includes selected types and radius.
 - A normal cache hit requires 150 m of coverage remaining. Successful saturated searches
   can also be reused at the **same coarse centre**, without claiming adequate coverage:
   recovery still checks location, but does not repeatedly buy the identical capped query
@@ -133,7 +135,7 @@ are no longer written and there is no log-folder picker; old captures are left u
 
 [`location_service.dart`](../lib/nearby/location_service.dart) obtains an area-level
 Geolocator fix (medium accuracy, ten-second timeout). Its registration-only timeout
-fallback permits last-known positions up to five minutes old, otherwise retries with
+fallback permits last-known positions up to 60 seconds old, otherwise retries with
 high accuracy for thirty seconds. This is **not** the arrival verifier's freshness policy.
 
 The setup flow explains and asks notifications, foreground location and background
@@ -144,8 +146,10 @@ location nor register recommendation fences. Background paths never show permiss
 
 Exact-alarm permission controls scheduling precision, not correctness. Inexact alarms and
 WorkManager can run late. Battery exemption does not prove timely location or AR delivery.
-Activity subscriptions are reasserted on boot, app resume, permission enablement and worker
-startup. A failed subscription gets one bounded five-second retry, not perpetual polling.
+Activity subscriptions are reasserted on boot, permission enablement and every successful
+registration, and on app resume and worker startup while alerts are on (a registered
+boundary); they are removed on sign-out and when alerts are turned
+off. A failed subscription gets one bounded five-second retry, not perpetual polling.
 Vendor-specific battery management on certain devices (e.g. non-standard background process
 termination) can delay or batch background broadcast delivery until the screen turns on.
 Production App Check attestation similarly relies on Google Play Integrity via Play-signed
@@ -158,21 +162,32 @@ searches if needed, ranks merchants and calls native `registerSet`.
 
 - Merchants within 50 m share a stable place-ID-anchored cluster. Up to 50 closest clusters
   are registered. Each option retains its own position and mute flag.
-- Merchant fences default to 100 m; big-box footprints add 80 m. Resolution measures to the
+- Merchant fences default to 100 m; big-box footprints add 80 m, or 25 m in a dense cluster.
+  Supermarket and discount-store place types alone are not big-box. Resolution measures to the
   estimated footprint edge rather than blindly comparing pins. The cluster uses the shortest
   wait among its stores. Waits are fixed per kind (`SettingsRepository.defaultDwellSeconds`:
   15 s, Gas 10 s; Department Stores/Wholesale take the Big-box entry); there is no user setting.
   An app update re-registers, so fences stored by an older build pick up the current waits.
-- A boundary tripwire is clamped to 300 m–10 km. The minimum is for practical geofencing,
-  **not a claim of 300 m search completeness**. Coverage is checked at the rounded boundary
-  centre and against the merchant cap. Inadequate coverage explicitly leaves recovery owed.
+- A boundary tripwire is the searched coverage, clamped to 150 m–10 km, centred on the fix
+  rounded to 4 decimals (~11 m); coverage is measured from that same centre and against the
+  merchant cap. The minimum is for practical geofencing, **not a claim of 150 m search
+  completeness**. Small coverage is not a reason to search again: leaving it is the boundary
+  EXIT. Only a partial or failed search leaves recovery owed.
 - App/settings/sync changes, boundary exits, boot and periodic validation can register fences.
-  `INITIAL_TRIGGER_ENTER` permits arrival verification when already inside a newly added fence.
+  Merchant fences use `INITIAL_TRIGGER_ENTER` so arrival verification starts when already
+  inside a newly added fence; the boundary uses `INITIAL_TRIGGER_EXIT` so a user who left the
+  area during the search re-registers at once. Fences are added with no responsiveness delay.
 - Native registration is serialized across engines and awaits OS add results. Identical
   merchant geometry keeps OS merchant fences even if only the boundary changes; metadata
-  no-ops preserve arrival attempts. `GEOFENCE_NOT_AVAILABLE` forces OS registration recovery.
+  no-ops preserve arrival attempts, and an unchanged set still applies advice and mute
+  updates. New merchant fences get their metadata before the add, so an initial ENTER that
+  beats the add callback still arms a dwell; dropped ids, kept-fence updates, the boundary and
+  the signatures follow only after the OS accepted the set. A failed add clears the metadata
+  when merchant fences were removed, else keeps it and clears only the signatures.
+  `GEOFENCE_NOT_AVAILABLE` forces OS registration recovery.
 - Disable/empty-wallet/logout paths invalidate in-flight work and cancel arrival advice.
-  Account epochs reject older searches and callbacks finishing after those transitions.
+  Account epochs reject older searches and callbacks finishing after those transitions; a
+  registration re-checks the epoch before adding fences and when the add completes.
 
 ### Recovery deadlines
 
@@ -181,12 +196,13 @@ Boundary deferral schedules the **remaining** five-minute foot cooldown; repeate
 preserve the earliest deadline. An older registration can satisfy only its own generation.
 The fallback leaves work owed while an engine runs and re-arms until success; it does not
 depend on an AR transition. WorkManager `KEEP` coalesces workers instead of accumulating or
-interrupting Flutter engines. Late execution remains an OS limitation.
+interrupting Flutter engines; a worker never asks WorkManager to retry: a failed or stopped
+run stays owed to the fallback alarm. Late execution remains an OS limitation.
 
-Degraded dense coverage uses rate-limited one-shot recovery checks at that cadence.
-At the same coarse point it reuses a successful capped search; at a new uncovered point
-it searches and fences the destination. This is not a continuous GPS stream or FGS, but
-does have background/battery cost. Short unmapped visits can still be missed between checks.
+A partial or failed search, and a failed worker, retry after 5, then 15, then 60 minutes. A
+healthy registration, a boundary EXIT or a settle after a drive resets that backoff, and an
+earlier deadline from a newer request is kept. Leaving a vehicle (an `IN_VEHICLE` EXIT on its
+own counts) re-registers without the foot cooldown, but at most once a minute.
 Partial empty results retain old fences and schedule recovery; complete empty results can
 register an empty merchant set **with a current boundary**, avoiding a stranded tripwire.
 
@@ -195,7 +211,7 @@ register an empty merchant set **with a current boundary**, avoiding a stranded 
 [`DwellAlarms.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/DwellAlarms.kt)
 and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
 
-1. ENTER arms the fence's dwell (15 s; 10 s for gas; at least 150 s when dense). Android
+1. ENTER arms the fence's dwell (15 s; 10 s for gas; at least 60 s when dense). Android
    detection/delivery may be later than the physical arrival. A repeated ENTER preserves the
    token/deadline, including while a location request is in flight. A fresh ENTER location
    may seed a baseline observation.
@@ -237,7 +253,8 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    accuracy (at most 60 s old at ENTER); precise alerts and all other paths still need 50 m.
 6. Precise resolution considers all registered eligible merchants, preserving muted candidates so a
    muted shop cannot be replaced by an unmuted neighbour. The nearest non-plaza footprint
-   must be within 60 m plus accuracy. Options within 35 m of the nearest are ambiguous,
+   must be within 60 m plus accuracy. Options within the fix's accuracy (clamped to 12–25 m)
+   of the nearest are ambiguous,
    capped at four. Independent businesses keep their identities even when card advice
    matches. Only a counter with the same brand, card, rate and currency can fold into a
    matching main store; unrelated restaurants or standalone stores do not disappear.
@@ -252,19 +269,19 @@ coordinates excepted).
 
 | Check | Fix accepted for a **precise** alert | Older fix |
 |---|---|---|
-| Sparse first check (high-accuracy request, cached age ≤ 15 s) | Newer than the ENTER receipt and ≤ 120 s, evaluated as if fresh; a fix > 15 s old reporting speed > 2 m/s is rejected | A fix not newer than ENTER (such as the cached ENTER fix, which a 15 s wait leaves at most 15 s old) is never used for a precise alert, whatever its age: the check asks for a fresh high-accuracy fix (one 8 s budget) newer than ENTER and decides on that with the normal motion and visit rules; with none, uncertain advice if eligible (none while driving). Any other older fix: uncertain advice if eligible |
+| Sparse first check (one 8 s acquisition: a cached fix ≤ 120 s old within 2.5 s, else live high-accuracy updates) | Newer than the ENTER receipt (and any uncertain EXIT) and ≤ 120 s, evaluated as if fresh | A fix not newer than ENTER is never used for a precise alert, whatever its age. A coarse (> 50 m) fix gets one recheck; with no usable fix, uncertain advice if eligible (none while driving) |
 | Sparse next-door check | ≤ 120 s | No alert (a confirmation rechecks once) |
 | Sparse recheck | ≤ 15 s (fresh high-accuracy request) | Uncertain advice if eligible |
 | Any check after an uncertain EXIT | ≤ 15 s and newer than that EXIT | One more recheck, never uncertain advice |
 | Dense first check | ≤ 15 s | One fresh recheck, never uncertain advice |
 | Dense recheck | ≤ 15 s | No alert |
 
-**Dense timing.** Dense fences wait 150 s (owner decision, unchanged), and a typical dense
-alert arrives about **3.5 minutes** after ENTER: the 150 s wait plus a 60 s recheck. A
-dense precise alert needs a fresh STILL stop or two independently timed samples at most
-150 s apart. By the first check the ENTER fix is already more than 150 s old, so it cannot
-pair with the first check's fix. Without a fresh STILL stop, the recheck supplies the
-second sample. `TimingCouplingTest` pins these numbers.
+**Dense timing.** Dense fences wait 60 s, then at most one 30 s recheck (owner decision,
+2026-12-05), so a dense alert arrives about 60–90 s after ENTER. A dense precise alert
+needs a STILL stop (valid until Android reports another activity, and from no earlier than
+30 s before the ENTER fix) or two independently timed samples at most 150 s apart. A
+stationary ENTER fix can pair with the first check's fix; otherwise the recheck supplies
+the second sample. `TimingCouplingTest` pins these numbers.
 
 **Uncertain** ("location uncertain") advice is used only without a usable fix (none, timed
 out, stale as above, or coarse on the recheck). It is never used on dense fences, on
@@ -360,8 +377,8 @@ trigger registration refresh. Picks live separately in `store_picks` (newest 500
 
 ## Diagnostics and verification
 
-`SW.walkin` logs decisions, exact/inexact scheduling, request failure kind/status,
-fix/activity ages, attempts and notification channel/submission state. Each fence ENTER
+`SW.walkin` (debug builds only: its lines name stores and Place IDs) logs decisions,
+exact/inexact scheduling, request failure kind/status, fix/activity ages, attempts and notification channel/submission state. Each fence ENTER
 logs, and its diagnostics `enter` event carries, how late Android delivered it
 (`enterLagBucket`: receipt minus the triggering location's time, as a bucket from
 `s0_15` to `over120`, or `unknown`). Activity events

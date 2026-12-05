@@ -57,7 +57,10 @@ class ContextArrivalTest {
         DwellCheckReceiver.notificationPoster = DefaultNotificationPoster
     }
 
-    private fun metadata(dense: Boolean = true, dwell: Int = 150, category: String = "Dining") = MerchantMeta(
+    private val denseWait = ArrivalPolicy.DENSE_MIN_DWELL_SECONDS
+    private val denseRecheck = 30
+
+    private fun metadata(dense: Boolean = true, dwell: Int = denseWait, category: String = "Dining") = MerchantMeta(
         geofenceId = gid,
         options = listOf(MerchantOption(
             merchantId = "context_store", name = "Context Store", category = category,
@@ -86,9 +89,9 @@ class ContextArrivalTest {
     }
 
     private fun evaluate(current: FixObservation, prior: FixObservation?, activity: ActivityObservation? = null,
-                         recheck: Boolean = false, dense: Boolean = true): ArrivalVerdict =
+                         recheck: Boolean = false, dense: Boolean = true, entryFix: Long = 0L): ArrivalVerdict =
         ArrivalPolicy.evaluate(current, prior, fence, activity, recheck,
-            nowElapsedNanos = SystemClock.elapsedRealtimeNanos(), dense = dense).verdict
+            nowElapsedNanos = SystemClock.elapsedRealtimeNanos(), dense = dense, entryFixNanos = entryFix).verdict
 
     @Test
     fun `density round trips and changes invalidate attempts and registration hashes`() {
@@ -101,7 +104,7 @@ class ContextArrivalTest {
         assertEquals(true, store.read(gid)!!.dense)
         assertNull(DwellAlarms.validateAttempt(context, gid, attempt.token))
         val zone = mapOf<String, Any?>("geofence_id" to gid, "lat" to lat, "lng" to lng,
-            "radius_m" to 100, "dwell_seconds" to 150,
+            "radius_m" to 100, "dwell_seconds" to denseWait,
             "options" to listOf(mapOf("merchant_id" to "context_store")))
         assertTrue(GeofencePlugin.registrationSignature(listOf(zone), null) !=
             GeofencePlugin.registrationSignature(listOf(zone + ("dense" to true)), null))
@@ -117,11 +120,17 @@ class ContextArrivalTest {
     }
 
     @Test
-    fun `dense stop accepts independent fresh null speed or fresh STILL with low speed`() {
+    fun `dense stop accepts an independent pair or STILL with a low or unknown speed`() {
         val now = SystemClock.elapsedRealtimeNanos()
         assertEquals(ArrivalVerdict.VERIFIED, evaluate(observation(now), observation(now - 40 * second)))
         val still = ActivityObservation(DetectedActivity.STILL, ActivityTransition.ACTIVITY_TRANSITION_ENTER, now)
         assertEquals(ArrivalVerdict.VERIFIED, evaluate(observation(now, speed = 0.2f), null, still))
+        assertEquals(ArrivalVerdict.VERIFIED, evaluate(observation(now), null, still))
+        assertEquals(ArrivalVerdict.RECHECK, evaluate(observation(now, speed = 0.6f), null, still))
+        // STILL has no expiry, but alone it must not predate the entry fix by more than 30 s.
+        val oldStill = still.copy(elapsedRealtimeNanos = now - 130 * second)
+        assertEquals(ArrivalVerdict.VERIFIED, evaluate(observation(now), null, oldStill, entryFix = now - 100 * second))
+        assertEquals(ArrivalVerdict.RECHECK, evaluate(observation(now), null, oldStill, entryFix = now - 99 * second))
     }
 
     @Test
@@ -147,14 +156,14 @@ class ContextArrivalTest {
     }
 
     @Test
-    fun `dense real enter waits 150 seconds and rechecks once after 60 seconds`() {
+    fun `dense real enter waits 60 seconds and rechecks once after 30 seconds`() {
         GeofenceMetadataStore(context).write(metadata())
         MerchantGeofenceReceiver().handleTransition(context, Geofence.GEOFENCE_TRANSITION_ENTER, listOf(gid), null)
         val attempt = DwellAlarms.getAttempt(context, gid)!!
-        assertEquals(150 * second, attempt.scheduledDueElapsedNanos - attempt.createdAtElapsedNanos)
-        assertEquals(420 * second, attempt.deadlineElapsedNanos - attempt.createdAtElapsedNanos)
+        assertEquals(60 * second, attempt.scheduledDueElapsedNanos - attempt.createdAtElapsedNanos)
+        assertEquals(240 * second, attempt.deadlineElapsedNanos - attempt.createdAtElapsedNanos)
         val receiver = DwellCheckReceiver()
-        SystemClock.sleep(148_000L)
+        SystemClock.sleep(58_000L)
         receiver.receive(context, intent(attempt.token), provider)
         assertEquals(0, provider.callCount)
         assertTrue(poster.postedMetas.isEmpty())
@@ -165,9 +174,9 @@ class ContextArrivalTest {
         assertEquals(AttemptPhase.RECHECK_ARMED, recheck.phase)
         assertEquals(attempt.token, recheck.token)
         assertEquals(attempt.deadlineElapsedNanos, recheck.deadlineElapsedNanos)
-        assertEquals(60 * second, recheck.scheduledDueElapsedNanos - SystemClock.elapsedRealtimeNanos())
+        assertEquals(30 * second, recheck.scheduledDueElapsedNanos - SystemClock.elapsedRealtimeNanos())
         assertTrue(poster.postedMetas.isEmpty())
-        SystemClock.sleep(60_000L)
+        SystemClock.sleep(30_000L)
         provider.nextFix = location(accuracy = 15f)
         receiver.receive(context, intent(attempt.token, recheck = true), provider)
         assertEquals(1, poster.postedMetas.size)
@@ -179,8 +188,8 @@ class ContextArrivalTest {
         GeofenceMetadataStore(context).write(metadata())
         VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(),
             fenceId = "old_fence", merchantIds = listOf("old_store")))
-        val attempt = DwellAlarms.arm(context, gid, 150)!!
-        SystemClock.sleep(150_000L)
+        val attempt = DwellAlarms.arm(context, gid, denseWait)!!
+        SystemClock.sleep(denseWait * 1_000L)
         ActivityState.set(context, DetectedActivity.STILL, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
             SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
         provider.nextFix = location(speed = 0f)
@@ -195,7 +204,7 @@ class ContextArrivalTest {
         provider.nextFix = location(accuracy = 15f)
         receiver.receive(context, intent(confirmation.token), provider)
         assertEquals(AttemptPhase.RECHECK_ARMED, DwellAlarms.getAttempt(context, gid)!!.phase)
-        SystemClock.sleep(60_000L)
+        SystemClock.sleep(denseRecheck * 1_000L)
         provider.nextFix = location(accuracy = 15f)
         receiver.receive(context, intent(confirmation.token, recheck = true), provider)
         assertEquals(1, poster.postedMetas.size)
@@ -203,13 +212,17 @@ class ContextArrivalTest {
     }
 
     @Test
-    fun `dense no fix cannot fall back to a post`() {
+    fun `dense no fix rechecks once and cannot fall back to a post`() {
         GeofenceMetadataStore(context).write(metadata())
-        val attempt = DwellAlarms.arm(context, gid, 150)!!
-        SystemClock.sleep(150_000L)
+        val attempt = DwellAlarms.arm(context, gid, denseWait)!!
+        SystemClock.sleep(denseWait * 1_000L)
         provider.nextFix = null
-        DwellCheckReceiver().receive(context, intent(attempt.token), provider)
-        assertEquals(1, provider.callCount)
+        val receiver = DwellCheckReceiver()
+        receiver.receive(context, intent(attempt.token), provider)
+        assertEquals(AttemptPhase.RECHECK_ARMED, DwellAlarms.getAttempt(context, gid)!!.phase)
+        SystemClock.sleep(denseRecheck * 1_000L)
+        receiver.receive(context, intent(attempt.token, recheck = true), provider)
+        assertEquals(2, provider.callCount)
         assertTrue(poster.postedMetas.isEmpty())
         assertNull(DwellAlarms.getAttempt(context, gid))
     }
@@ -217,13 +230,13 @@ class ContextArrivalTest {
     @Test
     fun `dense coarse fixes cannot fall back after recheck`() {
         GeofenceMetadataStore(context).write(metadata())
-        val attempt = DwellAlarms.arm(context, gid, 150)!!
-        SystemClock.sleep(150_000L)
+        val attempt = DwellAlarms.arm(context, gid, denseWait)!!
+        SystemClock.sleep(denseWait * 1_000L)
         val receiver = DwellCheckReceiver()
         provider.nextFix = location(accuracy = 80f)
         receiver.receive(context, intent(attempt.token), provider)
         assertEquals(AttemptPhase.RECHECK_ARMED, DwellAlarms.getAttempt(context, gid)!!.phase)
-        SystemClock.sleep(60_000L)
+        SystemClock.sleep(denseRecheck * 1_000L)
         provider.nextFix = location(accuracy = 80f)
         receiver.receive(context, intent(attempt.token, recheck = true), provider)
         assertEquals(2, provider.callCount)
@@ -235,14 +248,14 @@ class ContextArrivalTest {
     fun `dense stale independent pair never posts on initial check or recheck`() {
         GeofenceMetadataStore(context).write(metadata())
         val start = SystemClock.elapsedRealtimeNanos()
-        val attempt = DwellAlarms.arm(context, gid, 150, triggeringLocation = location(at = start))!!
-        SystemClock.sleep(150_000L)
-        provider.nextFix = location(at = start + 90 * second)
+        val attempt = DwellAlarms.arm(context, gid, denseWait, triggeringLocation = location(at = start))!!
+        SystemClock.sleep(denseWait * 1_000L)
+        provider.nextFix = location(at = start + 30 * second) // 30 s old: older than a dense check accepts
         val receiver = DwellCheckReceiver()
         receiver.receive(context, intent(attempt.token), provider)
         assertTrue(poster.postedMetas.isEmpty())
         assertEquals(AttemptPhase.RECHECK_ARMED, DwellAlarms.getAttempt(context, gid)!!.phase)
-        SystemClock.sleep(60_000L)
+        SystemClock.sleep(denseRecheck * 1_000L)
         receiver.receive(context, intent(attempt.token, recheck = true), provider)
         assertEquals(2, provider.callCount)
         assertTrue(poster.postedMetas.isEmpty())

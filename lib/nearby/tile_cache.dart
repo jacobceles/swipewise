@@ -7,7 +7,9 @@ import 'merchant_search_provider.dart';
 /// circle spanning the union of unrelated searches or category selections.
 class TileCache {
   static const maxCells = 200;
-  static const maxFootprintsPerCell = 8;
+  // Walking a block with a search at every 4-decimal point leaves up to 18
+  // footprints within the 150 m boundary (~8.5 m per longitude step at 40°).
+  static const maxFootprintsPerCell = 18;
   static const double edgeM = 150;
   static const _table = 'merchant_search_cache';
 
@@ -80,8 +82,8 @@ class TileCache {
     if (selected == null && allowDegraded) {
       for (final r in rows) {
         if (r['partial'] == 0 &&
-            r['center_lat'] == double.parse(lat.toStringAsFixed(3)) &&
-            r['center_lng'] == double.parse(lng.toStringAsFixed(3))) {
+            r['center_lat'] == double.parse(lat.toStringAsFixed(4)) &&
+            r['center_lng'] == double.parse(lng.toStringAsFixed(4))) {
           selected = r;
           break;
         }
@@ -101,10 +103,8 @@ class TileCache {
         selected['center_lng'],
       ],
     );
-    final coarseLat = double.parse(lat.toStringAsFixed(3));
-    final coarseLng = double.parse(lng.toStringAsFixed(3));
     return NearbySearchResult(
-      merchants: _merchants(rows, coarseLat, coarseLng),
+      merchants: _merchants(rows, lat, lng),
       centerLat: (selected['center_lat'] as num).toDouble(),
       centerLng: (selected['center_lng'] as num).toDouble(),
       coveredM: (selected['covered_m'] as num).toDouble(),

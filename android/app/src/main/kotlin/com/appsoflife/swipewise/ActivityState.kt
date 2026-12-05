@@ -82,7 +82,8 @@ object ActivityState {
             prefs.getLong("account_epoch", Long.MIN_VALUE) != GeofencePlugin.currentAccountEpoch(context)) return false
         val walk = prefs.getLong("stop_walk", 0L)
         val still = prefs.getLong("stop_still", 0L)
-        return walk > boundary && still > walk && now - still in 0..ArrivalPolicy.AR_WALK_WINDOW_NANOS &&
+        // STILL holds until a newer transition replaces it (set() clears the pair).
+        return walk > boundary && still > walk && still <= now &&
             fix.elapsedRealtimeNanos > still && ArrivalPolicy.isFresh(fix, now) &&
             fix.speedMps != null && fix.speedMps <= ArrivalPolicy.STATIONARY_SPEED_CEILING_MPS
     }
@@ -146,10 +147,32 @@ object ActivitySubscriber {
     private const val UNIQUE_REQ = 2001
     @Volatile var requestUpdates: (Context, ActivityTransitionRequest, PendingIntent) -> com.google.android.gms.tasks.Task<Void> =
         ::requestActivityTransitions
+    @Volatile var removeUpdates: (Context, PendingIntent) -> com.google.android.gms.tasks.Task<Void> =
+        ::removeActivityTransitions
 
     @RequiresPermission("android.permission.ACTIVITY_RECOGNITION")
     private fun requestActivityTransitions(context: Context, request: ActivityTransitionRequest, pi: PendingIntent): com.google.android.gms.tasks.Task<Void> =
         ActivityRecognition.getClient(context).requestActivityTransitionUpdates(request, pi)
+
+    @RequiresPermission("android.permission.ACTIVITY_RECOGNITION")
+    private fun removeActivityTransitions(context: Context, pi: PendingIntent): com.google.android.gms.tasks.Task<Void> =
+        ActivityRecognition.getClient(context).removeActivityTransitionUpdates(pi)
+
+    /// Store alerts are on when a registration left a boundary: only a successful
+    /// registerSet writes one, and alerts off / sign-out clear it.
+    fun startIfAlertsOn(context: Context) {
+        if (GeofenceMetadataStore(context).readBoundary() != null) start(context)
+    }
+
+    /// Sign-out and alerts off: nothing is fenced, so nothing needs the transitions.
+    /// The next successful registration subscribes again.
+    fun stop(context: Context) {
+        try {
+            removeUpdates(context, pendingIntent(context))
+        } catch (_: SecurityException) {
+            // Without the permission there is no subscription to remove.
+        }
+    }
 
     fun start(context: Context, retries: Int = 1) {
         val perm = "android.permission.ACTIVITY_RECOGNITION"

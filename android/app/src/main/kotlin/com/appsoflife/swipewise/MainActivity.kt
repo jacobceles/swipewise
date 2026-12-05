@@ -29,13 +29,13 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         captureMerchantFromIntent(intent)
         scheduleGeofenceValidation()
-        ActivitySubscriber.start(applicationContext)
+        ActivitySubscriber.startIfAlertsOn(applicationContext)
         DiagnosticsWorker.schedule(applicationContext)
     }
 
     override fun onResume() {
         super.onResume()
-        ActivitySubscriber.start(applicationContext)
+        ActivitySubscriber.startIfAlertsOn(applicationContext)
     }
 
     override fun onDestroy() {

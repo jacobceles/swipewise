@@ -48,16 +48,16 @@ class FreshLocationAcquisitionTest {
             FreshLocationAcquisition.requestCurrent = { _, _, _ -> calls++; initial.task }
             FreshLocationAcquisition.requestUpdates = { _, request, cb ->
                 updateCalls++
-                assertEquals(2, request.maxUpdates)
+                assertEquals(Int.MAX_VALUE, request.maxUpdates)
                 assertEquals(0L, request.maxUpdateAgeMillis)
                 callback = cb
                 Tasks.forResult(null)
             }
             FreshLocationAcquisition.removeUpdates = { _, _ -> removals++ }
             val now = SystemClock.elapsedRealtimeNanos()
-            FreshLocationAcquisition.acquire(context, { now - 30_000_000_000L }, { 15_000_000_000L }, one.token) { first = it }
-            FreshLocationAcquisition.acquire(context, { now + 1_000_000_000L }, { 15_000_000_000L }, two.token) { second = it }
-            FreshLocationAcquisition.acquire(context, { 0L }, { 15_000_000_000L }, three.token) { third = it }
+            FreshLocationAcquisition.acquire(context, { now - 30_000_000_000L }, 15_000L, one.token) { first = it }
+            FreshLocationAcquisition.acquire(context, { now + 1_000_000_000L }, 15_000L, two.token) { second = it }
+            FreshLocationAcquisition.acquire(context, { 0L }, 15_000L, three.token) { third = it }
             three.cancel()
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             initial.setResult(location(30_000))
@@ -98,7 +98,7 @@ class FreshLocationAcquisitionTest {
             FreshLocationAcquisition.requestUpdates = { _, _, _ -> Tasks.forResult(null) }
             FreshLocationAcquisition.removeUpdates = { _, _ -> removals++ }
             val stale = location(30_000)
-            FreshLocationAcquisition.acquire(context, { 0L }, { 15_000_000_000L }, token.token) { result = it }
+            FreshLocationAcquisition.acquire(context, { 0L }, 15_000L, token.token) { result = it }
             initial.setResult(stale)
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(8_001, TimeUnit.MILLISECONDS)
@@ -128,7 +128,7 @@ class FreshLocationAcquisitionTest {
             FreshLocationAcquisition.requestCurrent = { _, _, _ -> initial.task }
             FreshLocationAcquisition.requestUpdates = { _, _, _ -> Tasks.forException(SecurityException()) }
             FreshLocationAcquisition.removeUpdates = { _, _ -> }
-            FreshLocationAcquisition.acquire(context, { 0L }, { 15_000_000_000L }, token.token) { result = it }
+            FreshLocationAcquisition.acquire(context, { 0L }, 15_000L, token.token) { result = it }
             initial.setResult(location(30_000))
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             assertEquals(AcquisitionEnd.SECURITY, result!!.end)
@@ -162,12 +162,12 @@ class FreshLocationAcquisitionTest {
             FreshLocationAcquisition.requestCurrent = { _, _, _ -> currents++; initial.task }
             FreshLocationAcquisition.requestUpdates = { _, _, cb -> updates++; callback = cb; Tasks.forResult(null) }
             FreshLocationAcquisition.removeUpdates = { _, _ -> }
-            FreshLocationAcquisition.acquire(context, { 0L }, { 15_000_000_000L }, firstToken.token) { first = it }
+            FreshLocationAcquisition.acquire(context, { 0L }, 15_000L, firstToken.token) { first = it }
             initial.setResult(location(30_000))
             looper.idle()
             looper.idleFor(7_000, TimeUnit.MILLISECONDS)
-            FreshLocationAcquisition.acquire(context, { 0L }, { 15_000_000_000L }, lateToken.token) { late = it }
-            FreshLocationAcquisition.acquire(context, { 0L }, { 15_000_000_000L }, lastToken.token) { last = it }
+            FreshLocationAcquisition.acquire(context, { 0L }, 15_000L, lateToken.token) { late = it }
+            FreshLocationAcquisition.acquire(context, { 0L }, 15_000L, lastToken.token) { last = it }
             looper.idleFor(1_001, TimeUnit.MILLISECONDS)
             assertEquals(AcquisitionEnd.TIMEOUT, first!!.end)
             assertNull("A late joiner must not inherit the job's nearly expired timeout", late)
@@ -203,11 +203,11 @@ class FreshLocationAcquisitionTest {
             FreshLocationAcquisition.requestCurrent = { _, _, _ -> initial.task }
             FreshLocationAcquisition.requestUpdates = { _, _, _ -> Tasks.forResult(null) }
             FreshLocationAcquisition.removeUpdates = { _, _ -> removals++ }
-            FreshLocationAcquisition.acquire(context, { 0L }, { 15_000_000_000L }, firstToken.token) { }
+            FreshLocationAcquisition.acquire(context, { 0L }, 15_000L, firstToken.token) { }
             initial.setResult(location(30_000))
             looper.idle()
             looper.idleFor(7_000, TimeUnit.MILLISECONDS)
-            FreshLocationAcquisition.acquire(context, { 0L }, { 15_000_000_000L }, lateToken.token) { late = it }
+            FreshLocationAcquisition.acquire(context, { 0L }, 15_000L, lateToken.token) { late = it }
             looper.idleFor(7_900, TimeUnit.MILLISECONDS)
             assertNull(late)
             assertEquals(0, removals)
@@ -237,7 +237,7 @@ class FreshLocationAcquisitionTest {
             FreshLocationAcquisition.requestCurrent = { _, _, _ -> initial.task }
             FreshLocationAcquisition.requestUpdates = { _, _, cb -> callback = cb; Tasks.forResult(null) }
             FreshLocationAcquisition.removeUpdates = { _, _ -> }
-            FreshLocationAcquisition.acquire(context, { boundary }, { 15_000_000_000L }, token.token) { result = it }
+            FreshLocationAcquisition.acquire(context, { boundary }, 15_000L, token.token) { result = it }
             val before = location(0)
             SystemClock.sleep(1L)
             boundary = SystemClock.elapsedRealtimeNanos()
@@ -251,6 +251,42 @@ class FreshLocationAcquisitionTest {
         } finally {
             token.cancel()
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            FreshLocationAcquisition.requestCurrent = oldCurrent
+            FreshLocationAcquisition.requestUpdates = oldUpdates
+            FreshLocationAcquisition.removeUpdates = oldRemove
+        }
+    }
+
+    @Test fun `15 s and 120 s consumers never share a request in either order`() {
+        SystemClock.sleep(100_000L)
+        val oldCurrent = FreshLocationAcquisition.requestCurrent
+        val oldUpdates = FreshLocationAcquisition.requestUpdates
+        val oldRemove = FreshLocationAcquisition.removeUpdates
+        val looper = Shadows.shadowOf(android.os.Looper.getMainLooper())
+        try {
+            for (order in listOf(listOf(15_000L, 120_000L), listOf(120_000L, 15_000L))) {
+                val requested = mutableListOf<Long>()
+                val results = mutableMapOf<Long, AcquisitionResult>()
+                FreshLocationAcquisition.requestCurrent = { _, request, _ ->
+                    requested.add(request.maxUpdateAgeMillis)
+                    Tasks.forResult(location(60_000))
+                }
+                FreshLocationAcquisition.requestUpdates = { _, _, _ -> Tasks.forResult(null) }
+                FreshLocationAcquisition.removeUpdates = { _, _ -> }
+                val tokens = order.map { CancellationTokenSource() }
+                order.zip(tokens).forEach { (maxAge, token) ->
+                    FreshLocationAcquisition.acquire(context, { 0L }, maxAge, token.token) { results[maxAge] = it }
+                }
+                looper.idle()
+                assertEquals(order, requested)
+                assertTrue("the 60 s old fix serves the 120 s consumer", results[120_000L]!!.accepted)
+                assertNull("but not the 15 s consumer", results[15_000L])
+                looper.idleFor(8_001, TimeUnit.MILLISECONDS)
+                assertFalse(results[15_000L]!!.accepted)
+                tokens.forEach { it.cancel() }
+                looper.idle()
+            }
+        } finally {
             FreshLocationAcquisition.requestCurrent = oldCurrent
             FreshLocationAcquisition.requestUpdates = oldUpdates
             FreshLocationAcquisition.removeUpdates = oldRemove

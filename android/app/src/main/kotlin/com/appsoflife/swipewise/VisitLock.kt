@@ -55,8 +55,9 @@ enum class HoldRule(val spendsCandidate: Boolean) {
     NOT_NEWER_THAN_ANCHOR(false),
     /// One candidate at a time.
     OTHER_CANDIDATE_PENDING(true),
-    /// Two samples naming the candidate were not independently stable.
-    UNSTABLE_CANDIDATE(true),
+    /// Two samples naming the candidate were not independently stable. Not evidence of
+    /// absence: the candidate is cleared, not spent, so another store can be named.
+    UNSTABLE_CANDIDATE(false),
     /// Uncertain advice never starts a new visit near a named anchor.
     UNCERTAIN_NEAR_ANCHOR(false),
     /// The same visit: anchor seen again, candidate first seen, or not yet confirmed.
@@ -91,8 +92,10 @@ enum class HoldRule(val spendsCandidate: Boolean) {
 /// Walking to the shop next door is a new visit: when a sharp fix names the
 /// store(s) the user is in and none of them is a store this visit already
 /// alerted for, the lock doesn't hold after a second, independently timed sample.
-/// Indoor drift can't fake it: the store the user is really in stays within
-/// [StoreResolver.AMBIGUITY_M] of the closest, so it stays resolved. Same-brand
+/// Indoor drift can't fake it with one fix: the resolver keeps stores within an
+/// accuracy-scaled window (12–25 m) of the closest, so drift beyond that window can
+/// make a neighbour the nearest, but that only names a candidate, which needs next-door
+/// confirmation (two independent samples) rather than posting. Same-brand
 /// stores stay held back as the same visit, while independent businesses with
 /// equal card advice can confirm as a next-door visit. A legacy visit that never
 /// named a store is [VisitState.Provisional]: a timely sharp look adopts the
@@ -226,7 +229,8 @@ object VisitLock {
                 val interval = check.sampleNanos - visit.candidateSampleNanos
                 return if (attempt.confirmation && !attempt.isRecheck && candidate !in visit.consumedCandidates &&
                     visit.candidateObservation != null && interval in 0..ArrivalPolicy.MAX_BASELINE_INTERVAL_NANOS
-                ) VisitDecision.RecheckCandidate else VisitDecision.Held(HoldRule.UNSTABLE_CANDIDATE)
+                ) VisitDecision.RecheckCandidate else VisitDecision.Held(HoldRule.UNSTABLE_CANDIDATE,
+                    visit.copy(nextDoorCandidateId = null, candidateSampleNanos = 0L, candidateObservation = null))
             }
         }
 

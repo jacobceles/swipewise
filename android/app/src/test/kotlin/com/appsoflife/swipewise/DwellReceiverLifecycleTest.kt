@@ -12,6 +12,7 @@ import com.google.android.gms.location.ActivityTransitionEvent
 import com.google.android.gms.location.DetectedActivity
 import com.google.android.gms.location.Geofence
 import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationToken
@@ -33,8 +34,8 @@ import org.robolectric.shadows.ShadowLooper
 import java.util.concurrent.TimeUnit
 
 /**
- * Fake fused SDK installed beneath FreshLocationAcquisition and DefaultLocationProvider,
- * so receivers run the production request, sharing and acquisition code.
+ * Fake fused SDK installed beneath FreshLocationAcquisition, so receivers run the
+ * production request, sharing and acquisition code.
  * Results are delivered on the main looper like the real SDK; call [settle] to run them.
  */
 class FakeLocationProvider {
@@ -47,12 +48,15 @@ class FakeLocationProvider {
     var lastPriority: Int? = null
     var lastDuration: Long? = null
     var lastMaxUpdateAge: Long? = null
+    /** maxUpdateAgeMillis of every current-location request, in order. */
+    val requestedMaxAges = mutableListOf<Long>()
+    var lastUpdatesRequest: LocationRequest? = null
     /** Upstream SDK token of the latest current-location request. */
     var lastCancellationToken: CancellationToken? = null
     var holdCallback: Boolean = false
     /** Completes a held current-location request and settles. */
     var heldSuccessCallback: ((Location?) -> Unit)? = null
-    /** When set, fresh requests (zero cached age: current and active updates) see this fix instead of [nextFix]. */
+    /** When set, fresh requests (zero cached age: active updates) see this fix instead of [nextFix]. */
     var highAccuracyFix: (() -> Location?)? = null
     private var updates: LocationCallback? = null
 
@@ -71,6 +75,7 @@ class FakeLocationProvider {
             lastPriority = request.priority
             lastDuration = request.durationMillis
             lastMaxUpdateAge = request.maxUpdateAgeMillis
+            requestedMaxAges.add(request.maxUpdateAgeMillis)
             lastCancellationToken = token
             when {
                 holdCallback -> TaskCompletionSource<Location>().also { source ->
@@ -83,6 +88,7 @@ class FakeLocationProvider {
         // Active updates repeat the device's current fix twice; with no fix they stay silent.
         FreshLocationAcquisition.requestUpdates = { _, request, callback ->
             updates = callback
+            lastUpdatesRequest = request
             fixFor(request.maxUpdateAgeMillis)?.let { fix ->
                 repeat(2) {
                     Handler(Looper.getMainLooper()).post {
@@ -372,8 +378,8 @@ class DwellReceiverLifecycleTest {
 
         assertTrue(fakeNotificationPoster.postedMetas.single().approximate)
         assertFalse(DwellAlarms.isArmed(context, testGid))
-        assertEquals(15_000L, fakeLocationProvider.lastMaxUpdateAge)
-        assertEquals(8_000L, fakeLocationProvider.lastDuration)
+        assertEquals(ArrivalPolicy.MAX_IN_FENCE_FIX_AGE_MS, fakeLocationProvider.lastMaxUpdateAge)
+        assertEquals(2_500L, fakeLocationProvider.lastDuration)
     }
 
     @Test
@@ -461,7 +467,7 @@ class DwellReceiverLifecycleTest {
         assertEquals(1, fakeLocationProvider.callCount)
         assertEquals(AttemptPhase.RECHECK_ARMED, DwellAlarms.getAttempt(context, testGid)!!.phase)
 
-        // A single stopped fix after definite motion cannot prove a stop.
+        // A stationary fix near the first check, with no newer motion, is the post-drive arrival.
         SystemClock.sleep(60_000L)
         fakeLocationProvider.nextFix = mockLocation(
             lat = testLat + 0.00001,
@@ -472,7 +478,7 @@ class DwellReceiverLifecycleTest {
         receiver.receive(context, dwellIntent(recheckAttempt.token, recheck = true), fakeLocationProvider)
 
         assertEquals(2, fakeLocationProvider.callCount)
-        assertEquals(0, fakeNotificationPoster.postedMetas.size)
+        assertEquals(1, fakeNotificationPoster.postedMetas.size)
     }
 
     @Test
@@ -563,8 +569,9 @@ class DwellReceiverLifecycleTest {
         assertFalse(DwellAlarms.isArmed(context, testGid))
         assertNull(VisitLock.read(context))
         assertTrue(context.getSharedPreferences("swipewise_resident", Context.MODE_PRIVATE).all.isEmpty())
+        // The acquisition drops a future sample, so the check ends without a fix.
         val diagnostic = ArrivalDiagnostics.read(context)
-        assertTrue(diagnostic.contains("OUTCOME_STALE_FIX"))
+        assertTrue(diagnostic.contains("OUTCOME_NO_FIX_TIMEOUT"))
         assertFalse(diagnostic.contains(testGid))
     }
 
@@ -1230,7 +1237,7 @@ class DwellReceiverLifecycleTest {
     }
 
     @Test
-    fun `ten second fence arms thirty second recheck and uses high accuracy zero age for recheck and next door`() {
+    fun `ten second fence arms thirty second recheck and asks each check's max age at high accuracy`() {
         val options = listOf(
             MerchantOption(
                 merchantId = "store_1",
@@ -1261,8 +1268,8 @@ class DwellReceiverLifecycleTest {
         receiver.receive(context, dwellIntent(initialAttempt.token, recheck = false), fakeLocationProvider)
 
         assertEquals(Priority.PRIORITY_HIGH_ACCURACY, fakeLocationProvider.lastPriority)
-        assertEquals(ArrivalPolicy.FIX_BUDGET_MS, fakeLocationProvider.lastDuration)
-        assertEquals(15_000L, fakeLocationProvider.lastMaxUpdateAge)
+        assertEquals(2_500L, fakeLocationProvider.lastDuration)
+        assertEquals(ArrivalPolicy.MAX_IN_FENCE_FIX_AGE_MS, fakeLocationProvider.lastMaxUpdateAge)
 
         val recheckAttempt = DwellAlarms.getAttempt(context, testGid)
         assertNotNull(recheckAttempt)
@@ -1276,9 +1283,8 @@ class DwellReceiverLifecycleTest {
         receiver.receive(context, dwellIntent(recheckAttempt.token, recheck = true), fakeLocationProvider)
 
         assertEquals(Priority.PRIORITY_HIGH_ACCURACY, fakeLocationProvider.lastPriority)
-        assertEquals(0L, fakeLocationProvider.lastMaxUpdateAge)
+        assertEquals(ArrivalPolicy.MAX_FIX_AGE_MS, fakeLocationProvider.lastMaxUpdateAge)
 
-        val nextDoorAttempt = DwellAlarms.arm(context, otherGid, dwellSeconds = 10, nextDoor = true)!!
         val otherMeta = MerchantMeta(
             geofenceId = otherGid,
             options = options,
@@ -1288,6 +1294,8 @@ class DwellReceiverLifecycleTest {
             dwellSeconds = 10,
         )
         GeofenceMetadataStore(context).write(otherMeta)
+        val nextDoorAttempt = DwellAlarms.arm(context, otherGid, dwellSeconds = 10, nextDoor = true)!!
+        val requests = fakeLocationProvider.callCount
         SystemClock.sleep(10_000L)
         val nextDoorIntent = Intent(context, DwellCheckReceiver::class.java).apply {
             action = "com.appsoflife.swipewise.DWELL_CHECK:$otherGid"
@@ -1296,8 +1304,9 @@ class DwellReceiverLifecycleTest {
             putExtra("next_door", true)
         }
         receiver.receive(context, nextDoorIntent, fakeLocationProvider)
+        assertEquals(requests + 1, fakeLocationProvider.callCount)
         assertEquals(Priority.PRIORITY_HIGH_ACCURACY, fakeLocationProvider.lastPriority)
-        assertEquals(0L, fakeLocationProvider.lastMaxUpdateAge)
+        assertEquals(ArrivalPolicy.MAX_IN_FENCE_FIX_AGE_MS, fakeLocationProvider.lastMaxUpdateAge)
     }
 
     @Test

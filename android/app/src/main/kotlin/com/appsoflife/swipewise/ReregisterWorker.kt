@@ -24,22 +24,25 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
 
     @Volatile private var stopRun: (() -> Unit)? = null
 
+    /// Never Result.retry(): WorkManager's retry ignores the backoff and the driving check.
+    /// A failed or stopped run stays owed to [PendingReregister] and its fallback alarm.
     override fun doWork(): Result {
-        if (isStopped) return Result.retry()
+        val served = PendingReregister.generation(applicationContext)
+        if (isStopped) return retryLater(served)
         // Idempotent; re-asserts the activity subscription on every background
-        // re-register, so an app update or a missed boot can't leave it off.
-        ActivitySubscriber.start(applicationContext)
+        // re-register while alerts are on, so an app update or a missed boot
+        // can't leave it off.
+        ActivitySubscriber.startIfAlertsOn(applicationContext)
         // Never fence the road: the 12-hour validation run (or a boot) mid-drive
         // registered fences around a highway (2026-10-17). Leave it owed; the
         // settle transition or the fallback alarm runs it on arrival.
         if (ActivityState.isLikelyDriving(applicationContext)) {
             WalkinLog.w("worker: driving -> defer until settled")
-            PendingReregister.set(applicationContext, true)
-            ReregisterFallbackReceiver.arm(applicationContext)
-            return if (isStopped) Result.retry() else Result.success()
+            PendingReregister.request(applicationContext, FootReregister.COOLDOWN_MS, "driving")
+            return Result.success()
         }
         val latch = completionLatch()
-        val outcome = AtomicReference<Result?>(null)
+        val outcome = AtomicReference<Boolean?>(null)
         val main = Handler(Looper.getMainLooper())
         // Only the main thread reads or replaces the owned engine.
         var engine: ReregisterEngine? = null
@@ -51,8 +54,7 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
         }
 
         fun finish(success: Boolean) {
-            val result = if (success && !isStopped) Result.success() else Result.retry()
-            if (!outcome.compareAndSet(null, result)) return
+            if (!outcome.compareAndSet(null, success && !isStopped)) return
             val cleanup = Runnable {
                 try { destroyEngine() } finally { latch.countDown() }
             }
@@ -91,7 +93,6 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
                     return@post
                 }
                 created.run(object : MethodChannel.Result {
-                    // Failed registration stays retryable in WorkManager.
                     override fun success(result: Any?) { finish(result == true) }
                     override fun error(code: String, message: String?, details: Any?) { finish(false) }
                     override fun notImplemented() { finish(false) }
@@ -100,14 +101,23 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
                 finish(false)
             }
         }
+        var interrupted = false
         try {
             awaitCompletion(latch)
         } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+            interrupted = true
         } finally {
             finish(false)
         }
-        return if (isStopped) Result.retry() else outcome.get() ?: Result.retry()
+        val result = if (isStopped || outcome.get() != true) retryLater(served) else Result.success()
+        // Restored after the persisted retry: a blocking prefs commit would clear it.
+        if (interrupted) Thread.currentThread().interrupt()
+        return result
+    }
+
+    private fun retryLater(served: Long): Result {
+        PendingReregister.retryLater(applicationContext, "worker_failed", served)
+        return Result.success()
     }
 
     override fun onStopped() { stopRun?.invoke() }

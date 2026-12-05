@@ -56,6 +56,10 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
             if (sawVehicleExit && !PendingReregister.isPending(context) && GeofenceMetadataStore(context).readBoundary() != null) {
                 PendingReregister.request(context, FootReregister.COOLDOWN_MS, "post_drive")
             }
+            // Leaving the vehicle is itself the arrival; no STILL/WALKING ENTER may follow.
+            if (leftVehicle && PendingReregister.isPending(context)) {
+                pendingReregisterNeeded = true
+            }
 
             // Latch walking-to-still; unlatch if user begins walking or driving again
             if (prevActivity == DetectedActivity.WALKING &&
@@ -88,9 +92,17 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
 
         if (pendingReregisterNeeded) {
             val reason = PendingReregister.reason(context)
-            val bypassCooldown = reason in setOf("driving", "post_drive", "os_recovery")
-            if (currentActivity != DetectedActivity.IN_VEHICLE && (bypassCooldown || FootReregister.remaining(context) == 0L)) {
-                FootReregister.mark(context, SystemClock.elapsedRealtime())
+            val bypassCooldown = sawVehicleExit || reason in setOf("driving", "post_drive", "os_recovery")
+            val now = SystemClock.elapsedRealtime()
+            // A bypass still waits 60 s since the last run: highway vehicle EXITs flap.
+            val due = if (bypassCooldown) {
+                FootReregister.remaining(context, now) <= FootReregister.COOLDOWN_MS - FootReregister.BYPASS_MIN_MS
+            } else {
+                FootReregister.remaining(context, now) == 0L && now >= PendingReregister.due(context, now)
+            }
+            if (currentActivity != DetectedActivity.IN_VEHICLE && due) {
+                if (bypassCooldown) PendingReregister.resetBackoff(context)
+                FootReregister.mark(context, now)
                 PendingReregister.defer(context, FootReregister.COOLDOWN_MS)
                 ReregisterScheduler.enqueue(context)
             }
@@ -106,7 +118,7 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
         val fenceId = visit.fenceId ?: return
         val meta = GeofenceMetadataStore(context).read(fenceId) ?: return
         if (DwellAlarms.isArmed(context, fenceId)) return
-        DwellAlarms.arm(context, fenceId, meta.dwellSeconds, nextDoor = true)
+        DwellAlarms.arm(context, fenceId, DwellCheckReceiver.confirmationSeconds(meta), nextDoor = true)
         WalkinLog.w("visit: still after walking -> next-door check $fenceId in ${meta.dwellSeconds}s")
     }
 

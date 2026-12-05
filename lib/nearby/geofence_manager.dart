@@ -36,8 +36,8 @@ class GeofenceManager {
   static const int defaultMerchantRadiusM = 100;
   static const int fallbackDwellSeconds = 15;
   // The boundary is the searched area's real coverage (see _buildBoundary),
-  // ~300 m in a dense town; below this a GPS wobble alone would trip it.
-  static const int boundaryMinM = 300;
+  // 42–71 m in Manhattan; below this a GPS wobble alone would trip it.
+  static const int boundaryMinM = 150;
   static const int boundaryMaxM = 10000;
   // If two merchants are within this distance, we treat them as the same
   // physical zone (mall food court, strip mall) and only register the
@@ -50,13 +50,15 @@ class GeofenceManager {
   /// and the native dwell check measures to the store's edge rather than its
   /// pin. About physical size, not priority: every store kind is fenced alike.
   static const int bigBoxFootprintM = 80;
+
+  /// In a dense cluster an 80 m footprint swallows the storefronts around the
+  /// big-box store, so it is capped here.
+  static const int denseBigBoxFootprintM = 25;
   static const Set<String> bigBoxPlaceTypes = {
     'department_store',
     'warehouse_store',
     'hypermarket',
-    'supermarket',
     'home_improvement_store',
-    'discount_store',
     'shopping_mall',
   };
 
@@ -81,12 +83,13 @@ class GeofenceManager {
   /// the closest N to native to register as DWELL geofences.
   /// Returns true when the registration completed (including the legitimate
   /// "nothing nearby / disabled" cases), false when it failed and should be
-  /// retried — the background [ReregisterWorker] maps false to `Result.retry`.
+  /// retried — the background [ReregisterWorker] leaves it owed to the native
+  /// 5/15/60 min backoff.
   ///
   /// Calls in one isolate run one at a time: two interleaved `registerSet`s
   /// can leave the fences from one run and the metadata from the other
   /// (`no_meta`). The background worker's own isolate is serialised natively
-  /// (`ReregisterScheduler`, APPEND_OR_REPLACE).
+  /// (`ReregisterScheduler`, KEEP).
   Future<bool> ensureRegistered({
     required String userId,
     required bool enabled,
@@ -226,6 +229,7 @@ class GeofenceManager {
         await GeofenceChannel.requestRefresh(
           userId: userId,
           accountEpoch: accountEpoch,
+          recoveryGeneration: recoveryGeneration,
         );
         return true; // Explicitly scheduled recovery, not healthy coverage.
       }
@@ -268,8 +272,8 @@ class GeofenceManager {
           now: DateTime.now(),
         ),
       );
-      final bLat = double.parse(fix.lat.toStringAsFixed(3));
-      final bLng = double.parse(fix.lng.toStringAsFixed(3));
+      final bLat = _boundaryCoord(fix.lat);
+      final bLng = _boundaryCoord(fix.lng);
       final coveredAtBoundary = TileCache.coverageLeftM(
         centerLat: area.centerLat,
         centerLng: area.centerLng,
@@ -277,37 +281,30 @@ class GeofenceManager {
         lat: bLat,
         lng: bLng,
       );
-      final capCoverage = clusters.length > merchantCap
-          ? _haversineMeters(
-                  fix.lat,
-                  fix.lng,
-                  cappedClusters.last.primary.lat,
-                  cappedClusters.last.primary.lng,
-                ) -
-                _haversineMeters(fix.lat, fix.lng, bLat, bLng)
-          : double.infinity;
-      final effectiveCoverageM = math.min(coveredAtBoundary, capCoverage);
       final boundary = _buildBoundary(
         centerLat: fix.lat,
         centerLng: fix.lng,
         coveredM: coveredAtBoundary,
         capped: clusters.length > merchantCap ? cappedClusters : null,
       );
+      // Only a partial or failed search is worth repeating. Small coverage
+      // is the real density of the area: the boundary EXIT re-registers when
+      // the user leaves it, and searching again in place found the same 20
+      // stores every 5 min.
+      final needsRefresh = area.partial || searchError != null;
       final count = await GeofenceChannel.registerSet(
         userId: userId,
         accountEpoch: accountEpoch,
         zones: payload,
         boundary: boundary,
         recoveryGeneration: recoveryGeneration,
+        needsRefresh: needsRefresh,
       );
-      final needsRefresh =
-          area.partial ||
-          searchError != null ||
-          effectiveCoverageM.round() < (boundary['radius_m'] as num);
       if (needsRefresh) {
         await GeofenceChannel.requestRefresh(
           userId: userId,
           accountEpoch: accountEpoch,
+          recoveryGeneration: recoveryGeneration,
         );
       }
       // One line that says where fences came from and how they sit, for
@@ -470,8 +467,8 @@ class GeofenceManager {
             _haversineMeters(
               centerLat,
               centerLng,
-              double.parse(centerLat.toStringAsFixed(3)),
-              double.parse(centerLng.toStringAsFixed(3)),
+              _boundaryCoord(centerLat),
+              _boundaryCoord(centerLng),
             ),
       );
     }
@@ -480,17 +477,21 @@ class GeofenceManager {
         .round();
     // Privacy: the boundary center is the user's position when geofences
     // were registered, and native code persists it (`GeofenceMetadataStore`,
-    // SharedPreferences). Round
-    // it to ~110 m before storing; the error is small against the radius and
-    // keeps a precise fix off disk. (The radius above is computed from the
-    // full-precision center.)
+    // SharedPreferences). Round it to ~11 m before storing; the error is
+    // small against even the 150 m minimum radius and keeps a precise fix
+    // off disk. (The radius above subtracts that rounding shift.)
     return {
       'geofence_id': 'boundary',
-      'lat': double.parse(centerLat.toStringAsFixed(3)),
-      'lng': double.parse(centerLng.toStringAsFixed(3)),
+      'lat': _boundaryCoord(centerLat),
+      'lng': _boundaryCoord(centerLng),
       'radius_m': radius,
     };
   }
+
+  /// The one rounding of the boundary centre (4 decimals, ~11 m), so every
+  /// coverage calculation measures from the centre native registers.
+  static double _boundaryCoord(double degrees) =>
+      double.parse(degrees.toStringAsFixed(4));
 
   double _haversineMeters(double lat1, double lng1, double lat2, double lng2) {
     const earthM = 6371000.0;
@@ -567,7 +568,7 @@ class GeofenceManager {
         final storeFootprint =
             (bigBoxPlaceTypes.contains(m.placeType) ||
                 bigBoxCategories.contains(category))
-            ? bigBoxFootprintM
+            ? (clusterDense == true ? denseBigBoxFootprintM : bigBoxFootprintM)
             : 0;
         footprint = math.max(footprint, storeFootprint);
         final categoryBest =

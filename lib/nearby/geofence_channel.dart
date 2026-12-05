@@ -90,6 +90,7 @@ class GeofenceChannel {
     required List<Map<String, dynamic>> zones,
     Map<String, dynamic>? boundary,
     int recoveryGeneration = 0,
+    bool needsRefresh = false,
   }) async {
     final count = await _channel.invokeMethod<int>('registerSet', {
       'user_id': userId,
@@ -97,6 +98,8 @@ class GeofenceChannel {
       'zones': zones,
       'boundary': boundary,
       'recovery_generation': recoveryGeneration,
+      // A partial search or stale fallback: native keeps the refresh backoff.
+      'needs_refresh': needsRefresh,
     });
     return count ?? 0;
   }
@@ -129,12 +132,16 @@ class GeofenceChannel {
   static Future<int> recoveryGeneration() async =>
       await _channel.invokeMethod<int>('recoveryGeneration') ?? 0;
 
+  /// [recoveryGeneration] is the one this run read at its start: native
+  /// replaces that request's placeholder due with the 5/15/60 min backoff.
   static Future<void> requestRefresh({
     required String userId,
     required int accountEpoch,
+    required int recoveryGeneration,
   }) => _channel.invokeMethod('requestRefresh', {
     'user_id': userId,
     'account_epoch': accountEpoch,
+    'recovery_generation': recoveryGeneration,
   });
 
   static Future<void> startActivityUpdates() async {

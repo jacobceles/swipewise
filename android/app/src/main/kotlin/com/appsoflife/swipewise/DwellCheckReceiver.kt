@@ -4,54 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.location.Location
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
-import com.google.android.gms.location.CurrentLocationRequest
-import com.google.android.gms.location.Priority
-import com.google.android.gms.tasks.CancellationToken
 import com.google.android.gms.tasks.CancellationTokenSource
-
-object DefaultLocationProvider {
-    private class SharedFix(val task: com.google.android.gms.tasks.Task<Location>, val cancellation: CancellationTokenSource) {
-        var consumers = 0
-    }
-    // Receivers and task listeners run on the main thread. Share only requests
-    // with identical bounds; one fence EXIT must not cancel another's verifier.
-    private val inFlight = mutableMapOf<Triple<Int, Long, Long>, SharedFix>()
-
-    fun getCurrentLocation(
-        context: Context,
-        priority: Int,
-        durationMillis: Long,
-        maxUpdateAgeMillis: Long,
-        cancellationToken: CancellationToken,
-        onSuccess: (Location?) -> Unit,
-        onFailure: (Exception) -> Unit,
-    ) {
-        val key = Triple(priority, durationMillis, maxUpdateAgeMillis)
-        val shared = inFlight[key]?.takeUnless { it.task.isComplete || it.cancellation.token.isCancellationRequested } ?: run {
-            val cancellation = CancellationTokenSource()
-            val request = CurrentLocationRequest.Builder().setPriority(priority)
-                .setDurationMillis(durationMillis).setMaxUpdateAgeMillis(maxUpdateAgeMillis).build()
-            val task = FreshLocationAcquisition.requestCurrent(context, request, cancellation.token)
-            SharedFix(task, cancellation).also { job ->
-                inFlight[key] = job
-                job.task.addOnCompleteListener { if (inFlight[key] === job) inFlight.remove(key) }
-            }
-        }
-        shared.consumers++
-        cancellationToken.onCanceledRequested {
-            shared.consumers--
-            if (shared.consumers == 0) {
-                shared.cancellation.cancel()
-                if (inFlight[key] === shared) inFlight.remove(key)
-            }
-        }
-        shared.task.addOnSuccessListener { fix -> if (!cancellationToken.isCancellationRequested) onSuccess(fix) }
-            .addOnFailureListener { e -> if (!cancellationToken.isCancellationRequested) onFailure(e) }
-    }
-}
 
 interface NotificationPoster {
     fun postDwell(context: Context, meta: MerchantMeta, verifiedAtMillis: Long): Boolean
@@ -115,10 +69,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
 
         val pending = goAsync()
         val cts = CancellationTokenSource()
-        val handler = Handler(Looper.getMainLooper())
         var finished = false
-        // Set by a block that needs one more (fresh) acquisition before the attempt settles.
-        var continuation: (() -> Unit)? = null
 
         fun finishOnce(block: (DwellAttempt) -> Unit) {
             if (finished) return
@@ -132,164 +83,88 @@ class DwellCheckReceiver : BroadcastReceiver() {
                     WalkinLog.w("dwell $geofenceId: attempt invalidated or phase mismatch mid-flight (token=$token)")
                 }
             } finally {
-                val next = continuation
-                continuation = null
-                if (next != null) {
-                    finished = false
-                    next()
+                activeAcquisitions.remove(geofenceId to token)
+                cts.cancel()
+                pending?.finish()
+            }
+        }
+
+        activeAcquisitions[geofenceId to token] = { finishOnce { } }
+
+        // One acquisition for every check; FreshLocationAcquisition owns the 8 s budget. The
+        // sparse first check may use a cached fix up to 120 s old, but only one sampled after
+        // ENTER; next-door checks keep their 120 s reach; dense checks and rechecks need 15 s.
+        val sparseFirst = !intentIsRecheck && !fetchingAttempt.isNextDoor && !meta.dense &&
+            fetchingAttempt.quarantineNanos == 0L
+        val maxAgeMs = if (sparseFirst || fetchingAttempt.isNextDoor && !meta.dense && fetchingAttempt.quarantineNanos == 0L)
+            ArrivalPolicy.MAX_IN_FENCE_FIX_AGE_MS else ArrivalPolicy.MAX_FIX_AGE_MS
+        fun minimumNanos(): Long = DwellAlarms.validateAttempt(context, geofenceId, token)?.let {
+            if (sparseFirst) maxOf(it.entryReceiptNanos, it.lastUncertainExitNanos) else it.lastUncertainExitNanos
+        } ?: Long.MAX_VALUE
+        FreshLocationAcquisition.acquire(context, ::minimumNanos, maxAgeMs, cts.token,
+            accepts = { fix ->
+                val current = DwellAlarms.validateAttempt(context, geofenceId, token)
+                current != null && (!current.isNextDoor || fix.hasSpeed() && fix.speed > ArrivalPolicy.MOVING_SPEED_MPS ||
+                    nextDoorCompatible(context, meta, fix))
+            }) { result ->
+            finishOnce { current ->
+                ArrivalObserver.acquired(context, attempt, nowNanos, result.fix, ArrivalObserver.completionOf(result))
+                if (result.end == AcquisitionEnd.SECURITY) {
+                    verdictWithoutFix(context, meta, current, DwellOutcome.NO_FIX_SECURITY)
+                } else if (result.fix != null && result.accepted) {
+                    verdictWithFix(context, meta, result.fix, current)
                 } else {
-                    activeAcquisitions.remove(geofenceId to token)
-                    cts.cancel()
-                    pending?.finish()
-                }
-            }
-        }
-
-        // The first check's fix predates ENTER, so it cannot verify this arrival: decide on a
-        // fresh high-accuracy fix taken after ENTER, or fall back as a stale fix would.
-        fun freshAfterEntry() {
-            val startNanos = SystemClock.elapsedRealtimeNanos()
-            FreshLocationAcquisition.acquire(context,
-                { DwellAlarms.validateAttempt(context, geofenceId, token)?.let { maxOf(it.entryReceiptNanos, it.lastUncertainExitNanos) }
-                    ?: Long.MAX_VALUE },
-                { ArrivalPolicy.MAX_FIX_AGE_NANOS },
-                cts.token) { result ->
-                finishOnce { current ->
-                    ArrivalObserver.acquired(context, attempt, startNanos, result.fix, ArrivalObserver.completionOf(result))
-                    when {
-                        result.end == AcquisitionEnd.SECURITY -> verdictWithoutFix(context, meta, current, DwellOutcome.NO_FIX_SECURITY)
-                        result.fix != null && result.accepted -> verdictWithFix(context, meta, result.fix, current)
-                        else -> {
-                            RecentMotionStore.observe(context, result.fix?.observation())
-                            fallbackAdvice(context, current, DwellOutcome.STALE_FIX)
-                        }
+                    RecentMotionStore.observe(context, result.fix?.observation())
+                    if (result.rejectedFix != null) {
+                        // A usable next-door fix resolving to no registered store is a definite
+                        // rejection, not a missing fix.
+                        DwellAlarms.reject(context, geofenceId, token)
+                        done(context, attempt, meta, DwellOutcome.NOT_AT_STORE)
+                        return@finishOnce
                     }
-                }
-            }
-        }
-
-        val timeoutRunnable = Runnable {
-            finishOnce { current ->
-                ArrivalObserver.acquired(context, attempt, nowNanos, null, DiagnosticsReport.AcquisitionCompletion.TIMEOUT)
-                verdictWithoutFix(context, meta, current, DwellOutcome.NO_FIX_TIMEOUT)
-            }
-        }
-        handler.postDelayed(timeoutRunnable, ArrivalPolicy.FIX_BUDGET_MS)
-        activeAcquisitions[geofenceId to token] = {
-            handler.removeCallbacks(timeoutRunnable)
-            finishOnce { }
-        }
-
-        try {
-            val needsFreshHighAccuracy = intentIsRecheck || fetchingAttempt.isNextDoor || meta.dense || fetchingAttempt.quarantineNanos > 0
-            if (needsFreshHighAccuracy) {
-                handler.removeCallbacks(timeoutRunnable)
-                FreshLocationAcquisition.acquire(context,
-                    { DwellAlarms.validateAttempt(context, geofenceId, token)?.lastUncertainExitNanos ?: Long.MAX_VALUE },
-                    {
-                        val current = DwellAlarms.validateAttempt(context, geofenceId, token)
-                        if (current != null && current.isNextDoor && !meta.dense && current.quarantineNanos == 0L)
-                            ArrivalPolicy.MAX_IN_FENCE_FIX_AGE_NANOS else ArrivalPolicy.MAX_FIX_AGE_NANOS
-                    },
-                    cts.token,
-                    accepts = { fix ->
-                        val current = DwellAlarms.validateAttempt(context, geofenceId, token)
-                        current != null && (!current.isNextDoor || fix.hasSpeed() && fix.speed > ArrivalPolicy.MOVING_SPEED_MPS ||
-                            nextDoorCompatible(context, meta, fix))
-                    }) { result ->
-                    finishOnce { current ->
-                        ArrivalObserver.acquired(context, attempt, nowNanos, result.fix, ArrivalObserver.completionOf(result))
-                        if (result.end == AcquisitionEnd.SECURITY) {
-                            verdictWithoutFix(context, meta, current, DwellOutcome.NO_FIX_SECURITY)
-                        } else if (result.fix != null && result.accepted) {
-                            verdictWithFix(context, meta, result.fix, current)
+                    val contradiction = if (!meta.dense && !current.isNextDoor && current.quarantineNanos == 0L)
+                        result.retainedEvidence.firstNotNullOfOrNull { evidence ->
+                            val observation = evidence.observation()
+                            ArrivalEvidence.retainedContradiction(
+                                meta, current, observation, SystemClock.elapsedRealtimeNanos(),
+                            )?.let { observation to it }
+                        }
+                    else null
+                    if (contradiction != null) {
+                        if (current.isRecheck) {
+                            DwellAlarms.cancel(context, geofenceId, token)
+                        } else if (contradiction.second == DwellOutcome.MOVING_RECHECK) {
+                            val rearmed = DwellAlarms.armRecheck(context, geofenceId,
+                                recheckSeconds(meta, current),
+                                current, contradiction.first, motionRecheck = true)
+                            if (rearmed == null) DwellAlarms.cancel(context, geofenceId, token)
                         } else {
-                            RecentMotionStore.observe(context, result.fix?.observation())
-                            if (result.rejectedFix != null) {
-                                // A usable next-door fix resolving to no registered store is a definite
-                                // rejection, not a missing fix.
-                                DwellAlarms.reject(context, geofenceId, token)
-                                done(context, attempt, meta, DwellOutcome.NOT_AT_STORE)
-                                return@finishOnce
-                            }
-                            val contradiction = if (!meta.dense && !current.isNextDoor && current.quarantineNanos == 0L)
-                                result.retainedEvidence.firstNotNullOfOrNull { evidence ->
-                                    val observation = evidence.observation()
-                                    ArrivalEvidence.retainedContradiction(
-                                        meta, current, observation, SystemClock.elapsedRealtimeNanos(),
-                                    )?.let { observation to it }
-                                }
-                            else null
-                            if (contradiction != null) {
-                                if (!current.isRecheck) {
-                                    val rearmed = DwellAlarms.armRecheck(context, geofenceId,
-                                        recheckSeconds(meta, current),
-                                        current, contradiction.first, motionRecheck = true)
-                                    if (rearmed == null) DwellAlarms.cancel(context, geofenceId, token)
-                                } else {
-                                    DwellAlarms.cancel(context, geofenceId, token)
-                                }
-                                done(context, attempt, meta, contradiction.second)
-                                return@finishOnce
-                            }
-                            val retainedOutcome = result.fix?.let {
-                                when {
-                                    !it.hasAccuracy() || it.accuracy > ArrivalPolicy.MAX_ACCURACY_M -> DwellOutcome.COARSE_RECHECK
-                                    !ArrivalPolicy.isFresh(it.observation(), SystemClock.elapsedRealtimeNanos()) -> DwellOutcome.STALE_FIX
-                                    else -> null
-                                }
-                            }
-                            if (meta.dense && !current.isRecheck && retainedOutcome != null) {
-                                // A coarse or stale measurement is not evidence of absence:
-                                // one fresh recheck. Dense still never falls back afterwards.
-                                quarantineRecheck(context, meta, current, retainedOutcome)
-                                return@finishOnce
-                            }
-                            verdictWithoutFix(context, meta, current,
-                                retainedOutcome ?: if (result.end == AcquisitionEnd.TIMEOUT) DwellOutcome.NO_FIX_TIMEOUT else DwellOutcome.NO_FIX_ERROR)
+                            DwellAlarms.reject(context, geofenceId, token)
+                        }
+                        done(context, attempt, meta, contradiction.second)
+                        return@finishOnce
+                    }
+                    val now = SystemClock.elapsedRealtimeNanos()
+                    val retainedOutcome = result.fix?.let {
+                        when {
+                            it.elapsedRealtimeNanos <= minimumNanos() -> DwellOutcome.STALE_FIX
+                            now - it.elapsedRealtimeNanos !in 0..maxAgeMs * 1_000_000L -> DwellOutcome.STALE_FIX
+                            !it.hasAccuracy() || it.accuracy > ArrivalPolicy.MAX_ACCURACY_M -> DwellOutcome.COARSE_RECHECK
+                            else -> null
                         }
                     }
+                    val outcome = retainedOutcome
+                        ?: if (result.end == AcquisitionEnd.TIMEOUT) DwellOutcome.NO_FIX_TIMEOUT else DwellOutcome.NO_FIX_ERROR
+                    val beforeUncertainExit = result.fix != null &&
+                        result.fix.elapsedRealtimeNanos <= current.lastUncertainExitNanos
+                    if (!current.isRecheck && (meta.dense || retainedOutcome == DwellOutcome.COARSE_RECHECK || beforeUncertainExit)) {
+                        // A coarse, stale or missing measurement is not evidence of absence:
+                        // one fresh recheck. Dense still never falls back afterwards.
+                        quarantineRecheck(context, meta, current, outcome)
+                        return@finishOnce
+                    }
+                    verdictWithoutFix(context, meta, current, outcome)
                 }
-                return
-            }
-            // High accuracy so the 8 s budget can produce a new sample: balanced power timed
-            // out in 25 of 67 field acquisitions (Play build 45). It may still return a cached
-            // fix at once; ArrivalPolicy judges that fix by its own time against ENTER.
-            DefaultLocationProvider.getCurrentLocation(
-                context = context,
-                priority = Priority.PRIORITY_HIGH_ACCURACY,
-                durationMillis = ArrivalPolicy.FIX_BUDGET_MS,
-                maxUpdateAgeMillis = ArrivalPolicy.MAX_FIX_AGE_MS,
-                cancellationToken = cts.token,
-                onSuccess = { fix ->
-                    handler.removeCallbacks(timeoutRunnable)
-                    finishOnce { current ->
-                        ArrivalObserver.acquired(context, attempt, nowNanos, fix, if (fix == null)
-                            DiagnosticsReport.AcquisitionCompletion.NULL else DiagnosticsReport.AcquisitionCompletion.CURRENT)
-                        if (fix == null) {
-                            verdictWithoutFix(context, meta, current, DwellOutcome.NO_FIX_NULL)
-                        } else {
-                            verdictWithFix(context, meta, fix, current) { continuation = ::freshAfterEntry }
-                        }
-                    }
-                },
-                onFailure = { error ->
-                    handler.removeCallbacks(timeoutRunnable)
-                    finishOnce { current ->
-                        val status = (error as? com.google.android.gms.common.api.ApiException)?.statusCode
-                        WalkinLog.w("dwell location failed ${error.javaClass.simpleName} status=$status")
-                        val outcome = if (error is SecurityException) DwellOutcome.NO_FIX_SECURITY else DwellOutcome.NO_FIX_ERROR
-                        ArrivalObserver.acquired(context, attempt, nowNanos, null, if (error is SecurityException)
-                            DiagnosticsReport.AcquisitionCompletion.SECURITY else DiagnosticsReport.AcquisitionCompletion.API_ERROR)
-                        verdictWithoutFix(context, meta, current, outcome)
-                    }
-                },
-            )
-        } catch (_: SecurityException) {
-            handler.removeCallbacks(timeoutRunnable)
-            finishOnce { current ->
-                ArrivalObserver.acquired(context, attempt, nowNanos, null, DiagnosticsReport.AcquisitionCompletion.SECURITY)
-                verdictWithoutFix(context, meta, current, DwellOutcome.NO_FIX_SECURITY)
             }
         }
     }
@@ -299,9 +174,6 @@ class DwellCheckReceiver : BroadcastReceiver() {
         meta: MerchantMeta,
         fix: Location,
         attempt: DwellAttempt,
-        /// Non-null only for the sparse first check: asks for a fresh fix instead of
-        /// treating a fix from before ENTER as stale.
-        requestFreshFix: (() -> Unit)? = null,
     ) {
         val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
         val currentObs = FixObservation(
@@ -347,6 +219,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 lng = attempt.initialLng,
                 accuracyM = attempt.initialAccuracyM,
                 elapsedRealtimeNanos = attempt.initialElapsedNanos,
+                speedMps = attempt.initialSpeedMps,
                 hasAccuracy = true,
             )
         } else {
@@ -358,27 +231,8 @@ class DwellCheckReceiver : BroadcastReceiver() {
 
         val live = DwellAlarms.validateAttempt(context, meta.geofenceId, attempt.token) ?: return
         val motion = RecentMotionStore.boundary(context, live)
-        if (motion > 0L) {
-            val stable = priorObs != null && priorObs.elapsedRealtimeNanos > motion &&
-                ArrivalPolicy.independentlyStable(priorObs, currentObs) &&
-                ArrivalEvidence.compatible(context, meta, priorObs) &&
-                ArrivalEvidence.compatible(context, meta, currentObs)
-            val orderedStop = ActivityState.orderedStopAfter(context, motion, currentObs, nowElapsedNanos) &&
-                ArrivalEvidence.compatible(context, meta, currentObs)
-            if (!stable && !orderedStop) {
-                val rearmed = DwellAlarms.armRecheck(context, meta.geofenceId,
-                    recheckSeconds(meta, live),
-                    live, currentObs.takeIf { it.elapsedRealtimeNanos > motion }, nowElapsedNanos)
-                if (rearmed == null) {
-                    DwellAlarms.reject(context, meta.geofenceId, attempt.token)
-                }
-                done(context, attempt, meta, DwellOutcome.MOVING_RECHECK)
-                return
-            }
-            DwellAlarms.updateEvidence(context, live) {
-                it.copy(motionBoundaryNanos = 0L, stopProvenThroughNanos = motion, motionRecheck = false)
-            }
-        }
+        val orderedStop = motion > 0L && ActivityState.orderedStopAfter(context, motion, currentObs, nowElapsedNanos) &&
+            ArrivalEvidence.compatible(context, meta, currentObs)
 
         val decision = ArrivalPolicy.evaluate(
             currentFix = currentObs,
@@ -390,13 +244,10 @@ class DwellCheckReceiver : BroadcastReceiver() {
             nowElapsedNanos = nowElapsedNanos,
             dense = meta.dense,
             entryReceiptNanos = attempt.entryReceiptNanos,
+            latestMotionNanos = motion,
+            orderedStop = orderedStop,
+            entryFixNanos = attempt.entryObservation?.elapsedRealtimeNanos ?: attempt.entryReceiptNanos,
         )
-        if (requestFreshFix != null && decision.verdict == ArrivalVerdict.FALLBACK &&
-            decision.outcome == DwellOutcome.STALE_FIX && currentObs.elapsedRealtimeNanos <= attempt.entryReceiptNanos) {
-            WalkinLog.w("dwell ${meta.geofenceId}: fix predates ENTER -> fresh fix")
-            requestFreshFix()
-            return
-        }
 
         QualificationObserver.emit(QualificationObserver.Event(QualificationObserver.Stage.DECISION,
             attempt.geofenceId, attempt.token, decision.verdict, decision.outcome))
@@ -431,6 +282,11 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 done(context, attempt, meta, decision.outcome, measured)
             }
             ArrivalVerdict.VERIFIED -> {
+                // The stop is proven past the motion evidence: it must not hold back this post.
+                if (motion > 0L) DwellAlarms.updateEvidence(context, live) {
+                    it.copy(motionBoundaryNanos = 0L, stopProvenThroughNanos = maxOf(it.stopProvenThroughNanos, motion),
+                        motionRecheck = false)
+                }
                 val resolved = resolveAtFix(context, meta, fix, decision.allowedM.toDouble())
                 if (resolved == null) {
                     DwellAlarms.reject(context, meta.geofenceId, attempt.token)
@@ -705,12 +561,13 @@ class DwellCheckReceiver : BroadcastReceiver() {
         // Receivers, fused callbacks, and alarm cancellation run on the main looper.
         private val activeAcquisitions = mutableMapOf<Pair<String, Long>, () -> Unit>()
 
-        /// Delay before a recheck. Dense and next-door checks use a short fixed
-        /// delay so a confirmation and its recheck fit VisitLock's 150 s sample
+        /// Delay before a recheck. Dense checks recheck once after 30 s; next-door checks use
+        /// a short fixed delay so a confirmation and its recheck fit VisitLock's 150 s sample
         /// window; others wait the fence dwell. DwellAlarms applies its 30 s floor.
         internal fun recheckSeconds(meta: MerchantMeta, attempt: DwellAttempt): Int =
-            if (meta.dense || attempt.isNextDoor) SHORT_RECHECK_SECONDS else meta.dwellSeconds
+            if (meta.dense) DENSE_RECHECK_SECONDS else if (attempt.isNextDoor) SHORT_RECHECK_SECONDS else meta.dwellSeconds
 
+        private const val DENSE_RECHECK_SECONDS = 30
         private const val SHORT_RECHECK_SECONDS = 60
 
         internal fun cancelAcquisition(geofenceId: String, token: Long) {
