@@ -250,6 +250,7 @@ class GeofenceManager {
       // StoreResolver still resolves to the muted store when the user is
       // standing at it, and DwellCheckReceiver suppresses at post time
       // instead of alerting for an unmuted neighbour.
+      final optionRevision = await GeofenceChannel.optionRevision();
       final mutedIds = await repo.queryMutedMerchantIds();
       // The last pick from a "one of these" list goes first natively.
       final picks = await repo.queryStorePicks();
@@ -322,6 +323,7 @@ class GeofenceManager {
         boundary: boundary,
         recoveryGeneration: recoveryGeneration,
         needsRefresh: needsRefresh,
+        optionRevision: optionRevision,
       );
       if (needsRefresh) {
         await GeofenceChannel.requestRefresh(

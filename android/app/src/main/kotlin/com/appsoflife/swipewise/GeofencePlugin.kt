@@ -94,8 +94,9 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                     DiagnosticsChannel.revokeForSignOut(context)
                     for (name in listOf("swipewise_visit_lock", "swipewise_resident", "swipewise_reregister",
                         "swipewise_recent_motion")) {
-                        context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().apply()
+                        context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
                     }
+                    optionPatches.clear()
                     ActivityState.clear(context)
                     CooldownStore.clear(context)
                     AccountState.signOut(context)
@@ -140,6 +141,8 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                     result.success(null)
                 }
             }
+            "updateOption" -> updateOption(call.arguments as Map<*, *>, result)
+            "optionRevision" -> result.success(optionRevision)
             "consumePendingMerchant" -> result.success(PendingMerchantStore.consume())
             "startActivityUpdates" -> {
                 ActivitySubscriber.start(context)
@@ -151,6 +154,28 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 result.success(null)
             }
             else -> result.notImplemented()
+        }
+    }
+
+    /// A mute or pick, applied in place to every stored fence with that store: no search, fix
+    /// or registration. Dart has already committed it to its own database. Only the fields
+    /// present change.
+    private fun updateOption(args: Map<*, *>, result: MethodChannel.Result) {
+        runSerialized(result) { done ->
+            val merchantId = args["merchant_id"] as String
+            optionRevision += 1
+            val revision = optionRevision
+            val patch = optionPatches.getOrPut(merchantId) { OptionPatch() }
+            if (args.containsKey("muted")) patch.muted = (args["muted"] == true) to revision
+            if (args.containsKey("picked_at")) patch.pickedAt = (args["picked_at"] as? Number)?.toLong() to revision
+            for (meta in store.readAll()) {
+                if (meta.options.none { it.merchantId == merchantId }) continue
+                store.write(meta.copy(options = meta.options.map {
+                    if (it.merchantId == merchantId) patched(it, revision - 1) else it
+                }))
+            }
+            result.success(null)
+            done()
         }
     }
 
@@ -200,6 +225,8 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
         }
         @Suppress("UNCHECKED_CAST")
         val boundary = args["boundary"] as Map<String, Any?>?
+        // The option updates Dart had seen when it read mutes and picks for this payload.
+        val optionRevisionRead = (args["option_revision"] as? Number)?.toLong() ?: 0L
 
         val hash = registrationSignature(zones, boundary, RESPONSIVENESS_MS)
         val merchantHash = registrationSignature(zones, null, RESPONSIVENESS_MS)
@@ -221,6 +248,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             val rawOptions = (z["options"] as List<Map<String, Any?>>?) ?: emptyList()
             if (rawOptions.isEmpty()) continue
             val options = rawOptions.map(MerchantOption::fromChannelMap).filter { it.walkinEligible }
+                .map { patched(it, optionRevisionRead) }
             if (options.isEmpty()) continue
 
             incomingIds.add(gid)
@@ -288,7 +316,6 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.REGISTRATION_FAILED)
             if (keepMerchants) {
                 store.writeHashes(null, null)
-                store.removeBoundary()
                 result.error(code, message, null)
                 done()
                 return
@@ -326,6 +353,10 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 (if (merchantGeofences.size > 8) ",…" else "") +
                 " boundary_m=${(boundary?.get("radius_m") as? Number)?.toInt()}",
         )
+        // Before the OS loses them: a process death between the removal and the add must not
+        // leave a stored boundary or signature claiming fences the OS no longer has.
+        store.removeBoundary()
+        store.writeHashes(null, if (keepMerchants) store.readLastMerchantHash() else null)
         val removals = mutableListOf<Task<Void>>()
         if (!keepMerchants) removals.add(client.removeGeofences(merchantPendingIntent))
         removals.add(client.removeGeofences(boundaryPendingIntent))
@@ -495,6 +526,25 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
 
     companion object {
         @Volatile var accountEpoch: Long = 0
+
+        /// A mute or pick sent by [updateOption], with the [optionRevision] it took. A
+        /// registration whose payload was read before that revision keeps it. Changed only in
+        /// the registration queue; kept for the process lifetime, cleared at sign-out.
+        internal class OptionPatch {
+            var muted: Pair<Boolean, Long>? = null
+            var pickedAt: Pair<Long?, Long>? = null
+        }
+        @Volatile internal var optionRevision: Long = 0
+        internal val optionPatches = mutableMapOf<String, OptionPatch>()
+
+        /// [option] with every update newer than the payload's [revision].
+        private fun patched(option: MerchantOption, revision: Long): MerchantOption {
+            val patch = optionPatches[option.merchantId] ?: return option
+            var out = option
+            patch.muted?.let { (value, rev) -> if (rev > revision) out = out.copy(muted = value) }
+            patch.pickedAt?.let { (value, rev) -> if (rev > revision) out = out.copy(pickedAt = value) }
+            return out
+        }
 
         fun currentAccountEpoch(context: Context): Long {
             val prefs = context.getSharedPreferences("swipewise_geofence_meta", Context.MODE_PRIVATE)

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../../nearby/geofence_channel.dart';
 import '../../nearby/location_service.dart';
 import '../../nearby/merchant.dart';
 import '../../nearby/merchant_search_provider.dart';
@@ -13,6 +14,7 @@ import '../../providers/settings_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../util/category_icons.dart';
 import '../reward_ranking_sheet.dart';
+import '../../util/logger.dart';
 import '../../util/units.dart';
 
 /// Lives inside Advisor → Stores tab. Renders a list of nearby merchants
@@ -514,11 +516,13 @@ class _StoreRow extends ConsumerWidget {
       await repo.muteMerchant(placeId, merchant.name);
     }
     ref.invalidate(mutedMerchantIdsProvider);
-    // Re-register so the fence set reflects the change promptly (mute frees a
-    // slot under the 50-fence cap; unmute restores the fence). Fire-and-forget
-    // — the SnackBar shouldn't wait on a location fix + Places round-trip.
+    // Committed above, so native updates the registered fences in place: no
+    // search, fix or re-registration.
     // ignore: unawaited_futures
-    reregisterAfterMuteChange(ref);
+    GeofenceChannel.updateOption(
+      merchantId: placeId,
+      muted: !currentlyMuted,
+    ).catchError((Object e) => Log.w('nearby', 'mute update failed', e));
     messenger.showSnackBar(
       SnackBar(
         content: Text(

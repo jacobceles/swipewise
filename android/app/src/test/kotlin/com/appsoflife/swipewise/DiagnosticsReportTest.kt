@@ -305,8 +305,8 @@ class DiagnosticsReportTest {
         assertEquals(listOf(DiagnosticsReport.FixSpeed.MISSING, DiagnosticsReport.FixSpeed.MPS0_0_5, DiagnosticsReport.FixSpeed.MPS0_0_5,
             DiagnosticsReport.FixSpeed.MPS0_5_2, DiagnosticsReport.FixSpeed.MPS0_5_2, DiagnosticsReport.FixSpeed.OVER2),
             listOf(null, 0f, 0.5f, 0.51f, 2f, 2.01f).map { DiagnosticsReport.FixSpeed.of(it) })
-        assertEquals("A NaN or negative speed is no speed", listOf(DiagnosticsReport.FixSpeed.MISSING, DiagnosticsReport.FixSpeed.MISSING),
-            listOf(Float.NaN, -1f).map { DiagnosticsReport.FixSpeed.of(it) })
+        assertEquals("A non-finite or negative speed is no speed", List(4) { DiagnosticsReport.FixSpeed.MISSING },
+            listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, -1f).map { DiagnosticsReport.FixSpeed.of(it) })
         val prior = FixObservation(40.0, -74.0, 10f, 1_000L)
         assertEquals(DiagnosticsReport.Displacement.M0_10, ArrivalObserver.displacement(prior, prior.copy(elapsedRealtimeNanos = 2_000L)))
         assertEquals("An invalid current fix measures nothing", null,

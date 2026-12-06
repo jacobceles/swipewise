@@ -21,8 +21,10 @@ internal object DiagnosticsEnvironment {
      * 4 (1.0.34): the 1.0.34 arrival fixes; reports may carry the policy 4 details (v2 README).
      * 5 (1.0.35): late coarse EXITs ordered by the entry fix; worker failures counted natively;
      * coverage limiter, fix speed and displacement buckets corrected. Same wire fields as 4.
+     * 6 (1.0.36): mutes and picks apply to the stored fences at once, without re-registering;
+     * an infinite fix speed reports missing. Same wire fields as 4.
      */
-    private const val ARRIVAL_POLICY_VERSION = 5
+    private const val ARRIVAL_POLICY_VERSION = 6
 
     private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
         if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED

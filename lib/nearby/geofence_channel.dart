@@ -106,6 +106,7 @@ class GeofenceChannel {
     Map<String, dynamic>? boundary,
     int recoveryGeneration = 0,
     bool needsRefresh = false,
+    int optionRevision = 0,
   }) async {
     final count = await _channel.invokeMethod<int>('registerSet', {
       'user_id': userId,
@@ -115,9 +116,28 @@ class GeofenceChannel {
       'recovery_generation': recoveryGeneration,
       // A partial search or stale fallback: native keeps the refresh backoff.
       'needs_refresh': needsRefresh,
+      // Native keeps any mute or pick sent by [updateOption] after this read.
+      'option_revision': optionRevision,
     });
     return count ?? 0;
   }
+
+  /// The native count of [updateOption] calls. Read before the mutes and
+  /// picks that go into a registration.
+  static Future<int> optionRevision() async =>
+      await _channel.invokeMethod<int>('optionRevision') ?? 0;
+
+  /// Applies a mute or a pick to the registered fences at once, with no
+  /// search or registration. Commit it to swipewise.db first.
+  static Future<void> updateOption({
+    required String merchantId,
+    bool? muted,
+    int? pickedAt,
+  }) => _channel.invokeMethod('updateOption', {
+    'merchant_id': merchantId,
+    'muted': ?muted,
+    'picked_at': ?pickedAt,
+  });
 
   /// Sends [message] to the native walk-in logcat line (`SW.walkin`, see
   /// `WalkinLog`), so registration lines sit beside the fence and dwell lines

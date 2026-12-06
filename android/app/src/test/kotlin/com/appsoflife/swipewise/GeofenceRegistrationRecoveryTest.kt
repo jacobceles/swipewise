@@ -404,6 +404,8 @@ class GeofenceRegistrationRecoveryTest {
             assertEquals(setOf("synthetic-boundary"), client.addedIds())
             client.adds.single().completion.setException(IllegalStateException("synthetic GMS rejection"))
             ShadowLooper.idleMainLooper()
+            // A worker start re-asserts the subscription only while a boundary is stored.
+            ActivitySubscriber.startIfAlertsOn(context)
             assertEquals("A failed registration starts no activity recognition", 1, subscribes)
             assertKeptMerchantFailure(result)
         } finally {

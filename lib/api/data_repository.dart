@@ -523,7 +523,8 @@ class DataRepository {
   //
   // Device-level per-store mute for dwell notifications. Keyed by the Google
   // place id. Native never reads this table: each registration marks muted
-  // options, and a mute change re-registers.
+  // options, and a mute change is sent to native with `updateOption` (no
+  // re-registration).
 
   Future<void> muteMerchant(String merchantId, String name) async {
     final db = await DatabaseHelper().database;
@@ -545,17 +546,20 @@ class DataRepository {
 
   /// Records that the user picked [merchantId] from a "one of these" list.
   /// Keeps the newest [_storePicksCap] picks, so the table stays tiny.
-  Future<void> recordStorePick(String merchantId) async {
+  /// Returns the recorded `picked_at`.
+  Future<int> recordStorePick(String merchantId) async {
     final db = await DatabaseHelper().database;
+    final pickedAt = DateTime.now().millisecondsSinceEpoch;
     await db.insert('store_picks', {
       'merchant_id': merchantId,
-      'picked_at': DateTime.now().millisecondsSinceEpoch,
+      'picked_at': pickedAt,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
     await db.rawDelete(
       'DELETE FROM store_picks WHERE merchant_id NOT IN '
       '(SELECT merchant_id FROM store_picks ORDER BY picked_at DESC LIMIT ?)',
       [_storePicksCap],
     );
+    return pickedAt;
   }
 
   static const int _storePicksCap = 500;

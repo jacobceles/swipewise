@@ -46,6 +46,12 @@ void main() {
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call);
           if (call.method == 'accountEpoch') return 7;
+          if (call.method == 'optionRevision') {
+            // A mute committed just after the revision read: the payload
+            // must see it, or native would not know to keep it.
+            await repo.muteMerchant('plain', 'plain');
+            return 3;
+          }
           if (call.method == 'seedUserIfUnset') return true;
           if (call.method == 'registerSet') {
             return ((call.arguments as Map)['zones'] as List).length;
@@ -80,6 +86,7 @@ void main() {
 
     final payload =
         calls.firstWhere((c) => c.method == 'registerSet').arguments as Map;
+    expect(payload['option_revision'], 3);
     final options = {
       for (final z in payload['zones'] as List)
         for (final o in (z as Map)['options'] as List)
@@ -89,6 +96,7 @@ void main() {
     expect(options['picked']!['picked_at'], pickedAt);
     expect(options['plain']!.containsKey('picked_at'), isFalse);
     expect(options['muted']!['muted'], isTrue);
+    expect(options['plain']!['muted'], isTrue);
     expect(options['picked']!.containsKey('muted'), isFalse);
   });
 }

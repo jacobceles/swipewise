@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -85,6 +86,31 @@ void main() {
     await tester.tap(find.text('Unmute'));
     await tester.pumpAndSettle();
     expect(repo.unmuted, ['shop']);
+  });
+
+  testWidgets('Unmute updates the stored fences at once, without '
+      're-registering', (tester) async {
+    final calls = <MethodCall>[];
+    const channel = MethodChannel('com.appsoflife/geofence');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    final repo = _FakeRepo();
+    await pump(tester, muted: true, repo: repo);
+    await tester.tap(find.text('Unmute'));
+    await tester.pumpAndSettle();
+    expect(repo.unmuted, ['shop']);
+    expect(calls.map((c) => c.method), ['updateOption']);
+    expect(calls.single.arguments, {'merchant_id': 'shop', 'muted': false});
   });
 
   testWidgets('a failed unmute says so and keeps the store listed', (

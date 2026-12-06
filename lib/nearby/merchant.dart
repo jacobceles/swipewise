@@ -16,7 +16,7 @@ class NearbyMerchant {
 
   /// Google Places `businessStatus` (`OPERATIONAL` / `CLOSED_TEMPORARILY`).
   /// `CLOSED_PERMANENTLY` is filtered upstream, so only these two (or null when
-  /// the API omitted it) ever reach here. Free field, already in the mask.
+  /// the API omitted it) ever reach here.
   final String? businessStatus;
 
   const NearbyMerchant({

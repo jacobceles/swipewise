@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../api/reward_category_mapper.dart';
@@ -50,35 +49,6 @@ final mutedMerchantsListProvider =
     FutureProvider.autoDispose<List<Map<String, Object?>>>(
       (ref) => ref.read(dataRepositoryProvider).queryMutedMerchants(),
     );
-
-/// Fire-and-forget geofence re-register after a mute/unmute so the fence set
-/// updates promptly: a mute frees a slot under the 50-fence cap, an unmute
-/// restores the fence. Mirrors the `ensureRegistered` call in `main.dart`'s
-/// `_nearbyBootstrapInputs` bootstrap, but is driven by an explicit user
-/// action (`trigger: 'mute'`) rather than an inputs-signature change.
-Future<void> reregisterAfterMuteChange(WidgetRef ref) =>
-    _reregisterAfterChoice(ref.read, 'mute');
-
-/// The same after a pick from a "one of these" list: the unchanged fence set's
-/// metadata update carries the pick (`picked_at`) to native.
-Future<void> reregisterAfterStorePick(ProviderContainer container) =>
-    _reregisterAfterChoice(container.read, 'pick');
-
-Future<void> _reregisterAfterChoice(
-  T Function<T>(ProviderListenable<T>) read,
-  String trigger,
-) async {
-  final userId = read(authProvider).userId;
-  if (userId == null || !read(nearbyEnabledProvider)) return;
-  await read(geofenceManagerProvider).ensureRegistered(
-    userId: userId,
-    enabled: true,
-    radiusMi: read(nearbyRadiusProvider),
-    cardPreferenceOrder: read(cardPreferenceOrderProvider).value ?? const [],
-    categoryIds: read(nearbyPlaceTypesProvider),
-    trigger: trigger,
-  );
-}
 
 /// Current Android location permission. Re-fetched on demand (e.g. when the
 /// user returns from system settings). Use `ref.invalidate` to refresh.

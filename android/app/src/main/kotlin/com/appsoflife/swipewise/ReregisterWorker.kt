@@ -71,11 +71,11 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
             // A stop that came first wins over a later success.
             val ended = if (result == RunOutcome.DART_OK && isStopped) RunOutcome.WORKER_FAILED else result
             if (!outcome.compareAndSet(null, ended)) return
-            val cleanup = Runnable {
+            // Always posted, even on the main thread: a "done" from Dart arrives inside the
+            // engine's own channel callback, and the engine must not be destroyed under it.
+            main.post {
                 try { destroyEngine() } finally { latch.countDown() }
             }
-            if (Looper.myLooper() == Looper.getMainLooper()) cleanup.run()
-            else main.post(cleanup)
         }
 
         stopRun = { finish(RunOutcome.WORKER_FAILED) }

@@ -384,8 +384,11 @@ Taps carry the options JSON into the ranking/disambiguation sheet.
 The Nearby row bell and Profile's alert/mute controls write the device-level
 `muted_merchants` table. Muted places remain in search, fence options and resolution;
 if the nearest resolved option is muted, the alert is suppressed rather than naming a
-neighbour. Remaining muted alternatives are removed before presentation. Mute changes
-trigger registration refresh. Picks live separately in `store_picks` (newest 500 retained).
+neighbour. Remaining muted alternatives are removed before presentation. A mute, unmute or
+pick is committed to the database, then native `updateOption` rewrites that store's option in
+every registered fence at once: no search, location fix or re-registration. A registration
+whose payload was read before the change keeps it (native compares the option revision it
+read). Picks live separately in `store_picks` (newest 500 retained).
 
 ## Diagnostics and verification
 

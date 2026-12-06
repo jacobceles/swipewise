@@ -70,6 +70,19 @@ class ReregisterWorkerLifecycleTest {
         assertEquals(Looper.getMainLooper(), worker.engine.destroyLooper)
     }
 
+    @Test fun `a done from Dart does not destroy the engine until its callback has returned`() {
+        val worker = startWorker()
+        // Dart's "done" arrives on the main thread, inside the engine's own channel callback.
+        worker.handshake(io.flutter.plugin.common.MethodCall("done", mapOf("status" to "ok")),
+            RecordingResult(), worker.engine.callback)
+        assertEquals("Destroying the engine inside its channel callback", 0, worker.engine.destroyCount)
+
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, worker.engine.destroyCount)
+        assertEquals(Result.success(), finish(worker))
+        assertEquals(1 to 1, worker.engine.destroyCount to worker.completion.releases)
+    }
+
     @Test fun `false error and missing channel callbacks retry with one teardown`() {
         val replies: List<(MethodChannel.Result) -> Unit> = listOf(
             { it.success(false) }, { it.error("synthetic_error", null, null) }, { it.notImplemented() },
