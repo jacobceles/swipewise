@@ -397,7 +397,7 @@ object DwellAlarms {
         if (existing != null) DwellCheckReceiver.cancelAcquisition(geofenceId, existing.token)
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         am.cancel(pendingIntent(context, geofenceId, existing?.token ?: 0L))
-        prefsAttempts(context).edit().remove(geofenceId).apply()
+        prefsAttempts(context).edit().remove(geofenceId).commit()
     }
 
     /// Ends the attempt with a decision that the user is not at its next-door
@@ -428,7 +428,7 @@ object DwellAlarms {
     fun isRecheck(intent: Intent): Boolean = intent.getBooleanExtra(EXTRA_RECHECK, false)
 
     private fun saveAttempt(context: Context, attempt: DwellAttempt) {
-        prefsAttempts(context).edit().putString(attempt.geofenceId, attempt.toJson()).apply()
+        prefsAttempts(context).edit().putString(attempt.geofenceId, attempt.toJson()).commit()
     }
 
     fun updateEvidence(context: Context, attempt: DwellAttempt, update: (DwellAttempt) -> DwellAttempt): DwellAttempt? {

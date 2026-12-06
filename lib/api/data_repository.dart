@@ -521,9 +521,9 @@ class DataRepository {
 
   // ────────────────── Muted merchants ──────────────────
   //
-  // Device-level per-store mute for dwell notifications. Writes happen only
-  // here (Dart); the native dwell receiver reads the same `muted_merchants`
-  // table as a belt-and-braces guard. Keyed by the Google place id.
+  // Device-level per-store mute for dwell notifications. Keyed by the Google
+  // place id. Native never reads this table: each registration marks muted
+  // options, and a mute change re-registers.
 
   Future<void> muteMerchant(String merchantId, String name) async {
     final db = await DatabaseHelper().database;
@@ -559,6 +559,16 @@ class DataRepository {
   }
 
   static const int _storePicksCap = 500;
+
+  /// When each store was last picked, sent with each registration
+  /// (`picked_at`), so native puts the last pick first.
+  Future<Map<String, int>> queryStorePicks() async {
+    final db = await DatabaseHelper().database;
+    final rows = await db.query('store_picks');
+    return {
+      for (final r in rows) r['merchant_id'] as String: r['picked_at'] as int,
+    };
+  }
 
   Future<Set<String>> queryMutedMerchantIds() async {
     final db = await DatabaseHelper().database;

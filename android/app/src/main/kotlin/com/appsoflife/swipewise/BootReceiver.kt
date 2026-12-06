@@ -37,6 +37,8 @@ class BootReceiver : BroadcastReceiver() {
             // them with this build's waits instead of waiting for the next app open,
             // reboot or boundary EXIT. Live attempts are left alone.
             WalkinLog.w("update: enqueueing re-register")
+            // An update can drop the activity subscription; re-assert it while alerts are on.
+            ActivitySubscriber.startIfAlertsOn(context)
             PendingReregister.request(context, 0L, "update")
             ReregisterTrigger.note(context, DiagnosticsReport.RegistrationTrigger.UPDATE)
             workScheduler.scheduleBootReregister(context)

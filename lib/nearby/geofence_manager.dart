@@ -80,7 +80,8 @@ class GeofenceManager {
 
   /// Idempotent. On app open this fetches a location fix, refreshes the merchant
   /// tile cache if needed, computes the user's best card per merchant, and hands
-  /// the closest N to native to register as DWELL geofences.
+  /// the closest N to native to register as ENTER/EXIT geofences (the dwell
+  /// wait is an app-side timer armed on ENTER, not an OS DWELL).
   /// Returns true when the registration completed (including the legitimate
   /// "nothing nearby / disabled" cases), false when it failed and should be
   /// retried — the background [ReregisterWorker] leaves it owed to the native
@@ -128,9 +129,9 @@ class GeofenceManager {
     _ => 'unknown',
   };
 
-  /// A WARN line (survives release builds) that also lands in the native
-  /// walk-in log file, so "fences were never set up here" is visible after a
-  /// day out, not just in a logcat buffer that has long rolled over.
+  /// A WARN line (survives release builds) that is also sent to native
+  /// `SW.walkin` logcat, which debug builds only write (no log file is kept).
+  /// Diagnostics reports carry the registration outcome, not these lines.
   Future<void> _trace(String message) async {
     Log.w('geofence', message);
     await GeofenceChannel.walkinLog('geofence: $message');
@@ -147,6 +148,11 @@ class GeofenceManager {
     // Capture before any slow search/ranking work. Logout advances the native
     // epoch, so even a same-account re-login cannot accept this run's old advice.
     final accountEpoch = await GeofenceChannel.accountEpoch();
+    // A background run after an upgrade, before the UI has mirrored the user.
+    await GeofenceChannel.seedUserIfUnset(
+      userId: userId,
+      accountEpoch: accountEpoch,
+    );
     final recoveryGeneration = await GeofenceChannel.recoveryGeneration();
     if (!enabled) {
       await GeofenceChannel.unregisterAll(
@@ -245,6 +251,8 @@ class GeofenceManager {
       // standing at it, and DwellCheckReceiver suppresses at post time
       // instead of alerting for an unmuted neighbour.
       final mutedIds = await repo.queryMutedMerchantIds();
+      // The last pick from a "one of these" list goes first natively.
+      final picks = await repo.queryStorePicks();
       // No card advice at an ATM. Search no longer asks for them, but the
       // tile cache keeps older results for 7 days.
       merchants = merchants.where((m) => m.walkinEligible).toList();
@@ -273,6 +281,7 @@ class GeofenceManager {
         catchAll,
         brandResolver,
         mutedIds: mutedIds,
+        picks: picks,
         merchantContext: resolveArrivalContext(
           merchants: merchants,
           evidence: area.arrivalContext,
@@ -289,11 +298,17 @@ class GeofenceManager {
         lat: bLat,
         lng: bLng,
       );
-      final boundary = _buildBoundary(
+      // Computed once: the boundary and both diagnostics describe this area.
+      final effectiveCoverageM = _coverageM(
         centerLat: fix.lat,
         centerLng: fix.lng,
         coveredM: coveredAtBoundary,
         capped: merchantCapped ? cappedClusters : null,
+      );
+      final boundary = _buildBoundary(
+        centerLat: fix.lat,
+        centerLng: fix.lng,
+        coverageM: effectiveCoverageM,
       );
       // Only a partial or failed search is worth repeating. Small coverage
       // is the real density of the area: the boundary EXIT re-registers when
@@ -337,21 +352,16 @@ class GeofenceManager {
         // A partial or failed search vouches for no coverage.
         coverage: needsRefresh || area.coveredM <= 0
             ? null
-            : DiagnosticsCoverage.of(
-                _coverageM(
-                  centerLat: fix.lat,
-                  centerLng: fix.lng,
-                  coveredM: coveredAtBoundary,
-                  capped: merchantCapped ? cappedClusters : null,
-                ),
-              ),
+            : DiagnosticsCoverage.of(effectiveCoverageM),
         refinement: source == 'search' && area.refinementRequests != null
             ? DiagnosticsRefinement.of(area.refinementRequests!)
             : null,
         limiter: DiagnosticsCoverageLimiter.of(
           partial: needsRefresh,
-          merchantCapped: merchantCapped,
-          placesCapped: area.coveredM < _searchRadiusM(radiusMi),
+          // The cap only limits when the kept groups end inside the search.
+          merchantCapped:
+              merchantCapped && effectiveCoverageM < coveredAtBoundary,
+          placesCapped: area.coveredM < _searchRadiusM(radiusMi) - 1,
         ),
         fences: DiagnosticsFenceCount.of(count),
       );
@@ -510,21 +520,17 @@ class GeofenceManager {
   /// at most 20 per request, nearest first, so a dense town is covered only
   /// ~300 m out. The old median-of-fences radius (min 1 km) let the user park
   /// 500 m from the covered ring without crossing anything — no
-  /// re-registration, no fence at the store (Flemington, 2026-10-16). When the
-  /// fence cap dropped clusters ([capped] is the kept ones), coverage also ends
-  /// at the farthest kept fence.
+  /// re-registration, no fence at the store (Flemington, 2026-10-16).
+  /// [coverageM] is [_coverageM]: it also ends at the farthest kept fence when
+  /// the fence cap dropped clusters.
   Map<String, dynamic> _buildBoundary({
     required double centerLat,
     required double centerLng,
-    required double coveredM,
-    required List<_MerchantCluster>? capped,
+    required double coverageM,
   }) {
-    final radius = _coverageM(
-      centerLat: centerLat,
-      centerLng: centerLng,
-      coveredM: coveredM,
-      capped: capped,
-    ).clamp(boundaryMinM.toDouble(), boundaryMaxM.toDouble()).round();
+    final radius = coverageM
+        .clamp(boundaryMinM.toDouble(), boundaryMaxM.toDouble())
+        .round();
     // Privacy: the boundary center is the user's position when geofences
     // were registered, and native code persists it (`GeofenceMetadataStore`,
     // SharedPreferences). Round it to ~11 m before storing; the error is
@@ -592,6 +598,7 @@ class GeofenceManager {
     CardPick? catchAll,
     BrandResolver brandResolver, {
     Set<String> mutedIds = const {},
+    Map<String, int> picks = const {},
     bool? dense = false,
     Map<String, bool?>? merchantContext,
   }) {
@@ -694,6 +701,7 @@ class GeofenceManager {
           if (brandId != null && placeCategory == brandDefaultCategory(brandId))
             'main_store': true,
           if (mutedIds.contains(m.id)) 'muted': true,
+          'picked_at': ?picks[m.id],
           'best_card_name': bestName,
           'best_rate': bestRate,
           // 'USD' (any cash back) | 'POINTS' | 'MILES': "5%" vs "5x points".

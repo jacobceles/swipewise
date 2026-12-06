@@ -139,7 +139,9 @@ fallback permits last-known positions up to 60 seconds old, otherwise retries wi
 high accuracy for thirty seconds. This is **not** the arrival verifier's freshness policy.
 
 The setup flow explains and asks notifications, foreground location and background
-location separately, then offers physical activity, exact alarms and battery exemption.
+location separately, then offers physical activity, exact alarms and unrestricted battery.
+The battery switch opens SwipeWise's page in Android Settings (the app no longer requests
+the battery-optimization exemption directly); its state is read from `PowerManager`.
 Location permission is requested through Geolocator rather than competing plugins.
 Denied/blocked grants lead to explicit UI/Settings paths. Empty wallets neither request
 location nor register recommendation fences. Background paths never show permission dialogs.
@@ -242,8 +244,9 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    restores the practical MVP policy: a live dwell and usable in-fence fix need not also
    prove STILL or a perfect pair of GPS samples. Known driving, speed above 2 m/s (on a stale
    fix too, when it was sampled after ENTER) or displacement motion still defers once and
-   rejects a moving recheck. A walking transition
-   defers the first fresh check but does not veto the second look just because STILL lagged.
+   rejects a moving recheck. A fresh walking transition matters only in dense areas: it defers
+   the first check, and the recheck rejects only a walk that began at or after the first
+   check's fix; a stable pair of samples after an older walk still posts.
 5. Missing, timed-out, stale or repeatedly coarse fixes can produce **uncertain fence advice**
    when not known to be driving. This deliberately restores the old fallback rather than
    silently dropping the arrival. The advice uses current registered options and says

@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -35,8 +36,10 @@ class NotificationHelper(private val context: Context) {
     }
 
     /// True means submitted to Android, not proof of presentation or audibility.
-    fun postDwell(meta: MerchantMeta, verifiedAtMillis: Long = System.currentTimeMillis()): Boolean {
-        val age = System.currentTimeMillis() - verifiedAtMillis
+    /// [sampleElapsedMillis] is when the advice was verified, on the monotonic clock:
+    /// its age sets the lifetime, so a wall-clock step can't drop or stretch it.
+    fun postDwell(meta: MerchantMeta, sampleElapsedMillis: Long = SystemClock.elapsedRealtime()): Boolean {
+        val age = SystemClock.elapsedRealtime() - sampleElapsedMillis
         if (age !in 0 until ARRIVAL_TTL_MS) return false
         val nm = NotificationManagerCompat.from(context)
         if (!nm.areNotificationsEnabled()) return false
@@ -72,7 +75,8 @@ class NotificationHelper(private val context: Context) {
         }
         val contentIntent = PendingIntent.getActivity(
             context,
-            meta.primary.merchantId.hashCode(),
+            // One arrival at a time, so one request code; per-merchant codes piled up.
+            CONTENT_REQUEST_CODE,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -83,7 +87,7 @@ class NotificationHelper(private val context: Context) {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setWhen(verifiedAtMillis)
+            .setWhen(wallClock() - age) // Display only.
             .setTimeoutAfter(ARRIVAL_TTL_MS - age)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
@@ -133,6 +137,9 @@ class NotificationHelper(private val context: Context) {
         const val EXTRA_OPTIONS_JSON = "swipewise.options_json"
         const val ARRIVAL_TTL_MS = 30L * 60_000L
         private const val ARRIVAL_TAG = "swipewise.arrival"
+        private const val CONTENT_REQUEST_CODE = 0
+        /** Wall clock for the displayed time only; tests step it. */
+        internal var wallClock: () -> Long = System::currentTimeMillis
 
         fun cancelDwell(context: Context) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

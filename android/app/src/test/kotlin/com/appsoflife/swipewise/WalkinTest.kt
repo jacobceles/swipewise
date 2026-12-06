@@ -123,7 +123,7 @@ class WalkinTest {
     }
 
     @Test
-    fun `a next-door store with the same card advice stays held back`() {
+    fun `a same-brand counter stays held back but an independent next-door store is released on the second check`() {
         // Same-brand counter/store (e.g. Costco Wholesale -> Costco Bakery) stays held back even after two consecutive checks.
         val costcoWholesale = MerchantOption("costco_main", "Costco Wholesale", null, "Costco Visa", 2.0, brandId = "costco")
         val costcoBakery = MerchantOption("costco_bakery", "Costco Bakery", null, "Costco Visa", 2.0, brandId = "costco")

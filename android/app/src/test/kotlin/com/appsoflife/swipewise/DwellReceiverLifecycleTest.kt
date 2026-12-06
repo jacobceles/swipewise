@@ -126,7 +126,7 @@ class FakeNotificationPoster : NotificationPoster {
     val postedMetas = mutableListOf<MerchantMeta>()
     var shouldSucceed = true
 
-    override fun postDwell(context: Context, meta: MerchantMeta, verifiedAtMillis: Long): Boolean {
+    override fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long): Boolean {
         if (shouldSucceed) {
             postedMetas.add(meta)
             return true
@@ -305,7 +305,7 @@ class DwellReceiverLifecycleTest {
         context.getSharedPreferences("swipewise_resident", Context.MODE_PRIVATE).edit()
             .putLong("$testGid.until", System.currentTimeMillis() + 7 * 86400_000L).commit()
         context.getSharedPreferences("swipewise_walkin_state", Context.MODE_PRIVATE).edit().clear().commit()
-        SQLiteDatabase.openDatabase(context.getDatabasePath("swipewise.db").path, null, 0).use { db ->
+        SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath("swipewise.db"), null).use { db ->
             db.execSQL("CREATE TABLE IF NOT EXISTS muted_merchants (merchant_id TEXT PRIMARY KEY)")
             db.execSQL("INSERT OR REPLACE INTO muted_merchants VALUES ('user-mute')")
             WalkinState.migrate(context)
@@ -1167,7 +1167,7 @@ class DwellReceiverLifecycleTest {
     }
 
     @Test
-    fun `verified post writes real sqlite cooldown and visitlock`() {
+    fun `verified post writes cooldown and visitlock`() {
         ActivityState.set(
             context,
             DetectedActivity.STILL,
@@ -1215,14 +1215,29 @@ class DwellReceiverLifecycleTest {
     fun `a muted nearest store suppresses the alert instead of naming its unmuted neighbour`() {
         val store = GeofenceMetadataStore(context)
         val near = store.read(testGid)!!.options.first()
-        store.write(store.read(testGid)!!.copy(options = listOf(near,
+        store.write(store.read(testGid)!!.copy(options = listOf(near.copy(muted = true),
             near.copy(merchantId = "store_2", name = "Neighbour", lat = testLat + 0.00018))))
-        SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath("swipewise.db"), null).use { db ->
-            db.execSQL("CREATE TABLE IF NOT EXISTS muted_merchants (merchant_id TEXT PRIMARY KEY)")
-            db.execSQL("INSERT OR REPLACE INTO muted_merchants VALUES ('store_1')")
-        }
         verifiedCheck()
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
+    }
+
+    @Test
+    fun `picks mutes and cooldowns need no swipewise db`() {
+        context.getDatabasePath("swipewise.db").delete()
+        fun option(id: String, extra: Map<String, Any?> = emptyMap()) = MerchantOption.fromChannelMap(mapOf(
+            "merchant_id" to id, "name" to id, "category" to "Dining", "best_card_name" to "Gold Card",
+            "best_rate" to 4.0, "lat" to testLat, "lng" to testLng) + extra)
+        val store = GeofenceMetadataStore(context)
+        // Two pins at one address: the last pick, carried in the registration, goes first.
+        store.write(store.read(testGid)!!.copy(options = listOf(option("store_1"),
+            option("store_2", mapOf("picked_at" to 5L)), option("store_3", mapOf("muted" to true)))))
+        verifiedCheck()
+
+        val posted = fakeNotificationPoster.postedMetas.single()
+        assertEquals(listOf("store_2", "store_1"), posted.options.map { it.merchantId })
+        assertTrue(posted.usualFirst)
+        assertNotNull(CooldownStore(context).lastMerchantNotified("store_2"))
+        assertFalse(context.getDatabasePath("swipewise.db").exists())
     }
 
     @Test

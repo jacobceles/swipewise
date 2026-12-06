@@ -420,6 +420,8 @@ void main() {
     'complete-empty',
     'capped',
     'capped-dense',
+    'capped-places',
+    'full-radius',
     'partial-covered',
     'uncovered',
   ]) {
@@ -515,6 +517,13 @@ void main() {
         case 'complete-empty':
           expect(observed['coverageLimiter'], 'places_cap');
           expect(observed['fenceCountBucket'], 'zero');
+        case 'full-radius':
+          expect(observed['coverageLimiter'], 'none');
+        case 'capped-places':
+          expect(observed['coverageLimiter'], 'places_cap');
+          expect(observed['coverageBucket'], 'm0_75');
+          expect(observed['fenceCountBucket'], 'c50_capped');
+          expect((registrations.single['boundary'] as Map)['radius_m'], 150);
         case 'capped' || 'capped-dense':
           expect(observed['coverageLimiter'], 'merchant_cap');
           expect(observed['fenceCountBucket'], 'c50_capped');
@@ -763,6 +772,10 @@ class _AreaSearch extends MerchantSearchProvider {
       centerLng: lng,
       coveredM: switch (kind) {
         'dense' => 42,
+        // 64 groups, but Places stopped at 45 m: the 50-group cut lies outside it.
+        'capped-places' => 45,
+        // The whole 1 mi (1609.34 m) search, rounded: not limited by Places.
+        'full-radius' => 1609,
         'partial' || 'uncovered' => 0,
         'partial-covered' => 300,
         _ => 1000,
@@ -793,6 +806,7 @@ class _AreaSearch extends MerchantSearchProvider {
             ]
           : const [
               'dense',
+              'full-radius',
               'partial',
               'partial-covered',
               'uncovered',

@@ -197,13 +197,88 @@ class ReregisterWorkerLifecycleTest {
         assertEquals(1 to 1, worker.engine.destroyCount to worker.completion.releases)
     }
 
-    @Test fun `stop after successful callback before return cannot report success`() {
-        val worker = startWorker()
-        worker.engine.callback.success(true)
-        worker.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP)
+    @Test fun `stop after a finished Dart run neither retries nor counts a failure`() {
+        AuthorizedDiagnosticsFixture(context).use {
+            val worker = startWorker()
+            worker.engine.callback.success(true)
+            worker.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP)
 
-        assertEquals(Result.success(), finish(worker))
-        assertEquals(1 to 1, worker.engine.destroyCount to worker.completion.releases)
+            assertEquals(Result.success(), finish(worker))
+            assertEquals(1 to 1, worker.engine.destroyCount to worker.completion.releases)
+            assertFalse("The registration finished; nothing is owed", PendingReregister.isPending(context))
+            assertEquals(0, failedCount())
+        }
+    }
+
+    @Test fun `Dart answering false retries without counting a worker failure`() {
+        AuthorizedDiagnosticsFixture(context).use {
+            val worker = startWorker()
+            worker.engine.callback.success(false)
+            assertEquals(Result.success(), finish(worker))
+            assertOwedWithBackoff()
+            assertEquals("Dart already reported its own outcome", 0, failedCount())
+        }
+    }
+
+    @Test fun `each worker failure counts one failed registration`() {
+        val failures: List<() -> ControlledWorker?> = listOf(
+            { startWorker() }, // timeout
+            { startWorker(prepareFailure = IllegalStateException("synthetic injector failure")) },
+            { startWorker().also { it.engine.callback.error("dart_error", null, null) } },
+            { startWorker(drainMain = false).also { it.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP) } },
+            {
+                ControlledWorker(context, parameters()).also {
+                    it.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP)
+                    assertEquals(Result.success(), it.doWork())
+                }
+                null
+            },
+        )
+        AuthorizedDiagnosticsFixture(context).use {
+            failures.forEachIndexed { index, fail ->
+                context.getSharedPreferences("swipewise_reregister", Context.MODE_PRIVATE).edit().clear().commit()
+                val before = failedCount()
+                fail()?.let { worker -> assertEquals(Result.success(), finish(worker)) }
+                assertEquals("failure $index", 1, failedCount() - before)
+                assertTrue("failure $index stays owed", PendingReregister.isPending(context))
+            }
+        }
+    }
+
+    @Test fun `handshake hands Dart its arguments on ready and maps done to the run result`() {
+        ReregisterTrigger.note(context, DiagnosticsReport.RegistrationTrigger.BOUNDARY)
+        val worker = ControlledWorker(context, parameters(listOf(ReregisterTrigger.ONCE_TAG)))
+        worker.runTrigger = ReregisterTrigger.forRun(context, setOf(ReregisterTrigger.ONCE_TAG))
+        val reply = RecordingResult()
+        MainActivity.uiAlive.set(1)
+        try {
+            worker.handshake(io.flutter.plugin.common.MethodCall("ready", null), reply, RecordingResult())
+        } finally {
+            MainActivity.uiAlive.set(0)
+        }
+        assertEquals(mapOf("uiAlive" to true, "trigger" to "boundary"), reply.value)
+
+        for ((status, expected) in listOf("ok" to "success:true", "false" to "success:false", "error" to "error:dart_error")) {
+            val done = RecordingResult()
+            worker.handshake(io.flutter.plugin.common.MethodCall("done", mapOf("status" to status)), RecordingResult(), done)
+            assertEquals(status, expected, done.outcome)
+        }
+        val unknown = RecordingResult()
+        worker.handshake(io.flutter.plugin.common.MethodCall("run", null), unknown, RecordingResult())
+        assertEquals("notImplemented", unknown.outcome)
+    }
+
+    private fun failedCount(): Int = DiagnosticsDatabase(context).use { db ->
+        db.readableDatabase.rawQuery("SELECT COUNT(*) FROM registration_counters WHERE kind='failed'", null)
+            .use { it.moveToFirst(); it.getInt(0) }
+    }
+
+    private class RecordingResult : MethodChannel.Result {
+        var outcome: String? = null
+        var value: Any? = null
+        override fun success(result: Any?) { outcome = "success:$result"; value = result }
+        override fun error(code: String, message: String?, details: Any?) { outcome = "error:$code" }
+        override fun notImplemented() { outcome = "notImplemented" }
     }
 
     @Test fun `duplicate terminal callbacks cannot destroy or release completion twice`() {

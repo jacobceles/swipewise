@@ -9,10 +9,15 @@ import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugins.GeneratedPluginRegistrant
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+
+/** How a run ended. Only [WORKER_FAILED] counts as a failed registration here: Dart
+ *  reports its own outcome before answering, so [DART_FALSE] was already counted. */
+internal enum class RunOutcome { DART_OK, DART_FALSE, WORKER_FAILED }
 
 internal interface ReregisterEngine {
     fun run(result: MethodChannel.Result)
@@ -30,7 +35,7 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
     /// A failed or stopped run stays owed to [PendingReregister] and its fallback alarm.
     override fun doWork(): Result {
         val served = PendingReregister.generation(applicationContext)
-        if (isStopped) return retryLater(served)
+        if (isStopped) return workerFailed(served)
         runTrigger = ReregisterTrigger.forRun(applicationContext, tags)
         // Idempotent; re-asserts the activity subscription on every background
         // re-register while alerts are on, so an app update or a missed boot
@@ -51,7 +56,7 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
             return Result.success()
         }
         val latch = completionLatch()
-        val outcome = AtomicReference<Boolean?>(null)
+        val outcome = AtomicReference<RunOutcome?>(null)
         val main = Handler(Looper.getMainLooper())
         // Only the main thread reads or replaces the owned engine.
         var engine: ReregisterEngine? = null
@@ -62,8 +67,10 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
             try { owned?.destroy() } catch (_: Throwable) { }
         }
 
-        fun finish(success: Boolean) {
-            if (!outcome.compareAndSet(null, success && !isStopped)) return
+        fun finish(result: RunOutcome) {
+            // A stop that came first wins over a later success.
+            val ended = if (result == RunOutcome.DART_OK && isStopped) RunOutcome.WORKER_FAILED else result
+            if (!outcome.compareAndSet(null, ended)) return
             val cleanup = Runnable {
                 try { destroyEngine() } finally { latch.countDown() }
             }
@@ -71,7 +78,7 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
             else main.post(cleanup)
         }
 
-        stopRun = { finish(false) }
+        stopRun = { finish(RunOutcome.WORKER_FAILED) }
 
         // A FlutterEngine must be created and driven on the MAIN thread.
         // doWork() runs on a WorkManager background thread, so post the whole
@@ -79,17 +86,17 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
         // Dart calls back. Previously the engine was constructed directly on
         // this background thread, which threw before any Dart ran — that's why
         // the background re-registration never actually executed.
-        if (isStopped) finish(false)
+        if (isStopped) finish(RunOutcome.WORKER_FAILED)
         else main.post {
             if (outcome.get() != null || isStopped) {
-                finish(false)
+                finish(RunOutcome.WORKER_FAILED)
                 return@post
             }
             try {
                 val createEngine = prepareEngine()
                 // Loader initialization may have outlived cancellation.
                 if (outcome.get() != null || isStopped) {
-                    finish(false)
+                    finish(RunOutcome.WORKER_FAILED)
                     return@post
                 }
                 val created = createEngine()
@@ -98,16 +105,18 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
                 // including reentrant stop before createEngine returns.
                 if (outcome.get() != null || isStopped) {
                     destroyEngine()
-                    finish(false)
+                    finish(RunOutcome.WORKER_FAILED)
                     return@post
                 }
                 created.run(object : MethodChannel.Result {
-                    override fun success(result: Any?) { finish(result == true) }
-                    override fun error(code: String, message: String?, details: Any?) { finish(false) }
-                    override fun notImplemented() { finish(false) }
+                    override fun success(result: Any?) {
+                        finish(if (result == true) RunOutcome.DART_OK else RunOutcome.DART_FALSE)
+                    }
+                    override fun error(code: String, message: String?, details: Any?) { finish(RunOutcome.WORKER_FAILED) }
+                    override fun notImplemented() { finish(RunOutcome.WORKER_FAILED) }
                 })
             } catch (_: Throwable) {
-                finish(false)
+                finish(RunOutcome.WORKER_FAILED)
             }
         }
         var interrupted = false
@@ -116,12 +125,23 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
         } catch (_: InterruptedException) {
             interrupted = true
         } finally {
-            finish(false)
+            finish(RunOutcome.WORKER_FAILED)
         }
-        val result = if (isStopped || outcome.get() != true) retryLater(served) else Result.success()
+        // A stop after Dart finished changes nothing: the registration is done.
+        val result = when (outcome.get()) {
+            RunOutcome.DART_OK -> Result.success()
+            RunOutcome.DART_FALSE -> retryLater(served)
+            else -> workerFailed(served)
+        }
         // Restored after the persisted retry: a blocking prefs commit would clear it.
         if (interrupted) Thread.currentThread().interrupt()
         return result
+    }
+
+    /** No Dart outcome (timeout, stop, engine or channel failure): Dart counted nothing. */
+    private fun workerFailed(served: Long): Result {
+        DiagnosticsController.count(applicationContext, DiagnosticsController.RegistrationCount.FAILED)
+        return retryLater(served)
     }
 
     private fun retryLater(served: Long): Result {
@@ -130,6 +150,23 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
     }
 
     override fun onStopped() { stopRun?.invoke() }
+
+    /** Dart pulls its arguments with "ready", then reports "done" with status ok, false or error. */
+    internal fun handshake(call: MethodCall, reply: MethodChannel.Result, done: MethodChannel.Result) {
+        when (call.method) {
+            "ready" -> reply.success(mapOf("uiAlive" to (MainActivity.uiAlive.get() > 0),
+                "trigger" to runTrigger?.name?.lowercase(java.util.Locale.ROOT)))
+            "done" -> {
+                reply.success(null)
+                when (call.argument<String>("status")) {
+                    "ok" -> done.success(true)
+                    "false" -> done.success(false)
+                    else -> done.error("dart_error", null, null)
+                }
+            }
+            else -> reply.notImplemented()
+        }
+    }
 
     internal open fun completionLatch(): CountDownLatch = CountDownLatch(1)
 
@@ -158,17 +195,15 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
                     // engine. Without it here the Dart side's registerSet call has
                     // no native handler (MissingPluginException), so add it.
                     engine.plugins.add(GeofencePlugin())
+                    // The handler is in place before Dart starts, so Dart's "ready" can't
+                    // arrive before anyone listens.
+                    MethodChannel(engine.dartExecutor.binaryMessenger, REREGISTER_CHANNEL)
+                        .setMethodCallHandler { call, reply -> handshake(call, reply, result) }
                     val entrypoint = DartExecutor.DartEntrypoint(
                         loader.findAppBundlePath(),
                         REREGISTER_ENTRYPOINT,
                     )
                     engine.dartExecutor.executeDartEntrypoint(entrypoint)
-                    val channel = MethodChannel(
-                        engine.dartExecutor.binaryMessenger,
-                        REREGISTER_CHANNEL,
-                    )
-                    channel.invokeMethod("run", mapOf("uiAlive" to MainActivity.uiAlive,
-                        "trigger" to runTrigger?.name?.lowercase(java.util.Locale.ROOT)), result)
                 }
 
                 override fun destroy() { engine.destroy() }

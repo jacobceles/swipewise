@@ -371,5 +371,16 @@ void main() {
     );
     await expectLater(service.getOneShot(), throwsA(isA<LocationDenied>()));
     expect(service.lastFix, isNull);
+    // After a fresh fix, a GPS failure on the same service reports failed.
+    GeolocatorPlatform.instance = _FakeGeolocator(
+      onGetCurrent: (_) async => _pos(timestamp: DateTime.now()),
+    );
+    await service.getOneShot();
+    expect(service.lastFix, DiagnosticsRegistrationFix.fresh);
+    GeolocatorPlatform.instance = _FakeGeolocator(
+      onGetCurrent: (_) => throw StateError('gms'),
+    );
+    await expectLater(service.getOneShot(), throwsA(isA<StateError>()));
+    expect(service.lastFix, DiagnosticsRegistrationFix.failed);
   });
 }

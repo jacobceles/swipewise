@@ -91,6 +91,8 @@ void main() {
               return 7;
             case 'recoveryGeneration':
               return 11;
+            case 'seedUserIfUnset':
+              return false;
             case 'registerSet':
               final args = call.arguments as Map<Object?, Object?>;
               registrations.add(args);

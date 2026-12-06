@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.AlarmManager
 import android.app.Instrumentation
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import android.location.Location
 import android.os.Bundle
 import android.os.SystemClock
@@ -58,15 +57,8 @@ class GeofenceSmokeInstrumentation : Instrumentation() {
         return JSONObject(prefs.all.mapValues { JSONObject(it.value as String) })
     }
 
-    private fun cooldown(): JSONObject {
-        SQLiteDatabase.openDatabase(targetContext.getDatabasePath("swipewise.db").path, null,
-            SQLiteDatabase.OPEN_READONLY).use { db ->
-            db.rawQuery("SELECT last_notified_at FROM merchant_notification_cooldown WHERE merchant_id = ?",
-                arrayOf("qualification-restaurant-v1")).use { cursor ->
-                return JSONObject().put("timestamp", if (cursor.moveToFirst()) cursor.getLong(0) else JSONObject.NULL)
-            }
-        }
-    }
+    private fun cooldown(): JSONObject = JSONObject().put("timestamp",
+        CooldownStore(targetContext).lastMerchantNotified("qualification-restaurant-v1") ?: JSONObject.NULL)
 
     @Synchronized private fun observe() {
         while (true) {
@@ -110,10 +102,10 @@ class GeofenceSmokeInstrumentation : Instrumentation() {
                     }
             }
             DwellCheckReceiver.notificationPoster = object : NotificationPoster {
-                override fun postDwell(context: Context, meta: MerchantMeta, verifiedAtMillis: Long): Boolean {
+                override fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long): Boolean {
                     emit("poster_call", JSONObject().put("fence", meta.geofenceId).put("approximate", meta.approximate)
                         .put("card", meta.primary.bestCardName).put("attempts", attempt()))
-                    val submitted = DefaultNotificationPoster.postDwell(context, meta, verifiedAtMillis)
+                    val submitted = DefaultNotificationPoster.postDwell(context, meta, sampleElapsedMillis)
                     emit("poster_result", JSONObject().put("submitted", submitted))
                     return submitted
                 }

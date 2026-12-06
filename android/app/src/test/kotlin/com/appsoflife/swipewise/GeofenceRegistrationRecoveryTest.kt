@@ -4,7 +4,6 @@ import android.app.Application
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.database.sqlite.SQLiteDatabase
 import android.os.SystemClock
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -66,13 +65,7 @@ class GeofenceRegistrationRecoveryTest {
         GeofencePlugin.accountEpoch = 41L
         GeofencePlugin.currentAccountEpoch(context)
         ActivityState.clear(context)
-        val dbPath = context.getDatabasePath("swipewise.db")
-        dbPath.parentFile?.mkdirs()
-        SQLiteDatabase.openOrCreateDatabase(dbPath, null).use { db ->
-            db.execSQL("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY)")
-            db.execSQL("DELETE FROM users")
-            db.execSQL("INSERT INTO users VALUES ('synthetic-user')")
-        }
+        AccountState.sync(context, "synthetic-user")
         ReregisterScheduler.enqueueOverride = null
         ReregisterScheduler.enqueueUniqueWork = { _, name, policy, request ->
             dispatches.add(Triple(name, policy, request))
@@ -394,18 +387,31 @@ class GeofenceRegistrationRecoveryTest {
     }
 
     @Test fun `boundary add failure with kept merchant fences keeps their metadata`() {
-        registerInitialSet()
-        client.clearCalls()
-        val newAdvice = zone + ("options" to listOf(mapOf(
-            "merchant_id" to "synthetic-merchant", "name" to "Synthetic Cafe",
-            "category" to "Dining", "best_card_name" to "Unacknowledged Card", "best_rate" to 5.0,
-        )))
-        val result = register(zones = listOf(newAdvice), boundary = boundary + ("radius_m" to 1200.0))
-        ShadowLooper.idleMainLooper()
-        assertEquals(setOf("synthetic-boundary"), client.addedIds())
-        client.adds.single().completion.setException(IllegalStateException("synthetic GMS rejection"))
-        ShadowLooper.idleMainLooper()
+        shadowOf(context as Application).grantPermissions("android.permission.ACTIVITY_RECOGNITION")
+        var subscribes = 0
+        val originalRequest = ActivitySubscriber.requestUpdates
+        ActivitySubscriber.requestUpdates = { _, _, _ -> subscribes++; Tasks.forResult(null) }
+        try {
+            registerInitialSet()
+            assertEquals(1, subscribes)
+            client.clearCalls()
+            val newAdvice = zone + ("options" to listOf(mapOf(
+                "merchant_id" to "synthetic-merchant", "name" to "Synthetic Cafe",
+                "category" to "Dining", "best_card_name" to "Unacknowledged Card", "best_rate" to 5.0,
+            )))
+            val result = register(zones = listOf(newAdvice), boundary = boundary + ("radius_m" to 1200.0))
+            ShadowLooper.idleMainLooper()
+            assertEquals(setOf("synthetic-boundary"), client.addedIds())
+            client.adds.single().completion.setException(IllegalStateException("synthetic GMS rejection"))
+            ShadowLooper.idleMainLooper()
+            assertEquals("A failed registration starts no activity recognition", 1, subscribes)
+            assertKeptMerchantFailure(result)
+        } finally {
+            ActivitySubscriber.requestUpdates = originalRequest
+        }
+    }
 
+    private fun assertKeptMerchantFailure(result: ChannelResult) {
         val store = GeofenceMetadataStore(context)
         assertEquals("ADD_FAILED", result.errorCode)
         assertEquals("Synthetic Card", store.read(gid)!!.primary.bestCardName)

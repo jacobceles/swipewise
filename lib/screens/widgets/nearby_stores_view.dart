@@ -354,10 +354,9 @@ class _ReliabilityBanner extends ConsumerWidget {
           TextButton(
             onPressed: () async {
               await NearbyPermissionGate.requestReliability();
-              // The exact-alarm path bounces through Settings, so the
-              // parent view's resume hook re-invalidates; this explicit
-              // invalidate covers the battery dialog, which can keep the
-              // app foregrounded the whole time.
+              // Both paths bounce through Settings, so the parent view's
+              // resume hook re-invalidates; this explicit invalidate covers
+              // a tap that opened nothing (the grant was already in place).
               if (context.mounted) {
                 ref.invalidate(reliabilityGrantsProvider);
               }

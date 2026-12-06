@@ -228,7 +228,7 @@ class MvpArrivalRegressionTest {
     @Test fun `muting resolved primary while precise acquisition is held prevents posting`() {
         var posterCalls = 0
         DwellCheckReceiver.notificationPoster = object : NotificationPoster {
-            override fun postDwell(context: Context, meta: MerchantMeta, verifiedAtMillis: Long): Boolean {
+            override fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long): Boolean {
                 posterCalls++
                 return false
             }

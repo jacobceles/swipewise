@@ -1,8 +1,6 @@
 package com.appsoflife.swipewise
 
-import android.content.ContentValues
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -37,12 +35,18 @@ data class MerchantOption(
     // unmuted neighbour), then DwellCheckReceiver suppresses at post time.
     val muted: Boolean = false,
     val placeType: String? = null,
+    // When the user last chose this store from a "one of these" list; Dart
+    // sends it with each registration, so the last pick goes first.
+    val pickedAt: Long? = null,
 ) {
-    // Old native metadata did not retain place type. Conservatively suppress
-    // legacy Transit options until the next registration supplies precise types.
-    val walkinEligible: Boolean get() = placeType !in setOf("atm", "bus_stop", "lodging", "apartment_building", "apartment_complex") &&
-        !(placeType == null && category in setOf("Transit", "Transportation", "ATMs", "Hotels"))
+    val walkinEligible: Boolean get() = isWalkinEligible(placeType, category)
     companion object {
+        // Old native metadata did not retain place type. Conservatively suppress
+        // legacy Transit options until the next registration supplies precise types.
+        fun isWalkinEligible(placeType: String?, category: String?): Boolean =
+            placeType !in setOf("atm", "bus_stop", "lodging", "apartment_building", "apartment_complex") &&
+                !(placeType == null && category in setOf("Transit", "Transportation", "ATMs", "Hotels"))
+
         fun fromChannelMap(opt: Map<String, Any?>): MerchantOption = MerchantOption(
             merchantId = opt["merchant_id"] as String,
             name = opt["name"] as String,
@@ -58,6 +62,7 @@ data class MerchantOption(
             mainStore = opt["main_store"] == true,
             muted = opt["muted"] == true,
             placeType = opt["place_type"] as String?,
+            pickedAt = (opt["picked_at"] as? Number)?.toLong(),
         )
     }
 }
@@ -147,7 +152,7 @@ class GeofenceMetadataStore(private val context: Context) {
         prefs.edit()
             .putString(meta.geofenceId, o.toString())
             .putLong(genKey(meta.geofenceId), newFenceGen)
-            .apply()
+            .commit()
     }
 
     fun remove(geofenceId: String) {
@@ -156,7 +161,7 @@ class GeofenceMetadataStore(private val context: Context) {
         prefs.edit()
             .remove(geofenceId)
             .putLong(genKey(geofenceId), next)
-            .apply()
+            .commit()
     }
 
     /// Every registered merchant fence.
@@ -172,7 +177,7 @@ class GeofenceMetadataStore(private val context: Context) {
             .clear()
             .putLong(KEY_GLOBAL_GENERATION, next)
             .putLong(KEY_ACCOUNT_EPOCH, epoch)
-            .apply()
+            .commit()
     }
 
     fun count(): Int = prefs.all.keys.count { !it.startsWith("_") }
@@ -183,12 +188,12 @@ class GeofenceMetadataStore(private val context: Context) {
             put("lng", lng)
             put("radius_m", radiusM.toDouble())
         }
-        prefs.edit().putString(KEY_BOUNDARY, o.toString()).apply()
+        prefs.edit().putString(KEY_BOUNDARY, o.toString()).commit()
     }
 
     /// The OS holds no boundary fence: alerts-on checks must not see one.
     fun removeBoundary() {
-        prefs.edit().remove(KEY_BOUNDARY).apply()
+        prefs.edit().remove(KEY_BOUNDARY).commit()
     }
 
     fun readBoundary(): FenceGeometry? {
@@ -211,7 +216,7 @@ class GeofenceMetadataStore(private val context: Context) {
         val edit = prefs.edit().remove(LEGACY_KEY_LAST_HASH).remove(LEGACY_KEY_LAST_MERCHANT_HASH)
         if (lastHash != null) edit.putString(KEY_LAST_HASH, lastHash) else edit.remove(KEY_LAST_HASH)
         if (lastMerchantHash != null) edit.putString(KEY_LAST_MERCHANT_HASH, lastMerchantHash) else edit.remove(KEY_LAST_MERCHANT_HASH)
-        edit.apply()
+        edit.commit()
     }
 
     fun readLastHash(): String? = prefs.getString(KEY_LAST_HASH, null)
@@ -264,6 +269,7 @@ fun MerchantOption.toJson(): JSONObject = JSONObject().apply {
     if (mainStore) put("main_store", true)
     if (muted) put("muted", true)
     if (placeType != null) put("place_type", placeType)
+    if (pickedAt != null) put("picked_at", pickedAt)
 }
 
 fun JSONObject.toMerchantOption(): MerchantOption = MerchantOption(
@@ -281,6 +287,7 @@ fun JSONObject.toMerchantOption(): MerchantOption = MerchantOption(
     mainStore = optBoolean("main_store", false),
     muted = optBoolean("muted", false),
     placeType = nullableString("place_type"),
+    pickedAt = if (has("picked_at") && !isNull("picked_at")) getLong("picked_at") else null,
 )
 
 private fun JSONObject.nullableString(key: String): String? {
@@ -288,135 +295,36 @@ private fun JSONObject.nullableString(key: String): String? {
     return getString(key)
 }
 
-/// Cooldown bookkeeping, backed by the same SQLite file sqflite manages
-/// (`swipewise.db`): `merchant_notification_cooldown` — same Kohl's stays quiet
-/// for 6h. (`category_notification_cooldown` is no longer written: its 30-min
-/// strip-mall suppression is [VisitLock]'s job now, and it silenced real
-/// second visits such as dinner, then dessert across the road.)
+/// Merchant cooldowns: the same Kohl's stays quiet for 6 h. Native's own
+/// prefs (sqflite owns `swipewise.db`); entries older than 6 h go on each write.
+/// (`category_notification_cooldown` is no longer used: its 30-min strip-mall
+/// suppression is [VisitLock]'s job now, and it silenced real second visits
+/// such as dinner, then dessert across the road.)
 class CooldownStore(private val context: Context) {
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun lastMerchantNotified(merchantId: String): Long? =
-        readTimestamp(MERCHANT_TABLE, MERCHANT_KEY, merchantId)
+        if (prefs.contains(merchantId)) prefs.getLong(merchantId, 0L) else null
 
     fun markNotified(option: MerchantOption, atMillis: Long) {
-        try {
-            openDb().use { db ->
-                writeRow(db, MERCHANT_TABLE, MERCHANT_KEY, option.merchantId, atMillis)
-            }
-        } catch (e: Exception) {
-            // DB may not exist yet on a brand-new install (sqflite hasn't
-            // run onCreate). The posted notification stands, but a missing
-            // cooldown row is visible rather than silently swallowed.
-            WalkinLog.w("cooldown write failed ${e.javaClass.simpleName}")
+        val edit = prefs.edit()
+        for ((key, value) in prefs.all) {
+            if (value !is Long || atMillis - value >= TTL_MS) edit.remove(key)
+        }
+        if (!edit.putLong(option.merchantId, atMillis).commit()) {
+            // The posted notification stands, but a missing cooldown is visible.
+            WalkinLog.w("cooldown write failed")
             ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.COOLDOWN_WRITE_FAILED)
         }
     }
 
-    private fun readTimestamp(table: String, keyCol: String, key: String): Long? {
-        return try {
-            openDb().use { db ->
-                db.rawQuery(
-                    "SELECT last_notified_at FROM $table WHERE $keyCol = ? LIMIT 1",
-                    arrayOf(key),
-                ).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun writeRow(
-        db: SQLiteDatabase,
-        table: String,
-        keyCol: String,
-        key: String,
-        atMillis: Long,
-    ) {
-        val values = ContentValues().apply {
-            put(keyCol, key)
-            put("last_notified_at", atMillis)
-        }
-        db.insertWithOnConflict(table, null, values, SQLiteDatabase.CONFLICT_REPLACE)
-    }
-
-    private fun openDb(): SQLiteDatabase {
-        val path = context.getDatabasePath(DB_NAME).absolutePath
-        return SQLiteDatabase.openDatabase(
-            path,
-            null,
-            SQLiteDatabase.OPEN_READWRITE,
-        )
-    }
-
     companion object {
-        private const val DB_NAME = "swipewise.db"
-        private const val MERCHANT_TABLE = "merchant_notification_cooldown"
-        private const val MERCHANT_KEY = "merchant_id"
-    }
-}
+        private const val PREFS = "swipewise_cooldowns"
+        // DwellCheckReceiver's merchant cooldown.
+        private const val TTL_MS = 6L * 60L * 60L * 1000L
 
-/// Read-only view of the per-store mute list (`muted_merchants`), backed by the
-/// same SQLite file sqflite manages (`swipewise.db`). Mute/unmute writes happen
-/// only in Dart; here we just check membership as a belt-and-braces guard so a
-/// fence registered *before* the user muted the store still won't post a dwell
-/// notification (until the next natural re-register drops the fence). Fail-safe:
-/// any open/read failure returns "not muted", so a transient DB miss never eats
-/// a legit notification.
-class MutedStore(private val context: Context) {
-
-    fun isMuted(merchantId: String): Boolean =
-        try {
-            openDb().use { db ->
-                db.rawQuery(
-                    "SELECT 1 FROM $TABLE WHERE $KEY = ? LIMIT 1",
-                    arrayOf(merchantId),
-                ).use { c -> c.moveToFirst() }
-            }
-        } catch (_: Exception) {
-            false
-        }
-
-    private fun openDb(): SQLiteDatabase {
-        val path = context.getDatabasePath(DB_NAME).absolutePath
-        return SQLiteDatabase.openDatabase(
-            path,
-            null,
-            SQLiteDatabase.OPEN_READONLY,
-        )
-    }
-
-    companion object {
-        private const val DB_NAME = "swipewise.db"
-        private const val TABLE = "muted_merchants"
-        private const val KEY = "merchant_id"
-    }
-}
-
-/// Read-only view of `store_picks`: when the user last chose each store from a
-/// "you may be at one of these" list (written by Dart's disambiguation sheet).
-/// Two pins at one address (Patidar Supermarket and the pharmacy beside it)
-/// can't be told apart by location, so the last pick goes first next time.
-/// Fail-safe: any DB failure reads as "no picks".
-class PickStore(private val context: Context) {
-
-    fun picks(merchantIds: List<String>): Map<String, Long> {
-        if (merchantIds.isEmpty()) return emptyMap()
-        return try {
-            SQLiteDatabase.openDatabase(
-                context.getDatabasePath("swipewise.db").absolutePath,
-                null,
-                SQLiteDatabase.OPEN_READONLY,
-            ).use { db ->
-                val marks = merchantIds.joinToString(",") { "?" }
-                db.rawQuery(
-                    "SELECT merchant_id, picked_at FROM store_picks WHERE merchant_id IN ($marks)",
-                    merchantIds.toTypedArray(),
-                ).use { c ->
-                    buildMap { while (c.moveToNext()) put(c.getString(0), c.getLong(1)) }
-                }
-            }
-        } catch (_: Exception) {
-            emptyMap()
+        fun clear(context: Context) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
         }
     }
 }

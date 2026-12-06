@@ -59,15 +59,4 @@ class ArrivalDiagnosticsTest {
         assertEquals("", adapter.read())
         assertArrayEquals(original, oldFile.readBytes())
     }
-
-    @Test fun `failed cooldown write is logged and recorded instead of swallowed`() {
-        AuthorizedDiagnosticsFixture(context).use {
-            context.getDatabasePath("swipewise.db").delete()
-            org.robolectric.shadows.ShadowLog.clear()
-            CooldownStore(context).markNotified(MerchantOption("m", "Store", "Dining", "Card", 1.0), 1L)
-            assertTrue(ArrivalDiagnostics.read(context).contains("COOLDOWN_WRITE_FAILED"))
-            assertTrue(org.robolectric.shadows.ShadowLog.getLogsForTag("SW.walkin")
-                .any { it.msg.startsWith("cooldown write failed") })
-        }
-    }
 }

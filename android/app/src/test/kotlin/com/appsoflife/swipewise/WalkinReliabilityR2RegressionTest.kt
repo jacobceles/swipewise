@@ -2,7 +2,6 @@ package com.appsoflife.swipewise
 
 import android.content.Context
 import android.content.Intent
-import android.database.sqlite.SQLiteDatabase
 import android.location.Location
 import android.os.SystemClock
 import com.google.android.gms.location.Geofence
@@ -255,9 +254,9 @@ class WalkinReliabilityR2RegressionTest {
     @Test fun `pre-ENTER cached fix asks for a fresh fix and a fresh in-fence fix is a precise alert`() {
         var postedAtMs = -1L
         DwellCheckReceiver.notificationPoster = object : NotificationPoster {
-            override fun postDwell(context: Context, meta: MerchantMeta, verifiedAtMillis: Long): Boolean {
+            override fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long): Boolean {
                 postedAtMs = SystemClock.elapsedRealtime()
-                return notifications.postDwell(context, meta, verifiedAtMillis)
+                return notifications.postDwell(context, meta, sampleElapsedMillis)
             }
         }
         val entryFix = fix(ageMillis = 5_000L)
@@ -598,13 +597,31 @@ class WalkinReliabilityR2RegressionTest {
         assertEquals(0L, surviving.quarantineNanos)
     }
 
+    @Test fun `a coarse EXIT sampled before the entry fix does not quarantine it`() {
+        // A 100 m entry gives no support, so only the entry observation orders it.
+        val attempt = enter(fix(accuracy = 100f))
+        assertNull(attempt.supportingObservation)
+        assertNotNull(attempt.entryObservation)
+        SystemClock.sleep(2_000L)
+        transition(Geofence.GEOFENCE_TRANSITION_EXIT, fix(accuracy = 100f, ageMillis = 3_000L))
+        assertEquals("delivered late, sampled before ENTER", 0L, DwellAlarms.getAttempt(context, fence)!!.quarantineNanos)
+
+        transition(Geofence.GEOFENCE_TRANSITION_EXIT, fix(accuracy = 100f))
+        assertTrue("a newer coarse EXIT still quarantines", DwellAlarms.getAttempt(context, fence)!!.quarantineNanos > 0L)
+    }
+
+    @Test fun `a coarse EXIT without a location still quarantines`() {
+        enter(fix(accuracy = 100f))
+        SystemClock.sleep(2_000L)
+        transition(Geofence.GEOFENCE_TRANSITION_EXIT, null)
+        assertTrue(DwellAlarms.getAttempt(context, fence)!!.quarantineNanos > 0L)
+    }
+
     @Test fun `entry support age and post age boundaries are enforced`() {
         for (age in listOf(15_000L, 25_000L, 45_000L, 60_000L, 60_001L)) {
             DwellAlarms.clearAll(context)
             context.getSharedPreferences("swipewise_visit_lock", Context.MODE_PRIVATE).edit().clear().commit()
-            SQLiteDatabase.openDatabase(context.getDatabasePath("swipewise.db").path, null, 0).use {
-                it.execSQL("DELETE FROM merchant_notification_cooldown")
-            }
+            CooldownStore.clear(context)
             notifications.postedMetas.clear()
             val attempt = enter(fix(ageMillis = age))
             fire(attempt, null)
@@ -613,9 +630,7 @@ class WalkinReliabilityR2RegressionTest {
         for (extraDelay in listOf(0L, 1L)) {
             DwellAlarms.clearAll(context)
             context.getSharedPreferences("swipewise_visit_lock", Context.MODE_PRIVATE).edit().clear().commit()
-            SQLiteDatabase.openDatabase(context.getDatabasePath("swipewise.db").path, null, 0).use {
-                it.execSQL("DELETE FROM merchant_notification_cooldown")
-            }
+            CooldownStore.clear(context)
             notifications.postedMetas.clear()
             store.write(store.read(fence)!!.copy(dwellSeconds = 60))
             // A missing fix is decided when the 8 s acquisition budget ends: 120 s of support age then.

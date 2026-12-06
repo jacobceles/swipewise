@@ -141,6 +141,41 @@ class GeofenceChannel {
   static Future<void> clearAccountState() =>
       _channel.invokeMethod('clearAccountState');
 
+  /// The UI isolate's signed-in user (sign-in and app start), mirrored
+  /// natively so native never reads swipewise.db. Queued behind any
+  /// in-flight registration or sign-out cleanup.
+  static Future<void> syncUser(String userId) =>
+      _channel.invokeMethod('syncUser', {'user_id': userId});
+
+  /// Background isolates only: fills the native mirror after an upgrade,
+  /// unless it is already set, the user signed out, or the account changed
+  /// since [accountEpoch] was read.
+  static Future<void> seedUserIfUnset({
+    required String userId,
+    required int accountEpoch,
+  }) => _channel.invokeMethod('seedUserIfUnset', {
+    'user_id': userId,
+    'account_epoch': accountEpoch,
+  });
+
+  /// Whether Android exempts SwipeWise from battery optimization
+  /// ("Unrestricted"), read from PowerManager.
+  static Future<bool> isIgnoringBatteryOptimizations() async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'isIgnoringBatteryOptimizations',
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false; // No Android walk-in plugin: nothing exempts the app.
+    }
+  }
+
+  /// SwipeWise's own page in Android Settings (battery -> Unrestricted), or
+  /// the battery optimization list where that page is missing.
+  static Future<void> openBatterySettings() =>
+      _channel.invokeMethod('openBatterySettings');
+
   static Future<int> accountEpoch() async =>
       await _channel.invokeMethod<int>('accountEpoch') ?? 0;
 

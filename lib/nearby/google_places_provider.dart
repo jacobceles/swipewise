@@ -37,10 +37,11 @@ class PlacesUpstreamError implements Exception {
 /// Google Places API (New) implementation of [MerchantSearchProvider].
 ///
 /// Uses `POST places.googleapis.com/v1/places:searchNearby` with a field mask
-/// that covers only the free-tier and cheap-tier fields:
-///   - `places.id` / `places.displayName` / `places.location` — free
-///   - `places.primaryType` — free
-///   - `places.businessStatus` — free
+/// kept to the Nearby Search Pro SKU's fields (no Enterprise-tier fields):
+///   - `places.id` / `places.displayName` / `places.location`
+///   - `places.primaryType`
+///   - `places.businessStatus`
+/// Nearby Search has no free field tier: every request bills at least Pro.
 ///
 /// Distance is computed client-side via Haversine — the API doesn't return it.
 /// Privacy coarsening: lat/lng sent to the API is rounded to 4 decimal places
@@ -391,7 +392,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
         );
       }
 
-      // Skip permanently closed places (free field).
+      // Skip permanently closed places (a Pro SKU field).
       if (p['businessStatus'] == 'CLOSED_PERMANENTLY') continue;
 
       final loc = p['location'] as Map<String, dynamic>?;

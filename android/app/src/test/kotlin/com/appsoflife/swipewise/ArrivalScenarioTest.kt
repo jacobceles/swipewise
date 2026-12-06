@@ -155,7 +155,8 @@ class ArrivalScenarioTest {
         activity(DetectedActivity.IN_VEHICLE, agoMs = 60_000)
         val attempt = enter(fix(speed = 1.2f, northM = -40.0))
         fire(attempt, fix(speed = 1.2f, northM = -20.0))
-        fire(recheckOf(), fix(speed = 1.0f, northM = 10.0))
+        // Stopped at the recheck: only the creep before it (speed, 30 m moved) can reject.
+        fire(recheckOf(), fix(speed = 0f, northM = 10.0))
         assertTrue(notifications.postedMetas.isEmpty())
         assertNull(DwellAlarms.getAttempt(context, sparse))
     }

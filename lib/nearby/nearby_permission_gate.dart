@@ -75,7 +75,7 @@ class Perms {
       always: (await Permission.locationAlways.status).isGranted && precise,
       activity: (await Permission.activityRecognition.status).isGranted,
       alarms: (await Permission.scheduleExactAlarm.status).isGranted,
-      battery: (await Permission.ignoreBatteryOptimizations.status).isGranted,
+      battery: await GeofenceChannel.isIgnoringBatteryOptimizations(),
     );
   }
 }
@@ -188,10 +188,12 @@ class NearbyPermissionGate {
     return after.isGranted;
   }
 
+  /// Opens SwipeWise's page in Settings (battery -> Unrestricted): the app
+  /// holds no REQUEST_IGNORE_BATTERY_OPTIMIZATIONS. The result is read again
+  /// when the user comes back (the screens refresh on resume).
   static Future<bool> askBattery() async {
-    final after = await Permission.ignoreBatteryOptimizations.request();
-    Log.i('permissions', 'Ignore battery optimizations → $after');
-    return after.isGranted;
+    await GeofenceChannel.openBatterySettings();
+    return GeofenceChannel.isIgnoringBatteryOptimizations();
   }
 
   static bool _foreground(LocationPermission p) =>
@@ -219,15 +221,15 @@ class NearbyPermissionGate {
       'approximate location is sent to Google Places to look up stores near '
       'you. SwipeWise does not keep a location history.';
 
-  /// Requests the two background-reliability grants, skipping any already
-  /// held:
+  /// Requests the first missing background-reliability grant, one Settings
+  /// page per tap:
   ///
   ///   1. Exact alarms (SCHEDULE_EXACT_ALARM) — denied by default on
   ///      Android 14+; powers the deterministic app-side dwell timers.
   ///      Routes through the system "Alarms & reminders" settings page.
-  ///   2. Ignore battery optimizations — shows the system dialog directly.
-  ///      Keeps OEM battery managers from killing the geofence receivers,
-  ///      the top real-world cause of silently missed store alerts.
+  ///   2. Unrestricted battery — opens SwipeWise's page in Settings
+  ///      ([askBattery]). Keeps OEM battery managers from killing the geofence
+  ///      receivers, the top real-world cause of silently missed store alerts.
   ///
   /// Triggered by the Stores-view reliability banner, which detects the
   /// missing grants and re-checks after this returns — same
@@ -238,14 +240,10 @@ class NearbyPermissionGate {
     if (!alarmBefore.isGranted) {
       final after = await Permission.scheduleExactAlarm.request();
       Log.i('permissions', 'Exact alarms: before=$alarmBefore → after=$after');
+      return;
     }
-    final batteryBefore = await Permission.ignoreBatteryOptimizations.status;
-    if (!batteryBefore.isGranted) {
-      final after = await Permission.ignoreBatteryOptimizations.request();
-      Log.i(
-        'permissions',
-        'Ignore battery optimizations: before=$batteryBefore → after=$after',
-      );
+    if (!await GeofenceChannel.isIgnoringBatteryOptimizations()) {
+      await GeofenceChannel.openBatterySettings();
     }
   }
 

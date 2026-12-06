@@ -8,12 +8,12 @@ import android.os.SystemClock
 import com.google.android.gms.tasks.CancellationTokenSource
 
 interface NotificationPoster {
-    fun postDwell(context: Context, meta: MerchantMeta, verifiedAtMillis: Long): Boolean
+    fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long): Boolean
 }
 
 object DefaultNotificationPoster : NotificationPoster {
-    override fun postDwell(context: Context, meta: MerchantMeta, verifiedAtMillis: Long): Boolean =
-        NotificationHelper(context).postDwell(meta, verifiedAtMillis)
+    override fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long): Boolean =
+        NotificationHelper(context).postDwell(meta, sampleElapsedMillis)
 }
 
 /// Fires when a dwell timer armed on fence ENTER survives its full delay
@@ -484,8 +484,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             WalkinLog.w("dwell ${attempt.geofenceId}: attempt invalidated before post")
             return
         }
-        val muted = MutedStore(context)
-        fun isOptionMuted(o: MerchantOption) = o.muted || muted.isMuted(o.merchantId)
+        fun isOptionMuted(o: MerchantOption) = o.muted
         // Diagnostics count only the stores an alert could name.
         val counted = detail.copy(candidates = found.options.count { !isOptionMuted(it) })
         val recentMotion = RecentMotionStore.boundary(context, currentAttempt) > 0L ||
@@ -507,7 +506,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         val unmutedOptions = found.options.filterNot(::isOptionMuted)
         val (ordered, usualFirst) = StoreResolver.preferPicked(
             unmutedOptions,
-            PickStore(context).picks(unmutedOptions.map { it.merchantId }),
+            unmutedOptions.mapNotNull { o -> o.pickedAt?.let { o.merchantId to it } }.toMap(),
         )
         val meta = found.copy(options = ordered, usualFirst = usualFirst)
         val cooldown = CooldownStore(context)
@@ -550,8 +549,8 @@ class DwellCheckReceiver : BroadcastReceiver() {
             done(context, attempt, meta, DwellOutcome.MERCHANT_COOLDOWN, fix, counted)
             return
         }
-        val verifiedAt = if (meta.approximate) now else
-            now - ((SystemClock.elapsedRealtimeNanos() - sampleNanos).coerceAtLeast(0L) / 1_000_000L)
+        val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
+        val verifiedAt = (if (meta.approximate) nowElapsedNanos else minOf(sampleNanos, nowElapsedNanos)) / 1_000_000L
         val posted = notificationPoster.postDwell(context, meta, verifiedAt)
         ArrivalObserver.submitted(context, attempt, posted)
         if (!posted) {

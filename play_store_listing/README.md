@@ -130,6 +130,11 @@ the remote account and its existing server backup.
 
 **Advertising ID — not used.** No `AD_ID` permission, no ads SDK, nothing pulls one transitively.
 
+**Battery optimization exemption — not requested.** No `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`
+(1.0.35+). The *Unrestricted battery* switch opens SwipeWise's own page in Android Settings
+(Battery → Unrestricted), or the battery optimization list where that page is missing; the app
+reads the result from `PowerManager` and shows no exemption dialog.
+
 ### ACTIVITY_RECOGNITION
 
 Appears under *Health data permissions*, because Android treats physical activity as

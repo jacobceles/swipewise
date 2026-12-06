@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:swipewise/api/database_helper.dart';
@@ -68,6 +69,28 @@ void main() {
     // nothing, because sqflite-ffi answers from another isolate.
     await c.read(authProvider.notifier).checkStatus();
     await pumpEventQueue();
+  });
+
+  test('app start mirrors the user natively for store alerts', () async {
+    final synced = <Object?>[];
+    const channel = MethodChannel('com.appsoflife/geofence');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'syncUser') synced.add(call.arguments);
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+    final container = await launch();
+
+    final userId = container.read(authProvider).userId;
+    expect(userId, startsWith(kLocalUserIdPrefix));
+    expect(synced, isNotEmpty);
+    expect(synced.toSet(), {
+      {'user_id': userId},
+    });
   });
 
   test('first launch mints a local identity and signs the user in', () async {

@@ -107,9 +107,10 @@ internal object ArrivalObserver {
         return kind to DiagnosticsReport.ActivityAge.of(nowNanos - observation.elapsedRealtimeNanos)
     }
 
-    /** How far this check's fix is from the attempt's earlier one; null without a valid, different-time [prior]. */
+    /** How far this check's fix is from the attempt's earlier one; null unless both are valid and at different times. */
     internal fun displacement(prior: FixObservation?, current: FixObservation): DiagnosticsReport.Displacement? =
-        if (prior == null || ArrivalPolicy.isInvalidFix(prior) || prior.elapsedRealtimeNanos == current.elapsedRealtimeNanos) null
+        if (prior == null || ArrivalPolicy.isInvalidFix(prior) || ArrivalPolicy.isInvalidFix(current) ||
+            prior.elapsedRealtimeNanos == current.elapsedRealtimeNanos) null
         else DiagnosticsReport.Displacement.of(distanceM(prior.lat, prior.lng, current.lat, current.lng))
 
     /** The visit rule that held a check; null when the visit lets it alert. */
@@ -121,13 +122,12 @@ internal object ArrivalObserver {
             else DiagnosticsReport.SameVisitRule.valueOf(decision.rule.name)
     }
 
-    /** Bucket of the fix's distance to the edge of the nearest registered store; null when none or on error. */
+    /** Bucket of the fix's distance to the edge of the nearest registered store; null when none or on error.
+     *  Only [atCheck] calls it, after its own mayRecord check. */
     fun nearestStore(context: Context, fix: Location): DiagnosticsReport.NearestStore? = try {
-        if (!recorder(context).mayRecord()) null else {
-            val stores = GeofenceMetadataStore(context).readAll().flatMap { it.options }
-            StoreResolver.nearestM(StoreResolver.candidates(stores, fix.latitude, fix.longitude, Double.MAX_VALUE))
-                ?.let { DiagnosticsReport.NearestStore.of(it) }
-        }
+        val stores = GeofenceMetadataStore(context).readAll().flatMap { it.options }
+        StoreResolver.nearestM(StoreResolver.candidates(stores, fix.latitude, fix.longitude, Double.MAX_VALUE))
+            ?.let { DiagnosticsReport.NearestStore.of(it) }
     } catch (_: Exception) {
         null
     }

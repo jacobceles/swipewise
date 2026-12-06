@@ -1,8 +1,12 @@
 package com.appsoflife.swipewise
 
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.Geofence
@@ -77,33 +81,59 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             }
             "unregisterAll" -> unregisterAll(result, call.arguments as? Map<*, *>)
             "clearAccountState" -> {
+                // At once, so an in-flight registration or a queued seed is stale.
                 incrementAccountEpoch(context)
-                store.clear()
-                DwellAlarms.cancelAll(context)
-                PendingMerchantStore.consume()
-                ArrivalDiagnostics.clear(context)
-                // Sign-out stops collection and clears pending content; privacy receipts and an
-                // explicit off choice survive. Disk I/O, so off the main thread.
-                DiagnosticsChannel.revokeForSignOut(context)
-                for (name in listOf("swipewise_visit_lock", "swipewise_resident", "swipewise_reregister")) {
-                    context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().apply()
-                }
-                (context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).cancelAll()
-                // Behind any in-flight registration, which the new epoch stops from accepting.
-                // unregisterAll's PendingReregister.complete cancels the fallback alarm.
-                unregisterAll(result) {
-                    context.getSharedPreferences("swipewise_recent_motion", Context.MODE_PRIVATE).edit().clear().apply()
+                // The clearing waits behind any in-flight registration, so a sign-in queued
+                // after it keeps its user. unregisterAll's PendingReregister.complete cancels
+                // the fallback alarm; its store.clear() clears the metadata and dwell alarms.
+                unregisterAll(result, advanceEpoch = false) {
+                    PendingMerchantStore.consume()
+                    ArrivalDiagnostics.clear(context)
+                    // Sign-out stops collection and clears pending content; privacy receipts and an
+                    // explicit off choice survive. Disk I/O, so off the main thread.
+                    DiagnosticsChannel.revokeForSignOut(context)
+                    for (name in listOf("swipewise_visit_lock", "swipewise_resident", "swipewise_reregister",
+                        "swipewise_recent_motion")) {
+                        context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().apply()
+                    }
                     ActivityState.clear(context)
+                    CooldownStore.clear(context)
+                    AccountState.signOut(context)
+                    (context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).cancelAll()
                 }
+            }
+            "syncUser" -> {
+                val userId = (call.arguments as Map<*, *>)["user_id"] as String
+                runSerialized(result) { done ->
+                    AccountState.sync(context, userId)
+                    result.success(null)
+                    done()
+                }
+            }
+            "seedUserIfUnset" -> {
+                val args = call.arguments as Map<*, *>
+                val userId = args["user_id"] as String
+                val epoch = (args["account_epoch"] as Number).toLong()
+                runSerialized(result) { done ->
+                    result.success(AccountState.seedIfUnset(context, userId, epoch))
+                    done()
+                }
+            }
+            "isIgnoringBatteryOptimizations" -> result.success(
+                (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
+                    .isIgnoringBatteryOptimizations(context.packageName))
+            "openBatterySettings" -> {
+                openBatterySettings()
+                result.success(null)
             }
             "getRegisteredCount" -> result.success(store.count())
             "accountEpoch" -> result.success(currentAccountEpoch(context))
             "recoveryGeneration" -> result.success(PendingReregister.generation(context))
             "requestRefresh" -> {
                 val args = call.arguments as Map<*, *>
-                val owner = if ((args["account_epoch"] as? Number)?.toLong() == currentAccountEpoch(context))
-                    isCurrentUser(args["user_id"] as? String) else false
-                if (owner != true) result.error(if (owner == null) "ACCOUNT_CHECK_FAILED" else "STALE_ACCOUNT", "Recovery owner changed", null)
+                val owner = (args["account_epoch"] as? Number)?.toLong() == currentAccountEpoch(context) &&
+                    AccountState.isCurrentUser(context, args["user_id"] as? String)
+                if (!owner) result.error("STALE_ACCOUNT", "Recovery owner changed", null)
                 else {
                     PendingReregister.retryLater(context, "coverage",
                         (args["recovery_generation"] as? Number)?.toLong() ?: -1L)
@@ -154,11 +184,10 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
         val args = call.arguments as Map<String, Any?>
         // A background isolate may finish a Places request after logout. Check
         // the owner inside the native registration queue, not just in Dart.
-        val currentOwner = if ((args["account_epoch"] as? Number)?.toLong() != currentAccountEpoch(context)) false
-            else isCurrentUser(args["user_id"] as? String)
-        if (currentOwner != true) {
-            result.error(if (currentOwner == null) "ACCOUNT_CHECK_FAILED" else "STALE_ACCOUNT",
-                "Could not validate registration owner", null)
+        val currentOwner = (args["account_epoch"] as? Number)?.toLong() == currentAccountEpoch(context) &&
+            AccountState.isCurrentUser(context, args["user_id"] as? String)
+        if (!currentOwner) {
+            result.error("STALE_ACCOUNT", "Could not validate registration owner", null)
             done()
             return
         }
@@ -253,24 +282,29 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
 
         // Kept merchant fences are still in the OS, so their metadata stays; the old boundary
         // was removed before the add. Otherwise an add that half succeeded is undone, so
-        // the OS and the store both hold nothing.
+        // the OS and the store both hold nothing; the queue waits for the rollback, so a
+        // queued registration can't race it.
         fun failed(code: String, message: String?) {
             ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.REGISTRATION_FAILED)
             if (keepMerchants) {
                 store.writeHashes(null, null)
                 store.removeBoundary()
-            } else {
-                for (pi in listOf(merchantPendingIntent, boundaryPendingIntent)) {
-                    try {
-                        client.removeGeofences(pi)
-                    } catch (_: SecurityException) {
-                        // Best effort: without the permission the OS delivers nothing to them.
-                    }
-                }
-                store.clear()
+                result.error(code, message, null)
+                done()
+                return
             }
-            result.error(code, message, null)
-            done()
+            val rollbacks = listOf(merchantPendingIntent, boundaryPendingIntent).mapNotNull { pi ->
+                try {
+                    client.removeGeofences(pi)
+                } catch (_: SecurityException) {
+                    null // Best effort: without the permission the OS delivers nothing to them.
+                }
+            }
+            Tasks.whenAllComplete(rollbacks).addOnCompleteListener { guarded(result, done) {
+                store.clear()
+                result.error(code, message, null)
+                done()
+            } }
         }
 
         fun staleAccount() {
@@ -375,19 +409,24 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
         } }
     }
 
-    private fun unregisterAll(result: MethodChannel.Result, owner: Map<*, *>? = null, cleanup: () -> Unit = {}) {
+    private fun unregisterAll(
+        result: MethodChannel.Result,
+        owner: Map<*, *>? = null,
+        advanceEpoch: Boolean = true,
+        cleanup: () -> Unit = {},
+    ) {
         runSerialized(result) { done ->
             if (owner != null) {
-                val currentOwner = if ((owner["account_epoch"] as? Number)?.toLong() != currentAccountEpoch(context)) false
-                    else isCurrentUser(owner["user_id"] as? String)
-                if (currentOwner != true) {
-                    if (currentOwner == null) result.error("ACCOUNT_CHECK_FAILED", "Could not validate fence owner", null)
-                    else result.success(null)
+                val currentOwner = (owner["account_epoch"] as? Number)?.toLong() == currentAccountEpoch(context) &&
+                    AccountState.isCurrentUser(context, owner["user_id"] as? String)
+                if (!currentOwner) {
+                    result.success(null)
                     done()
                     return@runSerialized
                 }
             }
-            incrementAccountEpoch(context) // Invalidates an enabled search/fix that finishes after disable.
+            // Invalidates an enabled search/fix that finishes after disable.
+            if (advanceEpoch) incrementAccountEpoch(context)
             cleanup()
             ActivitySubscriber.stop(context)
             NotificationHelper.cancelDwell(context)
@@ -411,17 +450,18 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
         }
     }
 
-    // null means the check could not run: retry, never report a stale no-op.
-    private fun isCurrentUser(userId: String?): Boolean? {
-        if (userId == null) return false
-        return try {
-            android.database.sqlite.SQLiteDatabase.openDatabase(
-                context.getDatabasePath("swipewise.db").absolutePath, null,
-                android.database.sqlite.SQLiteDatabase.OPEN_READONLY,
-            ).use { db ->
-                db.rawQuery("SELECT 1 FROM users WHERE id = ?", arrayOf(userId)).use { it.moveToFirst() }
+    /// SwipeWise's own app page (battery -> Unrestricted), else the battery optimization
+    /// list. One Settings page per tap; from the application context, so a new task.
+    private fun openBatterySettings() {
+        val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+        for (intent in listOf(details, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) {
+            try {
+                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Next page.
             }
-        } catch (_: Exception) { null }
+        }
     }
 
     private fun fireTestNotification(call: MethodCall, result: MethodChannel.Result) {
@@ -539,7 +579,10 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             val zoneSig = zones.mapNotNull { z ->
                 @Suppress("UNCHECKED_CAST")
                 val rawOptions = (z["options"] as List<Map<String, Any?>>?) ?: emptyList()
-                if (rawOptions.isEmpty()) return@mapNotNull null
+                // Matches registerSet, which registers no zone without an eligible option.
+                if (rawOptions.none { MerchantOption.isWalkinEligible(it["place_type"] as? String, it["category"] as? String) }) {
+                    return@mapNotNull null
+                }
                 val gid = z["geofence_id"] as String
                 val lat = (z["lat"] as Number).toDouble()
                 val lng = (z["lng"] as Number).toDouble()

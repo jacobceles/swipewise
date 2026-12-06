@@ -171,31 +171,39 @@ class CatalogStatusGate extends ConsumerWidget {
 @pragma('vm:entry-point')
 void geofenceReregisterEntrypoint() {
   WidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('com.appsoflife/geofence-reregister');
-  channel.setMethodCallHandler(
-    (call) => handleReregisterCall(call, _runGeofenceReregister),
+  runReregisterHandshake(
+    const MethodChannel('com.appsoflife/geofence-reregister'),
+    _runGeofenceReregister,
   );
 }
 
-/// The background re-registration channel: 'run' does [run] for the trigger
-/// native names; a failure answers false so the run stays owed.
+/// The background re-registration handshake: 'ready' pulls the arguments
+/// native holds, [run] does the registration for the trigger native names, and
+/// 'done' reports status ok, false or error. Every exception reports error at
+/// once, so native never waits for its timeout; anything but ok stays owed.
 @visibleForTesting
-Future<Object?> handleReregisterCall(
-  MethodCall call,
+Future<void> runReregisterHandshake(
+  MethodChannel channel,
   Future<bool> Function(String trigger) run,
 ) async {
-  if (call.method != 'run') return null;
-  final args = call.arguments as Map?;
-  DatabaseHelper.upgradeElsewhere = args?['uiAlive'] == true;
+  String status;
   try {
+    final args = await channel.invokeMethod<Map<Object?, Object?>>('ready');
+    DatabaseHelper.upgradeElsewhere = args?['uiAlive'] == true;
     // What woke the worker (a diagnostics bucket); native always names it.
-    return await run(args?['trigger'] as String? ?? 'background');
+    final ok = await run(args?['trigger'] as String? ?? 'background');
+    status = ok ? 'ok' : 'false';
   } catch (e) {
     if (kDebugMode) {
       // ignore: avoid_print
       print('[reregister] failed: $e');
     }
-    return false;
+    status = 'error';
+  }
+  try {
+    await channel.invokeMethod<void>('done', {'status': status});
+  } catch (_) {
+    // Native gone (stopped or timed out): the run is already owed there.
   }
 }
 

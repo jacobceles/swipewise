@@ -316,6 +316,49 @@ class RecoverySchedulingTest {
         }
     }
 
+    @Test fun `an app update subscribes activity recognition only while alerts are on`() {
+        org.robolectric.Shadows.shadowOf(context as android.app.Application)
+            .grantPermissions("android.permission.ACTIVITY_RECOGNITION")
+        var calls = 0
+        ActivitySubscriber.requestUpdates = { _, _, _ ->
+            calls++
+            com.google.android.gms.tasks.Tasks.forResult<Void>(null)
+        }
+        val scheduler = BootReceiver.workScheduler
+        BootReceiver.workScheduler = object : BootWorkScheduler {
+            override fun scheduleBootReregister(context: Context) {}
+        }
+        try {
+            GeofenceMetadataStore(context).clear()
+            BootReceiver().onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+            assertEquals("Alerts off: no boundary is registered", 0, calls)
+            GeofenceMetadataStore(context).writeBoundary(40.50, -74.85, 1000f)
+            BootReceiver().onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+            assertEquals(1, calls)
+        } finally {
+            BootReceiver.workScheduler = scheduler
+        }
+    }
+
+    @Test fun `OS geofence recovery resets the backoff so its first failure keeps the bypass`() {
+        val unavailable = Intent().putExtra("gms_error_code",
+            com.google.android.gms.location.GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE)
+        val receivers = listOf<(Intent) -> Unit>(
+            { BoundaryGeofenceReceiver().onReceive(context, it) },
+            { MerchantGeofenceReceiver().onReceive(context, it) },
+        )
+        for (receive in receivers) {
+            context.getSharedPreferences("swipewise_reregister", Context.MODE_PRIVATE).edit().clear().commit()
+            backedOff()
+            assertTrue(com.google.android.gms.location.GeofencingEvent.fromIntent(unavailable)!!.hasError())
+            receive(unavailable)
+            assertEquals("os_recovery", PendingReregister.reason(context))
+            workerFails()
+            assertEquals("The first failed recovery stays a settle-time retry", "os_recovery", PendingReregister.reason(context))
+            assertEquals(SystemClock.elapsedRealtime() + FootReregister.COOLDOWN_MS, PendingReregister.due(context))
+        }
+    }
+
     @Test fun `boundary EXIT resets the coverage backoff`() {
         backedOff()
         val exit = Intent().putExtra("com.google.android.location.intent.extra.transition",

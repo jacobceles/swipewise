@@ -44,15 +44,44 @@ class NotificationLifecycleTest {
 
     @Test fun `expiry is anchored to original verification not a later post`() {
         val context = RuntimeEnvironment.getApplication() as Context
+        SystemClock.sleep(1_000_000L)
         val helper = NotificationHelper(context)
-        val verified = System.currentTimeMillis() - 5 * 60_000L
+        val verified = SystemClock.elapsedRealtime() - 5 * 60_000L
         assertTrue(helper.postDwell(meta("A"), verified))
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notification = nm.activeNotifications.single().notification
-        assertEquals(verified, notification.`when`)
-        assertTrue(notification.timeoutAfter in (25 * 60_000L - 1000L)..(25 * 60_000L))
-        assertFalse(helper.postDwell(meta("old"), System.currentTimeMillis() - NotificationHelper.ARRIVAL_TTL_MS - 1))
-        assertEquals(verified, nm.activeNotifications.single().notification.`when`)
+        assertTrue(System.currentTimeMillis() - 5 * 60_000L - notification.`when` in 0L..1_000L)
+        assertEquals(25 * 60_000L, notification.timeoutAfter)
+        assertFalse(helper.postDwell(meta("old"), SystemClock.elapsedRealtime() - NotificationHelper.ARRIVAL_TTL_MS - 1))
+        assertFalse("a sample from the future is not advice", helper.postDwell(meta("future"), SystemClock.elapsedRealtime() + 1))
+        assertEquals(1, nm.activeNotifications.size)
+    }
+
+    @Test fun `a backward wall clock step neither drops nor stretches the advice`() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        SystemClock.sleep(1_000_000L)
+        val verified = SystemClock.elapsedRealtime() - 60_000L
+        val stepped = System.currentTimeMillis() - 10 * 60_000L
+        NotificationHelper.wallClock = { stepped }
+        try {
+            assertTrue(NotificationHelper(context).postDwell(meta("A"), verified))
+        } finally {
+            NotificationHelper.wallClock = System::currentTimeMillis
+        }
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notification = nm.activeNotifications.single().notification
+        assertEquals(29 * 60_000L, notification.timeoutAfter)
+        assertEquals("display time follows the wall clock", stepped - 60_000L, notification.`when`)
+    }
+
+    @Test fun `every arrival uses one content intent request code`() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val codes = listOf("A", "B").map { id ->
+            assertTrue(NotificationHelper(context).postDwell(meta(id)))
+            org.robolectric.Shadows.shadowOf(nm.activeNotifications.single().notification.contentIntent).requestCode
+        }
+        assertEquals(1, codes.toSet().size)
     }
 
     @Test fun `fallback advice does not claim a precise store or remembered presence`() {

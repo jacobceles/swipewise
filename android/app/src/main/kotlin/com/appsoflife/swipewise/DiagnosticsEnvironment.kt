@@ -19,8 +19,10 @@ internal object DiagnosticsEnvironment {
      * 3 (1.0.33): one motion decision with a post-drive recheck, one location request for every
      * check, a 60 s + 30 s dense wait; reports may carry the policy 3 details (v2 README).
      * 4 (1.0.34): the 1.0.34 arrival fixes; reports may carry the policy 4 details (v2 README).
+     * 5 (1.0.35): late coarse EXITs ordered by the entry fix; worker failures counted natively;
+     * coverage limiter, fix speed and displacement buckets corrected. Same wire fields as 4.
      */
-    private const val ARRIVAL_POLICY_VERSION = 4
+    private const val ARRIVAL_POLICY_VERSION = 5
 
     private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
         if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED

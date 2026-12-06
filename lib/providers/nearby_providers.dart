@@ -1,10 +1,12 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../api/reward_category_mapper.dart';
 import '../models/reward_category.dart';
 import '../nearby/category_label_resolver.dart';
+import '../nearby/geofence_channel.dart';
 import '../nearby/google_places_provider.dart';
 import '../nearby/geofence_manager.dart';
 import '../nearby/location_service.dart';
@@ -54,20 +56,28 @@ final mutedMerchantsListProvider =
 /// restores the fence. Mirrors the `ensureRegistered` call in `main.dart`'s
 /// `_nearbyBootstrapInputs` bootstrap, but is driven by an explicit user
 /// action (`trigger: 'mute'`) rather than an inputs-signature change.
-Future<void> reregisterAfterMuteChange(WidgetRef ref) async {
-  final userId = ref.read(authProvider).userId;
-  if (userId == null || !ref.read(nearbyEnabledProvider)) return;
-  await ref
-      .read(geofenceManagerProvider)
-      .ensureRegistered(
-        userId: userId,
-        enabled: true,
-        radiusMi: ref.read(nearbyRadiusProvider),
-        cardPreferenceOrder:
-            ref.read(cardPreferenceOrderProvider).value ?? const [],
-        categoryIds: ref.read(nearbyPlaceTypesProvider),
-        trigger: 'mute',
-      );
+Future<void> reregisterAfterMuteChange(WidgetRef ref) =>
+    _reregisterAfterChoice(ref.read, 'mute');
+
+/// The same after a pick from a "one of these" list: the unchanged fence set's
+/// metadata update carries the pick (`picked_at`) to native.
+Future<void> reregisterAfterStorePick(ProviderContainer container) =>
+    _reregisterAfterChoice(container.read, 'pick');
+
+Future<void> _reregisterAfterChoice(
+  T Function<T>(ProviderListenable<T>) read,
+  String trigger,
+) async {
+  final userId = read(authProvider).userId;
+  if (userId == null || !read(nearbyEnabledProvider)) return;
+  await read(geofenceManagerProvider).ensureRegistered(
+    userId: userId,
+    enabled: true,
+    radiusMi: read(nearbyRadiusProvider),
+    cardPreferenceOrder: read(cardPreferenceOrderProvider).value ?? const [],
+    categoryIds: read(nearbyPlaceTypesProvider),
+    trigger: trigger,
+  );
 }
 
 /// Current Android location permission. Re-fetched on demand (e.g. when the
@@ -83,8 +93,8 @@ final locationPermissionProvider = FutureProvider<LocationPermission>(
 /// [locationPermissionProvider].
 final reliabilityGrantsProvider = FutureProvider<bool>((ref) async {
   final alarm = await Permission.scheduleExactAlarm.status;
-  final battery = await Permission.ignoreBatteryOptimizations.status;
-  return alarm.isGranted && battery.isGranted;
+  return alarm.isGranted &&
+      await GeofenceChannel.isIgnoringBatteryOptimizations();
 });
 
 /// The phone settings that decide whether, and how well, a store alert

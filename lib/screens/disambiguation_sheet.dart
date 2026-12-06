@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../nearby/geofence_channel.dart';
 import '../providers/data_providers.dart';
+import '../providers/nearby_providers.dart';
 import '../theme/app_theme.dart';
 import '../util/category_icons.dart';
 import 'reward_ranking_sheet.dart';
@@ -114,11 +115,12 @@ class _OptionRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(kRadiusM),
         onTap: () {
           final cat = option.category;
+          final container = ProviderScope.containerOf(context, listen: false);
           // ignore: unawaited_futures
-          ProviderScope.containerOf(
-            context,
-            listen: false,
-          ).read(dataRepositoryProvider).recordStorePick(option.merchantId);
+          container
+              .read(dataRepositoryProvider)
+              .recordStorePick(option.merchantId)
+              .then((_) => reregisterAfterStorePick(container));
           Navigator.of(context).pop();
           if (cat == null || cat.isEmpty) return;
           showRewardRankingSheetForLabel(

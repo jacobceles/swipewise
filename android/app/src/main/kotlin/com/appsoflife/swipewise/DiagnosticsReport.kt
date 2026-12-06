@@ -88,7 +88,7 @@ internal object DiagnosticsReport {
         MISSING, MPS0_0_5, MPS0_5_2, OVER2;
         companion object {
             fun of(speedMps: Float?): FixSpeed = when {
-                speedMps == null -> MISSING
+                speedMps == null || speedMps.isNaN() || speedMps < 0f -> MISSING
                 speedMps <= 0.5f -> MPS0_0_5
                 speedMps <= 2f -> MPS0_5_2
                 else -> OVER2

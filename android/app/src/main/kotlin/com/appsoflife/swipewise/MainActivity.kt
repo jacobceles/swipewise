@@ -8,6 +8,7 @@ import androidx.work.WorkManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.io.FileDescriptor
 import java.io.PrintWriter
 
@@ -25,7 +26,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        uiAlive = true
+        uiAlive.incrementAndGet()
         super.onCreate(savedInstanceState)
         captureMerchantFromIntent(intent)
         scheduleGeofenceValidation()
@@ -39,7 +40,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        uiAlive = false
+        uiAlive.decrementAndGet()
         super.onDestroy()
     }
 
@@ -82,9 +83,9 @@ class MainActivity : FlutterActivity() {
 
         /// The UI engine is up in this process: `ReregisterWorker` tells its
         /// background engine to leave database create/upgrade to it (see
-        /// `DatabaseHelper.upgradeElsewhere`).
-        @Volatile
+        /// `DatabaseHelper.upgradeElsewhere`). Counts live instances: a recreated
+        /// activity's onCreate can run before the old instance's onDestroy.
         @JvmStatic
-        var uiAlive = false
+        val uiAlive = AtomicInteger(0)
     }
 }

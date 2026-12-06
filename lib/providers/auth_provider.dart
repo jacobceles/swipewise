@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -172,6 +173,9 @@ class AuthNotifier extends Notifier<AuthState> {
       await _createLocalIdentity(db);
       rows = await db.query('users', limit: 1);
     }
+    // App start, sign-in and the guest after sign-out. Not awaited: native
+    // queues it behind any in-flight registration or sign-out cleanup.
+    if (rows.isNotEmpty) unawaited(_syncNativeUser(rows.first['id'] as String));
     // `build` kicks this off in an unawaited microtask, so the provider can
     // be gone by the time the database answers. Riverpod throws on a write to
     // a disposed Ref; the identity itself is already committed either way.
@@ -189,6 +193,17 @@ class AuthNotifier extends Notifier<AuthState> {
       );
     } else {
       state = state.copyWith(isLoggedIn: false, isLoading: false);
+    }
+  }
+
+  /// Mirrors the signed-in user natively, for the store-alert owner check.
+  Future<void> _syncNativeUser(String userId) async {
+    try {
+      await GeofenceChannel.syncUser(userId);
+    } on MissingPluginException {
+      // Platforms without the Android walk-in plugin have no native state.
+    } on PlatformException catch (e) {
+      Log.w('auth', 'Native user sync failed: ${e.code}');
     }
   }
 
