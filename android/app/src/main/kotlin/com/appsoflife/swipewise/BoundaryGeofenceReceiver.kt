@@ -15,7 +15,7 @@ class BoundaryGeofenceReceiver : BroadcastReceiver() {
             WalkinLog.w("boundary: error code=${event.errorCode}")
             if (event.errorCode == GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE) {
                 PendingReregister.request(context, 0L, "os_recovery", force = true)
-                ReregisterScheduler.enqueue(context)
+                ReregisterScheduler.enqueue(context, DiagnosticsReport.RegistrationTrigger.OS_RECOVERY)
             }
             return
         }
@@ -48,7 +48,7 @@ class BoundaryGeofenceReceiver : BroadcastReceiver() {
         }
         FootReregister.mark(context, now)
         PendingReregister.request(context, FootReregister.COOLDOWN_MS, "boundary")
-        ReregisterScheduler.enqueue(context)
+        ReregisterScheduler.enqueue(context, DiagnosticsReport.RegistrationTrigger.BOUNDARY)
     }
 
     companion object {

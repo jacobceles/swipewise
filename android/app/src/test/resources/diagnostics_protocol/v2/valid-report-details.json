@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 2,
+  "reportId": "00000000-0000-4000-8000-000000000021",
+  "deletionCapability": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA",
+  "content": {
+    "disclosureVersion": 2,
+    "appBuild": 47,
+    "arrivalPolicyVersion": 3,
+    "manufacturer": "samsung",
+    "androidApi": 35,
+    "capabilities": {
+      "notifications": "enabled",
+      "notificationChannel": "enabled",
+      "locationPermission": "background_precise",
+      "activityPermission": "enabled",
+      "exactAlarm": "enabled",
+      "batterySaver": "disabled",
+      "backgroundRestricted": "disabled",
+      "ignoresBatteryOptimizations": "enabled"
+    },
+    "health": {
+      "discovery": "available",
+      "registration": "registered",
+      "cache": "miss",
+      "observedAttempts": 2,
+      "droppedAttempts": 0,
+      "droppedEvents": 0,
+      "incomplete": false,
+      "registrationTrigger": "boundary",
+      "registrationOutcome": "ok_search",
+      "coverageBucket": "m150_300",
+      "registrationFix": "last_known_under_60s"
+    },
+    "attempts": [
+      {
+        "attemptId": "00000000-0000-4000-8000-000000000022",
+        "startedOffsetSeconds": 600,
+        "context": "dense",
+        "effectiveDwellSeconds": 60,
+        "verificationMode": "fresh_required",
+        "entryQuality": "compatible",
+        "capabilities": {
+          "notifications": "enabled",
+          "notificationChannel": "enabled",
+          "locationPermission": "background_precise",
+          "activityPermission": "enabled",
+          "exactAlarm": "enabled",
+          "batterySaver": "disabled",
+          "backgroundRestricted": "disabled",
+          "ignoresBatteryOptimizations": "enabled"
+        },
+        "outcome": "notification_submitted",
+        "notification": "submitted",
+        "incomplete": false,
+        "events": [
+          {
+            "seq": 0,
+            "stage": "enter",
+            "elapsedMs": 0,
+            "fixAgeBucket": "s0_15",
+            "fixAccuracyBucket": "m0_25",
+            "enterLagBucket": "s0_15"
+          },
+          {
+            "seq": 1,
+            "stage": "arm",
+            "elapsedMs": 0,
+            "scheduledDelayMs": 60000,
+            "outcome": "armed"
+          },
+          {
+            "seq": 2,
+            "stage": "decision",
+            "elapsedMs": 62000,
+            "check": "initial",
+            "outcome": "recheck_scheduled",
+            "motionRejectReason": "stability_failed",
+            "nearestStoreBucket": "m15_35"
+          },
+          {
+            "seq": 3,
+            "stage": "notification_submission",
+            "elapsedMs": 93000,
+            "check": "recheck",
+            "outcome": "notification_submitted"
+          },
+          {
+            "seq": 4,
+            "stage": "decision",
+            "elapsedMs": 93000,
+            "check": "recheck",
+            "outcome": "verified",
+            "stopProof": "two_sample",
+            "candidateCount": "two_to_four",
+            "candidatesTruncated": true,
+            "nearestStoreBucket": "m0_15"
+          }
+        ]
+      },
+      {
+        "attemptId": "00000000-0000-4000-8000-000000000023",
+        "startedOffsetSeconds": 0,
+        "context": "baseline",
+        "effectiveDwellSeconds": 15,
+        "verificationMode": "balanced",
+        "entryQuality": "compatible",
+        "capabilities": {
+          "notifications": "enabled",
+          "notificationChannel": "enabled",
+          "locationPermission": "background_precise",
+          "activityPermission": "enabled",
+          "exactAlarm": "enabled",
+          "batterySaver": "disabled",
+          "backgroundRestricted": "disabled",
+          "ignoresBatteryOptimizations": "enabled"
+        },
+        "outcome": "rejected_motion",
+        "notification": "not_attempted",
+        "incomplete": false,
+        "events": [
+          {
+            "seq": 0,
+            "stage": "enter",
+            "elapsedMs": 0,
+            "fixAgeBucket": "s0_15",
+            "fixAccuracyBucket": "m0_25"
+          },
+          {
+            "seq": 1,
+            "stage": "decision",
+            "elapsedMs": 16000,
+            "check": "initial",
+            "outcome": "rejected_motion",
+            "motionRejectReason": "speed",
+            "nearestStoreBucket": "over60"
+          }
+        ]
+      }
+    ]
+  }
+}

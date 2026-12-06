@@ -75,15 +75,22 @@ object StoreResolver {
 
     /// The fallback list when nothing could be resolved: at most [MAX_OPTIONS],
     /// closest to ([lat], [lng]) first; stores without a position go last.
-    fun capped(all: List<MerchantOption>, lat: Double?, lng: Double?): List<MerchantOption> {
+    fun capped(all: List<MerchantOption>, lat: Double?, lng: Double?): List<MerchantOption> =
+        uncapped(all, lat, lng).take(MAX_OPTIONS)
+
+    /// Diagnostics only: [capped] cut stores past [MAX_OPTIONS].
+    fun cappedTruncated(all: List<MerchantOption>, lat: Double?, lng: Double?): Boolean =
+        uncapped(all, lat, lng).size > MAX_OPTIONS
+
+    private fun uncapped(all: List<MerchantOption>, lat: Double?, lng: Double?): List<MerchantOption> {
         val eligible = all.filter { it.walkinEligible }
         val options = eligible.filterNot { it.plaza }.ifEmpty { eligible }
-        if (lat == null || lng == null) return foldSameAdvice(options).take(MAX_OPTIONS)
+        if (lat == null || lng == null) return foldSameAdvice(options)
         return foldSameAdvice(
             options.sortedBy { o ->
                 if (o.lat == null || o.lng == null) Double.MAX_VALUE else distanceM(lat, lng, o.lat, o.lng)
             },
-        ).take(MAX_OPTIONS)
+        )
     }
 
     /// [candidates] are stores within reach of the fix (any order). Returns the
@@ -94,7 +101,14 @@ object StoreResolver {
     /// mid-lot with a big-box footprint, so it always measured closest and led
     /// the list ahead of the store the user was in (2026-10-19: "JPA Plaza ·
     /// Desi Halal Meat & Fish"). It stays only when it is all there is.
-    fun resolve(all: List<Candidate>, accuracyM: Double): List<MerchantOption> {
+    fun resolve(all: List<Candidate>, accuracyM: Double): List<MerchantOption> =
+        resolvedUncapped(all, accuracyM).take(MAX_OPTIONS)
+
+    /// Diagnostics only: [resolve] cut stores past [MAX_OPTIONS].
+    fun resolveTruncated(all: List<Candidate>, accuracyM: Double): Boolean =
+        resolvedUncapped(all, accuracyM).size > MAX_OPTIONS
+
+    private fun resolvedUncapped(all: List<Candidate>, accuracyM: Double): List<MerchantOption> {
         val eligible = all.filter { it.option.walkinEligible }
         if (eligible.isEmpty()) return emptyList()
         val candidates = eligible.filterNot { it.option.plaza }.ifEmpty { eligible }
@@ -105,7 +119,7 @@ object StoreResolver {
             sorted
                 .takeWhile { it.distanceM <= nearest + window }
                 .map { it.option },
-        ).take(MAX_OPTIONS)
+        )
     }
 
     /// Resolves [all] and verifies the closest non-plaza candidate is within
@@ -115,9 +129,14 @@ object StoreResolver {
     fun resolveAtStore(all: List<Candidate>, accuracyM: Double): List<MerchantOption>? {
         val picked = resolve(all, accuracyM)
         if (picked.isEmpty()) return emptyList()
+        return if (atStore(nearestM(all)!!, accuracyM)) picked else null
+    }
+
+    /// Edge distance to the closest eligible store, a plaza pin only when it is all
+    /// there is; null when there is none.
+    fun nearestM(all: List<Candidate>): Double? {
         val eligible = all.filter { it.option.walkinEligible }
-        val nearest = eligible.filterNot { it.option.plaza }.ifEmpty { eligible }.minOf { it.distanceM }
-        return if (atStore(nearest, accuracyM)) picked else null
+        return eligible.filterNot { it.option.plaza }.ifEmpty { eligible }.minOfOrNull { it.distanceM }
     }
 
     /// A matching same-brand main store may name its counters (Costco/pharmacy,

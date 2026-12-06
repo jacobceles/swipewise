@@ -79,6 +79,9 @@ internal object DiagnosticsChannel {
                     wire(DiagnosticsController.Registration.entries, call, "registration") { it.wire },
                     wire(DiagnosticsController.Cache.entries, call, "cache") { it.wire },
                     call.argument<Boolean>("incomplete") ?: throw IllegalArgumentException(),
+                    DiagnosticsReport.RegistrationHealth(optionalEnum(call, "registrationTrigger"),
+                        optionalEnum(call, "registrationOutcome"), optionalEnum(call, "coverageBucket"),
+                        optionalEnum(call, "registrationFix")).takeIf { it != DiagnosticsReport.RegistrationHealth() },
                 )
                 null
             }
@@ -95,6 +98,9 @@ internal object DiagnosticsChannel {
 
     private inline fun <reified E : Enum<E>> enumArg(call: MethodCall, key: String): E =
         enumValue(call.argument<String>(key) ?: throw IllegalArgumentException())
+
+    private inline fun <reified E : Enum<E>> optionalEnum(call: MethodCall, key: String): E? =
+        call.argument<String>(key)?.let { enumValue<E>(it) }
 
     private fun <E> wire(values: List<E>, call: MethodCall, key: String, wireOf: (E) -> String): E {
         val raw = call.argument<String>(key) ?: throw IllegalArgumentException()

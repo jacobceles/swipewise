@@ -128,6 +128,82 @@ void main() {
     });
   });
 
+  test('health observer sends registration facts only as buckets', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          return null;
+        });
+    await GeofenceChannel.diagnosticsObserveHealth(
+      discovery: DiagnosticsDiscovery.available,
+      registration: DiagnosticsRegistration.registered,
+      cache: DiagnosticsCache.miss,
+      incomplete: false,
+      trigger: 'boundary',
+      outcome: DiagnosticsRegistrationOutcome.okSearch,
+      coverage: DiagnosticsCoverage.m150_300,
+      fix: DiagnosticsRegistrationFix.lastKnownUnder60s,
+    );
+    // An unknown trigger name is left out, never forwarded.
+    await GeofenceChannel.diagnosticsObserveHealth(
+      discovery: DiagnosticsDiscovery.available,
+      registration: DiagnosticsRegistration.registered,
+      cache: DiagnosticsCache.miss,
+      incomplete: false,
+      trigger: 'background',
+    );
+    expect(calls.map((c) => c.arguments), [
+      {
+        'discovery': 'available',
+        'registration': 'registered',
+        'cache': 'miss',
+        'incomplete': false,
+        'registrationTrigger': 'boundary',
+        'registrationOutcome': 'ok_search',
+        'coverageBucket': 'm150_300',
+        'registrationFix': 'last_known_under_60s',
+      },
+      {
+        'discovery': 'available',
+        'registration': 'registered',
+        'cache': 'miss',
+        'incomplete': false,
+      },
+    ]);
+  });
+
+  test('coverage buckets follow their boundaries', () {
+    expect(
+      [
+        0.0,
+        75.0,
+        75.01,
+        150.0,
+        150.01,
+        300.0,
+        300.01,
+      ].map(DiagnosticsCoverage.of),
+      [
+        DiagnosticsCoverage.m0_75,
+        DiagnosticsCoverage.m0_75,
+        DiagnosticsCoverage.m75_150,
+        DiagnosticsCoverage.m75_150,
+        DiagnosticsCoverage.m150_300,
+        DiagnosticsCoverage.m150_300,
+        DiagnosticsCoverage.over300,
+      ],
+    );
+    expect(DiagnosticsRegistrationOutcome.values.map((o) => o.wireValue), [
+      'ok_cache',
+      'ok_search',
+      'partial',
+      'failed_location',
+      'failed_places',
+      'failed_gms',
+      'failed_other',
+    ]);
+  });
+
   test(
     'deletion remains callable while off and never sends capabilities to Dart',
     () async {

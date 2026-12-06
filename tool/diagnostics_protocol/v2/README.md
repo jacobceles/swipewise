@@ -95,6 +95,63 @@ same kind of value as `fixAgeBucket` (how old a location was, as a range), so
 The field is optional. Apps before 1.0.30 omit it, and the server must accept
 reports with and without it. The server deploys first.
 
+## Arrival policy 3 details and privacy
+
+Reports with `arrivalPolicyVersion` 3 (1.0.33) may carry the fields below.
+All are optional and closed enums (one boolean), so reports from older builds
+stay valid; the server deploys first. Each value is a coarse bucket or a fixed
+rule name: never a distance, count, radius, time, coordinate, store, place or
+ID. The fixture `valid-report-details.json` uses every one.
+
+On a `decision` event:
+
+- `motionRejectReason`, on a decision whose outcome is `rejected_motion` or a
+  motion recheck (`recheck_scheduled`): the rule that held the alert back.
+  `speed` (the fix reported more than 2 m/s), `displacement` (two fixes implied
+  more than 2 m/s), `ar_driving` (activity recognition says in a vehicle),
+  `ar_walking` (a walking transition during a dense check), `recent_motion`
+  (motion was seen earlier in the visit and no stop was proven after it),
+  `stability_failed` (a dense check with no motion signal but no stop proof),
+  `post_drive_unconfirmed` (the one recheck owed to motion did not find the
+  user stopped near the first check).
+- `stopProof`, when the arrival policy verified the stop (also when a later
+  step, such as a mute or the visit lock, then suppressed the alert):
+  `still_only` (a fresh fix plus activity STILL), `two_sample` (two fixes
+  10–150 s apart, within 20 m of each other), `post_drive_recheck` (the motion recheck
+  found the user stopped), `live_dwell` (the fence dwell survived and a usable
+  fix was inside it).
+- `candidateCount` (`one`, `two_to_four`) and `candidatesTruncated` (more than
+  four stores qualified and the list was cut to four), when stores were
+  resolved for an alert.
+- `nearestStoreBucket`, when the check had a location fix: how far that fix was
+  from the edge of the nearest registered store (`m0_15`, `m15_35`, `m35_60`,
+  `over60` metres; each upper bound inclusive; beyond 60 m plus the fix's
+  accuracy the app names no store).
+
+On the alert report's `health` (never on the daily health check), the last
+store-area registration the app observed:
+
+- `registrationTrigger`: `boundary` (left the covered area), `ar_settle`
+  (settled after a drive), `vehicle_exit` (left a vehicle), `fallback` (the
+  retry alarm), `periodic` (the 12-hour check), `app` (the app itself), `boot`,
+  `update` (app update), `os_recovery` (Android dropped the store areas).
+- `registrationOutcome`: `ok_cache`, `ok_search`, `partial` (a partial search
+  or an older cached area), `deferred_driving`, `failed_location`,
+  `failed_places`, `failed_gms` (Play services unavailable), `failed_other`.
+- `coverageBucket`: how far the registered area reaches from the user
+  (`m0_75`, `m75_150`, `m150_300`, `over300` metres; upper bound inclusive).
+- `registrationFix`: how the registration got its location: `fresh`,
+  `last_known_under_60s` (a recent last-known location after a timeout),
+  `retry` (a second, longer request), `failed`.
+
+They describe how well the location and the alert rules worked, the same kind
+of data as `fixAccuracyBucket` and the outcomes, so `disclosureVersion` stays 2.
+
+`verificationMode` keeps its wire names. Since arrival policy 3 every check
+uses one location request, and the mode says how old a fix the first check
+accepts: `fresh_required` 15 s (dense areas), `balanced` 120 s, taken after the
+fence ENTER (other areas).
+
 ## Daily health check and privacy
 
 Once a day, on a fixed schedule, the app sends a health check: whether the

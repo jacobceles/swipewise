@@ -16,7 +16,7 @@ import com.google.android.gms.tasks.CancellationToken
 import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.gms.tasks.Task
 
-internal enum class AcquisitionEnd { SAMPLE, TIMEOUT, UPDATES_EXHAUSTED, ERROR, SECURITY }
+internal enum class AcquisitionEnd { SAMPLE, TIMEOUT, ERROR, SECURITY }
 internal enum class AcquisitionSource { CURRENT, ACTIVE_UPDATE }
 internal enum class CurrentLocationEnd { SAMPLE, NULL, ERROR, SECURITY }
 internal data class AcquisitionResult(

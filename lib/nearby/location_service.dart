@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:geolocator/geolocator.dart';
 
 import '../util/logger.dart';
+import 'diagnostics_state.dart';
 
 bool isAlwaysAllowed(LocationPermission p) => p == LocationPermission.always;
 
@@ -33,6 +34,10 @@ class LocationService {
   /// this is that bound.
   static const Duration maxLastKnownAge = Duration(seconds: 60);
 
+  /// How the last [getOneShot] that reached the GPS got its fix, for the
+  /// registration diagnostics only; null before one has.
+  DiagnosticsRegistrationFix? lastFix;
+
   /// Current location grant. `always` is the only state where background
   /// geofences fire; `whileInUse` silently doesn't — the signal the beacon
   /// reports.
@@ -57,6 +62,7 @@ class LocationService {
     if (perm == LocationPermission.denied) {
       throw LocationDenied(permanent: false);
     }
+    lastFix = DiagnosticsRegistrationFix.failed;
     try {
       final pos = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
@@ -64,6 +70,7 @@ class LocationService {
           timeLimit: Duration(seconds: 10),
         ),
       );
+      lastFix = DiagnosticsRegistrationFix.fresh;
       return (lat: pos.latitude, lng: pos.longitude);
     } on TimeoutException {
       // Cold-GPS fixes routinely exceed 10 s in a Doze-throttled background
@@ -75,6 +82,7 @@ class LocationService {
           : DateTime.now().difference(last.timestamp);
       if (last != null && age != null && age <= maxLastKnownAge) {
         _reportFallback(fresh: true, age: age);
+        lastFix = DiagnosticsRegistrationFix.lastKnownUnder60s;
         return (lat: last.latitude, lng: last.longitude);
       }
       // Stale or absent last-known fix: do NOT register around a point the
@@ -89,6 +97,7 @@ class LocationService {
           timeLimit: Duration(seconds: 30),
         ),
       );
+      lastFix = DiagnosticsRegistrationFix.retry;
       return (lat: retry.latitude, lng: retry.longitude);
     }
   }

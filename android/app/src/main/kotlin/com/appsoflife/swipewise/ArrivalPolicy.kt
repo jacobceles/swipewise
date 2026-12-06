@@ -31,7 +31,7 @@ enum class ArrivalVerdict {
     REJECT,
 }
 
-data class ArrivalDecision(
+internal data class ArrivalDecision(
     val verdict: ArrivalVerdict,
     val outcome: DwellOutcome,
     val distanceM: Float,
@@ -39,6 +39,9 @@ data class ArrivalDecision(
     val reason: String,
     /// The recheck is owed to motion evidence; the receiver records a motion boundary.
     val motionRecheck: Boolean = false,
+    /// Diagnostics only: the rule behind a MOVING_RECHECK, and what proved a VERIFIED stop.
+    val motionReject: DiagnosticsReport.MotionRejectReason? = null,
+    val stopProof: DiagnosticsReport.StopProof? = null,
 )
 
 object ArrivalPolicy {
@@ -118,9 +121,11 @@ object ArrivalPolicy {
         dist: Float = 0f,
         allowed: Float = 0f,
         motionRecheck: Boolean = false,
-    ) = ArrivalDecision(verdict, outcome, dist, allowed, reason, motionRecheck)
+        motionReject: DiagnosticsReport.MotionRejectReason? = null,
+        stopProof: DiagnosticsReport.StopProof? = null,
+    ) = ArrivalDecision(verdict, outcome, dist, allowed, reason, motionRecheck, motionReject, stopProof)
 
-    fun evaluate(
+    internal fun evaluate(
         currentFix: FixObservation,
         priorFix: FixObservation?,
         fence: FenceGeometry?,
@@ -157,7 +162,8 @@ object ArrivalPolicy {
             return decision(ArrivalVerdict.REJECT, DwellOutcome.OUTSIDE_FENCE, "outside_fence", distance, maxReach)
         }
         if (currentFix.speedMps != null && currentFix.speedMps > MOVING_SPEED_MPS && ageNanos > MAX_FIX_AGE_NANOS) {
-            return decision(ArrivalVerdict.REJECT, DwellOutcome.MOVING_RECHECK, "stale_moving_fix", distance, maxReach)
+            return decision(ArrivalVerdict.REJECT, DwellOutcome.MOVING_RECHECK, "stale_moving_fix", distance, maxReach,
+                motionReject = DiagnosticsReport.MotionRejectReason.SPEED)
         }
         // Sparse fences evaluate an in-reach fix up to MAX_IN_FENCE_FIX_AGE_NANOS old as if
         // fresh: the provider can return the 30-60 s old entry fix while the user is
@@ -177,6 +183,7 @@ object ArrivalPolicy {
                     if (driving) "stale_fix_while_driving" else if (dense) "stale_fix_dense" else "stale_fix_next_door",
                     distance,
                     maxReach,
+                    motionReject = if (driving) DiagnosticsReport.MotionRejectReason.AR_DRIVING else null,
                 )
             } else {
                 decision(
@@ -216,6 +223,12 @@ object ArrivalPolicy {
         }
 
         val hasDefiniteMotion = hasDefiniteHighSpeed || isFreshDriving || hasDisplacementMotion
+        val definiteMotionRule = when {
+            hasDefiniteHighSpeed -> DiagnosticsReport.MotionRejectReason.SPEED
+            isFreshDriving -> DiagnosticsReport.MotionRejectReason.AR_DRIVING
+            hasDisplacementMotion -> DiagnosticsReport.MotionRejectReason.DISPLACEMENT
+            else -> null
+        }
         // A pair proves a stop only if its first sample came after the latest motion.
         val stableAfterMotion = isIndependentlyStable && priorFix!!.elapsedRealtimeNanos > latestMotionNanos
 
@@ -241,11 +254,20 @@ object ArrivalPolicy {
                 (stableAfterMotion || freshStop)
             if (stopped) {
                 return decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED,
-                    "verified_dense_stop", distance, allowed)
+                    "verified_dense_stop", distance, allowed, stopProof = if (stableAfterMotion)
+                        DiagnosticsReport.StopProof.TWO_SAMPLE else DiagnosticsReport.StopProof.STILL_ONLY)
             }
             return decision(
                 if (isRecheck) ArrivalVerdict.REJECT else ArrivalVerdict.RECHECK,
                 DwellOutcome.MOVING_RECHECK, "dense_stop_unconfirmed", distance, allowed,
+                motionReject = when {
+                    hasDefiniteHighSpeed -> DiagnosticsReport.MotionRejectReason.SPEED
+                    hasDisplacementMotion -> DiagnosticsReport.MotionRejectReason.DISPLACEMENT
+                    isFreshDriving -> DiagnosticsReport.MotionRejectReason.AR_DRIVING
+                    walkingAfterBaseline -> DiagnosticsReport.MotionRejectReason.AR_WALKING
+                    latestMotionNanos > 0L -> DiagnosticsReport.MotionRejectReason.RECENT_MOTION
+                    else -> DiagnosticsReport.MotionRejectReason.STABILITY_FAILED
+                },
             )
         }
 
@@ -267,27 +289,32 @@ object ArrivalPolicy {
                 latestMotionNanos <= initialNanos && drivingOk &&
                 (priorFix == null || distanceM(priorFix.lat, priorFix.lng, currentFix.lat, currentFix.lng) <=
                     MAX_POST_DRIVE_DISPLACEMENT_M)
-            return if (arrived) decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED, "verified_post_drive_recheck", distance, allowed)
-            else decision(ArrivalVerdict.REJECT, DwellOutcome.MOVING_RECHECK, "post_drive_recheck_rejected", distance, allowed)
+            return if (arrived) decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED, "verified_post_drive_recheck", distance, allowed,
+                stopProof = DiagnosticsReport.StopProof.POST_DRIVE_RECHECK)
+            else decision(ArrivalVerdict.REJECT, DwellOutcome.MOVING_RECHECK, "post_drive_recheck_rejected", distance, allowed,
+                motionReject = DiagnosticsReport.MotionRejectReason.POST_DRIVE_UNCONFIRMED)
         }
 
         if (latestMotionNanos > 0L && !stableAfterMotion && !orderedStop) {
+            // The receiver records this check's own fast fix as motion first: name the direct evidence.
             return decision(ArrivalVerdict.RECHECK, DwellOutcome.MOVING_RECHECK, "motion_before_stop_initial",
-                distance, allowed, motionRecheck = true)
+                distance, allowed, motionRecheck = true,
+                motionReject = definiteMotionRule ?: DiagnosticsReport.MotionRejectReason.RECENT_MOTION)
         }
 
-        if (hasDefiniteMotion) {
+        if (definiteMotionRule != null) {
             return decision(ArrivalVerdict.RECHECK, DwellOutcome.MOVING_RECHECK, "definite_motion_initial",
-                distance, allowed, motionRecheck = true)
+                distance, allowed, motionRecheck = true, motionReject = definiteMotionRule)
         }
 
         if (isIndependentlyStable) {
-            return decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED, "verified_independently_stable", distance, allowed)
+            return decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED, "verified_independently_stable", distance, allowed,
+                stopProof = DiagnosticsReport.StopProof.TWO_SAMPLE)
         }
 
         if (isStaleDriving) {
             return decision(ArrivalVerdict.RECHECK, DwellOutcome.MOVING_RECHECK, "stale_driving_recheck",
-                distance, allowed, motionRecheck = true)
+                distance, allowed, motionRecheck = true, motionReject = DiagnosticsReport.MotionRejectReason.AR_DRIVING)
         }
 
         if (currentFix.accuracyM > MAX_ACCURACY_M) {
@@ -296,6 +323,7 @@ object ArrivalPolicy {
         }
         // A surviving live dwell plus a usable in-fence fix is the MVP baseline.
         // Missing STILL or an imperfect second sample must not silently eat it.
-        return decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED, "verified_fence_dwell", distance, allowed)
+        return decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED, "verified_fence_dwell", distance, allowed,
+            stopProof = DiagnosticsReport.StopProof.LIVE_DWELL)
     }
 }

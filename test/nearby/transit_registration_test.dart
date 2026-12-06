@@ -114,6 +114,9 @@ void main() {
               'registration': 'registered',
               'cache': cached ? 'hit' : 'miss',
               'incomplete': false,
+              'registrationTrigger': 'app',
+              'registrationOutcome': cached ? 'ok_cache' : 'ok_search',
+              'coverageBucket': 'over300',
             },
         ]);
         final options = (payload!['zones'] as List).expand(

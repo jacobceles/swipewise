@@ -387,7 +387,35 @@ class ReregisterWorkerLifecycleTest {
         assertEquals("The settle after the drive must bypass the foot cooldown", "driving", PendingReregister.reason(context))
     }
 
+    @Test fun `a one-time run carries the trigger that asked for it, a periodic run says periodic`() {
+        ReregisterTrigger.note(context, DiagnosticsReport.RegistrationTrigger.BOUNDARY)
+        val once = startWorker(tags = listOf(ReregisterTrigger.ONCE_TAG))
+        assertEquals(DiagnosticsReport.RegistrationTrigger.BOUNDARY, once.runTrigger)
+        once.engine.callback.success(true)
+        finish(once)
+        val periodic = startWorker()
+        assertEquals(DiagnosticsReport.RegistrationTrigger.PERIODIC, periodic.runTrigger)
+        periodic.engine.callback.success(true)
+        finish(periodic)
+    }
+
+    @Test fun `a driving deferral is recorded as the registration outcome`() {
+        AuthorizedDiagnosticsFixture(context).use {
+            ReregisterTrigger.note(context, DiagnosticsReport.RegistrationTrigger.VEHICLE_EXIT)
+            ActivityState.set(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+                SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
+            assertEquals(Result.success(), ControlledWorker(context, parameters(listOf(ReregisterTrigger.ONCE_TAG))).doWork())
+            val stored = DiagnosticsDatabase(context).use { db ->
+                db.readableDatabase.rawQuery("SELECT registration_detail FROM health_events", null)
+                    .use { c -> c.moveToFirst(); c.getString(0) }
+            }
+            assertEquals(DiagnosticsReport.RegistrationHealth(DiagnosticsReport.RegistrationTrigger.VEHICLE_EXIT,
+                DiagnosticsReport.RegistrationOutcome.DEFERRED_DRIVING), DiagnosticsReport.RegistrationHealth.fromStored(stored))
+        }
+    }
+
     private fun startWorker(
+        tags: List<String> = emptyList(),
         drainMain: Boolean = true,
         runFailure: Exception? = null,
         createFailure: Exception? = null,
@@ -397,7 +425,7 @@ class ReregisterWorkerLifecycleTest {
         onCreate: ((ControlledWorker) -> Unit)? = null,
         onPrepare: ((ControlledWorker) -> Unit)? = null,
     ): ControlledWorker {
-        val worker = ControlledWorker(context, parameters())
+        val worker = ControlledWorker(context, parameters(tags))
         worker.engine.runFailure = runFailure
         worker.engine.destroyFailure = destroyFailure
         worker.engine.runReply = runReply
@@ -425,11 +453,11 @@ class ReregisterWorkerLifecycleTest {
         return result
     }
 
-    private fun parameters(): WorkerParameters {
+    private fun parameters(tags: List<String> = emptyList()): WorkerParameters {
         val direct = Executor { it.run() }
         val configuration = Configuration.Builder().setExecutor(direct).setTaskExecutor(direct).build()
         return WorkerParameters(
-            UUID.randomUUID(), Data.EMPTY, emptyList(), WorkerParameters.RuntimeExtras(), 0, 0,
+            UUID.randomUUID(), Data.EMPTY, tags, WorkerParameters.RuntimeExtras(), 0, 0,
             direct, EmptyCoroutineContext, WorkManagerTaskExecutor(direct), configuration.workerFactory,
             ProgressUpdater { _, _, _ -> SettableFuture.create<Void>().apply { set(null) } },
             ForegroundUpdater { _, _, _ -> SettableFuture.create<Void>().apply { set(null) } },

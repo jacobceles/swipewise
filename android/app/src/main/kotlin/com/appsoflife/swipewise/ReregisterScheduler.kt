@@ -36,9 +36,11 @@ object ReregisterScheduler {
         .setRequiredNetworkType(NetworkType.CONNECTED)
         .build()
 
-    fun enqueue(context: Context) {
+    internal fun enqueue(context: Context, trigger: DiagnosticsReport.RegistrationTrigger) {
+        ReregisterTrigger.note(context, trigger)
         enqueueOverride?.let { it(context); return }
         val request = OneTimeWorkRequestBuilder<ReregisterWorker>()
+            .addTag(ReregisterTrigger.ONCE_TAG)
             .setConstraints(networkConstraints)
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()
@@ -50,6 +52,25 @@ object ReregisterScheduler {
             ExistingWorkPolicy.KEEP,
             request,
         )
+    }
+}
+
+/// What last asked for a background registration; diagnostics only. One-time requests
+/// carry [ONCE_TAG]; the 12-hour validation request does not, so an untagged run is periodic.
+/// KEEP coalesces requests, so a run reports the latest one before it started.
+internal object ReregisterTrigger {
+    const val ONCE_TAG = "swipewise.reregister.once"
+    private const val PREFS = "swipewise_reregister"
+    private const val KEY = "trigger"
+
+    fun note(context: Context, trigger: DiagnosticsReport.RegistrationTrigger) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, trigger.name).apply()
+    }
+
+    fun forRun(context: Context, tags: Set<String>): DiagnosticsReport.RegistrationTrigger? {
+        if (ONCE_TAG !in tags) return DiagnosticsReport.RegistrationTrigger.PERIODIC
+        val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+        return DiagnosticsReport.RegistrationTrigger.entries.firstOrNull { it.name == stored }
     }
 }
 

@@ -150,6 +150,65 @@ enum DiagnosticsRegistration { registered, partial, unavailable, unknown }
 
 enum DiagnosticsCache { hit, miss, expired, unknown }
 
+/// What started a store-area registration (v2 README, `registrationTrigger`).
+/// Background triggers are named natively; the app's own run is `app`.
+const diagnosticsRegistrationTriggers = {
+  'boundary',
+  'ar_settle',
+  'vehicle_exit',
+  'fallback',
+  'periodic',
+  'app',
+  'boot',
+  'update',
+  'os_recovery',
+};
+
+/// How a registration ended. `deferred_driving` is recorded natively: the
+/// background run never starts Dart while driving.
+enum DiagnosticsRegistrationOutcome {
+  okCache('ok_cache'),
+  okSearch('ok_search'),
+  partial('partial'),
+  failedLocation('failed_location'),
+  failedPlaces('failed_places'),
+  failedGms('failed_gms'),
+  failedOther('failed_other');
+
+  const DiagnosticsRegistrationOutcome(this.wireValue);
+  final String wireValue;
+}
+
+/// How far the registered area reaches from the user; never the radius.
+enum DiagnosticsCoverage {
+  m0_75('m0_75'),
+  m75_150('m75_150'),
+  m150_300('m150_300'),
+  over300('over300');
+
+  const DiagnosticsCoverage(this.wireValue);
+  final String wireValue;
+
+  static DiagnosticsCoverage of(double metres) => metres <= 75
+      ? m0_75
+      : metres <= 150
+      ? m75_150
+      : metres <= 300
+      ? m150_300
+      : over300;
+}
+
+/// How [LocationService.getOneShot] got its fix; never the fix or its age.
+enum DiagnosticsRegistrationFix {
+  fresh('fresh'),
+  lastKnownUnder60s('last_known_under_60s'),
+  retry('retry'),
+  failed('failed');
+
+  const DiagnosticsRegistrationFix(this.wireValue);
+  final String wireValue;
+}
+
 enum DiagnosticsFeedback {
   helpfulCorrect('helpful_correct'),
   late('late'),

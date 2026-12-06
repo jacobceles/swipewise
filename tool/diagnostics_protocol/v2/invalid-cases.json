@@ -30,5 +30,18 @@
   {"name": "health check missing store areas", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "storeAreas"], "remove": true},
   {"name": "unknown report kind", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["kind"], "value": "alert"},
   {"name": "health check under v1", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["schemaVersion"], "value": 1},
-  {"name": "alert report claiming the health kind", "base": "valid-report.json", "definition": "reportRequest", "path": ["kind"], "value": "health"}
+  {"name": "alert report claiming the health kind", "base": "valid-report.json", "definition": "reportRequest", "path": ["kind"], "value": "health"},
+  {"name": "unknown motion reject reason", "base": "valid-report-details.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 4, "motionRejectReason"], "value": "cycling"},
+  {"name": "unknown stop proof", "base": "valid-report-details.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 4, "stopProof"], "value": "timer_only"},
+  {"name": "raw candidate count forbidden", "base": "valid-report-details.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 4, "candidateCount"], "value": 3},
+  {"name": "candidate truncation not boolean", "base": "valid-report-details.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 4, "candidatesTruncated"], "value": "true"},
+  {"name": "raw nearest store distance forbidden", "base": "valid-report-details.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 4, "nearestStoreBucket"], "value": 12},
+  {"name": "unknown nearest store bucket", "base": "valid-report-details.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 4, "nearestStoreBucket"], "value": "m60_100"},
+  {"name": "store identity on a decision forbidden", "base": "valid-report-details.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 4, "nearestStoreId"], "value": "synthetic-forbidden"},
+  {"name": "unknown registration trigger", "base": "valid-report-details.json", "definition": "reportRequest", "path": ["content", "health", "registrationTrigger"], "value": "geofence_exit"},
+  {"name": "unknown registration outcome", "base": "valid-report-details.json", "definition": "reportRequest", "path": ["content", "health", "registrationOutcome"], "value": "failed"},
+  {"name": "raw coverage radius forbidden", "base": "valid-report-details.json", "definition": "reportRequest", "path": ["content", "health", "coverageBucket"], "value": 240},
+  {"name": "unknown registration fix", "base": "valid-report-details.json", "definition": "reportRequest", "path": ["content", "health", "registrationFix"], "value": "cached"},
+  {"name": "registration fix age forbidden", "base": "valid-report-details.json", "definition": "reportRequest", "path": ["content", "health", "registrationFixAgeSeconds"], "value": 42},
+  {"name": "health check registration detail forbidden", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "registrationOutcome"], "value": "ok_cache"}
 ]

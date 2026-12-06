@@ -324,8 +324,8 @@ class GeofenceRegistrationRecoveryTest {
 
     @Test fun `boot and ordinary recovery keep unique connected expedited work contract`() {
         BootReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
-        ReregisterScheduler.enqueue(context)
-        ReregisterScheduler.enqueue(context)
+        ReregisterScheduler.enqueue(context, DiagnosticsReport.RegistrationTrigger.BOUNDARY)
+        ReregisterScheduler.enqueue(context, DiagnosticsReport.RegistrationTrigger.BOUNDARY)
 
         assertEquals(3, dispatches.size)
         for ((name, policy, request) in dispatches) {
@@ -335,6 +335,8 @@ class GeofenceRegistrationRecoveryTest {
             assertEquals(NetworkType.CONNECTED, request.workSpec.constraints.requiredNetworkType)
             assertTrue(request.workSpec.expedited)
             assertEquals(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST, request.workSpec.outOfQuotaPolicy)
+            // Untagged runs are the periodic validation (diagnostics trigger).
+            assertTrue(ReregisterTrigger.ONCE_TAG in request.tags)
         }
         assertEquals(3, dispatches.map { it.third.id }.toSet().size)
     }

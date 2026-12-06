@@ -74,11 +74,20 @@ class GeofenceChannel {
     required DiagnosticsRegistration registration,
     required DiagnosticsCache cache,
     required bool incomplete,
+    String? trigger,
+    DiagnosticsRegistrationOutcome? outcome,
+    DiagnosticsCoverage? coverage,
+    DiagnosticsRegistrationFix? fix,
   }) => _channel.invokeMethod<void>('diagnostics.observeHealth', {
     'discovery': discovery.wireValue,
     'registration': registration.name,
     'cache': cache.name,
     'incomplete': incomplete,
+    if (diagnosticsRegistrationTriggers.contains(trigger))
+      'registrationTrigger': trigger,
+    'registrationOutcome': ?outcome?.wireValue,
+    'coverageBucket': ?coverage?.wireValue,
+    'registrationFix': ?fix?.wireValue,
   });
 
   /// Each `zone` describes one registered geofence. The `options` list is the

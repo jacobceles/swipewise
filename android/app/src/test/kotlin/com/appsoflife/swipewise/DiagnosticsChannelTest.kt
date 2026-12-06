@@ -75,6 +75,14 @@ class DiagnosticsChannelTest {
             "registration" to "registered", "cache" to "hit", "incomplete" to false)))
         assertEquals("error:INVALID_ARGUMENT", call("diagnostics.observeHealth", mapOf("discovery" to "CACHE_ONLY",
             "registration" to "registered", "cache" to "hit", "incomplete" to false)))
+        val registration = mapOf("discovery" to "available", "registration" to "registered", "cache" to "miss",
+            "incomplete" to false, "registrationTrigger" to "app", "registrationOutcome" to "ok_search",
+            "coverageBucket" to "m150_300", "registrationFix" to "last_known_under_60s")
+        assertNull(call("diagnostics.observeHealth", registration))
+        for (key in listOf("registrationTrigger", "registrationOutcome", "coverageBucket", "registrationFix")) {
+            assertEquals(key, "error:INVALID_ARGUMENT", call("diagnostics.observeHealth", registration + (key to "bogus")))
+            assertNull(key, call("diagnostics.observeHealth", registration - key))
+        }
         assertEquals("error:INVALID_ARGUMENT", call("diagnostics.reportIssue",
             mapOf("label" to "Missed", "authorizeOneShot" to true)))
         assertEquals("error:INVALID_ARGUMENT", call("diagnostics.setSharing", mapOf("enabled" to "true")))

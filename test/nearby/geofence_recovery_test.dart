@@ -144,17 +144,25 @@ void main() {
     enabled: true,
     radiusMi: 1,
     categoryIds: categories,
-    trigger: 'background',
+    trigger: 'boundary',
   );
+  // The registration facts the alert report's health carries (v2 README).
   Map<String, Object> healthOf(
     String discovery,
     String registration,
-    String cache,
-  ) => {
+    String cache, {
+    required String outcome,
+    String? coverage,
+    String fix = 'fresh',
+  }) => {
     'discovery': discovery,
     'registration': registration,
     'cache': cache,
     'incomplete': false,
+    'registrationTrigger': 'boundary',
+    'registrationOutcome': outcome,
+    'coverageBucket': ?coverage,
+    'registrationFix': fix,
   };
   // Arrival health goes only to the consent-gated native recorder.
   void expectNoCrashlytics() {
@@ -246,7 +254,16 @@ void main() {
       );
       expect(cached!.merchants.single.id, 'synthetic-dining');
       expectCurrentRegistration();
-      expect(health.single, healthOf('available', 'registered', 'miss'));
+      expect(
+        health.single,
+        healthOf(
+          'available',
+          'registered',
+          'miss',
+          outcome: 'ok_search',
+          coverage: 'over300',
+        ),
+      );
       expectNoCrashlytics();
     },
   );
@@ -285,7 +302,10 @@ void main() {
 
       nativeResult!.completeError(PlatformException(code: 'ADD_FAILED'));
       expect(await rejected.timeout(const Duration(seconds: 10)), isFalse);
-      expect(health.single, healthOf('available', 'unavailable', 'miss'));
+      expect(
+        health.single,
+        healthOf('available', 'unavailable', 'miss', outcome: 'failed_other'),
+      );
       expect(unregisterCalls, 0);
       expectNoCrashlytics();
 
@@ -306,10 +326,34 @@ void main() {
       );
       expect(unregisterCalls, 0);
       expectCurrentRegistration();
-      expect(health.single, healthOf('cache_only', 'registered', 'hit'));
+      expect(
+        health.single,
+        healthOf(
+          'cache_only',
+          'registered',
+          'hit',
+          outcome: 'ok_cache',
+          coverage: 'over300',
+        ),
+      );
       expectNoCrashlytics();
     },
   );
+
+  test('Play services unavailable is its own registration outcome', () async {
+    final subject = manager(
+      MockClient((_) async => http.Response(_merchantBody, 200)),
+    );
+    nativeResult = Completer<int>();
+    final failed = run(subject);
+    await registrationCalled.future.timeout(const Duration(seconds: 10));
+    nativeResult!.completeError(PlatformException(code: 'GMS_UNAVAILABLE'));
+    expect(await failed.timeout(const Duration(seconds: 10)), isFalse);
+    expect(
+      health.single,
+      healthOf('available', 'unavailable', 'miss', outcome: 'failed_gms'),
+    );
+  });
 
   for (final failure in ['repeated-401', 'null-token', 'sdk-timeout']) {
     test(
@@ -358,7 +402,15 @@ void main() {
         expect(normalCalls, 1);
         expect(refreshCalls, 1);
         expect(registrations, isEmpty);
-        expect(health.single, healthOf('unavailable', 'unavailable', 'miss'));
+        expect(
+          health.single,
+          healthOf(
+            'unavailable',
+            'unavailable',
+            'miss',
+            outcome: 'failed_places',
+          ),
+        );
         expect((await repo.getCircuitBreaker('google_places')).failureCount, 1);
         expectNoCrashlytics();
 
@@ -373,7 +425,16 @@ void main() {
           openedUntil: null,
         ));
         expectCurrentRegistration();
-        expect(health.single, healthOf('available', 'registered', 'miss'));
+        expect(
+          health.single,
+          healthOf(
+            'available',
+            'registered',
+            'miss',
+            outcome: 'ok_search',
+            coverage: 'over300',
+          ),
+        );
         expectNoCrashlytics();
       },
     );
@@ -442,7 +503,16 @@ void main() {
       expect(traces, contains(contains('source=stale_cache')));
       expect(traces, contains(contains('covered=0m')));
       expect(traces, contains(contains('needs_refresh=true')));
-      expect(health.single, healthOf('unavailable', 'registered', 'expired'));
+      expect(
+        health.single,
+        healthOf(
+          'unavailable',
+          'registered',
+          'expired',
+          outcome: 'partial',
+          coverage: 'm0_75',
+        ),
+      );
 
       online = true;
       registrations.clear();
@@ -461,7 +531,16 @@ void main() {
         traces.where((s) => s.contains('discovery_failure=')),
         hasLength(1),
       );
-      expect(health.single, healthOf('available', 'registered', 'miss'));
+      expect(
+        health.single,
+        healthOf(
+          'available',
+          'registered',
+          'miss',
+          outcome: 'ok_search',
+          coverage: 'over300',
+        ),
+      );
       expectNoCrashlytics();
     },
   );
@@ -483,7 +562,15 @@ void main() {
         'geofence: discovery_failure=network_transient',
       ]);
       expect(registrations, isEmpty);
-      expect(health.single, healthOf('unavailable', 'unavailable', 'miss'));
+      expect(
+        health.single,
+        healthOf(
+          'unavailable',
+          'unavailable',
+          'miss',
+          outcome: 'failed_places',
+        ),
+      );
       expect(await repo.getCircuitBreaker('google_places'), (
         failureCount: 0,
         openedUntil: null,
@@ -494,7 +581,16 @@ void main() {
       expect(await run(subject), isTrue);
       expect(requests, 2);
       expectCurrentRegistration();
-      expect(health.single, healthOf('available', 'registered', 'miss'));
+      expect(
+        health.single,
+        healthOf(
+          'available',
+          'registered',
+          'miss',
+          outcome: 'ok_search',
+          coverage: 'over300',
+        ),
+      );
     },
   );
 
@@ -540,7 +636,13 @@ void main() {
             expect(registrations, isEmpty);
             expect(
               health.single,
-              healthOf('unknown', 'unavailable', 'unknown'),
+              healthOf(
+                'unknown',
+                'unavailable',
+                'unknown',
+                outcome: 'failed_location',
+                fix: 'failed',
+              ),
             );
             health.clear();
             fixes.failHigh = false;
@@ -549,7 +651,17 @@ void main() {
             expect(requests, 1);
           }
           expectCurrentRegistration();
-          expect(health.single, healthOf('available', 'registered', 'miss'));
+          expect(
+            health.single,
+            healthOf(
+              'available',
+              'registered',
+              'miss',
+              outcome: 'ok_search',
+              coverage: 'over300',
+              fix: 'retry',
+            ),
+          );
           expectNoCrashlytics();
         },
       );

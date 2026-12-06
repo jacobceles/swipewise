@@ -104,7 +104,7 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
                 if (bypassCooldown) PendingReregister.resetBackoff(context)
                 FootReregister.mark(context, now)
                 PendingReregister.defer(context, FootReregister.COOLDOWN_MS)
-                ReregisterScheduler.enqueue(context)
+                ReregisterScheduler.enqueue(context, if (sawVehicleExit) DiagnosticsReport.RegistrationTrigger.VEHICLE_EXIT else DiagnosticsReport.RegistrationTrigger.AR_SETTLE)
             }
         }
         if (sawWalkingToStill && currentActivity == DetectedActivity.STILL) {

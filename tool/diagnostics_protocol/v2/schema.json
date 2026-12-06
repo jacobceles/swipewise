@@ -123,6 +123,47 @@
         },
         "incomplete": {
           "type": "boolean"
+        },
+        "registrationTrigger": {
+          "enum": [
+            "boundary",
+            "ar_settle",
+            "vehicle_exit",
+            "fallback",
+            "periodic",
+            "app",
+            "boot",
+            "update",
+            "os_recovery"
+          ]
+        },
+        "registrationOutcome": {
+          "enum": [
+            "ok_cache",
+            "ok_search",
+            "partial",
+            "deferred_driving",
+            "failed_location",
+            "failed_places",
+            "failed_gms",
+            "failed_other"
+          ]
+        },
+        "coverageBucket": {
+          "enum": [
+            "m0_75",
+            "m75_150",
+            "m150_300",
+            "over300"
+          ]
+        },
+        "registrationFix": {
+          "enum": [
+            "fresh",
+            "last_known_under_60s",
+            "retry",
+            "failed"
+          ]
         }
       }
     },
@@ -250,6 +291,42 @@
         },
         "capabilities": {
           "$ref": "#/$defs/capabilities"
+        },
+        "motionRejectReason": {
+          "enum": [
+            "speed",
+            "displacement",
+            "ar_driving",
+            "ar_walking",
+            "recent_motion",
+            "stability_failed",
+            "post_drive_unconfirmed"
+          ]
+        },
+        "stopProof": {
+          "enum": [
+            "still_only",
+            "two_sample",
+            "post_drive_recheck",
+            "live_dwell"
+          ]
+        },
+        "candidateCount": {
+          "enum": [
+            "one",
+            "two_to_four"
+          ]
+        },
+        "candidatesTruncated": {
+          "type": "boolean"
+        },
+        "nearestStoreBucket": {
+          "enum": [
+            "m0_15",
+            "m15_35",
+            "m35_60",
+            "over60"
+          ]
         }
       }
     },

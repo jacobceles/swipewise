@@ -14,8 +14,12 @@ import java.util.Locale
 
 /** Capture standard capabilities only; never requests permission or collects device model. */
 internal object DiagnosticsEnvironment {
-    /** 2: high-accuracy first check and a 15 s indoor wait (was balanced power and 30 s). */
-    private const val ARRIVAL_POLICY_VERSION = 2
+    /**
+     * 2: high-accuracy first check and a 15 s indoor wait (was balanced power and 30 s).
+     * 3 (1.0.33): one motion decision with a post-drive recheck, one location request for every
+     * check, a 60 s + 30 s dense wait; reports may carry the policy 3 details (v2 README).
+     */
+    private const val ARRIVAL_POLICY_VERSION = 3
 
     private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
         if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED

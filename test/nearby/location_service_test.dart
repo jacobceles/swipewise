@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:swipewise/nearby/diagnostics_state.dart';
 import 'package:swipewise/nearby/location_service.dart';
 
 /// Programmable [GeolocatorPlatform] stand-in. The platform methods have
@@ -283,5 +284,63 @@ void main() {
       const Duration(seconds: 30),
     ]);
     expect(fake.requestCalls, 0);
+  });
+
+  // Diagnostics: how the registration got its location (v2 README,
+  // `registrationFix`), never the fix or its age.
+  test('reports how each fix was obtained', () async {
+    final now = DateTime.now();
+    Future<DiagnosticsRegistrationFix?> sourceOf({
+      Position? lastKnown,
+      required Future<Position> Function(LocationAccuracy) onGetCurrent,
+    }) async {
+      GeolocatorPlatform.instance = _FakeGeolocator(
+        lastKnown: lastKnown,
+        onGetCurrent: onGetCurrent,
+      );
+      final service = LocationService();
+      expect(service.lastFix, isNull);
+      try {
+        await service.getOneShot();
+      } catch (_) {}
+      return service.lastFix;
+    }
+
+    Future<Position> timeout(LocationAccuracy _) =>
+        throw TimeoutException('cold gps');
+    Future<Position> retryOk(LocationAccuracy a) async =>
+        a == LocationAccuracy.high ? _pos(timestamp: now) : timeout(a);
+    expect(
+      await sourceOf(onGetCurrent: (_) async => _pos(timestamp: now)),
+      DiagnosticsRegistrationFix.fresh,
+    );
+    expect(
+      await sourceOf(
+        lastKnown: _pos(timestamp: now.subtract(const Duration(seconds: 30))),
+        onGetCurrent: timeout,
+      ),
+      DiagnosticsRegistrationFix.lastKnownUnder60s,
+    );
+    expect(
+      await sourceOf(
+        lastKnown: _pos(timestamp: now.subtract(const Duration(seconds: 90))),
+        onGetCurrent: retryOk,
+      ),
+      DiagnosticsRegistrationFix.retry,
+    );
+    expect(
+      await sourceOf(onGetCurrent: timeout),
+      DiagnosticsRegistrationFix.failed,
+    );
+    expect(
+      await sourceOf(onGetCurrent: (_) => throw StateError('gms')),
+      DiagnosticsRegistrationFix.failed,
+    );
+    expect(DiagnosticsRegistrationFix.values.map((f) => f.wireValue), [
+      'fresh',
+      'last_known_under_60s',
+      'retry',
+      'failed',
+    ]);
   });
 }

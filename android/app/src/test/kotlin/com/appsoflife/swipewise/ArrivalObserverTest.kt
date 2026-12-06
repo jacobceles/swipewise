@@ -143,11 +143,12 @@ class ArrivalObserverTest {
         assertEquals(DiagnosticsReport.FixAccuracy.OVER50, ArrivalObserver.accuracyBucket(fix(accuracy = 50.5f)))
         assertEquals(DiagnosticsReport.EntryQuality.STALE, ArrivalObserver.entryQuality(fix(ageMillis = 16_000), now))
         assertEquals(DiagnosticsReport.EntryQuality.COARSE, ArrivalObserver.entryQuality(fix(accuracy = 80f), now))
-        val exhausted = AcquisitionResult(null, AcquisitionEnd.UPDATES_EXHAUSTED, false, AcquisitionSource.ACTIVE_UPDATE,
+        val timeout = AcquisitionResult(null, AcquisitionEnd.TIMEOUT, false, AcquisitionSource.ACTIVE_UPDATE,
             CurrentLocationEnd.NULL, emptyList())
-        assertNull(ArrivalObserver.completionOf(exhausted))
+        assertEquals(DiagnosticsReport.AcquisitionCompletion.TIMEOUT, ArrivalObserver.completionOf(timeout))
         assertEquals(DiagnosticsReport.AcquisitionCompletion.ACTIVE_UPDATE,
-            ArrivalObserver.completionOf(exhausted.copy(end = AcquisitionEnd.SAMPLE, accepted = true)))
+            ArrivalObserver.completionOf(timeout.copy(end = AcquisitionEnd.SAMPLE, accepted = true)))
+        assertNull(ArrivalObserver.completionOf(timeout.copy(end = AcquisitionEnd.SAMPLE, source = null)))
     }
 
     @Test fun `ENTER lag buckets follow their boundaries`() {
@@ -285,5 +286,70 @@ class ArrivalObserverTest {
         assertEquals(DiagnosticsReport.Outcome.CANCELLED_INVALIDATED,
             ArrivalObserver.invalidationOutcome(attempt.copy(bootCount = BootIdentity.UNKNOWN_BOOT_COUNT), late,
                 BootIdentity.UNKNOWN_BOOT_COUNT))
+    }
+
+    private fun decisions() = attempts().let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+        .map { events(it).last { e -> e.getString("stage") == "decision" } }
+
+    @Test fun `a verified decision records its stop proof, candidates and nearest store`() {
+        arriveAndCheck()
+        assertEquals(1, notifications.postedMetas.size)
+        val decision = decisions().single()
+        assertEquals("verified", decision.getString("outcome"))
+        // The ENTER fix and this one, 60 s apart and still: two samples.
+        assertEquals("two_sample", decision.getString("stopProof"))
+        assertEquals("one", decision.getString("candidateCount"))
+        assertFalse(decision.getBoolean("candidatesTruncated"))
+        assertEquals("m0_15", decision.getString("nearestStoreBucket"))
+        assertFalse(decision.has("motionRejectReason"))
+    }
+
+    @Test fun `more than four resolved stores are reported as truncated`() {
+        store.write(meta.copy(options = (1..6).map {
+            MerchantOption("s$it", "Store $it", "Dining", "Card A", 3.0, lat = 40.0, lng = -74.0)
+        }))
+        arriveAndCheck()
+        assertEquals(4, notifications.postedMetas.single().options.size)
+        val decision = decisions().single()
+        assertEquals("two_to_four", decision.getString("candidateCount"))
+        assertTrue(decision.getBoolean("candidatesTruncated"))
+    }
+
+    @Test fun `the nearest store bucket is measured from the fix to the store edge`() {
+        // ~45 m north of the fix: inside the fence, still close enough to be named.
+        store.write(meta.copy(options = listOf(meta.primary.copy(lat = 40.0004, lng = -74.0))))
+        arriveAndCheck()
+        assertEquals("m35_60", decisions().single().getString("nearestStoreBucket"))
+    }
+
+    @Test fun `a motion recheck records the rule that held the alert back`() {
+        val attempt = DwellAlarms.arm(context, "obs", 60, triggeringLocation = fix())!!
+        SystemClock.sleep(60_000L)
+        location.nextFix = fix().apply { speed = 5f }
+        DwellCheckReceiver().onReceive(context, Intent(context, DwellCheckReceiver::class.java).apply {
+            action = "com.appsoflife.swipewise.DWELL_CHECK:obs"
+            putExtra("token", attempt.token)
+        })
+        location.settle()
+        assertTrue(notifications.postedMetas.isEmpty())
+        assertEquals(AttemptPhase.RECHECK_ARMED, DwellAlarms.getAttemptRaw(context, "obs")!!.phase)
+        ArrivalObserver.cancelled(context, attempt, Outcome.CANCELLED_INVALIDATED)
+        val decision = events(attempts().getJSONObject(0)).first { it.getString("stage") == "decision" }
+        assertEquals("recheck_scheduled", decision.getString("outcome"))
+        assertEquals("speed", decision.getString("motionRejectReason"))
+        assertEquals("m0_15", decision.getString("nearestStoreBucket"))
+        assertFalse(decision.has("stopProof"))
+        assertFalse(decision.has("candidateCount"))
+    }
+
+    @Test fun `verification mode says how old a fix the first check accepts`() {
+        val sparseNextDoor = DwellAlarms.arm(context, "obs", 60, nextDoor = true, triggeringLocation = fix())!!
+        ArrivalObserver.cancelled(context, sparseNextDoor, Outcome.CANCELLED_INVALIDATED)
+        DwellAlarms.clearAll(context)
+        store.write(meta.copy(dense = true))
+        val dense = DwellAlarms.arm(context, "obs", 60, triggeringLocation = fix())!!
+        ArrivalObserver.cancelled(context, dense, Outcome.CANCELLED_INVALIDATED)
+        val modes = attempts().let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("verificationMode") } }
+        assertEquals(listOf("balanced", "fresh_required"), modes)
     }
 }

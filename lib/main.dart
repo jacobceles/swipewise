@@ -174,10 +174,13 @@ void geofenceReregisterEntrypoint() {
   const channel = MethodChannel('com.appsoflife/geofence-reregister');
   channel.setMethodCallHandler((call) async {
     if (call.method == 'run') {
-      DatabaseHelper.upgradeElsewhere =
-          (call.arguments as Map?)?['uiAlive'] == true;
+      final args = call.arguments as Map?;
+      DatabaseHelper.upgradeElsewhere = args?['uiAlive'] == true;
       try {
-        return await _runGeofenceReregister();
+        // What woke the worker (a diagnostics bucket); native always names it.
+        return await _runGeofenceReregister(
+          args?['trigger'] as String? ?? 'background',
+        );
       } catch (e) {
         if (kDebugMode) {
           // ignore: avoid_print
@@ -190,7 +193,7 @@ void geofenceReregisterEntrypoint() {
   });
 }
 
-Future<bool> _runGeofenceReregister() async {
+Future<bool> _runGeofenceReregister(String trigger) async {
   // Headless isolate: init Firebase so App Check (below) can attest this
   // isolate's Places calls.
   if (Firebase.apps.isEmpty) {
@@ -242,6 +245,6 @@ Future<bool> _runGeofenceReregister() async {
     radiusMi: radius,
     cardPreferenceOrder: cardOrder,
     categoryIds: placeTypeIds ?? const {},
-    trigger: 'background',
+    trigger: trigger,
   );
 }

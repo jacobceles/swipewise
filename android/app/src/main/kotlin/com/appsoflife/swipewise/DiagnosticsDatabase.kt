@@ -12,8 +12,8 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     File(context.noBackupFilesDir, "diagnostics-v1.db").absolutePath,
     null,
-    // v1 (1.0.25–1.0.27), v2 (1.0.28) and v3 (1.0.29–1.0.30) shipped; onUpgrade migrates them.
-    4,
+    // v1 (1.0.25–1.0.27), v2 (1.0.28), v3 (1.0.29–1.0.30) and v4 (1.0.31–1.0.32) shipped; onUpgrade migrates them.
+    5,
     { throw SQLiteException("Diagnostics database corrupt") },
 ) {
     internal val appContext = context.applicationContext
@@ -41,7 +41,8 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
                 registration TEXT NOT NULL,
                 cache TEXT NOT NULL,
                 incomplete INTEGER NOT NULL,
-                legacy_code TEXT
+                legacy_code TEXT,
+                registration_detail TEXT
             )""",
         )
         createAttempts(db)
@@ -138,6 +139,9 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
      * deletes attempts of earlier generations, which no upload sends.
      *
      * v3 → v4: adds the health-check table; the first check is then due at once.
+     *
+     * v4 → v5: adds health_events.registration_detail, the last registration's buckets
+     * (DiagnosticsReport.RegistrationHealth wire JSON); existing rows have none.
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
@@ -185,6 +189,7 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
             db.execSQL("DELETE FROM attempt_events WHERE attempt_id NOT IN (SELECT id FROM attempts)")
         }
         if (oldVersion < 4) createHealthCheck(db)
+        if (oldVersion < 5) db.execSQL("ALTER TABLE health_events ADD COLUMN registration_detail TEXT")
     }
 
     companion object {

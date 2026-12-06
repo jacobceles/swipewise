@@ -144,4 +144,68 @@ class DiagnosticsReportTest {
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", content)
         assertEquals(canonical(fixture("valid-report.json")), canonical(JSONObject(String(bytes, Charsets.UTF_8))))
     }
+
+    @Test fun `typed arrival policy 3 details match frozen fixture`() {
+        val cap = DiagnosticsReport.Capabilities(
+            A.ENABLED, A.ENABLED, DiagnosticsReport.LocationPermission.BACKGROUND_PRECISE, A.ENABLED,
+            A.ENABLED, A.DISABLED, A.DISABLED, A.ENABLED,
+        )
+        val decision = DiagnosticsReport.Stage.DECISION
+        val dense = DiagnosticsReport.Attempt(
+            "00000000-0000-4000-8000-000000000022", 600, DiagnosticsReport.Context.DENSE, 60,
+            DiagnosticsReport.VerificationMode.FRESH_REQUIRED, DiagnosticsReport.EntryQuality.COMPATIBLE, cap,
+            DiagnosticsReport.Outcome.NOTIFICATION_SUBMITTED, DiagnosticsReport.Notification.SUBMITTED, false, listOf(
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0, fixAge = DiagnosticsReport.FixAge.S0_15,
+                    fixAccuracy = DiagnosticsReport.FixAccuracy.M0_25, enterLag = DiagnosticsReport.EnterLag.S0_15),
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.ARM, 0, scheduledDelayMs = 60000, outcome = DiagnosticsReport.Outcome.ARMED),
+                DiagnosticsReport.Event(decision, 62000, DiagnosticsReport.Check.INITIAL,
+                    outcome = DiagnosticsReport.Outcome.RECHECK_SCHEDULED,
+                    motionReject = DiagnosticsReport.MotionRejectReason.STABILITY_FAILED,
+                    nearestStore = DiagnosticsReport.NearestStore.M15_35),
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.NOTIFICATION_SUBMISSION, 93000, DiagnosticsReport.Check.RECHECK,
+                    outcome = DiagnosticsReport.Outcome.NOTIFICATION_SUBMITTED),
+                DiagnosticsReport.Event(decision, 93000, DiagnosticsReport.Check.RECHECK,
+                    outcome = DiagnosticsReport.Outcome.VERIFIED, stopProof = DiagnosticsReport.StopProof.TWO_SAMPLE,
+                    candidateCount = DiagnosticsReport.CandidateCount.TWO_TO_FOUR, candidatesTruncated = true,
+                    nearestStore = DiagnosticsReport.NearestStore.M0_15),
+            ),
+        )
+        val walkedOn = dense.copy(
+            attemptId = "00000000-0000-4000-8000-000000000023", startedOffsetSeconds = 0,
+            context = DiagnosticsReport.Context.BASELINE, effectiveDwellSeconds = 15,
+            verificationMode = DiagnosticsReport.VerificationMode.BALANCED,
+            outcome = DiagnosticsReport.Outcome.REJECTED_MOTION, notification = DiagnosticsReport.Notification.NOT_ATTEMPTED,
+            events = listOf(
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0, fixAge = DiagnosticsReport.FixAge.S0_15,
+                    fixAccuracy = DiagnosticsReport.FixAccuracy.M0_25),
+                DiagnosticsReport.Event(decision, 16000, DiagnosticsReport.Check.INITIAL,
+                    outcome = DiagnosticsReport.Outcome.REJECTED_MOTION, motionReject = DiagnosticsReport.MotionRejectReason.SPEED,
+                    nearestStore = DiagnosticsReport.NearestStore.OVER60),
+            ),
+        )
+        val health = DiagnosticsReport.Health(DiagnosticsController.Discovery.AVAILABLE,
+            DiagnosticsController.Registration.REGISTERED, DiagnosticsController.Cache.MISS, 2, 0, 0, false,
+            DiagnosticsReport.RegistrationHealth(DiagnosticsReport.RegistrationTrigger.BOUNDARY,
+                DiagnosticsReport.RegistrationOutcome.OK_SEARCH, DiagnosticsReport.Coverage.M150_300,
+                DiagnosticsReport.RegistrationFix.LAST_KNOWN_UNDER_60S))
+        val content = DiagnosticsReport.Content(2, 47, 3, DiagnosticsReport.Manufacturer.SAMSUNG, 35, cap, health,
+            listOf(dense, walkedOn))
+        val bytes = DiagnosticsReport.serialize("00000000-0000-4000-8000-000000000021",
+            "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA", content)
+        assertEquals(canonical(fixture("valid-report-details.json")), canonical(JSONObject(String(bytes, Charsets.UTF_8))))
+        // Stored rows round-trip every detail.
+        val stored = DiagnosticsReport.attemptFromStored(dense.json(), dense.attemptId, dense.startedOffsetSeconds)
+        assertEquals(dense, stored)
+        assertEquals(health.registrationHealth,
+            DiagnosticsReport.RegistrationHealth.fromStored(health.registrationHealth!!.json().toString()))
+    }
+
+    @Test fun `distance and candidate buckets follow their boundaries`() {
+        assertEquals(listOf(DiagnosticsReport.NearestStore.M0_15, DiagnosticsReport.NearestStore.M0_15, DiagnosticsReport.NearestStore.M15_35, DiagnosticsReport.NearestStore.M15_35, DiagnosticsReport.NearestStore.M35_60, DiagnosticsReport.NearestStore.M35_60, DiagnosticsReport.NearestStore.OVER60),
+            listOf(0.0, 15.0, 15.01, 35.0, 35.01, 60.0, 60.01).map { DiagnosticsReport.NearestStore.of(it) })
+        assertEquals(DiagnosticsReport.CandidateCount.ONE, DiagnosticsReport.CandidateCount.of(1))
+        assertEquals(DiagnosticsReport.CandidateCount.TWO_TO_FOUR, DiagnosticsReport.CandidateCount.of(2))
+        assertEquals(DiagnosticsReport.CandidateCount.TWO_TO_FOUR, DiagnosticsReport.CandidateCount.of(4))
+        assertEquals(null, DiagnosticsReport.CandidateCount.of(0))
+    }
 }

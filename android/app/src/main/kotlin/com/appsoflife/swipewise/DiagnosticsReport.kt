@@ -12,7 +12,7 @@ internal object DiagnosticsReport {
     enum class LocationPermission { NONE, FOREGROUND_COARSE, FOREGROUND_PRECISE, BACKGROUND_COARSE, BACKGROUND_PRECISE, UNKNOWN }
     enum class Manufacturer { GOOGLE, SAMSUNG, ONEPLUS, OPPO, VIVO, XIAOMI, MOTOROLA, SONY, NOTHING, OTHER, UNKNOWN }
     enum class Context { BASELINE, DENSE, GAS, UNKNOWN }
-    /** BALANCED: the sparse first check, which accepts a cached fix up to 15 s old. Its request is high accuracy since arrival policy 2; the wire name is frozen. */
+    /** How old a fix the first check accepts: FRESH_REQUIRED 15 s (dense), BALANCED 120 s after ENTER (sparse). Wire names are frozen. */
     enum class VerificationMode { BALANCED, FRESH_REQUIRED, NONE, UNKNOWN }
     enum class EntryQuality { COMPATIBLE, MISSING, INVALID, FUTURE, STALE, COARSE, UNKNOWN }
     enum class Notification { NOT_ATTEMPTED, SUBMITTED, DISABLED, FAILED, UNKNOWN }
@@ -34,6 +34,63 @@ internal object DiagnosticsReport {
     enum class Offset { UNDER1M, M1_5, M5_15, OVER15M, UNKNOWN }
     /** Whether the app has store areas registered; never how many or which. */
     enum class StoreAreas { REGISTERED, NOT_REGISTERED, UNKNOWN }
+
+    // Arrival policy 3 details (v2 README): fixed rule names and buckets, never a raw value.
+    /** The rule that held an alert back for motion. */
+    enum class MotionRejectReason { SPEED, DISPLACEMENT, AR_DRIVING, AR_WALKING, RECENT_MOTION, STABILITY_FAILED, POST_DRIVE_UNCONFIRMED }
+    /** What proved the stop when the arrival policy verified it. */
+    enum class StopProof { STILL_ONLY, TWO_SAMPLE, POST_DRIVE_RECHECK, LIVE_DWELL }
+    enum class CandidateCount {
+        ONE, TWO_TO_FOUR;
+        companion object {
+            fun of(count: Int): CandidateCount? = when (count) {
+                1 -> ONE
+                in 2..StoreResolver.MAX_OPTIONS -> TWO_TO_FOUR
+                else -> null
+            }
+        }
+    }
+    /** Fix to the edge of the nearest registered store; upper bounds inclusive. */
+    enum class NearestStore {
+        M0_15, M15_35, M35_60, OVER60;
+        companion object {
+            fun of(metres: Double): NearestStore = when {
+                metres <= 15.0 -> M0_15
+                metres <= 35.0 -> M15_35
+                metres <= 60.0 -> M35_60
+                else -> OVER60
+            }
+        }
+    }
+    enum class RegistrationTrigger { BOUNDARY, AR_SETTLE, VEHICLE_EXIT, FALLBACK, PERIODIC, APP, BOOT, UPDATE, OS_RECOVERY }
+    enum class RegistrationOutcome { OK_CACHE, OK_SEARCH, PARTIAL, DEFERRED_DRIVING, FAILED_LOCATION, FAILED_PLACES, FAILED_GMS, FAILED_OTHER }
+    enum class Coverage { M0_75, M75_150, M150_300, OVER300 }
+    enum class RegistrationFix { FRESH, LAST_KNOWN_UNDER_60S, RETRY, FAILED }
+
+    /** The last store-area registration observed; alert reports only, never the daily health check. */
+    data class RegistrationHealth(
+        val trigger: RegistrationTrigger? = null,
+        val outcome: RegistrationOutcome? = null,
+        val coverage: Coverage? = null,
+        val fix: RegistrationFix? = null,
+    ) {
+        /** Wire keys; also the stored form. */
+        fun json() = JSONObject().apply {
+            trigger?.let { put("registrationTrigger", it.wire()) }
+            outcome?.let { put("registrationOutcome", it.wire()) }
+            coverage?.let { put("coverageBucket", it.wire()) }
+            fix?.let { put("registrationFix", it.wire()) }
+        }
+
+        companion object {
+            fun fromStored(stored: String): RegistrationHealth = JSONObject(stored).let { json ->
+                fun value(key: String) = if (json.has(key)) json.getString(key) else null
+                RegistrationHealth(value("registrationTrigger")?.let { enumValue(it) },
+                    value("registrationOutcome")?.let { enumValue(it) }, value("coverageBucket")?.let { enumValue(it) },
+                    value("registrationFix")?.let { enumValue(it) })
+            }
+        }
+    }
 
     data class Capabilities(
         val notifications: Availability,
@@ -64,6 +121,7 @@ internal object DiagnosticsReport {
         val droppedAttempts: Int,
         val droppedEvents: Int,
         val incomplete: Boolean,
+        val registrationHealth: RegistrationHealth? = null,
     ) {
         init {
             require(observedAttempts in 0..65535 && droppedAttempts in 0..65535 && droppedEvents in 0..65535)
@@ -76,6 +134,10 @@ internal object DiagnosticsReport {
             .put("droppedAttempts", droppedAttempts)
             .put("droppedEvents", droppedEvents)
             .put("incomplete", incomplete)
+            .apply {
+                val detail = registrationHealth?.json() ?: return@apply
+                detail.keys().forEach { put(it, detail.get(it)) }
+            }
     }
 
     data class Event(
@@ -90,6 +152,11 @@ internal object DiagnosticsReport {
         val outcome: Outcome? = null,
         val capabilities: Capabilities? = null,
         val enterLag: EnterLag? = null,
+        val motionReject: MotionRejectReason? = null,
+        val stopProof: StopProof? = null,
+        val candidateCount: CandidateCount? = null,
+        val candidatesTruncated: Boolean? = null,
+        val nearestStore: NearestStore? = null,
     ) {
         init {
             require(elapsedMs in 0..3_600_000)
@@ -108,6 +175,11 @@ internal object DiagnosticsReport {
                 acquisitionCompletion?.let { put("acquisitionCompletion", it.wire()) }
                 outcome?.let { put("outcome", it.wire()) }
                 capabilities?.let { put("capabilities", it.json()) }
+                motionReject?.let { put("motionRejectReason", it.wire()) }
+                stopProof?.let { put("stopProof", it.wire()) }
+                candidateCount?.let { put("candidateCount", it.wire()) }
+                candidatesTruncated?.let { put("candidatesTruncated", it) }
+                nearestStore?.let { put("nearestStoreBucket", it.wire()) }
             }
     }
 
@@ -240,6 +312,11 @@ internal object DiagnosticsReport {
                 if (event.has("outcome")) enumValue(event.getString("outcome")) else null,
                 if (event.has("capabilities")) capabilitiesFromStored(event.getJSONObject("capabilities")) else null,
                 if (event.has("enterLagBucket")) enumValue(event.getString("enterLagBucket")) else null,
+                if (event.has("motionRejectReason")) enumValue(event.getString("motionRejectReason")) else null,
+                if (event.has("stopProof")) enumValue(event.getString("stopProof")) else null,
+                if (event.has("candidateCount")) enumValue(event.getString("candidateCount")) else null,
+                if (event.has("candidatesTruncated")) event.getBoolean("candidatesTruncated") else null,
+                if (event.has("nearestStoreBucket")) enumValue(event.getString("nearestStoreBucket")) else null,
             )
         }
         return Attempt(

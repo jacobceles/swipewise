@@ -613,6 +613,53 @@ class DiagnosticsControllerTest {
         }
     }
 
+    @Test fun `alert report health carries the last registration, and a driving deferral keeps the fence state`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        val ok = DiagnosticsReport.RegistrationHealth(DiagnosticsReport.RegistrationTrigger.BOUNDARY, DiagnosticsReport.RegistrationOutcome.OK_SEARCH,
+            DiagnosticsReport.Coverage.M150_300, DiagnosticsReport.RegistrationFix.FRESH)
+        controller.observeHealth(DiagnosticsController.Discovery.AVAILABLE, DiagnosticsController.Registration.REGISTERED,
+            DiagnosticsController.Cache.MISS, false, ok)
+        drain()
+        var health = frozenContent(freeze()!!).getJSONObject("health")
+        assertEquals("boundary", health.getString("registrationTrigger"))
+        assertEquals("ok_search", health.getString("registrationOutcome"))
+        assertEquals("m150_300", health.getString("coverageBucket"))
+        assertEquals("fresh", health.getString("registrationFix"))
+
+        controller.observeHealth(DiagnosticsController.Discovery.AVAILABLE, DiagnosticsController.Registration.REGISTERED,
+            DiagnosticsController.Cache.MISS, false, ok)
+        controller.observeRegistration(DiagnosticsReport.RegistrationHealth(DiagnosticsReport.RegistrationTrigger.PERIODIC, DiagnosticsReport.RegistrationOutcome.DEFERRED_DRIVING))
+        drain()
+        assertEquals(1, count("health_events"))
+        health = frozenContent(freeze()!!).getJSONObject("health")
+        assertEquals("available", health.getString("discovery"))
+        assertEquals("registered", health.getString("registration"))
+        assertEquals("periodic", health.getString("registrationTrigger"))
+        assertEquals("deferred_driving", health.getString("registrationOutcome"))
+        assertFalse(health.has("coverageBucket"))
+        assertFalse(health.has("registrationFix"))
+
+        // No registration seen this window: the fence state stays unknown.
+        controller.observeRegistration(DiagnosticsReport.RegistrationHealth(DiagnosticsReport.RegistrationTrigger.BOOT, DiagnosticsReport.RegistrationOutcome.DEFERRED_DRIVING))
+        drain()
+        health = frozenContent(freeze()!!).getJSONObject("health")
+        assertEquals("unknown", health.getString("discovery"))
+        assertEquals("boot", health.getString("registrationTrigger"))
+
+        // A summary without registration facts sends none.
+        observe()
+        drain()
+        health = frozenContent(freeze()!!).getJSONObject("health")
+        assertFalse(health.has("registrationTrigger"))
+        assertFalse(health.has("registrationOutcome"))
+
+        // Sharing off: nothing is kept.
+        controller.setSharing(false)
+        controller.observeRegistration(DiagnosticsReport.RegistrationHealth(DiagnosticsReport.RegistrationTrigger.BOOT, DiagnosticsReport.RegistrationOutcome.DEFERRED_DRIVING))
+        drain()
+        assertEquals(0, count("health_events"))
+    }
+
     @Test fun `legacy inspection rows stay capped at 500 and never make a report alone`() {
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         repeat(501) { controller.observeLegacy(ArrivalDiagnostics.Event.BOOT) }

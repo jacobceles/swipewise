@@ -42,7 +42,7 @@ class ReregisterFallbackReceiver : BroadcastReceiver() {
         }
         FootReregister.mark(context, now)
         PendingReregister.defer(context, FootReregister.COOLDOWN_MS)
-        ReregisterScheduler.enqueue(context)
+        ReregisterScheduler.enqueue(context, DiagnosticsReport.RegistrationTrigger.FALLBACK)
     }
 
     companion object {

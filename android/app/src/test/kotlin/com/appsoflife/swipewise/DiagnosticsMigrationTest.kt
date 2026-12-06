@@ -68,7 +68,7 @@ class DiagnosticsMigrationTest {
         val database = DiagnosticsDatabase(context)
         try {
             val db = database.writableDatabase
-            assertEquals(4, db.version)
+            assertEquals(5, db.version)
             val tables = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null)
                 .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
             assertTrue(tables.containsAll(setOf("outbox", "receipts", "upload_outcome")))
@@ -139,7 +139,7 @@ class DiagnosticsMigrationTest {
         val database = DiagnosticsDatabase(context)
         try {
             val db = database.writableDatabase
-            assertEquals(4, db.version)
+            assertEquals(5, db.version)
             val columns = db.rawQuery("PRAGMA table_info(authorization)", null)
                 .use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } }
             assertEquals(listOf("id", "preference", "disclosure_version", "eligible_version", "origin", "signed_out",
@@ -166,17 +166,47 @@ class DiagnosticsMigrationTest {
             val db = database.writableDatabase
             db.execSQL("INSERT INTO receipts (report_id, capability, retain_until, sent) VALUES ('kept', ?, 1, 1)", arrayOf<Any>(ByteArray(32)))
             db.execSQL("DROP TABLE health_check")
+            oldHealthEvents(db)
             db.version = 3
         }
         DiagnosticsDatabase(context).use { database ->
             val db = database.writableDatabase
-            assertEquals(4, db.version)
+            assertEquals(5, db.version)
             assertEquals(listOf("id", "sent_at"), db.rawQuery("PRAGMA table_info(health_check)", null)
                 .use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } })
             assertEquals(0, db.rawQuery("SELECT COUNT(*) FROM health_check", null).use { it.moveToFirst(); it.getInt(0) })
             assertEquals(1, db.rawQuery("SELECT COUNT(*) FROM receipts WHERE report_id='kept'", null).use { it.moveToFirst(); it.getInt(0) })
             // A health check is due at once after the update.
             assertTrue(DiagnosticsController(database, "https://diagnostics.example", Executor { it.run() }).healthCheckDue())
+        }
+    }
+
+    /** health_events as v1–v4 created it, before the registration detail column. */
+    private fun oldHealthEvents(db: SQLiteDatabase) {
+        db.execSQL("DROP TABLE health_events")
+        db.execSQL("""CREATE TABLE health_events (id INTEGER PRIMARY KEY, generation INTEGER NOT NULL,
+            captured_at INTEGER NOT NULL, discovery TEXT NOT NULL, registration TEXT NOT NULL, cache TEXT NOT NULL,
+            incomplete INTEGER NOT NULL, legacy_code TEXT)""")
+    }
+
+    /** v4 (1.0.31–1.0.32) is the current schema without the registration detail column. */
+    @Test fun `v4 database keeps its health summary and gains an empty registration detail`() {
+        file.delete()
+        DiagnosticsDatabase(context).use { database ->
+            val db = database.writableDatabase
+            oldHealthEvents(db)
+            db.execSQL("INSERT INTO health_events (generation, captured_at, discovery, registration, cache, incomplete) " +
+                "VALUES (1, 1, 'available', 'registered', 'hit', 0)")
+            db.version = 4
+        }
+        DiagnosticsDatabase(context).use { database ->
+            val db = database.writableDatabase
+            assertEquals(5, db.version)
+            db.rawQuery("SELECT discovery, registration_detail FROM health_events", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals("available", it.getString(0))
+                assertTrue(it.isNull(1))
+            }
         }
     }
 

@@ -733,16 +733,19 @@ internal class DiagnosticsController internal constructor(
             countedIncomplete = it.getInt(2) != 0
             if (!it.isNull(3)) earliest = minOf(earliest, it.getLong(3))
         }
+        var registrationHealth: DiagnosticsReport.RegistrationHealth? = null
         val health = db.rawQuery(
-            "SELECT discovery, registration, cache, incomplete, captured_at FROM health_events " +
+            "SELECT discovery, registration, cache, incomplete, captured_at, registration_detail FROM health_events " +
                 "WHERE generation=? AND legacy_code IS NULL ORDER BY id DESC LIMIT 1",
             arrayOf(generation),
         ).use { c ->
             if (!c.moveToFirst()) null else {
                 earliest = minOf(earliest, c.getLong(4))
+                registrationHealth = c.getString(5)?.let { DiagnosticsReport.RegistrationHealth.fromStored(it) }
                 listOf(c.getString(0), c.getString(1), c.getString(2)) to (c.getInt(3) != 0)
             }
         }
+
         if (rows.isEmpty() && health == null && feedback == null && !countedIncomplete &&
             countedDrops == 0 && countedDroppedEvents == 0
         ) return null
@@ -774,6 +777,7 @@ internal class DiagnosticsController internal constructor(
                     (included + countedDrops).coerceAtMost(65535), countedDrops, droppedEvents,
                     countedIncomplete || countedDrops > 0 || droppedEvents > 0 || health?.second == true ||
                         selected.any { it.attempt.incomplete } || included < rows.size,
+                    registrationHealth,
                 ),
                 selected.map { it.attempt },
                 feedback?.copy(attemptId = linked),
@@ -1012,7 +1016,13 @@ internal class DiagnosticsController internal constructor(
      * A report carries one health summary, so only the latest is kept; an earlier
      * incomplete observation still marks it incomplete.
      */
-    fun observeHealth(discovery: Discovery, registration: Registration, cache: Cache, incomplete: Boolean) {
+    fun observeHealth(
+        discovery: Discovery,
+        registration: Registration,
+        cache: Cache,
+        incomplete: Boolean,
+        registrationHealth: DiagnosticsReport.RegistrationHealth? = null,
+    ) {
         enqueueObservation(DropKind.HEALTH) { db, generation ->
             val now = clock.wall()
             db.delete("health_events", "captured_at < ? OR captured_at > ?", arrayOf((now - RETENTION_MS).toString(), now.toString()))
@@ -1031,6 +1041,32 @@ internal class DiagnosticsController internal constructor(
                 put("registration", registration.wire)
                 put("cache", cache.wire)
                 put("incomplete", if (incomplete || wasIncomplete) 1 else 0)
+                put("registration_detail", registrationHealth?.json()?.toString())
+            })
+        }
+    }
+
+    /**
+     * A registration run that never reached Dart (the worker deferred it while driving).
+     * Replaces only the registration facts; the fence summary stays as last observed,
+     * or unknown when none was this window.
+     */
+    fun observeRegistration(registrationHealth: DiagnosticsReport.RegistrationHealth) {
+        enqueueObservation(DropKind.HEALTH) { db, generation ->
+            val now = clock.wall()
+            db.delete("health_events", "captured_at < ? OR captured_at > ?", arrayOf((now - RETENTION_MS).toString(), now.toString()))
+            val detail = registrationHealth.json().toString()
+            val updated = db.update("health_events", ContentValues().apply { put("registration_detail", detail) },
+                "legacy_code IS NULL AND generation=?", arrayOf(generation.toString()))
+            if (updated > 0) return@enqueueObservation
+            if (!contentHasRoom(db, 256)) {
+                noteDrop(generation, DropKind.HEALTH)
+                return@enqueueObservation
+            }
+            db.insertOrThrow("health_events", null, ContentValues().apply {
+                put("generation", generation); put("captured_at", now)
+                put("discovery", Discovery.UNKNOWN.wire); put("registration", Registration.UNKNOWN.wire)
+                put("cache", Cache.UNKNOWN.wire); put("incomplete", 0); put("registration_detail", detail)
             })
         }
     }

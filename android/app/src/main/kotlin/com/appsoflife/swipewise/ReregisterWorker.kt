@@ -23,12 +23,15 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
     Worker(context, params) {
 
     @Volatile private var stopRun: (() -> Unit)? = null
+    /** What asked for this run (diagnostics only); Dart reports it with the registration. */
+    @Volatile internal var runTrigger: DiagnosticsReport.RegistrationTrigger? = null
 
     /// Never Result.retry(): WorkManager's retry ignores the backoff and the driving check.
     /// A failed or stopped run stays owed to [PendingReregister] and its fallback alarm.
     override fun doWork(): Result {
         val served = PendingReregister.generation(applicationContext)
         if (isStopped) return retryLater(served)
+        runTrigger = ReregisterTrigger.forRun(applicationContext, tags)
         // Idempotent; re-asserts the activity subscription on every background
         // re-register while alerts are on, so an app update or a missed boot
         // can't leave it off.
@@ -39,6 +42,12 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
         if (ActivityState.isLikelyDriving(applicationContext)) {
             WalkinLog.w("worker: driving -> defer until settled")
             PendingReregister.request(applicationContext, FootReregister.COOLDOWN_MS, "driving")
+            try {
+                DiagnosticsController.get(applicationContext).observeRegistration(DiagnosticsReport.RegistrationHealth(
+                    runTrigger, DiagnosticsReport.RegistrationOutcome.DEFERRED_DRIVING))
+            } catch (_: Exception) {
+                // Diagnostics never affect registration.
+            }
             return Result.success()
         }
         val latch = completionLatch()
@@ -158,7 +167,8 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
                         engine.dartExecutor.binaryMessenger,
                         REREGISTER_CHANNEL,
                     )
-                    channel.invokeMethod("run", mapOf("uiAlive" to MainActivity.uiAlive), result)
+                    channel.invokeMethod("run", mapOf("uiAlive" to MainActivity.uiAlive,
+                        "trigger" to runTrigger?.name?.lowercase(java.util.Locale.ROOT)), result)
                 }
 
                 override fun destroy() { engine.destroy() }

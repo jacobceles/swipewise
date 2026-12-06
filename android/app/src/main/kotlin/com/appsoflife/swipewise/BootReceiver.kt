@@ -14,6 +14,7 @@ interface BootWorkScheduler {
 object DefaultBootWorkScheduler : BootWorkScheduler {
     override fun scheduleBootReregister(context: Context) {
         val request = OneTimeWorkRequestBuilder<ReregisterWorker>()
+            .addTag(ReregisterTrigger.ONCE_TAG)
             .setConstraints(ReregisterScheduler.networkConstraints)
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()
@@ -37,6 +38,7 @@ class BootReceiver : BroadcastReceiver() {
             // reboot or boundary EXIT. Live attempts are left alone.
             WalkinLog.w("update: enqueueing re-register")
             PendingReregister.request(context, 0L, "update")
+            ReregisterTrigger.note(context, DiagnosticsReport.RegistrationTrigger.UPDATE)
             workScheduler.scheduleBootReregister(context)
             return
         }
@@ -47,6 +49,7 @@ class BootReceiver : BroadcastReceiver() {
         ActivitySubscriber.start(context)
         DwellAlarms.clearAll(context)
         PendingReregister.request(context, 0L, "boot", force = true)
+        ReregisterTrigger.note(context, DiagnosticsReport.RegistrationTrigger.BOOT)
         workScheduler.scheduleBootReregister(context)
     }
 

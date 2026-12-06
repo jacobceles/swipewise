@@ -45,7 +45,7 @@ internal object ArrivalObserver {
         DwellOutcome.SAME_VISIT -> Outcome.SUPPRESSED_SAME_VISIT
     }
 
-    /** Only exact completion reasons; anything else (e.g. updates exhausted) stays absent. */
+    /** Only exact completion reasons; a sample without a known source stays absent. */
     fun completionOf(result: AcquisitionResult): AcquisitionCompletion? = when (result.end) {
         AcquisitionEnd.SAMPLE -> when (result.source) {
             AcquisitionSource.CURRENT -> AcquisitionCompletion.CURRENT
@@ -55,14 +55,33 @@ internal object ArrivalObserver {
         AcquisitionEnd.TIMEOUT -> AcquisitionCompletion.TIMEOUT
         AcquisitionEnd.SECURITY -> AcquisitionCompletion.SECURITY
         AcquisitionEnd.ERROR -> AcquisitionCompletion.API_ERROR
-        AcquisitionEnd.UPDATES_EXHAUSTED -> null
+    }
+
+    /** Arrival policy 3 details for one decision event; each stays absent when unknown. */
+    data class Detail(
+        val motionReject: DiagnosticsReport.MotionRejectReason? = null,
+        val stopProof: DiagnosticsReport.StopProof? = null,
+        /** Stores offered after resolution, at most [StoreResolver.MAX_OPTIONS]. */
+        val candidates: Int? = null,
+        val truncated: Boolean? = null,
+        val nearest: DiagnosticsReport.NearestStore? = null,
+    )
+
+    /** Bucket of the fix's distance to the edge of the nearest registered store; null when none or on error. */
+    fun nearestStore(context: Context, fix: Location): DiagnosticsReport.NearestStore? = try {
+        if (!recorder(context).mayRecord()) null else {
+            val stores = GeofenceMetadataStore(context).readAll().flatMap { it.options }
+            StoreResolver.nearestM(StoreResolver.candidates(stores, fix.latitude, fix.longitude, Double.MAX_VALUE))
+                ?.let { DiagnosticsReport.NearestStore.of(it) }
+        }
+    } catch (_: Exception) {
+        null
     }
 
     /** New attempt armed: begin, then ENTER (or NEXT_DOOR) and ARM. */
     fun armed(context: Context, attempt: DwellAttempt, meta: MerchantMeta?, entry: Location?, dwellSeconds: Int) = guard {
         // Capturing capabilities costs ~10 binder calls; skip it when nothing would be recorded.
         if (!recorder(context).mayRecord()) return@guard
-        val freshAtInitial = attempt.isNextDoor || meta?.dense == true
         val start = DiagnosticsController.AttemptStart(
             context = when {
                 meta == null -> DiagnosticsReport.Context.UNKNOWN
@@ -71,9 +90,10 @@ internal object ArrivalObserver {
                 else -> DiagnosticsReport.Context.BASELINE
             },
             effectiveDwellSeconds = dwellSeconds.coerceIn(1, 3600),
+            // The first check's fix-age limit (DwellCheckReceiver): 15 s dense, 120 s after ENTER otherwise.
             verificationMode = when {
-                freshAtInitial -> DiagnosticsReport.VerificationMode.FRESH_REQUIRED
                 meta == null -> DiagnosticsReport.VerificationMode.UNKNOWN
+                meta.dense -> DiagnosticsReport.VerificationMode.FRESH_REQUIRED
                 else -> DiagnosticsReport.VerificationMode.BALANCED
             },
             entryQuality = entryQuality(entry, attempt.entryReceiptNanos),
@@ -118,7 +138,7 @@ internal object ArrivalObserver {
     }
 
     /** A dwell-check decision; terminal unless the same attempt was re-armed for a recheck. */
-    fun decided(context: Context, attempt: DwellAttempt, outcome: DwellOutcome) = guard {
+    fun decided(context: Context, attempt: DwellAttempt, outcome: DwellOutcome, detail: Detail = Detail()) = guard {
         val stored = DwellAlarms.getAttemptRaw(context, attempt.geofenceId)
         val live = stored?.token == attempt.token && stored.phase == AttemptPhase.RECHECK_ARMED
         val notification = when (outcome) {
@@ -127,9 +147,13 @@ internal object ArrivalObserver {
             else -> DiagnosticsReport.Notification.NOT_ATTEMPTED
         }
         val final = if (notification == DiagnosticsReport.Notification.FAILED) Outcome.NOTIFICATION_FAILED else outcomeOf(outcome)
+        val count = detail.candidates?.let { DiagnosticsReport.CandidateCount.of(it) }
         event(context, attempt, DiagnosticsReport.Event(DiagnosticsReport.Stage.DECISION,
             ms(attempt, SystemClock.elapsedRealtimeNanos()), check(attempt),
-            outcome = if (live) Outcome.RECHECK_SCHEDULED else final))
+            outcome = if (live) Outcome.RECHECK_SCHEDULED else final,
+            motionReject = detail.motionReject, stopProof = detail.stopProof,
+            candidateCount = count, candidatesTruncated = detail.truncated.takeIf { count != null },
+            nearestStore = detail.nearest))
         if (!live) recorder(context).finishAttempt(attempt.token, final, notification)
     }
 

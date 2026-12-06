@@ -170,8 +170,10 @@ class GeofenceManager {
     }
     // Where the merchants came from; null until a cache read has run.
     String? source;
+    var located = false;
     try {
       final fix = await location.getOneShot(ask: false);
+      located = true;
       final queryKey = nearbyQueryKey(categoryIds, radiusMi);
       var area = await cache.read(
         lat: fix.lat,
@@ -225,7 +227,12 @@ class GeofenceManager {
         await _trace(
           'trigger=$trigger source=$source found nothing -> kept last fences',
         );
-        await _observeHealth(source, keptLastFences: true);
+        await _observeHealth(
+          source,
+          keptLastFences: true,
+          trigger: trigger,
+          outcome: DiagnosticsRegistrationOutcome.partial,
+        );
         await GeofenceChannel.requestRefresh(
           userId: userId,
           accountEpoch: accountEpoch,
@@ -320,6 +327,13 @@ class GeofenceManager {
         source,
         count: count,
         countMeaningful: merchants.isNotEmpty,
+        trigger: trigger,
+        outcome: needsRefresh
+            ? DiagnosticsRegistrationOutcome.partial
+            : source == 'cache'
+            ? DiagnosticsRegistrationOutcome.okCache
+            : DiagnosticsRegistrationOutcome.okSearch,
+        coverage: DiagnosticsCoverage.of(coveredAtBoundary),
       );
       return true; // Failures are retried; degraded coverage has its own deadline.
     } catch (e, st) {
@@ -347,7 +361,11 @@ class GeofenceManager {
           e,
           st,
         );
-        await _observeHealth(source);
+        await _observeHealth(
+          source,
+          trigger: trigger,
+          outcome: DiagnosticsRegistrationOutcome.failedGms,
+        );
         await _trace('trigger=$trigger FAILED: Play services unavailable');
         return false;
       }
@@ -356,7 +374,15 @@ class GeofenceManager {
         'geofence: trigger=$trigger FAILED: ${e.runtimeType}: $e',
       );
       // This failure leaves the last-good fence set in place.
-      await _observeHealth(source);
+      await _observeHealth(
+        source,
+        trigger: trigger,
+        outcome: !located
+            ? DiagnosticsRegistrationOutcome.failedLocation
+            : source == 'search_failed'
+            ? DiagnosticsRegistrationOutcome.failedPlaces
+            : DiagnosticsRegistrationOutcome.failedOther,
+      );
       return false;
     }
   }
@@ -364,13 +390,18 @@ class GeofenceManager {
   /// Hands arrival health to the native diagnostics recorder, which alone
   /// decides (by the user's consent) whether to keep it. [source] is where
   /// merchants came from (null before discovery ran). With no [count] and no
-  /// [keptLastFences] the registration failed. Best-effort: telemetry must
-  /// never affect registration, and native may be absent (tests, isolates).
+  /// [keptLastFences] the registration failed. [trigger], [outcome],
+  /// [coverage] and how the fix was found go only on alert reports, as
+  /// buckets. Best-effort: telemetry must never affect registration, and
+  /// native may be absent (tests, isolates).
   Future<void> _observeHealth(
     String? source, {
     int? count,
     bool countMeaningful = true,
     bool keptLastFences = false,
+    required String trigger,
+    required DiagnosticsRegistrationOutcome outcome,
+    DiagnosticsCoverage? coverage,
   }) async {
     try {
       if (keptLastFences) {
@@ -405,6 +436,10 @@ class GeofenceManager {
         registration: registration,
         cache: cacheState,
         incomplete: keptLastFences,
+        trigger: trigger,
+        outcome: outcome,
+        coverage: coverage,
+        fix: location.lastFix,
       );
     } catch (e) {
       Log.w('geofence', 'health observe failed (non-fatal): ${e.runtimeType}');
