@@ -130,7 +130,8 @@ class GeofenceManager {
   };
 
   /// A WARN line (survives release builds) that is also sent to native
-  /// `SW.walkin` logcat, which debug builds only write (no log file is kept).
+  /// `SW.walkin` logcat, which only debug builds write (and keep in
+  /// `walkin-debug.log`).
   /// Diagnostics reports carry the registration outcome, not these lines.
   Future<void> _trace(String message) async {
     Log.w('geofence', message);

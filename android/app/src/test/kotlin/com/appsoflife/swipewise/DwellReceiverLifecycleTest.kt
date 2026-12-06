@@ -566,7 +566,8 @@ class DwellReceiverLifecycleTest {
         receiver.receive(context, dwellIntent(attempt.token), fakeLocationProvider)
 
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
-        assertFalse(DwellAlarms.isArmed(context, testGid))
+        // No fix and no support: the one recheck (1.0.38), never an alert.
+        assertEquals(AttemptPhase.RECHECK_ARMED, DwellAlarms.getAttempt(context, testGid)?.phase)
         assertNull(VisitLock.read(context))
         assertTrue(context.getSharedPreferences("swipewise_resident", Context.MODE_PRIVATE).all.isEmpty())
         // The acquisition drops a future sample, so the check ends without a fix.

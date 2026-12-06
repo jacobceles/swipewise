@@ -378,7 +378,10 @@ class WalkinReliabilityR2RegressionTest {
 
     private fun retainedStaleRecheck(atLat: Double, speed: Float?, coarseUpdates: Boolean = false,
         coarseFirst: Boolean = false): List<MerchantMeta> {
-        val attempt = enter(fix())
+        // The retained sample is newer than the 30 s old ENTER support but sampled before ENTER, so
+        // the sparse recheck (which may reach 120 s back since 1.0.38) still refuses it.
+        val attempt = enter(fix(ageMillis = 30_000L))
+        val retained = { fix(atLat = atLat, speed = speed).apply { elapsedRealtimeNanos = attempt.entryReceiptNanos - 10_000_000_000L } }
         SystemClock.sleep(30_000L)
         fire(attempt, fix(accuracy = 100f))
         val recheck = DwellAlarms.getAttempt(context, fence)!!
@@ -388,8 +391,7 @@ class WalkinReliabilityR2RegressionTest {
         var callback: com.google.android.gms.location.LocationCallback? = null
         try {
             FreshLocationAcquisition.requestCurrent = { _, _, _ ->
-                com.google.android.gms.tasks.Tasks.forResult(if (coarseFirst) fix(accuracy = 100f)
-                    else fix(ageMillis = 20_000L, atLat = atLat, speed = speed))
+                com.google.android.gms.tasks.Tasks.forResult(if (coarseFirst) fix(accuracy = 100f) else retained())
             }
             FreshLocationAcquisition.requestUpdates = { _, _, cb ->
                 callback = cb
@@ -401,8 +403,7 @@ class WalkinReliabilityR2RegressionTest {
             repeat(2) {
                 SystemClock.sleep(1L)
                 callback!!.onLocationResult(com.google.android.gms.location.LocationResult.create(
-                    listOf(if (coarseUpdates) fix(accuracy = 100f)
-                        else fix(ageMillis = 20_000L, atLat = atLat, speed = speed)),
+                    listOf(if (coarseUpdates) fix(accuracy = 100f) else retained()),
                 ))
             }
             org.robolectric.shadows.ShadowLooper.idleMainLooper(ArrivalPolicy.FIX_BUDGET_MS, java.util.concurrent.TimeUnit.MILLISECONDS)

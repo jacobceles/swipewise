@@ -1,20 +1,49 @@
 package com.appsoflife.swipewise
 
+import android.app.PendingIntent
+import android.content.Context
+import com.google.android.gms.common.api.Api
+import com.google.android.gms.common.api.internal.ApiKey
+import com.google.android.gms.location.GeofencingClient
+import com.google.android.gms.location.GeofencingRequest
+import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.Tasks
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class WalkinLogTest {
+    private val context: Context get() = RuntimeEnvironment.getApplication()
+    private val log get() = File(context.noBackupFilesDir, "walkin-debug.log")
+    private val rotated get() = File(context.noBackupFilesDir, "walkin-debug.log.1")
+
+    @Before
+    fun setUp() {
+        log.delete()
+        rotated.delete()
+    }
+
     @After
     fun restore() {
         WalkinLog.enabled = BuildConfig.DEBUG
+        WalkinLog.fileEnabled = false
+        WalkinLog.attach(context) // Forgets the directory and deletes the files.
+        WalkinLog.fileEnabled = BuildConfig.DEBUG
+        WalkinLog.maxBytes = 512 * 1024
     }
 
     @Test
@@ -27,5 +56,81 @@ class WalkinLogTest {
         WalkinLog.enabled = true
         WalkinLog.w("debug line")
         assertEquals(listOf("debug line"), ShadowLog.getLogsForTag("SW.walkin").map { it.msg })
+    }
+
+    @Test
+    fun `with the file off nothing is written and an old file is deleted`() {
+        WalkinLog.fileEnabled = true
+        WalkinLog.attach(context)
+        WalkinLog.fileEnabled = false
+        WalkinLog.w("fence ENTER cluster")
+        assertFalse("No line once the file is off", log.exists())
+
+        log.writeText("old line\n")
+        rotated.writeText("older line\n")
+        WalkinLog.attach(context)
+        assertFalse(log.exists())
+        assertFalse(rotated.exists())
+        WalkinLog.w("fence ENTER cluster")
+        assertFalse(log.exists())
+    }
+
+    @Test
+    fun `only debug builds default the file on`() {
+        val source = File("src/main/kotlin/com/appsoflife/swipewise/Walkin.kt").readText()
+        assertTrue(source.contains("fileEnabled: Boolean = BuildConfig.DEBUG"))
+    }
+
+    @Test
+    fun `the file rotates once and stays bounded`() {
+        WalkinLog.fileEnabled = true
+        WalkinLog.maxBytes = 200
+        WalkinLog.attach(context)
+        repeat(50) { WalkinLog.w("line $it padding padding padding") }
+        assertTrue(rotated.exists())
+        val lineBound = 120
+        assertTrue(log.length() < 200 + lineBound)
+        assertTrue(rotated.length() < 200 + lineBound)
+        assertTrue(log.readText().contains("line 49 "))
+    }
+
+    @Test
+    fun `a line carries the UTC time and the uptime`() {
+        WalkinLog.fileEnabled = true
+        WalkinLog.attach(context)
+        WalkinLog.w("dwell decision POST")
+        val line = log.readText()
+        assertTrue(line, Regex("""^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z \[\+\d+s] dwell decision POST\n$""")
+            .matches(line))
+    }
+
+    @Test
+    fun `sign-out deletes the debug log`() {
+        WalkinLog.fileEnabled = true
+        val plugin = GeofencePlugin().apply { initialize(context, RemovingClient()) }
+        WalkinLog.w("fence ENTER cluster")
+        rotated.writeText("older line\n")
+        assertTrue(log.exists())
+
+        val result = ChannelResult()
+        plugin.onMethodCall(MethodCall("clearAccountState", null), result)
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, result.calls)
+        assertFalse(log.exists())
+        assertFalse(rotated.exists())
+    }
+
+    private class ChannelResult : MethodChannel.Result {
+        var calls = 0
+        override fun success(result: Any?) { calls++ }
+        override fun error(code: String, message: String?, details: Any?) { calls++ }
+        override fun notImplemented() { calls++ }
+    }
+
+    private class RemovingClient : GeofencingClient {
+        override fun getApiKey(): ApiKey<Api.ApiOptions.NoOptions> = error("No real GMS client in offline tests")
+        override fun addGeofences(request: GeofencingRequest, pi: PendingIntent): Task<Void> = error("Unexpected add")
+        override fun removeGeofences(pi: PendingIntent): Task<Void> = Tasks.forResult(null)
+        override fun removeGeofences(ids: List<String>): Task<Void> = Tasks.forResult(null)
     }
 }

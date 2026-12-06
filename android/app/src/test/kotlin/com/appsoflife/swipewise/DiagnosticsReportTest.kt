@@ -324,6 +324,25 @@ class DiagnosticsReportTest {
             DiagnosticsReport.SameVisitRule.entries.map { it.name })
     }
 
+    @Test fun `arrival policy 7 accuracy buckets serialize and stored over50 rows still read`() {
+        fun enter(accuracy: DiagnosticsReport.FixAccuracy) =
+            DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0, fixAccuracy = accuracy).json(0)
+        assertEquals(listOf("m50_75", "m75_150", "over150"),
+            listOf(DiagnosticsReport.FixAccuracy.M50_75, DiagnosticsReport.FixAccuracy.M75_150, DiagnosticsReport.FixAccuracy.OVER150)
+                .map { enter(it).getString("fixAccuracyBucket") })
+        // A row queued by 1.0.37 carries over50; it must still read after the update.
+        val cap = DiagnosticsReport.Capabilities(A.ENABLED, A.ENABLED, DiagnosticsReport.LocationPermission.BACKGROUND_PRECISE,
+            A.ENABLED, A.ENABLED, A.DISABLED, A.DISABLED, A.ENABLED)
+        val attemptId = "00000000-0000-4000-8000-000000000041"
+        val stored = DiagnosticsReport.Attempt(attemptId, 0, DiagnosticsReport.Context.BASELINE, 15,
+            DiagnosticsReport.VerificationMode.BALANCED, DiagnosticsReport.EntryQuality.COARSE, cap,
+            DiagnosticsReport.Outcome.REJECTED_COARSE, DiagnosticsReport.Notification.NOT_ATTEMPTED, false,
+            listOf(DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0, fixAccuracy = DiagnosticsReport.FixAccuracy.M0_25))).json()
+        stored.getJSONArray("events").getJSONObject(0).put("fixAccuracyBucket", "over50")
+        val attempt = DiagnosticsReport.attemptFromStored(stored, attemptId, 0)
+        assertEquals("over50", attempt.events[0].json(0).getString("fixAccuracyBucket"))
+    }
+
     @Test fun `distance and candidate buckets follow their boundaries`() {
         assertEquals(listOf(DiagnosticsReport.NearestStore.M0_15, DiagnosticsReport.NearestStore.M0_15, DiagnosticsReport.NearestStore.M15_35, DiagnosticsReport.NearestStore.M15_35, DiagnosticsReport.NearestStore.M35_60, DiagnosticsReport.NearestStore.M35_60, DiagnosticsReport.NearestStore.OVER60),
             listOf(0.0, 15.0, 15.01, 35.0, 35.01, 60.0, 60.01).map { DiagnosticsReport.NearestStore.of(it) })

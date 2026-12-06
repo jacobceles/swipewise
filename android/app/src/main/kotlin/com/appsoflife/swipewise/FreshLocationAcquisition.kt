@@ -28,6 +28,8 @@ internal data class AcquisitionResult(
     val retainedEvidence: List<Location>,
     /** Latest usable (fresh, accurate, new) fix that only the caller's predicate refused. */
     val rejectedFix: Location? = null,
+    /** Newest valid sample within approximate-support accuracy, whatever the consumer's age or ENTER limits. */
+    val latestSupport: Location? = null,
 )
 
 /**
@@ -75,6 +77,7 @@ internal object FreshLocationAcquisition {
         val cts = CancellationTokenSource()
         val consumers = mutableListOf<Consumer>()
         var latest: Location? = null
+        var latestSupport: Location? = null
         var latestSource: AcquisitionSource? = null
         var currentEnd: CurrentLocationEnd? = null
         // The first three usable samples. A coarse result must not erase an
@@ -118,7 +121,7 @@ internal object FreshLocationAcquisition {
         }
         expired.filterNot { it.token.isCancellationRequested }.forEach {
             it.complete(AcquisitionResult(job.latest, AcquisitionEnd.TIMEOUT, false, job.latestSource, job.currentEnd,
-                job.retainedEvidence.map(::Location), it.rejected))
+                job.retainedEvidence.map(::Location), it.rejected, job.latestSupport?.let(::Location)))
         }
     }
 
@@ -189,6 +192,10 @@ internal object FreshLocationAcquisition {
         if (fix.accuracyM <= ArrivalPolicy.MAX_ACCURACY_M && job.retainedEvidence.size < 3) {
             job.retainedEvidence.add(Location(location))
         }
+        if (fix.accuracyM <= ArrivalPolicy.MAX_APPROXIMATE_SUPPORT_ACCURACY_M &&
+            fix.elapsedRealtimeNanos > (job.latestSupport?.elapsedRealtimeNanos ?: 0L)) {
+            job.latestSupport = Location(location)
+        }
         if (fix.elapsedRealtimeNanos <= (job.latest?.elapsedRealtimeNanos ?: 0L)) return
         job.latest = Location(location)
         job.latestSource = source
@@ -210,7 +217,7 @@ internal object FreshLocationAcquisition {
         if (job.consumers.isEmpty()) close(job)
         eligible.forEach { it.complete(AcquisitionResult(
             location, AcquisitionEnd.SAMPLE, true, job.latestSource, job.currentEnd,
-            job.retainedEvidence.map(::Location),
+            job.retainedEvidence.map(::Location), latestSupport = job.latestSupport?.let(::Location),
         )) }
     }
 
@@ -227,7 +234,7 @@ internal object FreshLocationAcquisition {
         close(job)
         consumers.filterNot { it.token.isCancellationRequested }.forEach {
             it.complete(AcquisitionResult(latest, end, false, job.latestSource, job.currentEnd,
-                job.retainedEvidence.map(::Location), it.rejected))
+                job.retainedEvidence.map(::Location), it.rejected, job.latestSupport?.let(::Location)))
         }
     }
 

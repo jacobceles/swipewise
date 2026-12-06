@@ -19,7 +19,8 @@ internal object DiagnosticsReport {
     enum class Stage { ENTER, ARM, ALARM, ACQUISITION_START, ACQUISITION_RESULT, DECISION, FALLBACK, CANCELLATION, NEXT_DOOR, NOTIFICATION_SUBMISSION }
     enum class Check { INITIAL, RECHECK, NEXT_DOOR }
     enum class FixAge { MISSING, INVALID, FUTURE, S0_15, S15_60, S60_120, OVER120, UNKNOWN }
-    enum class FixAccuracy { MISSING, INVALID, M0_25, M25_50, OVER50, UNKNOWN }
+    /** OVER50 is legacy (1.0.37 and older), read-only so queued rows still parse; never emitted since policy 7. */
+    enum class FixAccuracy { MISSING, INVALID, M0_25, M25_50, M50_75, M75_150, OVER150, OVER50, UNKNOWN }
     /** How late Android delivered a fence ENTER, as a duration bucket; never a time. */
     enum class EnterLag { S0_15, S15_30, S30_60, S60_120, OVER120, UNKNOWN }
     enum class AcquisitionCompletion { CURRENT, ACTIVE_UPDATE, NULL, TIMEOUT, ACTIVE_UNAVAILABLE, SECURITY, API_ERROR, CANCELLED }

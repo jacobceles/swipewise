@@ -34,6 +34,7 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
     /// Never Result.retry(): WorkManager's retry ignores the backoff and the driving check.
     /// A failed or stopped run stays owed to [PendingReregister] and its fallback alarm.
     override fun doWork(): Result {
+        WalkinLog.attach(applicationContext)
         val served = PendingReregister.generation(applicationContext)
         if (isStopped) return workerFailed(served)
         runTrigger = ReregisterTrigger.forRun(applicationContext, tags)

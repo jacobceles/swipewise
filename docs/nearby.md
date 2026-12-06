@@ -230,10 +230,11 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
 3. Every check makes one location acquisition with an eight-second budget
    (`FreshLocationAcquisition`): a high-accuracy current-location request (2.5 s) that may
    return a cached fix up to the check's maximum age, then live high-accuracy updates (1 s,
-   no cached age) for the rest of the budget. The first and next-door checks allow
-   120 s on sparse fences; dense checks, rechecks and checks after an uncertain EXIT allow 15 s. The first fix
-   within that age, at most 50 m accuracy and newer than the attempt's floor (the sparse first
-   check: its ENTER receipt and any uncertain EXIT) ends the acquisition; the policy still
+   no cached age) for the rest of the budget. On sparse fences the first check, next-door
+   checks and rechecks with no motion or driving allow 120 s; dense checks, motion or driving
+   rechecks and checks after an uncertain EXIT allow 15 s. The first fix
+   within that age, at most 50 m accuracy and newer than the attempt's floor (sparse
+   non-next-door checks, rechecks included: its ENTER receipt and any uncertain EXIT) ends the acquisition; the policy still
    judges it by its own time (see **Fix age** below). There is no second acquisition: a fix
    that predates ENTER only makes the live updates continue, so a precise alert arrives within
    the wait plus one budget. Acquisitions with the same maximum age share one in-flight SDK
@@ -258,7 +259,8 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    use uncertain advice; a coarse or stale first check there is not evidence of absence and
    schedules exactly one fresh high-accuracy recheck. Uncertain
    ("location uncertain") alerts require a credible arrival location within **75 m**
-   accuracy (at most 60 s old at ENTER); precise alerts and all other paths still need 50 m.
+   accuracy (at most 60 s old when the ENTER or a check received it); precise alerts and all
+   other paths still need 50 m.
 6. Precise resolution considers all registered eligible merchants, preserving muted candidates so a
    muted shop cannot be replaced by an unmuted neighbour. The nearest non-plaza footprint
    must be within 60 m plus accuracy. Options within the fix's accuracy (clamped to 12–25 m)
@@ -277,9 +279,10 @@ coordinates excepted).
 
 | Check | Fix accepted for a **precise** alert | Older fix |
 |---|---|---|
-| Sparse first check (one 8 s acquisition: a cached fix ≤ 120 s old within 2.5 s, else live high-accuracy updates) | Newer than the ENTER receipt (and any uncertain EXIT) and ≤ 120 s, evaluated as if fresh | A fix not newer than ENTER is never used for a precise alert, whatever its age. A coarse (> 50 m) fix gets one recheck; with no usable fix, uncertain advice if eligible (none while driving) |
+| Sparse first check (one 8 s acquisition: a cached fix ≤ 120 s old within 2.5 s, else live high-accuracy updates) | Newer than the ENTER receipt (and any uncertain EXIT) and ≤ 120 s, evaluated as if fresh | A fix not newer than ENTER is never used for a precise alert, whatever its age. A coarse (> 50 m) fix, or no usable fix and no valid support, gets one recheck; with no usable fix but valid support, uncertain advice at once (none while driving or after motion) |
 | Sparse next-door check | ≤ 120 s | No alert (a confirmation rechecks once) |
-| Sparse recheck | ≤ 15 s (fresh high-accuracy request) | Uncertain advice if eligible |
+| Sparse recheck, no motion or driving | Newer than the ENTER receipt and ≤ 120 s | Uncertain advice if eligible |
+| Sparse recheck after motion or while driving | ≤ 15 s and newer than the ENTER receipt | No uncertain advice |
 | Any check after an uncertain EXIT | ≤ 15 s and newer than that EXIT | One more recheck, never uncertain advice |
 | Dense first check | ≤ 15 s | One fresh recheck, never uncertain advice |
 | Dense recheck | ≤ 15 s | No alert |
@@ -294,10 +297,14 @@ the second sample. `TimingCouplingTest` pins these numbers.
 **Uncertain** ("location uncertain") advice is used only without a usable fix (none, timed
 out, stale as above, or coarse on the recheck). It is never used on dense fences, on
 next-door checks or while known to be driving, and it needs support: a fix at most 60 s
-old when an ENTER delivered it (or a later fresh in-fence fix), accuracy ≤ 75 m, compatible
-with the fence, and at most 120 s old when the advice is posted, with no motion since. With the 15 s default wait this covers the
-first check; a long wait or a recheck can outlive the support, which then ends the attempt
-without an alert.
+old when an ENTER delivered it, or when a check's own acquisition saw it (even one sampled
+before ENTER, so a late ENTER can still be supported), accuracy ≤ 75 m, at most 2 m/s,
+compatible with the fence, and at most 120 s old when the advice is posted, with no motion
+since. A check's fix replaces support only when it is newer, and a newer precise fix outside
+the fence or moving still rejects first. A sparse first check that only lacks support
+rechecks once; a recheck that cannot refresh the support ends the attempt without an alert.
+A refusal for driving reports `rejected_motion` / `ar_driving`; one for a motion recheck
+or recent motion reports `rejected_motion` / `recent_motion`, with or without support.
 
 Temporary baseline records are removed on completion/invalidation and pruned on lifecycle
 access after expiry; removed fences or changed geometry/dwell purge associated attempts.
@@ -400,7 +407,9 @@ logs, and its diagnostics `enter` event carries, how late Android delivered it
 use event monotonic time and ignore old/future-invalid batches; a saved old STILL is not
 an all-clear. Silence alone does not prove a transition subscription failed.
 
-Nothing is written to text log files; logcat is not a reliable retrospective archive. For
+Release builds write no text log files. Debug builds also append the `SW.walkin` lines to
+`no_backup/walkin-debug.log` (512 KiB, one rotated copy, no coordinates, deleted on sign-out)
+so a field miss can be explained later; logcat alone keeps about a minute. For
 development, `adb shell dumpsys activity com.appsoflife.swipewise/.MainActivity
 --arrival-diagnostics` prints a sanitized view of the on-device diagnostic store, which is
 empty while diagnostics are off. `OUTCOME_POSTED*` means submitted to Android, not proof

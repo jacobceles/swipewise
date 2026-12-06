@@ -1,7 +1,10 @@
 package com.appsoflife.swipewise
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
+import java.io.File
+import java.time.Instant
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -10,15 +13,51 @@ import kotlin.math.sqrt
 /// One line per decision in the walk-in pipeline, at WARN in logcat so a missed or
 /// doubled notification on a connected phone can still be explained.
 ///
-/// No arrival text file is written any more: structured, consented diagnostics live in
-/// the private SQLite recorder. Captures written by earlier debug builds
+/// Release builds write no text file: structured, consented diagnostics live in
+/// the private SQLite recorder. Debug builds keep a bounded copy in no-backup storage,
+/// deleted on sign-out. Captures written by earlier debug builds
 /// (which may name stores) are deleted by [deleteLegacyFile].
 object WalkinLog {
     private const val TAG = "SW.walkin"
     private const val LEGACY_FILE = "walkin.log"
 
+    private const val DEBUG_FILE = "walkin-debug.log"
+    private const val ROTATED_FILE = "walkin-debug.log.1"
+
     /// Lines name stores and Place IDs, so release builds write none.
     @Volatile internal var enabled: Boolean = BuildConfig.DEBUG
+
+    /// Debug builds also keep the lines on disk (logcat holds about a minute), so a
+    /// field miss can be explained later. Never coordinates, tokens or user IDs.
+    @Volatile internal var fileEnabled: Boolean = BuildConfig.DEBUG
+    internal var maxBytes: Long = 512 * 1024
+    @Volatile private var dir: File? = null
+
+    /// Callers skip building costly lines when nothing would record them.
+    internal val isActive: Boolean get() = enabled || fileEnabled
+
+    /// Every native entry point calls this; with the file off it deletes any old capture.
+    fun attach(context: Context) {
+        val noBackup = context.applicationContext.noBackupFilesDir
+        synchronized(this) {
+            if (fileEnabled) {
+                dir = noBackup
+            } else {
+                dir = null
+                delete(noBackup)
+            }
+        }
+    }
+
+    /// Sign-out: the lines name the previous user's stores.
+    fun clear(context: Context) = synchronized(this) { delete(context.applicationContext.noBackupFilesDir) }
+
+    private fun delete(noBackup: File) {
+        try {
+            File(noBackup, DEBUG_FILE).delete()
+            File(noBackup, ROTATED_FILE).delete()
+        } catch (_: Exception) {}
+    }
 
     /// One-time cleanup of the retired text capture; a no-op when absent.
     fun deleteLegacyFile(context: Context) {
@@ -27,6 +66,20 @@ object WalkinLog {
 
     fun w(message: String) {
         if (enabled) Log.w(TAG, message)
+        val target = dir ?: return
+        if (!fileEnabled) return
+        try {
+            val line = "${Instant.now()} [+${SystemClock.elapsedRealtime() / 1000}s] $message\n"
+            synchronized(this) {
+                val file = File(target, DEBUG_FILE)
+                if (file.length() >= maxBytes) {
+                    val rotated = File(target, ROTATED_FILE)
+                    rotated.delete()
+                    file.renameTo(rotated)
+                }
+                file.appendText(line)
+            }
+        } catch (_: Exception) {}
     }
 }
 

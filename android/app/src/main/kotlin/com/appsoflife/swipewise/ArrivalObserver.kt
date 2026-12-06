@@ -304,7 +304,9 @@ internal object ArrivalObserver {
             !accuracy.isFinite() || accuracy <= 0f -> DiagnosticsReport.FixAccuracy.INVALID
             accuracy <= 25f -> DiagnosticsReport.FixAccuracy.M0_25
             accuracy <= 50f -> DiagnosticsReport.FixAccuracy.M25_50
-            else -> DiagnosticsReport.FixAccuracy.OVER50
+            accuracy <= 75f -> DiagnosticsReport.FixAccuracy.M50_75
+            accuracy <= 150f -> DiagnosticsReport.FixAccuracy.M75_150
+            else -> DiagnosticsReport.FixAccuracy.OVER150
         }
     }
 

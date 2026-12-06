@@ -435,6 +435,8 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
             del mutant["event"]["properties"][field]
         for field in HEALTH_DETAILS_4:
             del mutant["health"]["properties"][field]
+        for bucket in ("m50_75", "m75_150", "over150"):  # arrival policy 7 splits over50
+            mutant["event"]["properties"]["fixAccuracyBucket"]["enum"].remove(bucket)
         mutant["reportRequest"]["properties"]["schemaVersion"] = {"const": 1}
         for added in ("healthCheckContent", "healthCheckRequest", "request"):
             del mutant[added]
@@ -510,6 +512,18 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         # Never on the daily health check.
         for field in HEALTH_DETAILS_4:
             self.assertNotIn(field, defs["healthCheckContent"]["properties"])
+
+    def test_arrival_policy_7_accuracy_buckets_keep_legacy_over50(self):
+        # 1.0.38 splits over50; 1.0.37 phones still send over50, so it stays valid.
+        for bucket in ("m50_75", "m75_150", "over150", "over50"):
+            with self.subTest(bucket=bucket):
+                value = load("valid-report.json", PROTOCOL_V2)
+                value["content"]["arrivalPolicyVersion"] = 7
+                value["content"]["attempts"][0]["events"][0]["fixAccuracyBucket"] = bucket
+                self.body(value)
+        value["content"]["attempts"][0]["events"][0]["fixAccuracyBucket"] = "over999"
+        with self.assertRaises(ValueError):
+            self.body(value)
 
     def test_health_check_is_a_closed_branch_without_a_capability(self):
         defs = SCHEMA_V2["$defs"]

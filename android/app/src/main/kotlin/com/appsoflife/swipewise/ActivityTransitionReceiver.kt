@@ -11,6 +11,7 @@ import com.google.android.gms.location.DetectedActivity
 
 class ActivityTransitionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        WalkinLog.attach(context)
         if (!ActivityTransitionResult.hasResult(intent)) return
         val result = ActivityTransitionResult.extractResult(intent) ?: return
         handleTransitions(context, result.transitionEvents)

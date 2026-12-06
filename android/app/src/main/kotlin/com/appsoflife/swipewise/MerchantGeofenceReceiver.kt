@@ -18,6 +18,7 @@ import com.google.android.gms.location.GeofencingEvent
 class MerchantGeofenceReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        WalkinLog.attach(context)
         val event = GeofencingEvent.fromIntent(intent)
         if (event == null) {
             WalkinLog.w("fence: no event")
@@ -76,6 +77,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
                     if (meta == null) {
                         continue
                     }
+                    if (WalkinLog.isActive) logEntrySupport(context, gid, meta, observation, now)
                     VisitLock.resetCandidateOnEntry(context, meta, observation, now)
                     val existing = DwellAlarms.getAttempt(context, gid)
                     if (existing != null) {
@@ -145,6 +147,17 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
                 }
             }
         }
+    }
+
+    /// Why an ENTER did or did not count as arrival support. No coordinates.
+    private fun logEntrySupport(context: Context, gid: String, meta: MerchantMeta,
+        observation: FixObservation?, now: Long) {
+        val lagMs = observation?.let { (now - it.elapsedRealtimeNanos) / 1_000_000 }
+        val acc = observation?.accuracyM?.toInt()
+        val spd = observation?.speedMps
+        val verdict = if (ArrivalEvidence.support(context, meta, observation, now) != null) "ok"
+            else "none(age_ms=$lagMs,acc_m=$acc,spd=$spd)"
+        WalkinLog.w("fence ENTER $gid lag_ms=$lagMs acc_m=$acc spd=$spd support=$verdict")
     }
 
     companion object {

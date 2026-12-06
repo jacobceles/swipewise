@@ -7,6 +7,20 @@ import android.location.Location
 import android.os.SystemClock
 import com.google.android.gms.tasks.CancellationTokenSource
 
+/** Why uncertain fence advice is refused, in [DwellCheckReceiver]'s precedence order. */
+private sealed class FallbackRefusal {
+    data object Dense : FallbackRefusal()
+    data object NextDoor : FallbackRefusal()
+    data object NoPermission : FallbackRefusal()
+    data object Quarantine : FallbackRefusal()
+    data object Driving : FallbackRefusal()
+    data object MotionRecheck : FallbackRefusal()
+    data object RecentMotion : FallbackRefusal()
+    data object NoSupport : FallbackRefusal()
+    data class SupportExpired(val ageMs: Long) : FallbackRefusal()
+    data class SupportIncompatible(val accM: Float, val distM: Int) : FallbackRefusal()
+}
+
 interface NotificationPoster {
     fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long): Boolean
 }
@@ -23,6 +37,7 @@ object DefaultNotificationPoster : NotificationPoster {
 class DwellCheckReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        WalkinLog.attach(context)
         WalkinState.migrate(context)
         val geofenceId = DwellAlarms.geofenceIdFromIntent(intent) ?: return
         val token = DwellAlarms.tokenFromIntent(intent)
@@ -91,15 +106,18 @@ class DwellCheckReceiver : BroadcastReceiver() {
 
         activeAcquisitions[geofenceId to token] = { finishOnce { } }
 
-        // One acquisition for every check; FreshLocationAcquisition owns the 8 s budget. The
-        // sparse first check may use a cached fix up to 120 s old, but only one sampled after
-        // ENTER; next-door checks keep their 120 s reach; dense checks and rechecks need 15 s.
-        val sparseFirst = !intentIsRecheck && !fetchingAttempt.isNextDoor && !meta.dense &&
-            fetchingAttempt.quarantineNanos == 0L
-        val maxAgeMs = if (sparseFirst || fetchingAttempt.isNextDoor && !meta.dense && fetchingAttempt.quarantineNanos == 0L)
+        // One acquisition for every check; FreshLocationAcquisition owns the 8 s budget. Sparse
+        // unquarantined checks may use a cached fix up to 120 s old (first checks, next-door
+        // checks, and rechecks with no motion or driving), but outside next-door only one
+        // sampled after ENTER; dense, quarantined and motion checks need 15 s.
+        val sparse = !meta.dense && fetchingAttempt.quarantineNanos == 0L
+        val maxAgeMs = if (sparse && (!intentIsRecheck || fetchingAttempt.isNextDoor ||
+                !fetchingAttempt.motionRecheck && RecentMotionStore.boundary(context, fetchingAttempt) == 0L &&
+                !ActivityState.isLikelyDriving(context)))
             ArrivalPolicy.MAX_IN_FENCE_FIX_AGE_MS else ArrivalPolicy.MAX_FIX_AGE_MS
         fun minimumNanos(): Long = DwellAlarms.validateAttempt(context, geofenceId, token)?.let {
-            if (sparseFirst) maxOf(it.entryReceiptNanos, it.lastUncertainExitNanos) else it.lastUncertainExitNanos
+            if (sparse && !fetchingAttempt.isNextDoor) maxOf(it.entryReceiptNanos, it.lastUncertainExitNanos)
+            else it.lastUncertainExitNanos
         } ?: Long.MAX_VALUE
         FreshLocationAcquisition.acquire(context, ::minimumNanos, maxAgeMs, cts.token,
             accepts = { fix ->
@@ -109,6 +127,14 @@ class DwellCheckReceiver : BroadcastReceiver() {
             }) { result ->
             finishOnce { current ->
                 ArrivalObserver.acquired(context, attempt, nowNanos, result.fix, ArrivalObserver.completionOf(result))
+                if (WalkinLog.isActive) {
+                    val fix = result.fix
+                    WalkinLog.w("acq $geofenceId end=${result.end} accepted=${result.accepted} src=${result.source} " +
+                        "age_ms=${fix?.let { (SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) / 1_000_000L }} " +
+                        "acc_m=${fix?.accuracy?.toInt()} spd=${fix?.takeIf { it.hasSpeed() }?.speed} " +
+                        "post_enter_ms=${fix?.let { (it.elapsedRealtimeNanos - current.entryReceiptNanos) / 1_000_000L }} " +
+                        "support_acc_m=${result.latestSupport?.accuracy?.toInt()}")
+                }
                 if (result.end == AcquisitionEnd.SECURITY) {
                     verdictWithoutFix(context, meta, current, DwellOutcome.NO_FIX_SECURITY,
                         ArrivalObserver.atCheck(context, result.fix, SystemClock.elapsedRealtimeNanos()))
@@ -121,6 +147,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                         // A usable next-door fix resolving to no registered store is a definite
                         // rejection, not a missing fix.
                         DwellAlarms.reject(context, geofenceId, token)
+                        logNearest(context, geofenceId, result.rejectedFix)
                         done(context, attempt, meta, DwellOutcome.NOT_AT_STORE, detail = seen)
                         return@finishOnce
                     }
@@ -148,6 +175,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                                 DiagnosticsReport.MotionRejectReason.SPEED else null))
                         return@finishOnce
                     }
+                    val supported = promoteSupport(context, meta, current, result.latestSupport)
                     val now = SystemClock.elapsedRealtimeNanos()
                     val retainedOutcome = result.fix?.let {
                         when {
@@ -161,13 +189,21 @@ class DwellCheckReceiver : BroadcastReceiver() {
                         ?: if (result.end == AcquisitionEnd.TIMEOUT) DwellOutcome.NO_FIX_TIMEOUT else DwellOutcome.NO_FIX_ERROR
                     val beforeUncertainExit = result.fix != null &&
                         result.fix.elapsedRealtimeNanos <= current.lastUncertainExitNanos
-                    if (!current.isRecheck && (meta.dense || retainedOutcome == DwellOutcome.COARSE_RECHECK || beforeUncertainExit)) {
+                    // A sparse first check that only lacks support gets the recheck too; a refusal
+                    // for motion, driving or permission does not.
+                    val noSupport = when (fallbackRefusal(context, meta, supported, now)) {
+                        FallbackRefusal.NoSupport, is FallbackRefusal.SupportExpired,
+                        is FallbackRefusal.SupportIncompatible -> true
+                        else -> false
+                    }
+                    if (!supported.isRecheck &&
+                        (meta.dense || retainedOutcome == DwellOutcome.COARSE_RECHECK || beforeUncertainExit || noSupport)) {
                         // A coarse, stale or missing measurement is not evidence of absence:
                         // one fresh recheck. Dense still never falls back afterwards.
-                        quarantineRecheck(context, meta, current, outcome, seen)
+                        quarantineRecheck(context, meta, supported, outcome, seen)
                         return@finishOnce
                     }
-                    verdictWithoutFix(context, meta, current, outcome, seen)
+                    verdictWithoutFix(context, meta, supported, outcome, seen)
                 }
             }
         }
@@ -297,6 +333,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 val resolved = resolveAtFix(context, meta, fix, decision.allowedM.toDouble())
                 if (resolved == null) {
                     DwellAlarms.reject(context, meta.geofenceId, attempt.token)
+                    logNearest(context, meta.geofenceId, fix)
                     done(context, attempt, meta, DwellOutcome.NOT_AT_STORE, measured, detail)
                     return
                 }
@@ -404,37 +441,18 @@ class DwellCheckReceiver : BroadcastReceiver() {
     ) {
         val current = DwellAlarms.validateAttempt(context, attempt.geofenceId, attempt.token) ?: return
         val meta = GeofenceMetadataStore(context).read(attempt.geofenceId) ?: return
-        val now = SystemClock.elapsedRealtimeNanos()
-        val support = current.supportingObservation
-        if (current.quarantineNanos > 0L || current.motionRecheck ||
-            RecentMotionStore.boundary(context, current) > 0L || support == null ||
-            now - support.elapsedRealtimeNanos !in 0..ArrivalPolicy.MAX_FALLBACK_SUPPORT_AGE_NANOS ||
-            !ArrivalEvidence.compatible(context, meta, support, ArrivalPolicy.MAX_APPROXIMATE_SUPPORT_ACCURACY_M)) {
+        val refusal = fallbackRefusal(context, meta, current, SystemClock.elapsedRealtimeNanos())
+        if (refusal != null) {
+            if (WalkinLog.isActive) WalkinLog.w("fallback refused ${attempt.geofenceId} reason=$refusal")
             DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
-            done(context, attempt, meta, reason, detail = detail)
-            return
-        }
-        if (meta.dense) {
-            DwellAlarms.cancel(context, meta.geofenceId, attempt.token)
-            done(context, attempt, meta, reason, detail = detail)
-            return
-        }
-        if (attempt.isNextDoor) {
-            DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
-            done(context, attempt, meta, reason, detail = detail)
-            return
-        }
-        val granted = android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (androidx.core.content.ContextCompat.checkSelfPermission(context, "android.permission.ACCESS_COARSE_LOCATION") != granted &&
-            androidx.core.content.ContextCompat.checkSelfPermission(context, "android.permission.ACCESS_FINE_LOCATION") != granted) {
-            DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
-            done(context, attempt, meta, DwellOutcome.NO_FIX_SECURITY, detail = detail)
-            return
-        }
-        if (ActivityState.isLikelyDriving(context)) {
-            DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
-            done(context, attempt, meta, DwellOutcome.MOVING_RECHECK,
-                detail = detail.copy(motionReject = DiagnosticsReport.MotionRejectReason.AR_DRIVING))
+            when (refusal) {
+                FallbackRefusal.NoPermission -> done(context, attempt, meta, DwellOutcome.NO_FIX_SECURITY, detail = detail)
+                FallbackRefusal.Driving -> done(context, attempt, meta, DwellOutcome.MOVING_RECHECK,
+                    detail = detail.copy(motionReject = DiagnosticsReport.MotionRejectReason.AR_DRIVING))
+                FallbackRefusal.MotionRecheck, FallbackRefusal.RecentMotion -> done(context, attempt, meta,
+                    DwellOutcome.MOVING_RECHECK, detail = detail.copy(motionReject = DiagnosticsReport.MotionRejectReason.RECENT_MOTION))
+                else -> done(context, attempt, meta, reason, detail = detail)
+            }
             return
         }
         val event = when (reason) {
@@ -465,6 +483,67 @@ class DwellCheckReceiver : BroadcastReceiver() {
         maybePost(context, meta.copy(options = options, approximate = true), attempt = attempt,
             sampleNanos = SystemClock.elapsedRealtimeNanos(),
             detail = detail.copy(truncated = StoreResolver.cappedTruncated(offered, meta.lat, meta.lng)))
+    }
+
+    /** Why uncertain fence advice is refused for [attempt], in precedence order; null allows it. */
+    private fun fallbackRefusal(context: Context, meta: MerchantMeta, attempt: DwellAttempt, nowNanos: Long): FallbackRefusal? {
+        val granted = android.content.pm.PackageManager.PERMISSION_GRANTED
+        val support = attempt.supportingObservation
+        return when {
+            meta.dense -> FallbackRefusal.Dense
+            attempt.isNextDoor -> FallbackRefusal.NextDoor
+            androidx.core.content.ContextCompat.checkSelfPermission(context, "android.permission.ACCESS_COARSE_LOCATION") != granted &&
+                androidx.core.content.ContextCompat.checkSelfPermission(context, "android.permission.ACCESS_FINE_LOCATION") != granted ->
+                FallbackRefusal.NoPermission
+            attempt.quarantineNanos > 0L -> FallbackRefusal.Quarantine
+            ActivityState.isLikelyDriving(context) -> FallbackRefusal.Driving
+            attempt.motionRecheck -> FallbackRefusal.MotionRecheck
+            RecentMotionStore.boundary(context, attempt) > 0L -> FallbackRefusal.RecentMotion
+            support == null -> FallbackRefusal.NoSupport
+            nowNanos - support.elapsedRealtimeNanos !in 0..ArrivalPolicy.MAX_FALLBACK_SUPPORT_AGE_NANOS ->
+                FallbackRefusal.SupportExpired((nowNanos - support.elapsedRealtimeNanos) / 1_000_000L)
+            !ArrivalEvidence.compatible(context, meta, support, ArrivalPolicy.MAX_APPROXIMATE_SUPPORT_ACCURACY_M) ->
+                FallbackRefusal.SupportIncompatible(support.accuracyM,
+                    if (meta.lat != null && meta.lng != null) distanceM(support.lat, support.lng, meta.lat, meta.lng).toInt() else -1)
+            else -> null
+        }
+    }
+
+    /**
+     * A check's own fix may stand as approximate support, like the ENTER fix: within 60 s and
+     * 75 m, still, compatible, and newer than any support (a cleared quarantine leaves support
+     * newer than its uncertain EXIT; a motion recheck never falls back). Returns the attempt
+     * to use from here on.
+     */
+    private fun promoteSupport(context: Context, meta: MerchantMeta, attempt: DwellAttempt, latest: Location?): DwellAttempt {
+        val obs = latest?.observation()
+        val now = SystemClock.elapsedRealtimeNanos()
+        val skip = when {
+            meta.dense -> "dense"
+            attempt.isNextDoor -> "next_door"
+            attempt.quarantineNanos != 0L -> "quarantine"
+            obs == null -> "no_fix"
+            obs.elapsedRealtimeNanos <= (attempt.supportingObservation?.elapsedRealtimeNanos ?: 0L) -> "not_newer"
+            ArrivalEvidence.support(context, meta, obs, now) == null -> "unsupported"
+            else -> null
+        }
+        if (skip != null || obs == null) {
+            if (WalkinLog.isActive) WalkinLog.w("support_promote ${attempt.geofenceId} skip reason=$skip")
+            return attempt
+        }
+        if (WalkinLog.isActive) WalkinLog.w("support_promote ${attempt.geofenceId} ok acc_m=${obs.accuracyM.toInt()} " +
+            "age_ms=${(now - obs.elapsedRealtimeNanos) / 1_000_000L}")
+        return DwellAlarms.updateEvidence(context, attempt) { it.copy(supportingObservation = obs) } ?: attempt
+    }
+
+    /** Distances only: the nearest registered stores to a fix that resolved to none. */
+    private fun logNearest(context: Context, geofenceId: String, fix: Location) {
+        if (!WalkinLog.isActive) return
+        val nearest = GeofenceMetadataStore(context).readAll().flatMap { it.options }
+            .mapNotNull { o -> if (o.lat != null && o.lng != null) o.merchantId to distanceM(fix.latitude, fix.longitude, o.lat, o.lng).toInt() else null }
+            .sortedBy { it.second }
+        WalkinLog.w("dwell $geofenceId: not_at_store nearest_m=${nearest.firstOrNull()?.second} " +
+            "top=${nearest.take(3).joinToString(",") { "${it.first}:${it.second}" }}")
     }
 
     private fun maybePost(

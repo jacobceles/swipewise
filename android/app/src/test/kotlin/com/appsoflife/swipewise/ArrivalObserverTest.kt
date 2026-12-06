@@ -134,9 +134,12 @@ class ArrivalObserverTest {
         assertEquals(DiagnosticsReport.FixAge.OVER120, ArrivalObserver.ageBucket(at(120_001), now))
         assertEquals(DiagnosticsReport.FixAge.INVALID, ArrivalObserver.ageBucket(Location("t"), now))
         assertEquals(DiagnosticsReport.FixAccuracy.MISSING, ArrivalObserver.accuracyBucket(Location("t")))
-        assertEquals(DiagnosticsReport.FixAccuracy.M0_25, ArrivalObserver.accuracyBucket(fix(accuracy = 25f)))
-        assertEquals(DiagnosticsReport.FixAccuracy.M25_50, ArrivalObserver.accuracyBucket(fix(accuracy = 50f)))
-        assertEquals(DiagnosticsReport.FixAccuracy.OVER50, ArrivalObserver.accuracyBucket(fix(accuracy = 50.5f)))
+        // Policy 7 splits the old over50 so a 60 m indoor fix is told apart from 400 m; upper bound inclusive.
+        assertEquals(listOf(DiagnosticsReport.FixAccuracy.M0_25, DiagnosticsReport.FixAccuracy.M25_50,
+            DiagnosticsReport.FixAccuracy.M25_50, DiagnosticsReport.FixAccuracy.M50_75,
+            DiagnosticsReport.FixAccuracy.M50_75, DiagnosticsReport.FixAccuracy.M75_150,
+            DiagnosticsReport.FixAccuracy.M75_150, DiagnosticsReport.FixAccuracy.OVER150),
+            listOf(25f, 25.1f, 50f, 50.1f, 75f, 75.1f, 150f, 150.1f).map { ArrivalObserver.accuracyBucket(fix(accuracy = it)) })
         assertEquals(DiagnosticsReport.EntryQuality.STALE, ArrivalObserver.entryQuality(fix(ageMillis = 16_000), now))
         assertEquals(DiagnosticsReport.EntryQuality.COARSE, ArrivalObserver.entryQuality(fix(accuracy = 80f), now))
         val timeout = AcquisitionResult(null, AcquisitionEnd.TIMEOUT, false, AcquisitionSource.ACTIVE_UPDATE,
@@ -316,6 +319,93 @@ class ArrivalObserverTest {
         store.write(meta.copy(options = listOf(meta.primary.copy(lat = 40.0004, lng = -74.0))))
         arriveAndCheck()
         assertEquals("m35_60", decisions().single().getString("nearestStoreBucket"))
+    }
+
+    /** ENTER without a fix, survive the dwell, then a check that finds no fix. */
+    private fun arriveWithoutFix() {
+        val attempt = DwellAlarms.arm(context, "obs", 60, triggeringLocation = null)!!
+        SystemClock.sleep(60_000L)
+        location.nextFix = null
+        DwellCheckReceiver().onReceive(context, Intent(context, DwellCheckReceiver::class.java).apply {
+            action = "com.appsoflife.swipewise.DWELL_CHECK:obs"
+            putExtra("token", attempt.token)
+        })
+        location.settle()
+    }
+
+    @Test fun `recent motion refuses advice as motion even without support`() {
+        RecentMotionStore.observe(context, fix().apply { speed = 5f }.observation())
+        SystemClock.sleep(10_000L)
+        arriveWithoutFix()
+        assertTrue(notifications.postedMetas.isEmpty())
+        assertNull("motion is not a missing measurement: no recheck", DwellAlarms.getAttempt(context, "obs"))
+        val decision = decisions().single()
+        assertEquals("rejected_motion", decision.getString("outcome"))
+        assertEquals("recent_motion", decision.getString("motionRejectReason"))
+    }
+
+    @Test fun `driving refuses advice as driving even without support`() {
+        ActivityState.set(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+            SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
+        arriveWithoutFix()
+        assertTrue(notifications.postedMetas.isEmpty())
+        assertNull(DwellAlarms.getAttempt(context, "obs"))
+        val decision = decisions().single()
+        assertEquals("rejected_motion", decision.getString("outcome"))
+        assertEquals("ar_driving", decision.getString("motionRejectReason"))
+    }
+
+    @Test fun `a motion recheck that finds no fix refuses advice as motion`() {
+        val attempt = DwellAlarms.arm(context, "obs", 60, triggeringLocation = fix())!!
+        SystemClock.sleep(60_000L)
+        location.nextFix = fix().apply { speed = 5f }
+        receive(attempt.token)
+        val armed = DwellAlarms.getAttemptRaw(context, "obs")!!
+        assertEquals(AttemptPhase.RECHECK_ARMED, armed.phase)
+        // The motion recheck comes first in the refusal order, so it names the rule.
+        SystemClock.sleep((armed.scheduledDueElapsedNanos - SystemClock.elapsedRealtimeNanos()) / 1_000_000L)
+        location.nextFix = null
+        receive(attempt.token, recheck = true)
+        assertTrue(notifications.postedMetas.isEmpty())
+        val decision = events(attempts().getJSONObject(0)).last { it.getString("stage") == "decision" }
+        assertEquals("rejected_motion", decision.getString("outcome"))
+        assertEquals("recent_motion", decision.getString("motionRejectReason"))
+    }
+
+    @Test fun `the dwell check writes its lines to the debug log file`() {
+        WalkinLog.fileEnabled = false
+        WalkinLog.attach(context) // No directory remembered, as after a process restart.
+        WalkinLog.fileEnabled = true
+        try {
+            RecentMotionStore.observe(context, fix().apply { speed = 5f }.observation())
+            SystemClock.sleep(10_000L)
+            arriveWithoutFix()
+            val lines = java.io.File(context.noBackupFilesDir, "walkin-debug.log").readText()
+            assertTrue(lines, lines.contains("acq obs "))
+            assertTrue(lines, lines.contains("fallback refused obs reason=RecentMotion"))
+        } finally {
+            WalkinLog.fileEnabled = false
+            WalkinLog.attach(context)
+            WalkinLog.fileEnabled = BuildConfig.DEBUG
+        }
+    }
+
+    private fun receive(token: Long, recheck: Boolean = false) {
+        DwellCheckReceiver().onReceive(context, Intent(context, DwellCheckReceiver::class.java).apply {
+            action = "com.appsoflife.swipewise.DWELL_CHECK:obs"
+            putExtra("token", token)
+            putExtra("recheck", recheck)
+        })
+        location.settle()
+    }
+
+    @Test fun `revoked location permission refuses advice as security even without support`() {
+        org.robolectric.Shadows.shadowOf(context as android.app.Application)
+            .denyPermissions("android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION")
+        arriveWithoutFix()
+        assertTrue(notifications.postedMetas.isEmpty())
+        assertNull(DwellAlarms.getAttempt(context, "obs"))
+        assertEquals("rejected_security", decisions().single().getString("outcome"))
     }
 
     @Test fun `a motion recheck records the rule that held the alert back`() {

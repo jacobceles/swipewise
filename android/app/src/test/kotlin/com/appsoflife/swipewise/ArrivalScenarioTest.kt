@@ -388,6 +388,181 @@ class ArrivalScenarioTest {
         }
     }
 
+    // --- Approximate support from a check's own fixes (1.0.38) ---
+
+    private fun uncertainExit(gid: String = sparse) {
+        MerchantGeofenceReceiver().handleTransition(context, Geofence.GEOFENCE_TRANSITION_EXIT, listOf(gid), null)
+        assertTrue(DwellAlarms.getAttempt(context, gid)!!.quarantineNanos > 0L)
+    }
+
+    @Test fun `late ENTER coarse check fix supports advice after the recheck times out`() {
+        val attempt = enter(null)
+        fire(attempt, fix(accuracy = 65f), null)
+        assertTrue(notifications.postedMetas.isEmpty())
+        fire(recheckOf(), null)
+        assertTrue(notifications.postedMetas.single().approximate)
+    }
+
+    @Test fun `cached fix sampled before a late ENTER supports advice at the first check`() {
+        val attempt = enter(null)
+        waitFor(attempt)
+        val cached = fix(accuracy = 25f, ageMs = 30_000)
+        assertTrue(cached.elapsedRealtimeNanos <= attempt.entryReceiptNanos)
+        fire(attempt, cached, null, keepTimes = true)
+        assertTrue(notifications.postedMetas.single().approximate)
+        assertNull(DwellAlarms.getAttempt(context, sparse))
+    }
+
+    @Test fun `a check fix older than 60 s never supports advice`() {
+        val attempt = enter(null)
+        waitFor(attempt)
+        fire(attempt, fix(accuracy = 25f, ageMs = 70_000), null, keepTimes = true)
+        assertTrue(notifications.postedMetas.isEmpty())
+        fire(recheckOf(), null)
+        assertTrue(notifications.postedMetas.isEmpty())
+    }
+
+    @Test fun `an 80 m check fix never supports advice`() {
+        fire(enter(null), fix(accuracy = 80f), null)
+        assertTrue(notifications.postedMetas.isEmpty())
+        fire(recheckOf(), null)
+        assertTrue(notifications.postedMetas.isEmpty())
+    }
+
+    @Test fun `a newer check fix keeps 50 s old ENTER support alive past the recheck`() {
+        store.write(store.read(sparse)!!.copy(dwellSeconds = 60))
+        val entry = fix(accuracy = 25f, ageMs = 50_000)
+        val attempt = enter(entry)
+        assertNotNull(attempt.supportingObservation)
+        fire(attempt, fix(accuracy = 65f), null)
+        fire(recheckOf(), null)
+        assertTrue(SystemClock.elapsedRealtimeNanos() - entry.elapsedRealtimeNanos > 120 * second)
+        assertTrue(notifications.postedMetas.single().approximate)
+    }
+
+    @Test fun `an older check fix never replaces newer support`() {
+        val attempt = enter(fix(accuracy = 25f))
+        waitFor(attempt)
+        val older = fix(accuracy = 65f).apply { elapsedRealtimeNanos = attempt.entryReceiptNanos - 6 * second }
+        fire(attempt, older, fix(accuracy = 80f), keepTimes = true)
+        assertEquals(attempt.supportingObservation, recheckOf().supportingObservation)
+    }
+
+    @Test fun `late ENTER pre-ENTER outside fix outvotes an older pre-ENTER inside fix`() {
+        val attempt = enter(null)
+        waitFor(attempt)
+        val receipt = attempt.entryReceiptNanos
+        val inside = fix(accuracy = 60f).apply { elapsedRealtimeNanos = receipt - 5 * second }
+        val outside = fix(accuracy = 20f, northM = 150.0).apply { elapsedRealtimeNanos = receipt }
+        assertTrue(SystemClock.elapsedRealtimeNanos() - inside.elapsedRealtimeNanos < 60 * second)
+        fire(attempt, inside, outside, keepTimes = true)
+        assertTrue(notifications.postedMetas.isEmpty())
+        fire(recheckOf(), null)
+        assertTrue(notifications.postedMetas.isEmpty())
+    }
+
+    @Test fun `a pre-ENTER outside fix after ENTER support rejects before a newer inside fix can support`() {
+        val attempt = enter(fix(accuracy = 60f, ageMs = 10_000))
+        assertNotNull(attempt.supportingObservation)
+        waitFor(attempt)
+        val receipt = attempt.entryReceiptNanos
+        val outside = fix(accuracy = 20f, northM = 150.0).apply { elapsedRealtimeNanos = receipt - 5 * second }
+        val inside = fix(accuracy = 60f).apply { elapsedRealtimeNanos = receipt + 5 * second }
+        fire(attempt, outside, inside, keepTimes = true)
+        assertNull(DwellAlarms.getAttempt(context, sparse))
+        assertTrue(notifications.postedMetas.isEmpty())
+    }
+
+    @Test fun `next-door checks never promote support`() {
+        val attempt = DwellAlarms.arm(context, sparse, 15, nextDoor = true, confirmation = true)!!
+        fire(attempt, fix(accuracy = 65f), null)
+        assertNull(recheckOf().supportingObservation)
+    }
+
+    @Test fun `quarantined, dense and moving checks never promote support`() {
+        val attempt = enter(null)
+        SystemClock.sleep(1_000L)
+        uncertainExit()
+        SystemClock.sleep(1_000L)
+        fire(attempt, fix(accuracy = 65f), null)
+        assertNull(recheckOf().supportingObservation)
+
+        DwellAlarms.clearAll(context)
+        store.write(denseMeta())
+        fire(enter(null, dense), fix(accuracy = 65f), null)
+        assertNull(recheckOf(dense).supportingObservation)
+
+        DwellAlarms.clearAll(context)
+        val moving = enter(null)
+        waitFor(moving)
+        fire(moving, fix(accuracy = 25f, ageMs = 30_000, speed = 3f), null, keepTimes = true)
+        assertNull(recheckOf().supportingObservation)
+        assertTrue(notifications.postedMetas.isEmpty())
+    }
+
+    @Test fun `late ENTER first check without any fix rechecks and a precise recheck posts`() {
+        fire(enter(null), null)
+        assertTrue(notifications.postedMetas.isEmpty())
+        fire(recheckOf(), fix(accuracy = 15f))
+        assertFalse(notifications.postedMetas.single().approximate)
+    }
+
+    @Test fun `driving first check without a fix never rechecks`() {
+        activity(DetectedActivity.IN_VEHICLE, agoMs = 60_000)
+        fire(enter(null), null)
+        assertNull(DwellAlarms.getAttempt(context, sparse))
+        assertTrue(notifications.postedMetas.isEmpty())
+    }
+
+    @Test fun `ENTER support and a first check timeout post advice at once`() {
+        fire(enter(fix(accuracy = 25f)), null)
+        assertTrue(notifications.postedMetas.single().approximate)
+        assertNull(DwellAlarms.getAttempt(context, sparse))
+    }
+
+    @Test fun `sparse coarse recheck accepts a 25 s old post-ENTER fix`() {
+        val attempt = enter(null)
+        fire(attempt, fix(accuracy = 80f), null)
+        val recheck = recheckOf()
+        waitFor(recheck)
+        val cached = fix(accuracy = 15f, ageMs = 25_000)
+        assertTrue(cached.elapsedRealtimeNanos > attempt.entryReceiptNanos)
+        fire(recheck, cached, null, keepTimes = true)
+        assertEquals(listOf(120_000L, 120_000L), location.requestedMaxAges)
+        assertFalse(notifications.postedMetas.single().approximate)
+    }
+
+    @Test fun `sparse recheck never accepts a cached fix from before ENTER as precise`() {
+        val attempt = enter(null)
+        fire(attempt, fix(accuracy = 80f), null)
+        val recheck = recheckOf()
+        waitFor(recheck)
+        val cached = fix(accuracy = 15f).apply { elapsedRealtimeNanos = attempt.entryReceiptNanos - second }
+        location.lastUpdatesRequest = null
+        fire(recheck, cached, null, keepTimes = true)
+        assertEquals(listOf(120_000L, 120_000L), location.requestedMaxAges)
+        assertNotNull("the cached pre-ENTER fix is refused: new samples are requested", location.lastUpdatesRequest)
+        assertTrue(notifications.postedMetas.isEmpty())
+    }
+
+    @Test fun `motion and quarantined rechecks ask for 15 s fixes`() {
+        fire(enter(fix(northM = -60.0)), fix()) // 60 m in 15 s: displacement motion, no reported speed
+        val motion = recheckOf()
+        assertTrue(motion.motionRecheck)
+        assertEquals(0L, RecentMotionStore.boundary(context, motion))
+        fire(motion, fix())
+        assertEquals(listOf(120_000L, 15_000L), location.requestedMaxAges)
+
+        DwellAlarms.clearAll(context)
+        location.requestedMaxAges.clear()
+        val attempt = enter(null)
+        SystemClock.sleep(1_000L)
+        uncertainExit()
+        fire(attempt, null)
+        fire(recheckOf(), null)
+        assertEquals(listOf(15_000L, 15_000L), location.requestedMaxAges)
+    }
+
     // --- Mall visit lock ---
 
     @Test fun `outlet mall A then unstable B leaves B unspent and C still confirms`() {

@@ -63,6 +63,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
         this.context = context
         this.client = client
         store = GeofenceMetadataStore(context)
+        WalkinLog.attach(context)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -89,6 +90,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 unregisterAll(result, advanceEpoch = false) {
                     PendingMerchantStore.consume()
                     ArrivalDiagnostics.clear(context)
+                    WalkinLog.clear(context)
                     // Sign-out stops collection and clears pending content; privacy receipts and an
                     // explicit off choice survive. Disk I/O, so off the main thread.
                     DiagnosticsChannel.revokeForSignOut(context)

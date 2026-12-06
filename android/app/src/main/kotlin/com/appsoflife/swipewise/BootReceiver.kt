@@ -32,6 +32,7 @@ object DefaultBootWorkScheduler : BootWorkScheduler {
 /// reregister entrypoint, and bail.
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        WalkinLog.attach(context)
         if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             // An update keeps OS fences and their stored waits; registering rewrites
             // them with this build's waits instead of waiting for the next app open,

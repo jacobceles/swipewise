@@ -23,8 +23,9 @@ internal object DiagnosticsEnvironment {
      * coverage limiter, fix speed and displacement buckets corrected. Same wire fields as 4.
      * 6 (1.0.36): mutes and picks apply to the stored fences at once, without re-registering;
      * an infinite fix speed reports missing. Same wire fields as 4.
+     * 7 (1.0.38): fixAccuracyBucket splits over50 into m50_75, m75_150, over150. Same wire fields as 4.
      */
-    private const val ARRIVAL_POLICY_VERSION = 6
+    private const val ARRIVAL_POLICY_VERSION = 7
 
     private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
         if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED

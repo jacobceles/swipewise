@@ -141,7 +141,8 @@ class GeofenceChannel {
 
   /// Sends [message] to the native walk-in logcat line (`SW.walkin`, see
   /// `WalkinLog`), so registration lines sit beside the fence and dwell lines
-  /// they explain. No file is written. Best-effort: never fails a registration.
+  /// they explain. Debug builds also keep them in `walkin-debug.log`.
+  /// Best-effort: never fails a registration.
   static Future<void> walkinLog(String message) async {
     try {
       await _channel.invokeMethod('walkinLog', message);

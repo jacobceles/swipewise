@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         uiAlive.incrementAndGet()
+        WalkinLog.attach(applicationContext)
         super.onCreate(savedInstanceState)
         captureMerchantFromIntent(intent)
         scheduleGeofenceValidation()

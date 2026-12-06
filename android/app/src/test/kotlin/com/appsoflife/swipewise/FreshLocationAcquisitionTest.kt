@@ -257,6 +257,52 @@ class FreshLocationAcquisitionTest {
         }
     }
 
+    /** Runs one 120 s acquisition whose current request answers [current] and whose updates report [updates]. */
+    private fun acquireWith(current: Location?, vararg updates: Location): AcquisitionResult {
+        val oldCurrent = FreshLocationAcquisition.requestCurrent
+        val oldUpdates = FreshLocationAcquisition.requestUpdates
+        val oldRemove = FreshLocationAcquisition.removeUpdates
+        val token = CancellationTokenSource()
+        var result: AcquisitionResult? = null
+        var callback: LocationCallback? = null
+        val looper = Shadows.shadowOf(android.os.Looper.getMainLooper())
+        try {
+            FreshLocationAcquisition.requestCurrent = { _, _, _ -> Tasks.forResult(current) }
+            FreshLocationAcquisition.requestUpdates = { _, _, cb -> callback = cb; Tasks.forResult(null) }
+            FreshLocationAcquisition.removeUpdates = { _, _ -> }
+            FreshLocationAcquisition.acquire(context, { 0L }, 120_000L, token.token) { result = it }
+            looper.idle()
+            updates.forEach { callback!!.onLocationResult(LocationResult.create(listOf(it))) }
+            looper.idleFor(8_001, TimeUnit.MILLISECONDS)
+            return result!!
+        } finally {
+            token.cancel()
+            looper.idle()
+            FreshLocationAcquisition.requestCurrent = oldCurrent
+            FreshLocationAcquisition.requestUpdates = oldUpdates
+            FreshLocationAcquisition.removeUpdates = oldRemove
+        }
+    }
+
+    @Test fun `latest support keeps the newest fix within approximate accuracy`() {
+        SystemClock.sleep(100_000L)
+        val result = acquireWith(location(2_000, accuracy = 60f), location(1_000, accuracy = 180f))
+        assertEquals(180f, result.fix!!.accuracy)
+        assertEquals(60f, result.latestSupport!!.accuracy)
+    }
+
+    @Test fun `latest support takes an out of order fix newer than any earlier support`() {
+        SystemClock.sleep(100_000L)
+        val result = acquireWith(location(1_000, accuracy = 180f), location(2_000, accuracy = 60f))
+        assertEquals(180f, result.fix!!.accuracy)
+        assertEquals(60f, result.latestSupport!!.accuracy)
+    }
+
+    @Test fun `no fix within approximate accuracy leaves no latest support`() {
+        SystemClock.sleep(100_000L)
+        assertNull(acquireWith(location(1_000, accuracy = 80f)).latestSupport)
+    }
+
     @Test fun `15 s and 120 s consumers never share a request in either order`() {
         SystemClock.sleep(100_000L)
         val oldCurrent = FreshLocationAcquisition.requestCurrent

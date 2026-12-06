@@ -10,6 +10,7 @@ import com.google.android.gms.location.GeofencingEvent
 class BoundaryGeofenceReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        WalkinLog.attach(context)
         val event = GeofencingEvent.fromIntent(intent) ?: return
         if (event.hasError()) {
             WalkinLog.w("boundary: error code=${event.errorCode}")

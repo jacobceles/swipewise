@@ -208,6 +208,16 @@ These describe how well the location and the alert rules worked, the same
 kind of data as the policy 3 details (`ar_driving` and `ar_walking` already
 name activity recognition), so `disclosureVersion` stays 2.
 
+## Arrival policy 7 accuracy buckets and privacy
+
+Reports with `arrivalPolicyVersion` 7 (1.0.38) split `fixAccuracyBucket`
+`over50` into `m50_75`, `m75_150` and `over150` metres (upper bound
+inclusive), so a 60 m indoor fix is told apart from a 400 m one. `over50`
+stays valid: 1.0.37 and older phones, and their queued attempts, still send
+it; policy 7 never does. No new fields. The same privacy holds: coarse
+accuracy ranges only, never a coordinate or a raw accuracy, so
+`disclosureVersion` stays 2.
+
 ## Daily health check and privacy
 
 Once a day, on a fixed schedule, the app sends a health check: whether the

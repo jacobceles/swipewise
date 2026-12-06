@@ -17,6 +17,7 @@
   {"name": "relative timing overflow", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 0, "elapsedMs"], "value": 3600001},
   {"name": "unknown enter lag bucket", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 0, "enterLagBucket"], "value": "s120_300"},
   {"name": "raw enter lag duration forbidden", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 0, "enterLagBucket"], "value": 42000},
+  {"name": "unknown fix accuracy bucket", "base": "valid-report.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 0, "fixAccuracyBucket"], "value": "over999"},
   {"name": "health check with attempts forbidden", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "attempts"], "value": []},
   {"name": "health check attempt offset forbidden", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "startedOffsetSeconds"], "value": 60},
   {"name": "health check enter lag forbidden", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "enterLagBucket"], "value": "s0_15"},
