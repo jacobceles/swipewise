@@ -198,6 +198,71 @@ enum DiagnosticsCoverage {
       : over300;
 }
 
+/// Extra Places requests a search spent splitting crowded categories; the
+/// budget is six.
+enum DiagnosticsRefinement {
+  none('none'),
+  r2('r2'),
+  r4('r4'),
+  r6Exhausted('r6_exhausted');
+
+  const DiagnosticsRefinement(this.wireValue);
+  final String wireValue;
+
+  static DiagnosticsRefinement of(int requests) => requests <= 0
+      ? none
+      : requests <= 2
+      ? r2
+      : requests <= 4
+      ? r4
+      : r6Exhausted;
+}
+
+/// What bounded the registered area, in this precedence.
+enum DiagnosticsCoverageLimiter {
+  partialError('partial_error'),
+  merchantCap('merchant_cap'),
+  placesCap('places_cap'),
+  none('none');
+
+  const DiagnosticsCoverageLimiter(this.wireValue);
+  final String wireValue;
+
+  static DiagnosticsCoverageLimiter of({
+    required bool partial,
+    required bool merchantCapped,
+    required bool placesCapped,
+  }) => partial
+      ? partialError
+      : merchantCapped
+      ? merchantCap
+      : placesCapped
+      ? placesCap
+      : none;
+}
+
+/// How many store areas a registration set up; never the count.
+enum DiagnosticsFenceCount {
+  zero('zero'),
+  c1_10('c1_10'),
+  c11_30('c11_30'),
+  c31_49('c31_49'),
+  c50Capped('c50_capped');
+
+  const DiagnosticsFenceCount(this.wireValue);
+  final String wireValue;
+
+  static DiagnosticsFenceCount of(int count) => count <= 0
+      ? zero
+      : count <= 10
+      ? c1_10
+      : count <= 30
+      ? c11_30
+      : count <= 49
+      ? c31_49
+      : c50Capped;
+}
+
 /// How [LocationService.getOneShot] got its fix; never the fix or its age.
 enum DiagnosticsRegistrationFix {
   fresh('fresh'),

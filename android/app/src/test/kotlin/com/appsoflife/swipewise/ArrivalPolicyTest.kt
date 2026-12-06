@@ -588,4 +588,31 @@ class ArrivalPolicyTest {
         assertEquals(null, coarse.motionReject)
         assertEquals(null, coarse.stopProof)
     }
+
+    @Test
+    fun `stale moving fix after ENTER earns one motion recheck, never more`() {
+        val now = baseNanos
+        val s = 1_000_000_000L
+        val entry = now - 30 * s
+        fun eval(ageSeconds: Long, recheck: Boolean = false) = ArrivalPolicy.evaluate(
+            fix(elapsedNanos = now - ageSeconds * s, speedMps = 4f), null, fence, null, recheck,
+            nowElapsedNanos = now, entryReceiptNanos = entry)
+
+        val initial = eval(20)
+        assertEquals("stale_moving_fix", initial.reason)
+        assertEquals(ArrivalVerdict.RECHECK, initial.verdict)
+        assertEquals(true, initial.motionRecheck)
+        assertEquals(DiagnosticsReport.MotionRejectReason.SPEED, initial.motionReject)
+        // Taken before the ENTER: nothing shows the user arrived.
+        assertEquals(ArrivalVerdict.REJECT, eval(40).verdict)
+        assertEquals("stale_moving_fix", eval(40).reason)
+        // Older than any in-fence fix may be.
+        val ancient = ArrivalPolicy.evaluate(fix(elapsedNanos = now - 130 * s, speedMps = 4f), null, fence, null,
+            false, nowElapsedNanos = now, entryReceiptNanos = now - 140 * s)
+        assertEquals(ArrivalVerdict.REJECT, ancient.verdict)
+        assertEquals(false, ancient.motionRecheck)
+        // The recheck itself never arms another.
+        assertEquals(ArrivalVerdict.REJECT, eval(20, recheck = true).verdict)
+        assertEquals(false, eval(20, recheck = true).motionRecheck)
+    }
 }

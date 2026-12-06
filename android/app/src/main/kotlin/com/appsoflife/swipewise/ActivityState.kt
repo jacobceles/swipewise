@@ -85,7 +85,7 @@ object ActivityState {
         // STILL holds until a newer transition replaces it (set() clears the pair).
         return walk > boundary && still > walk && still <= now &&
             fix.elapsedRealtimeNanos > still && ArrivalPolicy.isFresh(fix, now) &&
-            fix.speedMps != null && fix.speedMps <= ArrivalPolicy.STATIONARY_SPEED_CEILING_MPS
+            (fix.speedMps == null || fix.speedMps <= ArrivalPolicy.STATIONARY_SPEED_CEILING_MPS)
     }
 
     fun lastEventElapsedRealtimeNanos(context: Context): Long {

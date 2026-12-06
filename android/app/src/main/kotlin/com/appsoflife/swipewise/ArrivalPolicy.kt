@@ -161,10 +161,6 @@ object ArrivalPolicy {
         if (distance > maxReach) {
             return decision(ArrivalVerdict.REJECT, DwellOutcome.OUTSIDE_FENCE, "outside_fence", distance, maxReach)
         }
-        if (currentFix.speedMps != null && currentFix.speedMps > MOVING_SPEED_MPS && ageNanos > MAX_FIX_AGE_NANOS) {
-            return decision(ArrivalVerdict.REJECT, DwellOutcome.MOVING_RECHECK, "stale_moving_fix", distance, maxReach,
-                motionReject = DiagnosticsReport.MotionRejectReason.SPEED)
-        }
         // Sparse fences evaluate an in-reach fix up to MAX_IN_FENCE_FIX_AGE_NANOS old as if
         // fresh: the provider can return the 30-60 s old entry fix while the user is
         // stationary in the store. Dense fences, anything older, and (except next-door
@@ -172,6 +168,13 @@ object ArrivalPolicy {
         // alert needs a sample taken after the user was seen entering. With the 15 s sparse
         // wait the ENTER fix can be at most 15 s old, so its age alone proves nothing.
         val predatesEntry = !isNextDoor && currentFix.elapsedRealtimeNanos <= entryReceiptNanos
+        if (currentFix.speedMps != null && currentFix.speedMps > MOVING_SPEED_MPS && ageNanos > MAX_FIX_AGE_NANOS) {
+            // Motion seen after ENTER earns the one recheck owed to motion; the recheck never another.
+            val recheck = !isRecheck && !predatesEntry && ageNanos <= MAX_IN_FENCE_FIX_AGE_NANOS
+            return decision(if (recheck) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT, DwellOutcome.MOVING_RECHECK,
+                "stale_moving_fix", distance, maxReach, motionRecheck = recheck,
+                motionReject = DiagnosticsReport.MotionRejectReason.SPEED)
+        }
         if (predatesEntry || ageNanos > MAX_FIX_AGE_NANOS && (dense || ageNanos > MAX_IN_FENCE_FIX_AGE_NANOS)) {
             val driving = activity != null && activity.type == DetectedActivity.IN_VEHICLE &&
                 activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&

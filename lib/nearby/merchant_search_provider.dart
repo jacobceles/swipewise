@@ -36,6 +36,7 @@ class NearbySearchResult {
     required this.coveredM,
     this.partial = false,
     this.arrivalContext = const [],
+    this.refinementRequests,
   });
 
   final List<NearbyMerchant> merchants;
@@ -48,6 +49,10 @@ class NearbySearchResult {
 
   /// Footprint evidence is independent of the merchant occurrence kept by dedup.
   final List<ArrivalContextEvidence> arrivalContext;
+
+  /// Extra Places requests spent splitting saturated type sets; only a live
+  /// Places search sets it (diagnostics only).
+  final int? refinementRequests;
 }
 
 class ArrivalContextEvidence {

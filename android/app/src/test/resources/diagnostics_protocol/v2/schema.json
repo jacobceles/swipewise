@@ -164,6 +164,99 @@
             "retry",
             "failed"
           ]
+        },
+        "registrationSummary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "partial",
+            "deferredDriving",
+            "failed",
+            "boundaryExits",
+            "vehicleExits"
+          ],
+          "properties": {
+            "ok": {
+              "enum": [
+                "none",
+                "c1_2",
+                "c3_5",
+                "c6_15",
+                "over15"
+              ]
+            },
+            "partial": {
+              "enum": [
+                "none",
+                "c1_2",
+                "c3_5",
+                "c6_15",
+                "over15"
+              ]
+            },
+            "deferredDriving": {
+              "enum": [
+                "none",
+                "c1_2",
+                "c3_5",
+                "c6_15",
+                "over15"
+              ]
+            },
+            "failed": {
+              "enum": [
+                "none",
+                "c1_2",
+                "c3_5",
+                "c6_15",
+                "over15"
+              ]
+            },
+            "boundaryExits": {
+              "enum": [
+                "none",
+                "c1_2",
+                "c3_5",
+                "c6_15",
+                "over15"
+              ]
+            },
+            "vehicleExits": {
+              "enum": [
+                "none",
+                "c1_2",
+                "c3_5",
+                "c6_15",
+                "over15"
+              ]
+            }
+          }
+        },
+        "refinementUsed": {
+          "enum": [
+            "none",
+            "r2",
+            "r4",
+            "r6_exhausted"
+          ]
+        },
+        "coverageLimiter": {
+          "enum": [
+            "partial_error",
+            "merchant_cap",
+            "places_cap",
+            "none"
+          ]
+        },
+        "fenceCountBucket": {
+          "enum": [
+            "zero",
+            "c1_10",
+            "c11_30",
+            "c31_49",
+            "c50_capped"
+          ]
         }
       }
     },
@@ -326,6 +419,54 @@
             "m15_35",
             "m35_60",
             "over60"
+          ]
+        },
+        "activityState": {
+          "enum": [
+            "still",
+            "walking",
+            "in_vehicle",
+            "unknown"
+          ]
+        },
+        "activityAgeBucket": {
+          "enum": [
+            "s0_60",
+            "m1_5",
+            "m5_30",
+            "m30_120",
+            "over120m",
+            "unknown"
+          ]
+        },
+        "fixSpeedBucket": {
+          "enum": [
+            "missing",
+            "mps0_0_5",
+            "mps0_5_2",
+            "over2"
+          ]
+        },
+        "sameVisitRule": {
+          "enum": [
+            "stale_confirmation",
+            "spent_candidate",
+            "not_newer_than_anchor",
+            "other_candidate_pending",
+            "unstable_candidate",
+            "uncertain_near_anchor",
+            "same_visit",
+            "recheck_candidate",
+            "first_candidate_armed"
+          ]
+        },
+        "displacementBucket": {
+          "enum": [
+            "m0_10",
+            "m10_20",
+            "m20_35",
+            "m35_75",
+            "over75"
           ]
         }
       }

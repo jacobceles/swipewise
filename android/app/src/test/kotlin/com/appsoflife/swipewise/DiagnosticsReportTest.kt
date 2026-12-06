@@ -200,6 +200,124 @@ class DiagnosticsReportTest {
             DiagnosticsReport.RegistrationHealth.fromStored(health.registrationHealth!!.json().toString()))
     }
 
+    @Test fun `typed arrival policy 4 details match frozen fixture`() {
+        val cap = DiagnosticsReport.Capabilities(
+            A.ENABLED, A.ENABLED, DiagnosticsReport.LocationPermission.BACKGROUND_PRECISE, A.ENABLED,
+            A.ENABLED, A.DISABLED, A.DISABLED, A.ENABLED,
+        )
+        val decision = DiagnosticsReport.Stage.DECISION
+        val one = DiagnosticsReport.CandidateCount.ONE
+        val m0 = DiagnosticsReport.NearestStore.M0_15
+        val still = DiagnosticsReport.ActivityKind.STILL
+        val slow = DiagnosticsReport.FixSpeed.MPS0_0_5
+        val twoSample = DiagnosticsReport.StopProof.TWO_SAMPLE
+        val dense = DiagnosticsReport.Attempt(
+            "00000000-0000-4000-8000-000000000032", 900, DiagnosticsReport.Context.DENSE, 60,
+            DiagnosticsReport.VerificationMode.FRESH_REQUIRED, DiagnosticsReport.EntryQuality.COMPATIBLE, cap,
+            DiagnosticsReport.Outcome.SUPPRESSED_SAME_VISIT, DiagnosticsReport.Notification.NOT_ATTEMPTED, false, listOf(
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0, fixAge = DiagnosticsReport.FixAge.S0_15,
+                    fixAccuracy = DiagnosticsReport.FixAccuracy.M0_25, enterLag = DiagnosticsReport.EnterLag.S0_15),
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.ARM, 0, scheduledDelayMs = 60000, outcome = DiagnosticsReport.Outcome.ARMED),
+                DiagnosticsReport.Event(decision, 62000, DiagnosticsReport.Check.INITIAL,
+                    outcome = DiagnosticsReport.Outcome.RECHECK_SCHEDULED,
+                    motionReject = DiagnosticsReport.MotionRejectReason.STABILITY_FAILED,
+                    nearestStore = DiagnosticsReport.NearestStore.M15_35, activity = DiagnosticsReport.ActivityKind.WALKING,
+                    activityAge = DiagnosticsReport.ActivityAge.M1_5, fixSpeed = DiagnosticsReport.FixSpeed.MPS0_5_2),
+                DiagnosticsReport.Event(decision, 93000, DiagnosticsReport.Check.RECHECK,
+                    outcome = DiagnosticsReport.Outcome.SUPPRESSED_SAME_VISIT, stopProof = twoSample, candidateCount = one,
+                    candidatesTruncated = false, nearestStore = m0, activity = still,
+                    activityAge = DiagnosticsReport.ActivityAge.S0_60, fixSpeed = slow,
+                    sameVisitRule = DiagnosticsReport.SameVisitRule.FIRST_CANDIDATE_ARMED,
+                    displacement = DiagnosticsReport.Displacement.M0_10),
+            ),
+        )
+        val nextDoor = dense.copy(
+            attemptId = "00000000-0000-4000-8000-000000000033", startedOffsetSeconds = 600,
+            context = DiagnosticsReport.Context.BASELINE, effectiveDwellSeconds = 30,
+            verificationMode = DiagnosticsReport.VerificationMode.BALANCED,
+            events = listOf(
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.NEXT_DOOR, 0),
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.ARM, 0, scheduledDelayMs = 30000, outcome = DiagnosticsReport.Outcome.ARMED),
+                DiagnosticsReport.Event(decision, 31000, DiagnosticsReport.Check.NEXT_DOOR,
+                    outcome = DiagnosticsReport.Outcome.RECHECK_SCHEDULED, stopProof = DiagnosticsReport.StopProof.LIVE_DWELL,
+                    candidateCount = one, candidatesTruncated = false, nearestStore = m0,
+                    activity = DiagnosticsReport.ActivityKind.UNKNOWN, activityAge = DiagnosticsReport.ActivityAge.UNKNOWN,
+                    fixSpeed = DiagnosticsReport.FixSpeed.MISSING, sameVisitRule = DiagnosticsReport.SameVisitRule.RECHECK_CANDIDATE,
+                    displacement = DiagnosticsReport.Displacement.M35_75),
+                DiagnosticsReport.Event(decision, 92000, DiagnosticsReport.Check.RECHECK,
+                    outcome = DiagnosticsReport.Outcome.SUPPRESSED_SAME_VISIT, stopProof = twoSample, candidateCount = one,
+                    candidatesTruncated = false, nearestStore = m0, activity = still,
+                    activityAge = DiagnosticsReport.ActivityAge.M30_120, fixSpeed = slow,
+                    sameVisitRule = DiagnosticsReport.SameVisitRule.UNSTABLE_CANDIDATE,
+                    displacement = DiagnosticsReport.Displacement.M10_20),
+            ),
+        )
+        val initial = DiagnosticsReport.Check.INITIAL
+        val fallback = dense.copy(
+            attemptId = "00000000-0000-4000-8000-000000000034", startedOffsetSeconds = 0,
+            context = DiagnosticsReport.Context.BASELINE, effectiveDwellSeconds = 15,
+            verificationMode = DiagnosticsReport.VerificationMode.BALANCED,
+            outcome = DiagnosticsReport.Outcome.APPROXIMATE, notification = DiagnosticsReport.Notification.SUBMITTED,
+            events = listOf(
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0, fixAge = DiagnosticsReport.FixAge.S0_15,
+                    fixAccuracy = DiagnosticsReport.FixAccuracy.M0_25, enterLag = DiagnosticsReport.EnterLag.S15_30),
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.ARM, 0, scheduledDelayMs = 15000, outcome = DiagnosticsReport.Outcome.ARMED),
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.ACQUISITION_RESULT, 24000, initial, acquisitionMs = 8000,
+                    fixAge = DiagnosticsReport.FixAge.OVER120, fixAccuracy = DiagnosticsReport.FixAccuracy.M0_25,
+                    acquisitionCompletion = DiagnosticsReport.AcquisitionCompletion.TIMEOUT),
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.FALLBACK, 24000, initial),
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.NOTIFICATION_SUBMISSION, 24000, initial,
+                    outcome = DiagnosticsReport.Outcome.NOTIFICATION_SUBMITTED),
+                DiagnosticsReport.Event(decision, 24000, initial, outcome = DiagnosticsReport.Outcome.APPROXIMATE,
+                    candidateCount = DiagnosticsReport.CandidateCount.TWO_TO_FOUR, candidatesTruncated = false,
+                    nearestStore = DiagnosticsReport.NearestStore.M35_60, activity = DiagnosticsReport.ActivityKind.IN_VEHICLE,
+                    activityAge = DiagnosticsReport.ActivityAge.OVER120M, fixSpeed = DiagnosticsReport.FixSpeed.OVER2),
+            ),
+        )
+        val health = DiagnosticsReport.Health(DiagnosticsController.Discovery.AVAILABLE,
+            DiagnosticsController.Registration.REGISTERED, DiagnosticsController.Cache.MISS, 3, 0, 0, false,
+            DiagnosticsReport.RegistrationHealth(DiagnosticsReport.RegistrationTrigger.VEHICLE_EXIT,
+                DiagnosticsReport.RegistrationOutcome.OK_SEARCH, DiagnosticsReport.Coverage.M75_150,
+                DiagnosticsReport.RegistrationFix.FRESH, DiagnosticsReport.Refinement.R4,
+                DiagnosticsReport.CoverageLimiter.PLACES_CAP, DiagnosticsReport.FenceCount.C31_49),
+            DiagnosticsReport.RegistrationSummary(ok = 2, partial = 0, deferredDriving = 4, failed = 0,
+                boundaryExits = 9, vehicleExits = 16))
+        val content = DiagnosticsReport.Content(2, 48, 4, DiagnosticsReport.Manufacturer.SAMSUNG, 35, cap, health,
+            listOf(dense, nextDoor, fallback))
+        val bytes = DiagnosticsReport.serialize("00000000-0000-4000-8000-000000000031",
+            "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA", content)
+        assertEquals(canonical(fixture("valid-report-policy4.json")), canonical(JSONObject(String(bytes, Charsets.UTF_8))))
+        // Stored rows round-trip every detail.
+        for (attempt in listOf(dense, nextDoor, fallback)) {
+            assertEquals(attempt, DiagnosticsReport.attemptFromStored(attempt.json(), attempt.attemptId, attempt.startedOffsetSeconds))
+        }
+        assertEquals(health.registrationHealth,
+            DiagnosticsReport.RegistrationHealth.fromStored(health.registrationHealth!!.json().toString()))
+    }
+
+    @Test fun `arrival policy 4 buckets follow their boundaries`() {
+        val minute = 60_000L
+        assertEquals(listOf(DiagnosticsReport.ActivityAge.S0_60, DiagnosticsReport.ActivityAge.S0_60, DiagnosticsReport.ActivityAge.M1_5,
+            DiagnosticsReport.ActivityAge.M1_5, DiagnosticsReport.ActivityAge.M5_30, DiagnosticsReport.ActivityAge.M5_30,
+            DiagnosticsReport.ActivityAge.M30_120, DiagnosticsReport.ActivityAge.M30_120, DiagnosticsReport.ActivityAge.OVER120M),
+            listOf(0L, minute, minute + 1, 5 * minute, 5 * minute + 1, 30 * minute, 30 * minute + 1, 120 * minute, 120 * minute + 1)
+                .map { DiagnosticsReport.ActivityAge.of(it * 1_000_000L) })
+        assertEquals(listOf(DiagnosticsReport.FixSpeed.MISSING, DiagnosticsReport.FixSpeed.MPS0_0_5, DiagnosticsReport.FixSpeed.MPS0_0_5,
+            DiagnosticsReport.FixSpeed.MPS0_5_2, DiagnosticsReport.FixSpeed.MPS0_5_2, DiagnosticsReport.FixSpeed.OVER2),
+            listOf(null, 0f, 0.5f, 0.51f, 2f, 2.01f).map { DiagnosticsReport.FixSpeed.of(it) })
+        assertEquals(listOf(DiagnosticsReport.Displacement.M0_10, DiagnosticsReport.Displacement.M0_10, DiagnosticsReport.Displacement.M10_20,
+            DiagnosticsReport.Displacement.M10_20, DiagnosticsReport.Displacement.M20_35, DiagnosticsReport.Displacement.M20_35,
+            DiagnosticsReport.Displacement.M35_75, DiagnosticsReport.Displacement.M35_75, DiagnosticsReport.Displacement.OVER75),
+            listOf(0.0, 10.0, 10.01, 20.0, 20.01, 35.0, 35.01, 75.0, 75.01).map { DiagnosticsReport.Displacement.of(it) })
+        assertEquals(listOf("none", "c1_2", "c1_2", "c3_5", "c3_5", "c6_15", "c6_15", "over15"),
+            listOf(0, 1, 2, 3, 5, 6, 15, 16).map {
+                DiagnosticsReport.RegistrationSummary(it, 0, 0, 0, 0, 0).json().getString("ok")
+            })
+        // Every visit rule has a wire name; a first candidate is named apart from the same visit.
+        assertEquals(HoldRule.entries.map { it.name } + listOf("RECHECK_CANDIDATE", "FIRST_CANDIDATE_ARMED"),
+            DiagnosticsReport.SameVisitRule.entries.map { it.name })
+    }
+
     @Test fun `distance and candidate buckets follow their boundaries`() {
         assertEquals(listOf(DiagnosticsReport.NearestStore.M0_15, DiagnosticsReport.NearestStore.M0_15, DiagnosticsReport.NearestStore.M15_35, DiagnosticsReport.NearestStore.M15_35, DiagnosticsReport.NearestStore.M35_60, DiagnosticsReport.NearestStore.M35_60, DiagnosticsReport.NearestStore.OVER60),
             listOf(0.0, 15.0, 15.01, 35.0, 35.01, 60.0, 60.01).map { DiagnosticsReport.NearestStore.of(it) })

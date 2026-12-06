@@ -89,10 +89,11 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
                     "nanos=${event.elapsedRealTimeNanos} pending_reregister=${PendingReregister.isPending(context)}",
             )
         }
+        if (sawVehicleExit) DiagnosticsController.count(context, DiagnosticsController.RegistrationCount.VEHICLE_EXIT)
 
         if (pendingReregisterNeeded) {
             val reason = PendingReregister.reason(context)
-            val bypassCooldown = sawVehicleExit || reason in setOf("driving", "post_drive", "os_recovery")
+            val bypassCooldown = sawVehicleExit || reason in PendingReregister.BYPASS_REASONS
             val now = SystemClock.elapsedRealtime()
             // A bypass still waits 60 s since the last run: highway vehicle EXITs flap.
             val due = if (bypassCooldown) {
@@ -101,7 +102,8 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
                 FootReregister.remaining(context, now) == 0L && now >= PendingReregister.due(context, now)
             }
             if (currentActivity != DetectedActivity.IN_VEHICLE && due) {
-                if (bypassCooldown) PendingReregister.resetBackoff(context)
+                // A failed retry's settle keeps backing off; only a new drive starts over.
+                if (sawVehicleExit) PendingReregister.resetBackoff(context)
                 FootReregister.mark(context, now)
                 PendingReregister.defer(context, FootReregister.COOLDOWN_MS)
                 ReregisterScheduler.enqueue(context, if (sawVehicleExit) DiagnosticsReport.RegistrationTrigger.VEHICLE_EXIT else DiagnosticsReport.RegistrationTrigger.AR_SETTLE)
@@ -118,8 +120,9 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
         val fenceId = visit.fenceId ?: return
         val meta = GeofenceMetadataStore(context).read(fenceId) ?: return
         if (DwellAlarms.isArmed(context, fenceId)) return
-        DwellAlarms.arm(context, fenceId, DwellCheckReceiver.confirmationSeconds(meta), nextDoor = true)
-        WalkinLog.w("visit: still after walking -> next-door check $fenceId in ${meta.dwellSeconds}s")
+        val seconds = DwellCheckReceiver.confirmationSeconds(meta)
+        DwellAlarms.arm(context, fenceId, seconds, nextDoor = true)
+        WalkinLog.w("visit: still after walking -> next-door check $fenceId in ${seconds}s")
     }
 
     companion object {

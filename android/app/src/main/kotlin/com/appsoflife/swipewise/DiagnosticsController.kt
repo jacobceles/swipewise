@@ -277,6 +277,7 @@ internal class DiagnosticsController internal constructor(
         db.delete("health_events", null, null)
         db.delete("attempts", null, null)
         db.delete("attempt_counts", null, null)
+        db.delete("registration_counters", null, null)
         db.delete("outbox", if (keepOneShot) "one_shot=0" else null, null)
         db.execSQL("DELETE FROM receipts WHERE sent=0 AND report_id NOT IN (SELECT report_id FROM outbox)")
     }
@@ -693,6 +694,7 @@ internal class DiagnosticsController internal constructor(
         pruneAttempts(db, now)
         db.delete("health_events", "captured_at < ? OR captured_at > ?",
             arrayOf((now - RETENTION_MS).toString(), now.toString()))
+        pruneCounters(db, now)
         pruneOutbox(db, now)
         pruneReceipts(db, now)
         if (receiptCount(db) >= DiagnosticsDatabase.MAX_RECEIPTS) return null
@@ -745,8 +747,24 @@ internal class DiagnosticsController internal constructor(
                 listOf(c.getString(0), c.getString(1), c.getString(2)) to (c.getInt(3) != 0)
             }
         }
+        val counters = mutableMapOf<String, Int>()
+        db.rawQuery(
+            "SELECT kind, COUNT(*), MIN(captured_at) FROM registration_counters " +
+                "WHERE generation=? AND captured_at>=? AND captured_at<=? GROUP BY kind",
+            window,
+        ).use { c ->
+            while (c.moveToNext()) {
+                counters[c.getString(0)] = c.getInt(1)
+                earliest = minOf(earliest, c.getLong(2))
+            }
+        }
+        val summary = if (counters.isEmpty()) null else DiagnosticsReport.RegistrationSummary(
+            counters[RegistrationCount.OK.wire] ?: 0, counters[RegistrationCount.PARTIAL.wire] ?: 0,
+            counters[RegistrationCount.DEFERRED_DRIVING.wire] ?: 0, counters[RegistrationCount.FAILED.wire] ?: 0,
+            counters[RegistrationCount.BOUNDARY_EXIT.wire] ?: 0, counters[RegistrationCount.VEHICLE_EXIT.wire] ?: 0,
+        )
 
-        if (rows.isEmpty() && health == null && feedback == null && !countedIncomplete &&
+        if (rows.isEmpty() && health == null && summary == null && feedback == null && !countedIncomplete &&
             countedDrops == 0 && countedDroppedEvents == 0
         ) return null
 
@@ -778,6 +796,7 @@ internal class DiagnosticsController internal constructor(
                     countedIncomplete || countedDrops > 0 || droppedEvents > 0 || health?.second == true ||
                         selected.any { it.attempt.incomplete } || included < rows.size,
                     registrationHealth,
+                    summary,
                 ),
                 selected.map { it.attempt },
                 feedback?.copy(attemptId = linked),
@@ -795,6 +814,7 @@ internal class DiagnosticsController internal constructor(
         rows.take(included).forEach { db.delete("attempts", "id=?", arrayOf(it.id.toString())) }
         db.delete("health_events", "generation=?", arrayOf(generation))
         db.delete("attempt_counts", "generation=?", arrayOf(generation))
+        db.delete("registration_counters", "generation=?", arrayOf(generation))
         return insertReport(db, auth, now, minOf(now, earliest) + RETENTION_MS, content,
             reportId = reportId, capability = capability)
     }
@@ -1025,6 +1045,7 @@ internal class DiagnosticsController internal constructor(
     ) {
         enqueueObservation(DropKind.HEALTH) { db, generation ->
             val now = clock.wall()
+            registrationHealth?.outcome?.let { insertCount(db, generation, countOf(it)) }
             db.delete("health_events", "captured_at < ? OR captured_at > ?", arrayOf((now - RETENTION_MS).toString(), now.toString()))
             if (!contentHasRoom(db, 256)) {
                 noteDrop(generation, DropKind.HEALTH)
@@ -1054,6 +1075,7 @@ internal class DiagnosticsController internal constructor(
     fun observeRegistration(registrationHealth: DiagnosticsReport.RegistrationHealth) {
         enqueueObservation(DropKind.HEALTH) { db, generation ->
             val now = clock.wall()
+            registrationHealth.outcome?.let { insertCount(db, generation, countOf(it)) }
             db.delete("health_events", "captured_at < ? OR captured_at > ?", arrayOf((now - RETENTION_MS).toString(), now.toString()))
             val detail = registrationHealth.json().toString()
             val updated = db.update("health_events", ContentValues().apply { put("registration_detail", detail) },
@@ -1071,7 +1093,47 @@ internal class DiagnosticsController internal constructor(
         }
     }
 
+    /** Registration events summarised on the next alert report (health.registrationSummary). */
+    enum class RegistrationCount {
+        OK, PARTIAL, DEFERRED_DRIVING, FAILED, BOUNDARY_EXIT, VEHICLE_EXIT;
+        val wire: String get() = name.lowercase(java.util.Locale.ROOT)
+    }
+
+    private fun countOf(outcome: DiagnosticsReport.RegistrationOutcome) = when (outcome) {
+        DiagnosticsReport.RegistrationOutcome.OK_CACHE, DiagnosticsReport.RegistrationOutcome.OK_SEARCH -> RegistrationCount.OK
+        DiagnosticsReport.RegistrationOutcome.PARTIAL -> RegistrationCount.PARTIAL
+        DiagnosticsReport.RegistrationOutcome.DEFERRED_DRIVING -> RegistrationCount.DEFERRED_DRIVING
+        DiagnosticsReport.RegistrationOutcome.FAILED_LOCATION, DiagnosticsReport.RegistrationOutcome.FAILED_PLACES,
+        DiagnosticsReport.RegistrationOutcome.FAILED_GMS, DiagnosticsReport.RegistrationOutcome.FAILED_OTHER -> RegistrationCount.FAILED
+    }
+
+    /**
+     * Counts one registration event. Like every observation it is dropped while
+     * [mayRecord] is false, and kept only for the current generation.
+     */
+    fun countRegistration(kind: RegistrationCount) {
+        enqueueObservation(DropKind.NONE) { db, generation -> insertCount(db, generation, kind) }
+    }
+
+    private fun pruneCounters(db: SQLiteDatabase, now: Long) {
+        db.delete("registration_counters", "captured_at < ? OR captured_at > ?",
+            arrayOf((now - RETENTION_MS).toString(), now.toString()))
+    }
+
+    private fun insertCount(db: SQLiteDatabase, generation: Long, kind: RegistrationCount) {
+        val now = clock.wall()
+        pruneCounters(db, now)
+        val counted = db.rawQuery("SELECT COUNT(*) FROM registration_counters WHERE generation=? AND kind=?",
+            arrayOf(generation.toString(), kind.wire)).use { it.moveToFirst(); it.getInt(0) }
+        // The report's top bucket starts at 16, so more rows would change nothing.
+        if (counted >= MAX_COUNTED) return
+        db.insertOrThrow("registration_counters", null, ContentValues().apply {
+            put("generation", generation); put("captured_at", now); put("kind", kind.wire)
+        })
+    }
+
     companion object {
+        private const val MAX_COUNTED = 16
         private const val RETENTION_MS = 48L * 60 * 60 * 1000
         private const val COUNT_ROW_MS = 60L * 60 * 1000
         private const val MAX_ATTEMPT_BYTES = 1_800_000
@@ -1097,6 +1159,15 @@ internal class DiagnosticsController internal constructor(
             AND ((o.one_shot=1 AND o.one_shot_disclosure=?) OR
                  (o.one_shot=0 AND o.generation=? AND CAST(? AS INTEGER)=1))"""
         @Volatile private var instance: DiagnosticsController? = null
+
+        /** One-line hook for receivers: counts [kind] and never throws. */
+        fun count(context: Context, kind: RegistrationCount) {
+            try {
+                get(context).countRegistration(kind)
+            } catch (_: Exception) {
+                // Diagnostics never affect the caller.
+            }
+        }
 
         fun get(context: Context): DiagnosticsController = instance ?: synchronized(this) {
             instance ?: DiagnosticsController(

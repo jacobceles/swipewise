@@ -154,6 +154,9 @@ void main() {
     required String outcome,
     String? coverage,
     String fix = 'fresh',
+    String? refinement,
+    String? limiter,
+    String? fences,
   }) => {
     'discovery': discovery,
     'registration': registration,
@@ -163,6 +166,9 @@ void main() {
     'registrationOutcome': outcome,
     'coverageBucket': ?coverage,
     'registrationFix': fix,
+    'refinementUsed': ?refinement,
+    'coverageLimiter': ?limiter,
+    'fenceCountBucket': ?fences,
   };
   // Arrival health goes only to the consent-gated native recorder.
   void expectNoCrashlytics() {
@@ -262,6 +268,9 @@ void main() {
           'miss',
           outcome: 'ok_search',
           coverage: 'over300',
+          refinement: 'none',
+          limiter: 'none',
+          fences: 'c1_10',
         ),
       );
       expectNoCrashlytics();
@@ -334,6 +343,8 @@ void main() {
           'hit',
           outcome: 'ok_cache',
           coverage: 'over300',
+          limiter: 'none',
+          fences: 'c1_10',
         ),
       );
       expectNoCrashlytics();
@@ -433,6 +444,9 @@ void main() {
             'miss',
             outcome: 'ok_search',
             coverage: 'over300',
+            refinement: 'none',
+            limiter: 'none',
+            fences: 'c1_10',
           ),
         );
         expectNoCrashlytics();
@@ -510,7 +524,9 @@ void main() {
           'registered',
           'expired',
           outcome: 'partial',
-          coverage: 'm0_75',
+          // A stale fallback covers nothing it can vouch for.
+          limiter: 'partial_error',
+          fences: 'c1_10',
         ),
       );
 
@@ -539,6 +555,9 @@ void main() {
           'miss',
           outcome: 'ok_search',
           coverage: 'over300',
+          refinement: 'none',
+          limiter: 'none',
+          fences: 'c1_10',
         ),
       );
       expectNoCrashlytics();
@@ -589,6 +608,9 @@ void main() {
           'miss',
           outcome: 'ok_search',
           coverage: 'over300',
+          refinement: 'none',
+          limiter: 'none',
+          fences: 'c1_10',
         ),
       );
     },
@@ -659,6 +681,9 @@ void main() {
               'miss',
               outcome: 'ok_search',
               coverage: 'over300',
+              refinement: 'none',
+              limiter: 'none',
+              fences: 'c1_10',
               fix: 'retry',
             ),
           );

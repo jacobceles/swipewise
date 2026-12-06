@@ -46,7 +46,7 @@ class BootReceiver : BroadcastReceiver() {
         WalkinLog.w("boot: restarting activity recognition, enqueueing re-register")
         ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.BOOT)
         ActivityState.clear(context)
-        ActivitySubscriber.start(context)
+        ActivitySubscriber.startIfAlertsOn(context)
         DwellAlarms.clearAll(context)
         PendingReregister.request(context, 0L, "boot", force = true)
         ReregisterTrigger.note(context, DiagnosticsReport.RegistrationTrigger.BOOT)

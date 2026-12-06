@@ -146,8 +146,8 @@ location nor register recommendation fences. Background paths never show permiss
 
 Exact-alarm permission controls scheduling precision, not correctness. Inexact alarms and
 WorkManager can run late. Battery exemption does not prove timely location or AR delivery.
-Activity subscriptions are reasserted on boot, permission enablement and every successful
-registration, and on app resume and worker startup while alerts are on (a registered
+Activity subscriptions are reasserted on permission enablement and every successful
+registration, and on boot, app resume and worker startup while alerts are on (a registered
 boundary); they are removed on sign-out and when alerts are turned
 off. A failed subscription gets one bounded five-second retry, not perpetual polling.
 Vendor-specific battery management on certain devices (e.g. non-standard background process
@@ -182,8 +182,10 @@ searches if needed, ranks merchants and calls native `registerSet`.
   no-ops preserve arrival attempts, and an unchanged set still applies advice and mute
   updates. New merchant fences get their metadata before the add, so an initial ENTER that
   beats the add callback still arms a dwell; dropped ids, kept-fence updates, the boundary and
-  the signatures follow only after the OS accepted the set. A failed add clears the metadata
-  when merchant fences were removed, else keeps it and clears only the signatures.
+  the signatures follow only after the OS accepted the set; a set without a boundary drops the
+  stored one. A failed add that had removed the merchant fences also removes whatever half of
+  the add succeeded and clears the metadata; with kept merchant fences it keeps their metadata
+  and clears only the signatures and the boundary.
   `GEOFENCE_NOT_AVAILABLE` forces OS registration recovery.
 - Disable/empty-wallet/logout paths invalidate in-flight work and cancel arrival advice.
   Account epochs reject older searches and callbacks finishing after those transitions; a
@@ -200,9 +202,11 @@ interrupting Flutter engines; a worker never asks WorkManager to retry: a failed
 run stays owed to the fallback alarm. Late execution remains an OS limitation.
 
 A partial or failed search, and a failed worker, retry after 5, then 15, then 60 minutes. A
-healthy registration, a boundary EXIT or a settle after a drive resets that backoff, and an
+healthy registration, a boundary EXIT or leaving a vehicle resets that backoff, and an
 earlier deadline from a newer request is kept. Leaving a vehicle (an `IN_VEHICLE` EXIT on its
-own counts) re-registers without the foot cooldown, but at most once a minute.
+own counts) re-registers without the foot cooldown, but at most once a minute. A first failed
+driving, post-drive or OS-recovery run keeps that reason, so the next settle retries it
+without the foot cooldown; a later failure waits for the backoff.
 Partial empty results retain old fences and schedule recovery; complete empty results can
 register an empty merchant set **with a current boundary**, avoiding a stranded tripwire.
 
@@ -221,23 +225,24 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    evidence before posting. Tokens, phase, account epoch, metadata
    revision, boot count and in-flight process ownership guard late callbacks and retries.
    Replayed initial intents cannot trigger a recheck early. An overdue episode is discarded.
-3. A location request has an eight-second budget. The sparse first check asks high accuracy
-   with a cached age of at most 15 s (balanced power found no new sample within the budget in
-   about a third of field checks); the policy still judges each fix by its own time (see
-   **Fix age** below), because the provider can return a cached or older fix at once. Rechecks
-   and other fresh checks ask high accuracy with zero cached age. There is no immediate
-   stale-result retry of the first request: on the field-tested phone it returned another stale
-   result within milliseconds. The one exception is a sparse first check whose fix predates
-   ENTER: it takes one fresh high-accuracy fix instead (see **Fix age**), so a precise alert can
-   still arrive at the first check: after the wait plus at most two budgets (first, then fresh).
-   Overlapping requests with identical bounds share one in-flight SDK request; cancelling
-   one consumer cannot cancel another, and the shared fix never counts as two timed samples.
-   A consumer joining an in-flight high-accuracy request (within its first eight seconds)
-   shares it but keeps its own full eight-second deadline.
+3. Every check makes one location acquisition with an eight-second budget
+   (`FreshLocationAcquisition`): a high-accuracy current-location request (2.5 s) that may
+   return a cached fix up to the check's maximum age, then live high-accuracy updates (1 s,
+   no cached age) for the rest of the budget. The first and next-door checks allow
+   120 s on sparse fences; dense checks, rechecks and checks after an uncertain EXIT allow 15 s. The first fix
+   within that age, at most 50 m accuracy and newer than the attempt's floor (the sparse first
+   check: its ENTER receipt and any uncertain EXIT) ends the acquisition; the policy still
+   judges it by its own time (see **Fix age** below). There is no second acquisition: a fix
+   that predates ENTER only makes the live updates continue, so a precise alert arrives within
+   the wait plus one budget. Acquisitions with the same maximum age share one in-flight SDK
+   request; cancelling one consumer cannot cancel another, and the shared fix never counts as
+   two timed samples. A consumer joining within the request's first eight seconds keeps its
+   own full eight-second deadline.
 4. [`ArrivalPolicy.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/ArrivalPolicy.kt)
    restores the practical MVP policy: a live dwell and usable in-fence fix need not also
-   prove STILL or a perfect pair of GPS samples. Known driving, fresh speed above 2 m/s or
-   displacement motion still defers once and rejects a moving recheck. A walking transition
+   prove STILL or a perfect pair of GPS samples. Known driving, speed above 2 m/s (on a stale
+   fix too, when it was sampled after ENTER) or displacement motion still defers once and
+   rejects a moving recheck. A walking transition
    defers the first fresh check but does not veto the second look just because STILL lagged.
 5. Missing, timed-out, stale or repeatedly coarse fixes can produce **uncertain fence advice**
    when not known to be driving. This deliberately restores the old fallback rather than
@@ -301,17 +306,21 @@ inferred visit state is retained, not a production chronological visit log.
 One verified stay should produce one alert. Only a verified same-store observation extends
 its identity; uncertain suppressions cannot slide/reassign it. Time alone does not turn a
 continuing known stay into a new arrival. A fresh fix well outside 250 m plus accuracy
-confirms departure; raw fence EXIT may just be drift.
+(at most 100 m accuracy, 120 s old and newer than the anchor sample) confirms departure; raw
+fence EXIT may just be drift.
 
-A different-advice store needs two independently timed samples, not two overlapping
-callbacks returning one cached fix. A fresh, accurate next-door sample that resolves to no
+A store that is neither an anchor store nor the same brand (independent businesses count
+even with identical card advice) needs two independently timed, stable samples, not two
+overlapping callbacks returning one cached fix: 10–150 s apart, within 20 m, and no motion
+since the first. An unstable second sample clears the candidate without spending it. A fresh, accurate next-door sample that resolves to no
 registered store is a definite rejection (the candidate is consumed), not a missing fix.
 Only such "not at this candidate" decisions spend a candidate; expiry, metadata rewrites,
 missing/timed-out fixes and permission loss end the confirmation without spending it.
 Spent candidates hold the visit for at most its own window plus linger (2 h 20 min after
 the last verified anchor observation), never until reboot.
 Candidate checks do not move the original anchor or
-extend its stay. An automatic confirmation cannot create an endless chain of further
+extend its stay. A stable return to the anchor (two stable samples, no motion since the
+earlier) unspends candidates spent before that earlier sample. An automatic confirmation cannot create an endless chain of further
 confirmations. An unidentified legacy visit has a fixed five-minute correction window:
 a timely sharp observation can adopt identities without another alert; a morning guess
 cannot retain a sliding two-hour lock over lunch. Migration clears old frequency-based

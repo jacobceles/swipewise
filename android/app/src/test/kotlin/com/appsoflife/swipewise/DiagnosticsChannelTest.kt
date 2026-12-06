@@ -77,9 +77,11 @@ class DiagnosticsChannelTest {
             "registration" to "registered", "cache" to "hit", "incomplete" to false)))
         val registration = mapOf("discovery" to "available", "registration" to "registered", "cache" to "miss",
             "incomplete" to false, "registrationTrigger" to "app", "registrationOutcome" to "ok_search",
-            "coverageBucket" to "m150_300", "registrationFix" to "last_known_under_60s")
+            "coverageBucket" to "m150_300", "registrationFix" to "last_known_under_60s", "refinementUsed" to "r6_exhausted",
+            "coverageLimiter" to "merchant_cap", "fenceCountBucket" to "c50_capped")
         assertNull(call("diagnostics.observeHealth", registration))
-        for (key in listOf("registrationTrigger", "registrationOutcome", "coverageBucket", "registrationFix")) {
+        for (key in listOf("registrationTrigger", "registrationOutcome", "coverageBucket", "registrationFix",
+            "refinementUsed", "coverageLimiter", "fenceCountBucket")) {
             assertEquals(key, "error:INVALID_ARGUMENT", call("diagnostics.observeHealth", registration + (key to "bogus")))
             assertNull(key, call("diagnostics.observeHealth", registration - key))
         }

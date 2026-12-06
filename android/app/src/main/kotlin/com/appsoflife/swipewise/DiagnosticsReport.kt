@@ -67,12 +67,87 @@ internal object DiagnosticsReport {
     enum class Coverage { M0_75, M75_150, M150_300, OVER300 }
     enum class RegistrationFix { FRESH, LAST_KNOWN_UNDER_60S, RETRY, FAILED }
 
+    // Arrival policy 4 details (v2 README): buckets and rule names, never a raw value.
+    /** The latest activity-recognition ENTER; anything else is UNKNOWN. */
+    enum class ActivityKind { STILL, WALKING, IN_VEHICLE, UNKNOWN }
+    /** How long ago that transition was; upper bounds inclusive. */
+    enum class ActivityAge {
+        S0_60, M1_5, M5_30, M30_120, OVER120M, UNKNOWN;
+        companion object {
+            fun of(ageNanos: Long): ActivityAge = when {
+                ageNanos <= 60_000_000_000L -> S0_60
+                ageNanos <= 5 * 60_000_000_000L -> M1_5
+                ageNanos <= 30 * 60_000_000_000L -> M5_30
+                ageNanos <= 120 * 60_000_000_000L -> M30_120
+                else -> OVER120M
+            }
+        }
+    }
+    /** The speed a fix reported, in m/s; upper bounds inclusive. */
+    enum class FixSpeed {
+        MISSING, MPS0_0_5, MPS0_5_2, OVER2;
+        companion object {
+            fun of(speedMps: Float?): FixSpeed = when {
+                speedMps == null -> MISSING
+                speedMps <= 0.5f -> MPS0_0_5
+                speedMps <= 2f -> MPS0_5_2
+                else -> OVER2
+            }
+        }
+    }
+    /** What held a check as the same visit: [HoldRule] names, then the two re-arming rules. */
+    enum class SameVisitRule {
+        STALE_CONFIRMATION, SPENT_CANDIDATE, NOT_NEWER_THAN_ANCHOR, OTHER_CANDIDATE_PENDING, UNSTABLE_CANDIDATE,
+        UNCERTAIN_NEAR_ANCHOR, SAME_VISIT, RECHECK_CANDIDATE, FIRST_CANDIDATE_ARMED,
+    }
+    /** Distance between the attempt's earlier fix and this one; upper bounds inclusive. */
+    enum class Displacement {
+        M0_10, M10_20, M20_35, M35_75, OVER75;
+        companion object {
+            fun of(metres: Double): Displacement = when {
+                metres <= 10.0 -> M0_10
+                metres <= 20.0 -> M10_20
+                metres <= 35.0 -> M20_35
+                metres <= 75.0 -> M35_75
+                else -> OVER75
+            }
+        }
+    }
+    enum class Refinement { NONE, R2, R4, R6_EXHAUSTED }
+    enum class CoverageLimiter { PARTIAL_ERROR, MERCHANT_CAP, PLACES_CAP, NONE }
+    enum class FenceCount { ZERO, C1_10, C11_30, C31_49, C50_CAPPED }
+
+    /** Registration events since the last report (at most 48 h), sent only as buckets. */
+    data class RegistrationSummary(
+        val ok: Int,
+        val partial: Int,
+        val deferredDriving: Int,
+        val failed: Int,
+        val boundaryExits: Int,
+        val vehicleExits: Int,
+    ) {
+        fun json(): JSONObject = JSONObject().put("ok", bucket(ok)).put("partial", bucket(partial))
+            .put("deferredDriving", bucket(deferredDriving)).put("failed", bucket(failed))
+            .put("boundaryExits", bucket(boundaryExits)).put("vehicleExits", bucket(vehicleExits))
+
+        private fun bucket(count: Int) = when {
+            count <= 0 -> "none"
+            count <= 2 -> "c1_2"
+            count <= 5 -> "c3_5"
+            count <= 15 -> "c6_15"
+            else -> "over15"
+        }
+    }
+
     /** The last store-area registration observed; alert reports only, never the daily health check. */
     data class RegistrationHealth(
         val trigger: RegistrationTrigger? = null,
         val outcome: RegistrationOutcome? = null,
         val coverage: Coverage? = null,
         val fix: RegistrationFix? = null,
+        val refinement: Refinement? = null,
+        val limiter: CoverageLimiter? = null,
+        val fenceCount: FenceCount? = null,
     ) {
         /** Wire keys; also the stored form. */
         fun json() = JSONObject().apply {
@@ -80,6 +155,9 @@ internal object DiagnosticsReport {
             outcome?.let { put("registrationOutcome", it.wire()) }
             coverage?.let { put("coverageBucket", it.wire()) }
             fix?.let { put("registrationFix", it.wire()) }
+            refinement?.let { put("refinementUsed", it.wire()) }
+            limiter?.let { put("coverageLimiter", it.wire()) }
+            fenceCount?.let { put("fenceCountBucket", it.wire()) }
         }
 
         companion object {
@@ -87,7 +165,8 @@ internal object DiagnosticsReport {
                 fun value(key: String) = if (json.has(key)) json.getString(key) else null
                 RegistrationHealth(value("registrationTrigger")?.let { enumValue(it) },
                     value("registrationOutcome")?.let { enumValue(it) }, value("coverageBucket")?.let { enumValue(it) },
-                    value("registrationFix")?.let { enumValue(it) })
+                    value("registrationFix")?.let { enumValue(it) }, value("refinementUsed")?.let { enumValue(it) },
+                    value("coverageLimiter")?.let { enumValue(it) }, value("fenceCountBucket")?.let { enumValue(it) })
             }
         }
     }
@@ -122,6 +201,7 @@ internal object DiagnosticsReport {
         val droppedEvents: Int,
         val incomplete: Boolean,
         val registrationHealth: RegistrationHealth? = null,
+        val registrationSummary: RegistrationSummary? = null,
     ) {
         init {
             require(observedAttempts in 0..65535 && droppedAttempts in 0..65535 && droppedEvents in 0..65535)
@@ -138,6 +218,7 @@ internal object DiagnosticsReport {
                 val detail = registrationHealth?.json() ?: return@apply
                 detail.keys().forEach { put(it, detail.get(it)) }
             }
+            .apply { registrationSummary?.let { put("registrationSummary", it.json()) } }
     }
 
     data class Event(
@@ -157,6 +238,11 @@ internal object DiagnosticsReport {
         val candidateCount: CandidateCount? = null,
         val candidatesTruncated: Boolean? = null,
         val nearestStore: NearestStore? = null,
+        val activity: ActivityKind? = null,
+        val activityAge: ActivityAge? = null,
+        val fixSpeed: FixSpeed? = null,
+        val sameVisitRule: SameVisitRule? = null,
+        val displacement: Displacement? = null,
     ) {
         init {
             require(elapsedMs in 0..3_600_000)
@@ -180,6 +266,11 @@ internal object DiagnosticsReport {
                 candidateCount?.let { put("candidateCount", it.wire()) }
                 candidatesTruncated?.let { put("candidatesTruncated", it) }
                 nearestStore?.let { put("nearestStoreBucket", it.wire()) }
+                activity?.let { put("activityState", it.wire()) }
+                activityAge?.let { put("activityAgeBucket", it.wire()) }
+                fixSpeed?.let { put("fixSpeedBucket", it.wire()) }
+                sameVisitRule?.let { put("sameVisitRule", it.wire()) }
+                displacement?.let { put("displacementBucket", it.wire()) }
             }
     }
 
@@ -317,6 +408,11 @@ internal object DiagnosticsReport {
                 if (event.has("candidateCount")) enumValue(event.getString("candidateCount")) else null,
                 if (event.has("candidatesTruncated")) event.getBoolean("candidatesTruncated") else null,
                 if (event.has("nearestStoreBucket")) enumValue(event.getString("nearestStoreBucket")) else null,
+                if (event.has("activityState")) enumValue(event.getString("activityState")) else null,
+                if (event.has("activityAgeBucket")) enumValue(event.getString("activityAgeBucket")) else null,
+                if (event.has("fixSpeedBucket")) enumValue(event.getString("fixSpeedBucket")) else null,
+                if (event.has("sameVisitRule")) enumValue(event.getString("sameVisitRule")) else null,
+                if (event.has("displacementBucket")) enumValue(event.getString("displacementBucket")) else null,
             )
         }
         return Attempt(

@@ -290,6 +290,49 @@ void main() {
     },
   );
 
+  test(
+    'every big-box kind widens its fence by the footprint, 25 m when dense',
+    () {
+      applyCategoriesJson(
+        File('assets/vocab/categories.json').readAsStringSync(),
+      );
+      const lookup = BestCardLookup(byCategory: {}, byBrand: {});
+      for (final type in GeofenceManager.bigBoxPlaceTypes) {
+        for (final dense in [false, true]) {
+          final fence = buildPayloadForTest(
+            merchants: [
+              NearbyMerchant(
+                id: 'synthetic_$type',
+                name: 'Synthetic $type',
+                placeType: type,
+                lat: 40,
+                lng: -100,
+                distanceMi: 0,
+              ),
+            ],
+            lookup: lookup,
+            dense: dense,
+          ).single;
+          final footprint = dense
+              ? GeofenceManager.denseBigBoxFootprintM
+              : GeofenceManager.bigBoxFootprintM;
+          final option = (fence['options'] as List).cast<Map>().single;
+          expect(
+            option['footprint_m'],
+            footprint,
+            reason: '$type dense=$dense',
+          );
+          expect(
+            fence['radius_m'],
+            GeofenceManager.defaultMerchantRadiusM + footprint,
+            reason: '$type dense=$dense',
+          );
+          expect(fence['dense'], dense);
+        }
+      }
+    },
+  );
+
   test('supermarkets get no big-box footprint; dense big-box is capped', () {
     applyCategoriesJson(
       File('assets/vocab/categories.json').readAsStringSync(),

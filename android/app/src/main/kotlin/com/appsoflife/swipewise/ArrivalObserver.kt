@@ -8,6 +8,8 @@ import android.os.SystemClock
 import androidx.core.app.NotificationManagerCompat
 import com.appsoflife.swipewise.DiagnosticsReport.AcquisitionCompletion
 import com.appsoflife.swipewise.DiagnosticsReport.Outcome
+import com.google.android.gms.location.ActivityTransition
+import com.google.android.gms.location.DetectedActivity
 
 /**
  * Diagnostics observer for the arrival pipeline. It only reads attempt state and
@@ -57,15 +59,67 @@ internal object ArrivalObserver {
         AcquisitionEnd.ERROR -> AcquisitionCompletion.API_ERROR
     }
 
-    /** Arrival policy 3 details for one decision event; each stays absent when unknown. */
+    /** Arrival policy 3 and 4 details for one decision event; each stays absent when unknown. */
     data class Detail(
         val motionReject: DiagnosticsReport.MotionRejectReason? = null,
         val stopProof: DiagnosticsReport.StopProof? = null,
-        /** Stores offered after resolution, at most [StoreResolver.MAX_OPTIONS]. */
+        /** Unmuted stores offered after resolution, at most [StoreResolver.MAX_OPTIONS]. */
         val candidates: Int? = null,
         val truncated: Boolean? = null,
         val nearest: DiagnosticsReport.NearestStore? = null,
+        val activity: DiagnosticsReport.ActivityKind? = null,
+        val activityAge: DiagnosticsReport.ActivityAge? = null,
+        val fixSpeed: DiagnosticsReport.FixSpeed? = null,
+        /** Kept only on a same-visit decision. */
+        val sameVisitRule: DiagnosticsReport.SameVisitRule? = null,
+        val displacement: DiagnosticsReport.Displacement? = null,
     )
+
+    /**
+     * What a dwell check knew when it decided: the activity, and with a [fix] (accepted
+     * or not) its nearest store and speed. Empty when nothing would be recorded.
+     */
+    fun atCheck(context: Context, fix: Location?, nowNanos: Long): Detail = try {
+        if (!recorder(context).mayRecord()) Detail() else {
+            val (activity, age) = activityOf(ActivityState.getObservation(context, nowNanos), nowNanos)
+            Detail(nearest = fix?.let { nearestStore(context, it) },
+                fixSpeed = fix?.let { DiagnosticsReport.FixSpeed.of(if (it.hasSpeed()) it.speed else null) },
+                activity = activity, activityAge = age)
+        }
+    } catch (_: Exception) {
+        Detail()
+    }
+
+    /** Only an ENTER names the activity; its age is unknown with it. */
+    internal fun activityOf(observation: ActivityObservation?, nowNanos: Long):
+        Pair<DiagnosticsReport.ActivityKind, DiagnosticsReport.ActivityAge> {
+        val kind = when {
+            observation == null || observation.transitionType != ActivityTransition.ACTIVITY_TRANSITION_ENTER ->
+                DiagnosticsReport.ActivityKind.UNKNOWN
+            observation.type == DetectedActivity.STILL -> DiagnosticsReport.ActivityKind.STILL
+            observation.type == DetectedActivity.WALKING -> DiagnosticsReport.ActivityKind.WALKING
+            observation.type == DetectedActivity.IN_VEHICLE -> DiagnosticsReport.ActivityKind.IN_VEHICLE
+            else -> DiagnosticsReport.ActivityKind.UNKNOWN
+        }
+        if (observation == null || kind == DiagnosticsReport.ActivityKind.UNKNOWN) {
+            return DiagnosticsReport.ActivityKind.UNKNOWN to DiagnosticsReport.ActivityAge.UNKNOWN
+        }
+        return kind to DiagnosticsReport.ActivityAge.of(nowNanos - observation.elapsedRealtimeNanos)
+    }
+
+    /** How far this check's fix is from the attempt's earlier one; null without a valid, different-time [prior]. */
+    internal fun displacement(prior: FixObservation?, current: FixObservation): DiagnosticsReport.Displacement? =
+        if (prior == null || ArrivalPolicy.isInvalidFix(prior) || prior.elapsedRealtimeNanos == current.elapsedRealtimeNanos) null
+        else DiagnosticsReport.Displacement.of(distanceM(prior.lat, prior.lng, current.lat, current.lng))
+
+    /** The visit rule that held a check; null when the visit lets it alert. */
+    internal fun sameVisitRule(decision: VisitDecision): DiagnosticsReport.SameVisitRule? = when (decision) {
+        VisitDecision.NewVisit -> null
+        VisitDecision.RecheckCandidate -> DiagnosticsReport.SameVisitRule.RECHECK_CANDIDATE
+        is VisitDecision.Held ->
+            if (decision.rule == HoldRule.SAME_VISIT && decision.confirmNextDoor) DiagnosticsReport.SameVisitRule.FIRST_CANDIDATE_ARMED
+            else DiagnosticsReport.SameVisitRule.valueOf(decision.rule.name)
+    }
 
     /** Bucket of the fix's distance to the edge of the nearest registered store; null when none or on error. */
     fun nearestStore(context: Context, fix: Location): DiagnosticsReport.NearestStore? = try {
@@ -153,7 +207,9 @@ internal object ArrivalObserver {
             outcome = if (live) Outcome.RECHECK_SCHEDULED else final,
             motionReject = detail.motionReject, stopProof = detail.stopProof,
             candidateCount = count, candidatesTruncated = detail.truncated.takeIf { count != null },
-            nearestStore = detail.nearest))
+            nearestStore = detail.nearest, activity = detail.activity, activityAge = detail.activityAge,
+            fixSpeed = detail.fixSpeed, sameVisitRule = detail.sameVisitRule.takeIf { outcome == DwellOutcome.SAME_VISIT },
+            displacement = detail.displacement))
         if (!live) recorder(context).finishAttempt(attempt.token, final, notification)
     }
 

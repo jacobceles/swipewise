@@ -238,6 +238,84 @@ class RecoverySchedulingTest {
         assertBackoffReset()
     }
 
+    private fun settle(type: Int) {
+        val now = SystemClock.elapsedRealtimeNanos()
+        ActivityTransitionReceiver().handleTransitions(context, listOf(com.google.android.gms.location.ActivityTransitionEvent(
+            type, com.google.android.gms.location.ActivityTransition.ACTIVITY_TRANSITION_ENTER, now - 1L)), now)
+    }
+
+    /// The worker's failure path for the run that just went out.
+    private fun workerFails() =
+        PendingReregister.retryLater(context, "worker_failed", PendingReregister.generation(context))
+
+    @Test fun `failed post-drive run is retried at the next settle after 60 s`() {
+        drivingWithFences()
+        val now = SystemClock.elapsedRealtimeNanos()
+        ActivityTransitionReceiver().handleTransitions(context,
+            listOf(vehicle(com.google.android.gms.location.ActivityTransition.ACTIVITY_TRANSITION_EXIT, now - 1L)), now)
+        assertEquals(1, enqueued)
+        workerFails()
+        assertEquals("post_drive", PendingReregister.reason(context))
+        SystemClock.sleep(FootReregister.BYPASS_MIN_MS)
+        settle(com.google.android.gms.location.DetectedActivity.STILL)
+        assertEquals(2, enqueued)
+    }
+
+    @Test fun `repeated failures keep backing off 5 then 15 then 60 minutes while the user flaps on foot`() {
+        drivingWithFences()
+        val now = SystemClock.elapsedRealtimeNanos()
+        ActivityTransitionReceiver().handleTransitions(context,
+            listOf(vehicle(com.google.android.gms.location.ActivityTransition.ACTIVITY_TRANSITION_EXIT, now - 1L)), now)
+        workerFails()
+        assertEquals(SystemClock.elapsedRealtime() + 5 * 60_000L, PendingReregister.due(context))
+        val walking = com.google.android.gms.location.DetectedActivity.WALKING
+        val still = com.google.android.gms.location.DetectedActivity.STILL
+        SystemClock.sleep(FootReregister.BYPASS_MIN_MS)
+        settle(still) // The first failure keeps its post-drive bypass.
+        assertEquals(2, enqueued)
+        workerFails()
+        assertEquals("worker_failed", PendingReregister.reason(context))
+        val secondDue = SystemClock.elapsedRealtime() + 15 * 60_000L
+        assertEquals(secondDue, PendingReregister.due(context))
+        // Flaps 60 s apart neither reset the backoff nor run before the due.
+        var type = walking
+        while (SystemClock.elapsedRealtime() + 60_000L < secondDue) {
+            SystemClock.sleep(60_000L)
+            settle(type)
+            type = if (type == walking) still else walking
+        }
+        assertEquals(2, enqueued)
+        SystemClock.sleep(60_000L)
+        settle(type)
+        assertEquals(3, enqueued)
+        workerFails()
+        assertEquals(SystemClock.elapsedRealtime() + 60 * 60_000L, PendingReregister.due(context))
+    }
+
+    @Test fun `boot subscribes activity recognition only while alerts are on`() {
+        org.robolectric.Shadows.shadowOf(context as android.app.Application)
+            .grantPermissions("android.permission.ACTIVITY_RECOGNITION")
+        var calls = 0
+        ActivitySubscriber.requestUpdates = { _, _, _ ->
+            calls++
+            com.google.android.gms.tasks.Tasks.forResult<Void>(null)
+        }
+        val scheduler = BootReceiver.workScheduler
+        BootReceiver.workScheduler = object : BootWorkScheduler {
+            override fun scheduleBootReregister(context: Context) {}
+        }
+        try {
+            GeofenceMetadataStore(context).clear()
+            BootReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+            assertEquals("Alerts off: no boundary is registered", 0, calls)
+            GeofenceMetadataStore(context).writeBoundary(40.50, -74.85, 1000f)
+            BootReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+            assertEquals(1, calls)
+        } finally {
+            BootReceiver.workScheduler = scheduler
+        }
+    }
+
     @Test fun `boundary EXIT resets the coverage backoff`() {
         backedOff()
         val exit = Intent().putExtra("com.google.android.location.intent.extra.transition",

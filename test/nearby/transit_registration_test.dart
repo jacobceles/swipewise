@@ -117,6 +117,9 @@ void main() {
               'registrationTrigger': 'app',
               'registrationOutcome': cached ? 'ok_cache' : 'ok_search',
               'coverageBucket': 'over300',
+              // 1000 m of a 1-mile search: the Places cap bounded it.
+              'coverageLimiter': 'places_cap',
+              'fenceCountBucket': 'c1_10',
             },
         ]);
         final options = (payload!['zones'] as List).expand(

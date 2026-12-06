@@ -143,6 +143,9 @@ void main() {
       outcome: DiagnosticsRegistrationOutcome.okSearch,
       coverage: DiagnosticsCoverage.m150_300,
       fix: DiagnosticsRegistrationFix.lastKnownUnder60s,
+      refinement: DiagnosticsRefinement.r4,
+      limiter: DiagnosticsCoverageLimiter.placesCap,
+      fences: DiagnosticsFenceCount.c11_30,
     );
     // An unknown trigger name is left out, never forwarded.
     await GeofenceChannel.diagnosticsObserveHealth(
@@ -162,6 +165,9 @@ void main() {
         'registrationOutcome': 'ok_search',
         'coverageBucket': 'm150_300',
         'registrationFix': 'last_known_under_60s',
+        'refinementUsed': 'r4',
+        'coverageLimiter': 'places_cap',
+        'fenceCountBucket': 'c11_30',
       },
       {
         'discovery': 'available',
@@ -169,6 +175,59 @@ void main() {
         'cache': 'miss',
         'incomplete': false,
       },
+    ]);
+  });
+
+  test('policy 4 registration buckets follow their boundaries', () {
+    expect([0, 2, 4, 6, 8].map(DiagnosticsRefinement.of), [
+      DiagnosticsRefinement.none,
+      DiagnosticsRefinement.r2,
+      DiagnosticsRefinement.r4,
+      DiagnosticsRefinement.r6Exhausted,
+      DiagnosticsRefinement.r6Exhausted,
+    ]);
+    expect(DiagnosticsRefinement.values.map((r) => r.wireValue), [
+      'none',
+      'r2',
+      'r4',
+      'r6_exhausted',
+    ]);
+    expect([0, 1, 10, 11, 30, 31, 49, 50].map(DiagnosticsFenceCount.of), [
+      DiagnosticsFenceCount.zero,
+      DiagnosticsFenceCount.c1_10,
+      DiagnosticsFenceCount.c1_10,
+      DiagnosticsFenceCount.c11_30,
+      DiagnosticsFenceCount.c11_30,
+      DiagnosticsFenceCount.c31_49,
+      DiagnosticsFenceCount.c31_49,
+      DiagnosticsFenceCount.c50Capped,
+    ]);
+    expect(DiagnosticsFenceCount.values.map((f) => f.wireValue), [
+      'zero',
+      'c1_10',
+      'c11_30',
+      'c31_49',
+      'c50_capped',
+    ]);
+    // Precedence: partial_error > merchant_cap > places_cap > none.
+    DiagnosticsCoverageLimiter limiter(
+      bool partial,
+      bool merchant,
+      bool places,
+    ) => DiagnosticsCoverageLimiter.of(
+      partial: partial,
+      merchantCapped: merchant,
+      placesCapped: places,
+    );
+    expect(limiter(true, true, true), DiagnosticsCoverageLimiter.partialError);
+    expect(limiter(false, true, true), DiagnosticsCoverageLimiter.merchantCap);
+    expect(limiter(false, false, true), DiagnosticsCoverageLimiter.placesCap);
+    expect(limiter(false, false, false), DiagnosticsCoverageLimiter.none);
+    expect(DiagnosticsCoverageLimiter.values.map((l) => l.wireValue), [
+      'partial_error',
+      'merchant_cap',
+      'places_cap',
+      'none',
     ]);
   });
 

@@ -108,6 +108,8 @@ object PendingReregister {
     private const val KEY_PENDING = "pending"
     private const val KEY_BACKOFF = "backoff_step"
     private val BACKOFF_MS = longArrayOf(5L * 60_000L, 15L * 60_000L, 60L * 60_000L)
+    /// Reasons whose settle skips the 5 min foot cooldown (60 s since the last run still applies).
+    val BYPASS_REASONS = setOf("driving", "post_drive", "os_recovery")
 
     fun generation(context: Context): Long = prefs(context).getLong("generation", 0L)
 
@@ -133,7 +135,9 @@ object PendingReregister {
 
     /// A partial search or a failed worker: retry at 5, then 15, then 60 min. The due
     /// replaces the placeholder of the run that just finished ([servedGeneration]); a
-    /// newer request that arrived meanwhile keeps its earlier due and reason.
+    /// newer request that arrived meanwhile keeps its earlier due and reason. The first
+    /// failure keeps a [BYPASS_REASONS] reason, so the next settle retries it; later ones
+    /// take [reason] and wait for the backoff.
     fun retryLater(context: Context, reason: String, servedGeneration: Long,
         now: Long = android.os.SystemClock.elapsedRealtime()) {
         val p = prefs(context)
@@ -145,7 +149,7 @@ object PendingReregister {
             .putLong("due", if (newer) minOf(due(context, now), now + delay) else now + delay)
             .putInt("boot", BootIdentity.getBootCount(context))
             .putInt(KEY_BACKOFF, step + 1)
-        if (!newer) edit.putString("reason", reason)
+        if (!newer && !(step == 0 && reason(context) in BYPASS_REASONS)) edit.putString("reason", reason)
         if (!owed) edit.putLong("generation", generation(context) + 1L)
         edit.commit()
         ReregisterFallbackReceiver.arm(context)

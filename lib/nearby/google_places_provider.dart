@@ -287,6 +287,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
       centerLng: coarseLng,
       coveredM: coveredM,
       partial: partial,
+      refinementRequests: extra,
       arrivalContext: [
         ArrivalContextEvidence(
           queryKey: nearbyQueryKey(rootIds, radiusMi),

@@ -409,7 +409,7 @@ class GeofenceRegistrationRecoveryTest {
         val store = GeofenceMetadataStore(context)
         assertEquals("ADD_FAILED", result.errorCode)
         assertEquals("Synthetic Card", store.read(gid)!!.primary.bestCardName)
-        assertEquals(1000f, store.readBoundary()!!.radiusM)
+        assertNull("The old boundary was removed from the OS before the failed add", store.readBoundary())
         assertNull(store.readLastHash())
         assertNull(store.readLastMerchantHash())
     }
@@ -427,7 +427,43 @@ class GeofenceRegistrationRecoveryTest {
         assertTrue(client.adds.isEmpty())
         assertEquals(1, result.value)
         assertEquals("Newer Card", GeofenceMetadataStore(context).read(gid)!!.primary.bestCardName)
+        assertNull("The OS boundary was removed and none replaced it", GeofenceMetadataStore(context).readBoundary())
     }
+
+    /// A new merchant set where only [failing] of the two adds is rejected.
+    private fun partialAddFailure(failing: String) {
+        registerInitialSet()
+        client.clearCalls()
+        val newGid = "synthetic-other-fence"
+        val result = register(zones = listOf(zone + ("geofence_id" to newGid)), boundary = boundary + ("radius_m" to 1200.0))
+        ShadowLooper.idleMainLooper()
+        assertEquals(setOf(newGid, "synthetic-boundary"), client.addedIds())
+        val adds = client.adds.toList()
+        client.clearCalls()
+        for (add in adds) {
+            if (add.request.geofences.any { it.requestId == failing }) {
+                add.completion.setException(IllegalStateException("synthetic GMS rejection"))
+            } else {
+                add.completion.setResult(null)
+            }
+        }
+        ShadowLooper.idleMainLooper()
+
+        val store = GeofenceMetadataStore(context)
+        assertEquals("ADD_FAILED", result.errorCode)
+        assertEquals("The half that succeeded is removed again", emptySet<String>(), client.activeIds())
+        assertEquals(setOf(MerchantGeofenceReceiver.ACTION, BoundaryGeofenceReceiver.ACTION),
+            client.removals.map { shadowOf(it).savedIntent.action }.toSet())
+        assertEquals(0, store.count())
+        assertNull(store.readBoundary())
+        assertNull(store.readLastHash())
+    }
+
+    @Test fun `merchant add failure with a successful boundary add leaves nothing registered`() =
+        partialAddFailure("synthetic-other-fence")
+
+    @Test fun `boundary add failure with a successful merchant add leaves nothing registered`() =
+        partialAddFailure("synthetic-boundary")
 
     @Test fun `unchanged registration still applies advice and mute updates`() {
         registerInitialSet()

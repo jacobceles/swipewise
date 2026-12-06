@@ -343,4 +343,33 @@ void main() {
       'failed',
     ]);
   });
+
+  // A run that never reached the GPS must not report the previous run's fix.
+  test('a call that stops before the GPS clears the last fix', () async {
+    final service = LocationService();
+    GeolocatorPlatform.instance = _FakeGeolocator(
+      onGetCurrent: (_) async => _pos(timestamp: DateTime.now()),
+    );
+    await service.getOneShot();
+    expect(service.lastFix, DiagnosticsRegistrationFix.fresh);
+    GeolocatorPlatform.instance = _FakeGeolocator(
+      onGetCurrent: (_) async => _pos(timestamp: DateTime.now()),
+      servicesEnabled: false,
+    );
+    await expectLater(
+      service.getOneShot(),
+      throwsA(isA<LocationServiceDisabled>()),
+    );
+    expect(service.lastFix, isNull);
+    GeolocatorPlatform.instance = _FakeGeolocator(
+      onGetCurrent: (_) async => _pos(timestamp: DateTime.now()),
+    );
+    await service.getOneShot();
+    GeolocatorPlatform.instance = _FakeGeolocator(
+      onGetCurrent: (_) async => _pos(timestamp: DateTime.now()),
+      permission: LocationPermission.deniedForever,
+    );
+    await expectLater(service.getOneShot(), throwsA(isA<LocationDenied>()));
+    expect(service.lastFix, isNull);
+  });
 }

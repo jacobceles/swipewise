@@ -12,8 +12,8 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     File(context.noBackupFilesDir, "diagnostics-v1.db").absolutePath,
     null,
-    // v1 (1.0.25–1.0.27), v2 (1.0.28), v3 (1.0.29–1.0.30) and v4 (1.0.31–1.0.32) shipped; onUpgrade migrates them.
-    5,
+    // v1 (1.0.25–1.0.27), v2 (1.0.28), v3 (1.0.29–1.0.30), v4 (1.0.31–1.0.32) and v5 (1.0.33) shipped; onUpgrade migrates them.
+    6,
     { throw SQLiteException("Diagnostics database corrupt") },
 ) {
     internal val appContext = context.applicationContext
@@ -50,6 +50,13 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
         createReceipts(db)
         createUploadOutcome(db)
         createHealthCheck(db)
+        createRegistrationCounters(db)
+    }
+
+    // One row per counted registration event (DiagnosticsController.countRegistration);
+    // generation-scoped content like health_events, deleted when packaged or revoked.
+    private fun createRegistrationCounters(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE registration_counters (id INTEGER PRIMARY KEY, generation INTEGER NOT NULL, captured_at INTEGER NOT NULL, kind TEXT NOT NULL)")
     }
 
     // When the last daily health check was acknowledged (wall-clock ms). Not consent
@@ -142,6 +149,8 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
      *
      * v4 → v5: adds health_events.registration_detail, the last registration's buckets
      * (DiagnosticsReport.RegistrationHealth wire JSON); existing rows have none.
+     *
+     * v5 → v6: adds the empty registration_counters table.
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
@@ -190,6 +199,7 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
         }
         if (oldVersion < 4) createHealthCheck(db)
         if (oldVersion < 5) db.execSQL("ALTER TABLE health_events ADD COLUMN registration_detail TEXT")
+        if (oldVersion < 6) createRegistrationCounters(db)
     }
 
     companion object {

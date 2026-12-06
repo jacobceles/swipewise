@@ -172,25 +172,31 @@ class CatalogStatusGate extends ConsumerWidget {
 void geofenceReregisterEntrypoint() {
   WidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('com.appsoflife/geofence-reregister');
-  channel.setMethodCallHandler((call) async {
-    if (call.method == 'run') {
-      final args = call.arguments as Map?;
-      DatabaseHelper.upgradeElsewhere = args?['uiAlive'] == true;
-      try {
-        // What woke the worker (a diagnostics bucket); native always names it.
-        return await _runGeofenceReregister(
-          args?['trigger'] as String? ?? 'background',
-        );
-      } catch (e) {
-        if (kDebugMode) {
-          // ignore: avoid_print
-          print('[reregister] failed: $e');
-        }
-        return false;
-      }
+  channel.setMethodCallHandler(
+    (call) => handleReregisterCall(call, _runGeofenceReregister),
+  );
+}
+
+/// The background re-registration channel: 'run' does [run] for the trigger
+/// native names; a failure answers false so the run stays owed.
+@visibleForTesting
+Future<Object?> handleReregisterCall(
+  MethodCall call,
+  Future<bool> Function(String trigger) run,
+) async {
+  if (call.method != 'run') return null;
+  final args = call.arguments as Map?;
+  DatabaseHelper.upgradeElsewhere = args?['uiAlive'] == true;
+  try {
+    // What woke the worker (a diagnostics bucket); native always names it.
+    return await run(args?['trigger'] as String? ?? 'background');
+  } catch (e) {
+    if (kDebugMode) {
+      // ignore: avoid_print
+      print('[reregister] failed: $e');
     }
-    return null;
-  });
+    return false;
+  }
 }
 
 Future<bool> _runGeofenceReregister(String trigger) async {

@@ -239,6 +239,8 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             if (boundary != null) {
                 store.writeBoundary((boundary["lat"] as Number).toDouble(),
                     (boundary["lng"] as Number).toDouble(), (boundary["radius_m"] as Number).toFloat())
+            } else {
+                store.removeBoundary()
             }
         }
 
@@ -249,10 +251,24 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             result.success(merchantGeofences.size)
         }
 
-        // Kept merchant fences are still in the OS, so their metadata stays.
+        // Kept merchant fences are still in the OS, so their metadata stays; the old boundary
+        // was removed before the add. Otherwise an add that half succeeded is undone, so
+        // the OS and the store both hold nothing.
         fun failed(code: String, message: String?) {
             ArrivalDiagnostics.record(context, ArrivalDiagnostics.Event.REGISTRATION_FAILED)
-            if (keepMerchants) store.writeHashes(null, null) else store.clear()
+            if (keepMerchants) {
+                store.writeHashes(null, null)
+                store.removeBoundary()
+            } else {
+                for (pi in listOf(merchantPendingIntent, boundaryPendingIntent)) {
+                    try {
+                        client.removeGeofences(pi)
+                    } catch (_: SecurityException) {
+                        // Best effort: without the permission the OS delivers nothing to them.
+                    }
+                }
+                store.clear()
+            }
             result.error(code, message, null)
             done()
         }

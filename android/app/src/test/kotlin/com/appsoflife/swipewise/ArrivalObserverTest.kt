@@ -6,6 +6,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.location.Location
 import android.os.SystemClock
 import com.appsoflife.swipewise.DiagnosticsReport.Outcome
+import com.google.android.gms.location.ActivityTransition
+import com.google.android.gms.location.DetectedActivity
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -351,5 +353,132 @@ class ArrivalObserverTest {
         ArrivalObserver.cancelled(context, dense, Outcome.CANCELLED_INVALIDATED)
         val modes = attempts().let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("verificationMode") } }
         assertEquals(listOf("balanced", "fresh_required"), modes)
+    }
+
+    private fun check(attempt: DwellAttempt) {
+        DwellCheckReceiver().onReceive(context, Intent(context, DwellCheckReceiver::class.java).apply {
+            action = "com.appsoflife.swipewise.DWELL_CHECK:obs"
+            putExtra("token", attempt.token)
+        })
+        location.settle()
+    }
+
+    private fun activity(type: Int, agoMillis: Long) = ActivityState.set(context, type,
+        ActivityTransition.ACTIVITY_TRANSITION_ENTER, SystemClock.elapsedRealtimeNanos() - agoMillis * 1_000_000L,
+        System.currentTimeMillis())
+
+    @Test fun `a verified decision records the activity, the fix speed and how far it moved since the first fix`() {
+        activity(DetectedActivity.STILL, 0)
+        val attempt = DwellAlarms.arm(context, "obs", 60, triggeringLocation = fix())!!
+        SystemClock.sleep(60_000L)
+        // ~15 m north of the ENTER fix, reporting 0.3 m/s.
+        location.nextFix = fix().apply { latitude = 40.000135; speed = 0.3f }
+        check(attempt)
+        val decision = decisions().single()
+        assertEquals("verified", decision.getString("outcome"))
+        assertEquals("still", decision.getString("activityState"))
+        // STILL entered when the fence was; the check ran 60 s later.
+        assertEquals("s0_60", decision.getString("activityAgeBucket"))
+        assertEquals("mps0_0_5", decision.getString("fixSpeedBucket"))
+        assertEquals("m10_20", decision.getString("displacementBucket"))
+        assertFalse(decision.has("sameVisitRule"))
+    }
+
+    @Test fun `without activity or speed the decision says unknown and missing`() {
+        arriveAndCheck()
+        val decision = decisions().single()
+        assertEquals("unknown", decision.getString("activityState"))
+        assertEquals("unknown", decision.getString("activityAgeBucket"))
+        assertEquals("missing", decision.getString("fixSpeedBucket"))
+        assertEquals("m0_10", decision.getString("displacementBucket"))
+    }
+
+    @Test fun `activity counts only ENTER transitions and ages in buckets`() {
+        val now = SystemClock.elapsedRealtimeNanos()
+        val minute = 60_000_000_000L
+        fun of(type: Int, transition: Int, ago: Long) =
+            ArrivalObserver.activityOf(ActivityObservation(type, transition, now - ago), now)
+        val enter = ActivityTransition.ACTIVITY_TRANSITION_ENTER
+        assertEquals(DiagnosticsReport.ActivityKind.UNKNOWN to DiagnosticsReport.ActivityAge.UNKNOWN,
+            ArrivalObserver.activityOf(null, now))
+        assertEquals(DiagnosticsReport.ActivityKind.UNKNOWN to DiagnosticsReport.ActivityAge.UNKNOWN,
+            of(DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_EXIT, minute))
+        assertEquals(DiagnosticsReport.ActivityKind.UNKNOWN to DiagnosticsReport.ActivityAge.UNKNOWN,
+            of(DetectedActivity.UNKNOWN, enter, minute))
+        assertEquals(DiagnosticsReport.ActivityKind.WALKING to DiagnosticsReport.ActivityAge.M1_5,
+            of(DetectedActivity.WALKING, enter, 2 * minute))
+        assertEquals(DiagnosticsReport.ActivityKind.IN_VEHICLE to DiagnosticsReport.ActivityAge.OVER120M,
+            of(DetectedActivity.IN_VEHICLE, enter, 121 * minute))
+        assertEquals(DiagnosticsReport.ActivityKind.STILL to DiagnosticsReport.ActivityAge.M5_30,
+            of(DetectedActivity.STILL, enter, 6 * minute))
+    }
+
+    @Test fun `displacement needs a valid earlier fix taken at another time`() {
+        val now = SystemClock.elapsedRealtimeNanos()
+        val current = FixObservation(40.0, -74.0, 10f, now, null)
+        val earlier = current.copy(lat = 40.0009, elapsedRealtimeNanos = now - 30_000_000_000L)
+        assertEquals(DiagnosticsReport.Displacement.OVER75, ArrivalObserver.displacement(earlier, current))
+        assertNull(ArrivalObserver.displacement(null, current))
+        assertNull(ArrivalObserver.displacement(earlier.copy(elapsedRealtimeNanos = now), current))
+        assertNull(ArrivalObserver.displacement(earlier.copy(lat = Double.NaN), current))
+    }
+
+    @Test fun `visit rules name what held the check`() {
+        assertNull(ArrivalObserver.sameVisitRule(VisitDecision.NewVisit))
+        assertEquals(DiagnosticsReport.SameVisitRule.RECHECK_CANDIDATE, ArrivalObserver.sameVisitRule(VisitDecision.RecheckCandidate))
+        assertEquals(DiagnosticsReport.SameVisitRule.FIRST_CANDIDATE_ARMED,
+            ArrivalObserver.sameVisitRule(VisitDecision.Held(HoldRule.SAME_VISIT, confirmNextDoor = true)))
+        for (rule in HoldRule.entries) {
+            assertEquals(rule.name, ArrivalObserver.sameVisitRule(VisitDecision.Held(rule))!!.name)
+        }
+    }
+
+    @Test fun `a second check in the same visit records the same visit rule`() {
+        arriveAndCheck()
+        assertEquals(1, notifications.postedMetas.size)
+        DwellAlarms.clearAll(context)
+        arriveAndCheck()
+        assertEquals(1, notifications.postedMetas.size)
+        val held = decisions().last()
+        assertEquals("suppressed_same_visit", held.getString("outcome"))
+        assertEquals("same_visit", held.getString("sameVisitRule"))
+    }
+
+    @Test fun `muted stores are not counted as candidates`() {
+        store.write(meta.copy(options = meta.options + MerchantOption("muted", "Muted", "Dining", "Card A", 3.0,
+            lat = 40.00005, lng = -74.0, muted = true)))
+        arriveAndCheck()
+        assertEquals(listOf("shop"), notifications.postedMetas.single().options.map { it.merchantId })
+        assertEquals("one", decisions().single().getString("candidateCount"))
+    }
+
+    @Test fun `a stale fix still records where it was and the activity on the no-fix decision`() {
+        activity(DetectedActivity.WALKING, 0)
+        val attempt = DwellAlarms.arm(context, "obs", 60, triggeringLocation = fix())!!
+        SystemClock.sleep(60_000L)
+        // Sampled before the ENTER: never accepted by the first check.
+        location.nextFix = fix(ageMillis = 90_000).apply { speed = 1.2f }
+        check(attempt)
+        val decision = decisions().single()
+        assertTrue(decision.getString("outcome"), decision.getString("outcome") in setOf("rejected_stale", "approximate"))
+        assertEquals("m0_15", decision.getString("nearestStoreBucket"))
+        assertEquals("mps0_5_2", decision.getString("fixSpeedBucket"))
+        assertEquals("walking", decision.getString("activityState"))
+        // The 60 s wait plus the acquisition that never accepted the fix.
+        assertEquals("m1_5", decision.getString("activityAgeBucket"))
+        assertFalse(decision.has("displacementBucket"))
+    }
+
+    @Test fun `a check without any fix records the activity but no fix detail`() {
+        activity(DetectedActivity.STILL, 0)
+        val attempt = DwellAlarms.arm(context, "obs", 60, triggeringLocation = fix())!!
+        SystemClock.sleep(60_000L)
+        location.nextFix = null
+        check(attempt)
+        val decision = decisions().single()
+        assertEquals("still", decision.getString("activityState"))
+        assertFalse(decision.has("fixSpeedBucket"))
+        assertFalse(decision.has("nearestStoreBucket"))
+        assertFalse(decision.has("displacementBucket"))
     }
 }

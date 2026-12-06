@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 2,
+  "reportId": "00000000-0000-4000-8000-000000000031",
+  "deletionCapability": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA",
+  "content": {
+    "disclosureVersion": 2,
+    "appBuild": 48,
+    "arrivalPolicyVersion": 4,
+    "manufacturer": "samsung",
+    "androidApi": 35,
+    "capabilities": {
+      "notifications": "enabled",
+      "notificationChannel": "enabled",
+      "locationPermission": "background_precise",
+      "activityPermission": "enabled",
+      "exactAlarm": "enabled",
+      "batterySaver": "disabled",
+      "backgroundRestricted": "disabled",
+      "ignoresBatteryOptimizations": "enabled"
+    },
+    "health": {
+      "discovery": "available",
+      "registration": "registered",
+      "cache": "miss",
+      "observedAttempts": 3,
+      "droppedAttempts": 0,
+      "droppedEvents": 0,
+      "incomplete": false,
+      "registrationTrigger": "vehicle_exit",
+      "registrationOutcome": "ok_search",
+      "coverageBucket": "m75_150",
+      "registrationFix": "fresh",
+      "registrationSummary": {
+        "ok": "c1_2",
+        "partial": "none",
+        "deferredDriving": "c3_5",
+        "failed": "none",
+        "boundaryExits": "c6_15",
+        "vehicleExits": "over15"
+      },
+      "refinementUsed": "r4",
+      "coverageLimiter": "places_cap",
+      "fenceCountBucket": "c31_49"
+    },
+    "attempts": [
+      {
+        "attemptId": "00000000-0000-4000-8000-000000000032",
+        "startedOffsetSeconds": 900,
+        "context": "dense",
+        "effectiveDwellSeconds": 60,
+        "verificationMode": "fresh_required",
+        "entryQuality": "compatible",
+        "capabilities": {
+          "notifications": "enabled",
+          "notificationChannel": "enabled",
+          "locationPermission": "background_precise",
+          "activityPermission": "enabled",
+          "exactAlarm": "enabled",
+          "batterySaver": "disabled",
+          "backgroundRestricted": "disabled",
+          "ignoresBatteryOptimizations": "enabled"
+        },
+        "outcome": "suppressed_same_visit",
+        "notification": "not_attempted",
+        "incomplete": false,
+        "events": [
+          {
+            "seq": 0,
+            "stage": "enter",
+            "elapsedMs": 0,
+            "fixAgeBucket": "s0_15",
+            "fixAccuracyBucket": "m0_25",
+            "enterLagBucket": "s0_15"
+          },
+          {
+            "seq": 1,
+            "stage": "arm",
+            "elapsedMs": 0,
+            "scheduledDelayMs": 60000,
+            "outcome": "armed"
+          },
+          {
+            "seq": 2,
+            "stage": "decision",
+            "elapsedMs": 62000,
+            "check": "initial",
+            "outcome": "recheck_scheduled",
+            "motionRejectReason": "stability_failed",
+            "nearestStoreBucket": "m15_35",
+            "activityState": "walking",
+            "activityAgeBucket": "m1_5",
+            "fixSpeedBucket": "mps0_5_2"
+          },
+          {
+            "seq": 3,
+            "stage": "decision",
+            "elapsedMs": 93000,
+            "check": "recheck",
+            "outcome": "suppressed_same_visit",
+            "stopProof": "two_sample",
+            "candidateCount": "one",
+            "candidatesTruncated": false,
+            "nearestStoreBucket": "m0_15",
+            "activityState": "still",
+            "activityAgeBucket": "s0_60",
+            "fixSpeedBucket": "mps0_0_5",
+            "sameVisitRule": "first_candidate_armed",
+            "displacementBucket": "m0_10"
+          }
+        ]
+      },
+      {
+        "attemptId": "00000000-0000-4000-8000-000000000033",
+        "startedOffsetSeconds": 600,
+        "context": "baseline",
+        "effectiveDwellSeconds": 30,
+        "verificationMode": "balanced",
+        "entryQuality": "compatible",
+        "capabilities": {
+          "notifications": "enabled",
+          "notificationChannel": "enabled",
+          "locationPermission": "background_precise",
+          "activityPermission": "enabled",
+          "exactAlarm": "enabled",
+          "batterySaver": "disabled",
+          "backgroundRestricted": "disabled",
+          "ignoresBatteryOptimizations": "enabled"
+        },
+        "outcome": "suppressed_same_visit",
+        "notification": "not_attempted",
+        "incomplete": false,
+        "events": [
+          {
+            "seq": 0,
+            "stage": "next_door",
+            "elapsedMs": 0
+          },
+          {
+            "seq": 1,
+            "stage": "arm",
+            "elapsedMs": 0,
+            "scheduledDelayMs": 30000,
+            "outcome": "armed"
+          },
+          {
+            "seq": 2,
+            "stage": "decision",
+            "elapsedMs": 31000,
+            "check": "next_door",
+            "outcome": "recheck_scheduled",
+            "stopProof": "live_dwell",
+            "candidateCount": "one",
+            "candidatesTruncated": false,
+            "nearestStoreBucket": "m0_15",
+            "activityState": "unknown",
+            "activityAgeBucket": "unknown",
+            "fixSpeedBucket": "missing",
+            "sameVisitRule": "recheck_candidate",
+            "displacementBucket": "m35_75"
+          },
+          {
+            "seq": 3,
+            "stage": "decision",
+            "elapsedMs": 92000,
+            "check": "recheck",
+            "outcome": "suppressed_same_visit",
+            "stopProof": "two_sample",
+            "candidateCount": "one",
+            "candidatesTruncated": false,
+            "nearestStoreBucket": "m0_15",
+            "activityState": "still",
+            "activityAgeBucket": "m30_120",
+            "fixSpeedBucket": "mps0_0_5",
+            "sameVisitRule": "unstable_candidate",
+            "displacementBucket": "m10_20"
+          }
+        ]
+      },
+      {
+        "attemptId": "00000000-0000-4000-8000-000000000034",
+        "startedOffsetSeconds": 0,
+        "context": "baseline",
+        "effectiveDwellSeconds": 15,
+        "verificationMode": "balanced",
+        "entryQuality": "compatible",
+        "capabilities": {
+          "notifications": "enabled",
+          "notificationChannel": "enabled",
+          "locationPermission": "background_precise",
+          "activityPermission": "enabled",
+          "exactAlarm": "enabled",
+          "batterySaver": "disabled",
+          "backgroundRestricted": "disabled",
+          "ignoresBatteryOptimizations": "enabled"
+        },
+        "outcome": "approximate",
+        "notification": "submitted",
+        "incomplete": false,
+        "events": [
+          {
+            "seq": 0,
+            "stage": "enter",
+            "elapsedMs": 0,
+            "fixAgeBucket": "s0_15",
+            "fixAccuracyBucket": "m0_25",
+            "enterLagBucket": "s15_30"
+          },
+          {
+            "seq": 1,
+            "stage": "arm",
+            "elapsedMs": 0,
+            "scheduledDelayMs": 15000,
+            "outcome": "armed"
+          },
+          {
+            "seq": 2,
+            "stage": "acquisition_result",
+            "elapsedMs": 24000,
+            "check": "initial",
+            "acquisitionMs": 8000,
+            "fixAgeBucket": "over120",
+            "fixAccuracyBucket": "m0_25",
+            "acquisitionCompletion": "timeout"
+          },
+          {
+            "seq": 3,
+            "stage": "fallback",
+            "elapsedMs": 24000,
+            "check": "initial"
+          },
+          {
+            "seq": 4,
+            "stage": "notification_submission",
+            "elapsedMs": 24000,
+            "check": "initial",
+            "outcome": "notification_submitted"
+          },
+          {
+            "seq": 5,
+            "stage": "decision",
+            "elapsedMs": 24000,
+            "check": "initial",
+            "outcome": "approximate",
+            "candidateCount": "two_to_four",
+            "candidatesTruncated": false,
+            "nearestStoreBucket": "m35_60",
+            "activityState": "in_vehicle",
+            "activityAgeBucket": "over120m",
+            "fixSpeedBucket": "over2"
+          }
+        ]
+      }
+    ]
+  }
+}

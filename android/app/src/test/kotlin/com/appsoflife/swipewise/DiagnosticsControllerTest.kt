@@ -660,6 +660,82 @@ class DiagnosticsControllerTest {
         assertEquals(0, count("health_events"))
     }
 
+    @Test fun `registration counters ride the next alert report, reset when packaged and expire after 48 h`() {
+        val clock = FakeClaimClock()
+        controller = DiagnosticsController(database, origin, writer, clock)
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        val start = clock.now
+        repeat(3) { controller.countRegistration(DiagnosticsController.RegistrationCount.BOUNDARY_EXIT) }
+        controller.countRegistration(DiagnosticsController.RegistrationCount.VEHICLE_EXIT)
+        drain()
+        clock.now += 10 * 60 * 60 * 1000L
+        // A window that only has counters is still packaged, and its first counter sets the expiry.
+        var id = requireNotNull(freeze())
+        var summary = frozenContent(id).getJSONObject("health").getJSONObject("registrationSummary")
+        assertEquals(mapOf("ok" to "none", "partial" to "none", "deferredDriving" to "none", "failed" to "none",
+            "boundaryExits" to "c3_5", "vehicleExits" to "c1_2"), summary.keys().asSequence().associateWith { summary.getString(it) })
+        database.readableDatabase.rawQuery("SELECT expires_at FROM outbox WHERE report_id=?", arrayOf(id)).use {
+            assertTrue(it.moveToFirst())
+            assertEquals(start + 48L * 60 * 60 * 1000, it.getLong(0))
+        }
+        assertEquals(0, count("registration_counters"))
+        assertNull(freeze())
+
+        // Registration outcomes count themselves; a driving deferral counts as deferred.
+        fun registered(outcome: DiagnosticsReport.RegistrationOutcome) = controller.observeHealth(
+            DiagnosticsController.Discovery.AVAILABLE, DiagnosticsController.Registration.REGISTERED,
+            DiagnosticsController.Cache.MISS, false,
+            DiagnosticsReport.RegistrationHealth(DiagnosticsReport.RegistrationTrigger.APP, outcome))
+        registered(DiagnosticsReport.RegistrationOutcome.OK_CACHE)
+        registered(DiagnosticsReport.RegistrationOutcome.OK_SEARCH)
+        registered(DiagnosticsReport.RegistrationOutcome.PARTIAL)
+        registered(DiagnosticsReport.RegistrationOutcome.FAILED_PLACES)
+        controller.observeRegistration(DiagnosticsReport.RegistrationHealth(DiagnosticsReport.RegistrationTrigger.PERIODIC,
+            DiagnosticsReport.RegistrationOutcome.DEFERRED_DRIVING))
+        // A health summary without registration facts counts nothing.
+        observe()
+        drain()
+        summary = frozenContent(freeze()!!).getJSONObject("health").getJSONObject("registrationSummary")
+        assertEquals(listOf("c1_2", "c1_2", "c1_2", "c1_2", "none", "none"),
+            listOf("ok", "partial", "deferredDriving", "failed", "boundaryExits", "vehicleExits").map { summary.getString(it) })
+        assertEquals("c1_2", summary.getString("ok"))
+
+        // Older than 48 h: pruned. The bucket saturates, so rows stop at 16 per kind.
+        controller.countRegistration(DiagnosticsController.RegistrationCount.BOUNDARY_EXIT)
+        drain()
+        clock.now += 48L * 60 * 60 * 1000 + 1
+        repeat(20) { controller.countRegistration(DiagnosticsController.RegistrationCount.VEHICLE_EXIT) }
+        drain()
+        assertEquals(16, count("registration_counters"))
+        summary = frozenContent(freeze()!!).getJSONObject("health").getJSONObject("registrationSummary")
+        assertEquals("none", summary.getString("boundaryExits"))
+        assertEquals("over15", summary.getString("vehicleExits"))
+
+        // An alert report without counters has no summary.
+        observe()
+        drain()
+        assertFalse(frozenContent(freeze()!!).getJSONObject("health").has("registrationSummary"))
+
+        // Sign-out clears them, and nothing is counted while collection is off.
+        controller.countRegistration(DiagnosticsController.RegistrationCount.BOUNDARY_EXIT)
+        drain()
+        assertEquals(1, count("registration_counters"))
+        controller.revokeForSignOut()
+        assertEquals(0, count("registration_counters"))
+        assertFalse(controller.mayRecord())
+        controller.countRegistration(DiagnosticsController.RegistrationCount.BOUNDARY_EXIT)
+        drain()
+        assertEquals(0, count("registration_counters"))
+    }
+
+    @Test fun `registration counters are not kept with sharing off`() {
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        controller.setSharing(false)
+        controller.countRegistration(DiagnosticsController.RegistrationCount.VEHICLE_EXIT)
+        drain()
+        assertEquals(0, count("registration_counters"))
+    }
+
     @Test fun `legacy inspection rows stay capped at 500 and never make a report alone`() {
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         repeat(501) { controller.observeLegacy(ArrivalDiagnostics.Event.BOOT) }

@@ -174,7 +174,8 @@ class ArrivalScenarioTest {
     @Test fun `post-drive recheck accepts a 40 m fix`() {
         val attempt = enter(fix(speed = 6f))
         fire(attempt, fix(speed = 0f))
-        fire(recheckOf(), fix(accuracy = 40f, northM = 5.0))
+        // Same spot as a stationary first check: only the accuracy is under test.
+        fire(recheckOf(), fix(accuracy = 40f))
         assertFalse(notifications.postedMetas.single().approximate)
     }
 
@@ -216,6 +217,26 @@ class ArrivalScenarioTest {
         assertFalse(notifications.postedMetas.single().approximate)
     }
 
+    @Test fun `walking then STILL after motion proves the stop with a fix that has no speed`() {
+        RecentMotionStore.observe(context, fix(speed = 5f).observation())
+        SystemClock.sleep(1_000L)
+        activity(DetectedActivity.WALKING)
+        SystemClock.sleep(1_000L)
+        activity(DetectedActivity.STILL)
+        val attempt = enter(null)
+        fire(attempt, fix())
+        assertFalse(notifications.postedMetas.single().approximate)
+    }
+
+    @Test fun `stale fast fix after ENTER arms a recheck that posts once stationary`() {
+        store.write(store.read(sparse)!!.copy(dwellSeconds = 60))
+        val attempt = enter(null)
+        fire(attempt, fix(ageMs = 20_000, speed = 4f))
+        assertTrue(notifications.postedMetas.isEmpty())
+        fire(recheckOf(), fix(speed = 0f))
+        assertFalse(notifications.postedMetas.single().approximate)
+    }
+
     // --- Dense: STILL, null speed, timing ---
 
     @Test fun `walking past a dense storefront never alerts`() {
@@ -239,7 +260,8 @@ class ArrivalScenarioTest {
         activity(DetectedActivity.WALKING)
         fire(attempt, fix(northM = 20.0))
         assertTrue(notifications.postedMetas.isEmpty())
-        fire(recheckOf(dense), fix(speed = 1.3f, northM = 60.0))
+        // No speed reading: the walk away alone must stop it.
+        fire(recheckOf(dense), fix(northM = 60.0))
         assertTrue(notifications.postedMetas.isEmpty())
     }
 

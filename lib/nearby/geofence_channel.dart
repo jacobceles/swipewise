@@ -78,6 +78,9 @@ class GeofenceChannel {
     DiagnosticsRegistrationOutcome? outcome,
     DiagnosticsCoverage? coverage,
     DiagnosticsRegistrationFix? fix,
+    DiagnosticsRefinement? refinement,
+    DiagnosticsCoverageLimiter? limiter,
+    DiagnosticsFenceCount? fences,
   }) => _channel.invokeMethod<void>('diagnostics.observeHealth', {
     'discovery': discovery.wireValue,
     'registration': registration.name,
@@ -88,6 +91,9 @@ class GeofenceChannel {
     'registrationOutcome': ?outcome?.wireValue,
     'coverageBucket': ?coverage?.wireValue,
     'registrationFix': ?fix?.wireValue,
+    'refinementUsed': ?refinement?.wireValue,
+    'coverageLimiter': ?limiter?.wireValue,
+    'fenceCountBucket': ?fences?.wireValue,
   });
 
   /// Each `zone` describes one registered geofence. The `options` list is the

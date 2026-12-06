@@ -186,6 +186,11 @@ class GeofenceMetadataStore(private val context: Context) {
         prefs.edit().putString(KEY_BOUNDARY, o.toString()).apply()
     }
 
+    /// The OS holds no boundary fence: alerts-on checks must not see one.
+    fun removeBoundary() {
+        prefs.edit().remove(KEY_BOUNDARY).apply()
+    }
+
     fun readBoundary(): FenceGeometry? {
         val raw = prefs.getString(KEY_BOUNDARY, null) ?: return null
         return try {

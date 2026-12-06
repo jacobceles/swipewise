@@ -21,6 +21,10 @@ SUPPORTED = {
 # Arrival policy 3 additions (v2 README): optional, so older builds' reports stay valid.
 EVENT_DETAILS = ("motionRejectReason", "stopProof", "candidateCount", "candidatesTruncated", "nearestStoreBucket")
 HEALTH_DETAILS = ("registrationTrigger", "registrationOutcome", "coverageBucket", "registrationFix")
+# Arrival policy 4 additions (1.0.34), optional on the same terms.
+EVENT_DETAILS_4 = ("activityState", "activityAgeBucket", "fixSpeedBucket", "sameVisitRule", "displacementBucket")
+HEALTH_DETAILS_4 = ("registrationSummary", "refinementUsed", "coverageLimiter", "fenceCountBucket")
+SUMMARY_KEYS = ("ok", "partial", "deferredDriving", "failed", "boundaryExits", "vehicleExits")
 
 
 def load(name, protocol=PROTOCOL):
@@ -357,6 +361,7 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
     def test_valid_bodies_and_v1_bodies_stay_v1(self):
         validate_body((PROTOCOL_V2 / "valid-health-check.json").read_bytes(), "reportRequest", SCHEMA_V2)
         validate_body((PROTOCOL_V2 / "valid-report-details.json").read_bytes(), "reportRequest", SCHEMA_V2)
+        validate_body((PROTOCOL_V2 / "valid-report-policy4.json").read_bytes(), "reportRequest", SCHEMA_V2)
         for name in ("valid-report.json", "valid-feedback-only.json"):
             with self.subTest(name=name):
                 validate_body((PROTOCOL_V2 / name).read_bytes(), "reportRequest", SCHEMA_V2)
@@ -426,6 +431,10 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
             del mutant["event"]["properties"][field]
         for field in HEALTH_DETAILS:
             del mutant["health"]["properties"][field]
+        for field in EVENT_DETAILS_4:
+            del mutant["event"]["properties"][field]
+        for field in HEALTH_DETAILS_4:
+            del mutant["health"]["properties"][field]
         mutant["reportRequest"]["properties"]["schemaVersion"] = {"const": 1}
         for added in ("healthCheckContent", "healthCheckRequest", "request"):
             del mutant[added]
@@ -459,6 +468,48 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         for field in HEALTH_DETAILS:
             self.assertEqual({"enum"}, set(defs["health"]["properties"][field]))
             self.assertNotIn(field, defs["health"]["required"])
+
+    def test_arrival_policy_4_details_are_optional_closed_enums(self):
+        value = load("valid-report-policy4.json", PROTOCOL_V2)
+        self.body(value)
+        self.assertEqual(4, value["content"]["arrivalPolicyVersion"])
+        events = [e for a in value["content"]["attempts"] for e in a["events"]]
+        health = value["content"]["health"]
+        # The fixture uses every new field, and each one may be left out (1.0.32/1.0.33 send none).
+        self.assertEqual(set(EVENT_DETAILS_4), {k for e in events for k in e} & set(EVENT_DETAILS_4))
+        self.assertEqual(set(HEALTH_DETAILS_4), set(health) & set(HEALTH_DETAILS_4))
+        # sameVisitRule appears on both outcomes it is allowed on.
+        self.assertEqual({"suppressed_same_visit", "recheck_scheduled"},
+                         {e["outcome"] for e in events if "sameVisitRule" in e})
+        for field in HEALTH_DETAILS_4:
+            with self.subTest(field=field):
+                trimmed = copy.deepcopy(value)
+                del trimmed["content"]["health"][field]
+                self.body(trimmed)
+        for field in EVENT_DETAILS_4:
+            with self.subTest(field=field):
+                trimmed = copy.deepcopy(value)
+                for attempt in trimmed["content"]["attempts"]:
+                    for event in attempt["events"]:
+                        event.pop(field, None)
+                self.body(trimmed)
+        defs = SCHEMA_V2["$defs"]
+        for field in EVENT_DETAILS_4:
+            self.assertEqual({"enum"}, set(defs["event"]["properties"][field]))
+            self.assertNotIn(field, defs["event"]["required"])
+        for field in HEALTH_DETAILS_4:
+            self.assertNotIn(field, defs["health"]["required"])
+        # The summary is closed, complete when present, and buckets only.
+        summary = defs["health"]["properties"]["registrationSummary"]
+        self.assertEqual(set(SUMMARY_KEYS), set(summary["properties"]))
+        self.assertEqual(set(SUMMARY_KEYS), set(summary["required"]))
+        for key in SUMMARY_KEYS:
+            self.assertEqual({"enum": ["none", "c1_2", "c3_5", "c6_15", "over15"]}, summary["properties"][key])
+        for field in ("refinementUsed", "coverageLimiter", "fenceCountBucket"):
+            self.assertEqual({"enum"}, set(defs["health"]["properties"][field]))
+        # Never on the daily health check.
+        for field in HEALTH_DETAILS_4:
+            self.assertNotIn(field, defs["healthCheckContent"]["properties"])
 
     def test_health_check_is_a_closed_branch_without_a_capability(self):
         defs = SCHEMA_V2["$defs"]

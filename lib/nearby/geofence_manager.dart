@@ -249,7 +249,8 @@ class GeofenceManager {
       // tile cache keeps older results for 7 days.
       merchants = merchants.where((m) => m.walkinEligible).toList();
       final clusters = _clusterMerchants(merchants, _haversineMeters);
-      final cappedClusters = clusters.length > merchantCap
+      final merchantCapped = clusters.length > merchantCap;
+      final cappedClusters = merchantCapped
           ? clusters.sublist(0, merchantCap)
           : clusters;
       // Abroad, rank with FX fees (travel mode), as the Advisor does. The
@@ -292,7 +293,7 @@ class GeofenceManager {
         centerLat: fix.lat,
         centerLng: fix.lng,
         coveredM: coveredAtBoundary,
-        capped: clusters.length > merchantCap ? cappedClusters : null,
+        capped: merchantCapped ? cappedClusters : null,
       );
       // Only a partial or failed search is worth repeating. Small coverage
       // is the real density of the area: the boundary EXIT re-registers when
@@ -333,7 +334,26 @@ class GeofenceManager {
             : source == 'cache'
             ? DiagnosticsRegistrationOutcome.okCache
             : DiagnosticsRegistrationOutcome.okSearch,
-        coverage: DiagnosticsCoverage.of(coveredAtBoundary),
+        // A partial or failed search vouches for no coverage.
+        coverage: needsRefresh || area.coveredM <= 0
+            ? null
+            : DiagnosticsCoverage.of(
+                _coverageM(
+                  centerLat: fix.lat,
+                  centerLng: fix.lng,
+                  coveredM: coveredAtBoundary,
+                  capped: merchantCapped ? cappedClusters : null,
+                ),
+              ),
+        refinement: source == 'search' && area.refinementRequests != null
+            ? DiagnosticsRefinement.of(area.refinementRequests!)
+            : null,
+        limiter: DiagnosticsCoverageLimiter.of(
+          partial: needsRefresh,
+          merchantCapped: merchantCapped,
+          placesCapped: area.coveredM < _searchRadiusM(radiusMi),
+        ),
+        fences: DiagnosticsFenceCount.of(count),
       );
       return true; // Failures are retried; degraded coverage has its own deadline.
     } catch (e, st) {
@@ -402,6 +422,9 @@ class GeofenceManager {
     required String trigger,
     required DiagnosticsRegistrationOutcome outcome,
     DiagnosticsCoverage? coverage,
+    DiagnosticsRefinement? refinement,
+    DiagnosticsCoverageLimiter? limiter,
+    DiagnosticsFenceCount? fences,
   }) async {
     try {
       if (keptLastFences) {
@@ -440,6 +463,9 @@ class GeofenceManager {
         outcome: outcome,
         coverage: coverage,
         fix: location.lastFix,
+        refinement: refinement,
+        limiter: limiter,
+        fences: fences,
       );
     } catch (e) {
       Log.w('geofence', 'health observe failed (non-fatal): ${e.runtimeType}');
@@ -493,23 +519,12 @@ class GeofenceManager {
     required double coveredM,
     required List<_MerchantCluster>? capped,
   }) {
-    var radiusM = coveredM;
-    if (capped != null && capped.isNotEmpty) {
-      final last = capped.last.primary;
-      radiusM = math.min(
-        radiusM,
-        _haversineMeters(centerLat, centerLng, last.lat, last.lng) -
-            _haversineMeters(
-              centerLat,
-              centerLng,
-              _boundaryCoord(centerLat),
-              _boundaryCoord(centerLng),
-            ),
-      );
-    }
-    final radius = radiusM
-        .clamp(boundaryMinM.toDouble(), boundaryMaxM.toDouble())
-        .round();
+    final radius = _coverageM(
+      centerLat: centerLat,
+      centerLng: centerLng,
+      coveredM: coveredM,
+      capped: capped,
+    ).clamp(boundaryMinM.toDouble(), boundaryMaxM.toDouble()).round();
     // Privacy: the boundary center is the user's position when geofences
     // were registered, and native code persists it (`GeofenceMetadataStore`,
     // SharedPreferences). Round it to ~11 m before storing; the error is
@@ -522,6 +537,33 @@ class GeofenceManager {
       'radius_m': radius,
     };
   }
+
+  /// How far the registered area reaches from the boundary centre: the
+  /// searched coverage, cut to the farthest kept group when [capped] dropped
+  /// some. Unclamped; the boundary clamps it.
+  double _coverageM({
+    required double centerLat,
+    required double centerLng,
+    required double coveredM,
+    required List<_MerchantCluster>? capped,
+  }) {
+    if (capped == null || capped.isEmpty) return coveredM;
+    final last = capped.last.primary;
+    return math.min(
+      coveredM,
+      _haversineMeters(centerLat, centerLng, last.lat, last.lng) -
+          _haversineMeters(
+            centerLat,
+            centerLng,
+            _boundaryCoord(centerLat),
+            _boundaryCoord(centerLng),
+          ),
+    );
+  }
+
+  /// The radius a Places search asks for (GooglePlacesProvider caps it at 50 km).
+  static double _searchRadiusM(int radiusMi) =>
+      (radiusMi * 1609.34).clamp(0, 50000).toDouble();
 
   /// The one rounding of the boundary centre (4 decimals, ~11 m), so every
   /// coverage calculation measures from the centre native registers.

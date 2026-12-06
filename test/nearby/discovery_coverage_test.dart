@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:swipewise/api/database_helper.dart';
 import 'package:swipewise/api/data_repository.dart';
+import 'package:swipewise/nearby/diagnostics_state.dart';
 import 'package:swipewise/nearby/geofence_manager.dart';
 import 'package:swipewise/nearby/location_service.dart';
 import 'package:swipewise/nearby/google_places_provider.dart';
@@ -262,6 +263,9 @@ void main() {
         );
         expect(result.coveredM, dense ? lessThan(300) : greaterThan(1000));
         expect(result.partial, isFalse);
+        // Every call past the one base batch split a saturated type set.
+        expect(result.refinementRequests, calls - 1);
+        expect(result.refinementRequests, dense ? greaterThan(0) : 0);
       },
     );
   }
@@ -331,6 +335,10 @@ void main() {
         isTrue,
       );
       expect(maxRefineInFlight, 2);
+      expect(
+        result.refinementRequests,
+        GooglePlacesProvider.maxRefinementRequests,
+      );
       expect(result.partial, isFalse);
       expect(result.coveredM, lessThan(300));
     },
@@ -411,6 +419,9 @@ void main() {
     'partial-empty',
     'complete-empty',
     'capped',
+    'capped-dense',
+    'partial-covered',
+    'uncovered',
   ]) {
     test('$kind registration preserves explicit recovery contract', () async {
       await db.insert('users', {'id': 'u', 'identifier': 'User'});
@@ -424,6 +435,7 @@ void main() {
       if (kind == 'capped') location.lat = 40.00049;
       final search = _AreaSearch(kind);
       final registrations = <Map<Object?, Object?>>[];
+      final health = <Map<Object?, Object?>>[];
       var refreshes = 0;
       const channel = MethodChannel('com.appsoflife/geofence');
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -440,6 +452,9 @@ void main() {
               final args = call.arguments as Map<Object?, Object?>;
               registrations.add(args);
               return (args['zones'] as List).length;
+            }
+            if (call.method == 'diagnostics.observeHealth') {
+              health.add(call.arguments as Map<Object?, Object?>);
             }
             return null;
           });
@@ -467,11 +482,66 @@ void main() {
         expect(registrations.single['recovery_generation'], 11);
         // Only a partial or failed search asks for a refresh: small honest
         // coverage in a dense area is not a reason to search again (no loop).
-        expect(refreshes, kind == 'partial' ? 1 : 0);
-        expect(registrations.single['needs_refresh'], kind == 'partial');
+        final partial = kind == 'partial' || kind == 'partial-covered';
+        expect(refreshes, partial ? 1 : 0);
+        expect(registrations.single['needs_refresh'], partial);
         if (kind == 'complete-empty') {
           expect(registrations.single['zones'], isEmpty);
         }
+      }
+      // What bounded the area, in the alert report's health (v2 README).
+      final observed = health.first;
+      // Not a Places search: no refinement to report.
+      expect(observed.containsKey('refinementUsed'), isFalse);
+      switch (kind) {
+        case 'dense':
+          expect(observed['coverageLimiter'], 'places_cap');
+          expect(observed['coverageBucket'], 'm0_75');
+          expect(observed['fenceCountBucket'], 'c1_10');
+        case 'partial' || 'partial-covered':
+          // A partial search vouches for no coverage, whatever it claims.
+          expect(observed['coverageLimiter'], 'partial_error');
+          expect(observed.containsKey('coverageBucket'), isFalse);
+          expect(observed['fenceCountBucket'], 'c1_10');
+        case 'partial-empty':
+          expect(observed['registrationOutcome'], 'partial');
+          expect(observed.containsKey('coverageLimiter'), isFalse);
+          expect(observed.containsKey('coverageBucket'), isFalse);
+          expect(observed.containsKey('fenceCountBucket'), isFalse);
+        case 'uncovered':
+          // A complete search that covered nothing has no coverage to bucket.
+          expect(observed['coverageLimiter'], 'places_cap');
+          expect(observed.containsKey('coverageBucket'), isFalse);
+        case 'complete-empty':
+          expect(observed['coverageLimiter'], 'places_cap');
+          expect(observed['fenceCountBucket'], 'zero');
+        case 'capped' || 'capped-dense':
+          expect(observed['coverageLimiter'], 'merchant_cap');
+          expect(observed['fenceCountBucket'], 'c50_capped');
+          final zones = registrations.single['zones'] as List;
+          final boundary = registrations.single['boundary'] as Map;
+          final shift = distanceMeters(
+            location.lat,
+            -100,
+            boundary['lat'] as double,
+            boundary['lng'] as double,
+          );
+          final farthest = zones
+              .map(
+                (z) => distanceMeters(
+                  location.lat,
+                  -100,
+                  (z as Map)['lat'] as double,
+                  z['lng'] as double,
+                ),
+              )
+              .reduce((a, b) => a > b ? a : b);
+          // The 50-group cap, not the searched 1000 m, bounds the area.
+          final effective = DiagnosticsCoverage.of(farthest - shift);
+          expect(observed['coverageBucket'], effective.wireValue);
+          if (kind == 'capped-dense') {
+            expect(effective, isNot(DiagnosticsCoverage.of(1000 - shift)));
+          }
       }
       if (kind == 'capped') {
         final zones = registrations.single['zones'] as List;
@@ -685,12 +755,23 @@ class _AreaSearch extends MerchantSearchProvider {
     Set<String>? categoryIds,
   }) async {
     calls++;
+    // capped-dense: just over the 50 m dedup radius apart, so 50 groups end well inside 300 m.
+    final latStep = kind == 'capped-dense' ? 0.0005 : 0.0008;
+    final lngStep = kind == 'capped-dense' ? 0.0007 : 0.0008;
     return NearbySearchResult(
       centerLat: lat,
       centerLng: lng,
-      coveredM: kind == 'dense' ? 42 : (kind == 'partial' ? 0 : 1000),
-      partial: kind == 'partial-empty' || kind == 'partial',
-      merchants: kind == 'capped'
+      coveredM: switch (kind) {
+        'dense' => 42,
+        'partial' || 'uncovered' => 0,
+        'partial-covered' => 300,
+        _ => 1000,
+      },
+      partial:
+          kind == 'partial-empty' ||
+          kind == 'partial' ||
+          kind == 'partial-covered',
+      merchants: kind.startsWith('capped')
           ? [
               for (var y = -4; y < 4; y++)
                 for (var x = -4; x < 4; x++)
@@ -698,19 +779,24 @@ class _AreaSearch extends MerchantSearchProvider {
                     id: '$x:$y',
                     name: 'Store $x:$y',
                     placeType: 'store',
-                    lat: lat + y * 0.0008,
-                    lng: lng + x * 0.0008,
+                    lat: lat + y * latStep,
+                    lng: lng + x * lngStep,
                     distanceMi:
                         distanceMeters(
                           lat,
                           lng,
-                          lat + y * 0.0008,
-                          lng + x * 0.0008,
+                          lat + y * latStep,
+                          lng + x * lngStep,
                         ) /
                         1609.34,
                   ),
             ]
-          : kind == 'dense' || kind == 'partial'
+          : const [
+              'dense',
+              'partial',
+              'partial-covered',
+              'uncovered',
+            ].contains(kind)
           ? [
               NearbyMerchant(
                 id: 'place-$lat',

@@ -34,8 +34,8 @@ class LocationService {
   /// this is that bound.
   static const Duration maxLastKnownAge = Duration(seconds: 60);
 
-  /// How the last [getOneShot] that reached the GPS got its fix, for the
-  /// registration diagnostics only; null before one has.
+  /// How the last [getOneShot] got its fix, for the registration
+  /// diagnostics only; null when that call never reached the GPS.
   DiagnosticsRegistrationFix? lastFix;
 
   /// Current location grant. `always` is the only state where background
@@ -49,6 +49,7 @@ class LocationService {
   /// false; the first-run setup flow is where location is asked for, with
   /// an explanation, and the Stores list's "Allow location" button after it.
   Future<({double lat, double lng})> getOneShot({bool ask = true}) async {
+    lastFix = null;
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw LocationServiceDisabled();
     }

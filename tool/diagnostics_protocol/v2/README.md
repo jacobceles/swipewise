@@ -152,6 +152,62 @@ uses one location request, and the mode says how old a fix the first check
 accepts: `fresh_required` 15 s (dense areas), `balanced` 120 s, taken after the
 fence ENTER (other areas).
 
+## Arrival policy 4 details and privacy
+
+Reports with `arrivalPolicyVersion` 4 (1.0.34) may also carry the fields
+below. The same rules hold: optional closed enums, so 1.0.32 and 1.0.33
+reports stay valid and the server deploys first; never a distance, count,
+speed, time, coordinate, store, place or ID. The fixture
+`valid-report-policy4.json` uses every one.
+
+On a `decision` event of a dwell check:
+
+- `activityState`: the latest activity-recognition transition, when it is an
+  ENTER: `still`, `walking`, `in_vehicle`; otherwise `unknown`. Also on
+  decisions after uncertain fence advice.
+- `activityAgeBucket`: how long ago that transition was (`s0_60` seconds,
+  `m1_5`, `m5_30`, `m30_120` minutes, `over120m`; upper bound inclusive), or
+  `unknown` when `activityState` is `unknown`.
+- `fixSpeedBucket`, only when the check had a location fix: the speed the fix
+  reported (`missing` when it reported none, `mps0_0_5`, `mps0_5_2`, `over2`
+  metres per second; upper bound inclusive).
+- `displacementBucket`, only when the check had an earlier fix from the same
+  attempt taken at a different time: how far apart the two fixes were
+  (`m0_10`, `m10_20`, `m20_35`, `m35_75`, `over75` metres; upper bound
+  inclusive).
+- `sameVisitRule`, only on a decision whose outcome is `suppressed_same_visit`
+  or `recheck_scheduled`: the visit rule that held the alert back.
+  `stale_confirmation`, `spent_candidate`, `not_newer_than_anchor`,
+  `other_candidate_pending`, `unstable_candidate`, `uncertain_near_anchor`,
+  `same_visit`, `recheck_candidate` (a next-door confirmation looks once
+  more), `first_candidate_armed` (the check named a new next-door store and
+  armed its confirmation).
+- `nearestStoreBucket` is now also set when a fix was not accepted (stale,
+  coarse, or not at any registered store).
+
+On the alert report's `health` (never on the daily health check):
+
+- `registrationSummary`: how many times each of these happened since the last
+  report (at most the last 48 hours), as a bucket (`none`, `c1_2`, `c3_5`,
+  `c6_15`, `over15`): `ok` and `partial` registrations, `deferredDriving`
+  (a background registration put off while driving), `failed` registrations,
+  `boundaryExits` (left the covered area) and `vehicleExits` (left a vehicle).
+  Every key is present when the object is.
+- `refinementUsed`, only for a registration that searched: how many extra
+  Places requests split crowded categories (`none`, `r2`, `r4`,
+  `r6_exhausted`, the budget).
+- `coverageLimiter`, what bounded the registered area, in this precedence:
+  `partial_error` (a failed batch or search), `merchant_cap` (more than 50
+  store groups), `places_cap` (the 20-result Places cap), `none`.
+- `fenceCountBucket`: how many store areas the registration set up (`zero`,
+  `c1_10`, `c11_30`, `c31_49`, `c50_capped`).
+- `coverageBucket` is now left out when the search was partial or failed, or
+  covered nothing; otherwise it includes the 50-group cap.
+
+These describe how well the location and the alert rules worked, the same
+kind of data as the policy 3 details (`ar_driving` and `ar_walking` already
+name activity recognition), so `disclosureVersion` stays 2.
+
 ## Daily health check and privacy
 
 Once a day, on a fixed schedule, the app sends a health check: whether the

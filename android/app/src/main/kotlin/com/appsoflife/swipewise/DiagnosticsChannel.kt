@@ -81,7 +81,9 @@ internal object DiagnosticsChannel {
                     call.argument<Boolean>("incomplete") ?: throw IllegalArgumentException(),
                     DiagnosticsReport.RegistrationHealth(optionalEnum(call, "registrationTrigger"),
                         optionalEnum(call, "registrationOutcome"), optionalEnum(call, "coverageBucket"),
-                        optionalEnum(call, "registrationFix")).takeIf { it != DiagnosticsReport.RegistrationHealth() },
+                        optionalEnum(call, "registrationFix"), optionalEnum(call, "refinementUsed"),
+                        optionalEnum(call, "coverageLimiter"), optionalEnum(call, "fenceCountBucket"),
+                    ).takeIf { it != DiagnosticsReport.RegistrationHealth() },
                 )
                 null
             }
