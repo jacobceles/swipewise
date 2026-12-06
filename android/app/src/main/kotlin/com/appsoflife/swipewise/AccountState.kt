@@ -15,6 +15,8 @@ object AccountState {
     fun isCurrentUser(context: Context, userId: String?): Boolean =
         userId != null && prefs(context).getString(KEY_USER, null) == userId
 
+    fun isSignedOut(context: Context): Boolean = prefs(context).getBoolean(KEY_SIGNED_OUT, false)
+
     /// The UI isolate, on sign-in and app start.
     fun sync(context: Context, userId: String) {
         prefs(context).edit().putString(KEY_USER, userId).putBoolean(KEY_SIGNED_OUT, false).commit()

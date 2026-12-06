@@ -106,6 +106,8 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             "syncUser" -> {
                 val userId = (call.arguments as Map<*, *>)["user_id"] as String
                 runSerialized(result) { done ->
+                    // Pending mutes and picks belong to the user who made them.
+                    if (!AccountState.isCurrentUser(context, userId)) optionPatches.clear()
                     AccountState.sync(context, userId)
                     result.success(null)
                     done()
@@ -162,6 +164,12 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
     /// present change.
     private fun updateOption(args: Map<*, *>, result: MethodChannel.Result) {
         runSerialized(result) { done ->
+            // A tap from a session that has since signed out belongs to no current user.
+            if (AccountState.isSignedOut(context)) {
+                result.success(null)
+                done()
+                return@runSerialized
+            }
             val merchantId = args["merchant_id"] as String
             optionRevision += 1
             val revision = optionRevision

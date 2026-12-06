@@ -203,6 +203,45 @@ class OptionUpdateTest {
         assertFalse("The next account's registration is not overlaid", storedB().muted)
     }
 
+    @Test fun `an update that lands after sign-out is ignored`() {
+        registerAndComplete(revision = 0)
+        val signOut = ChannelResult()
+        plugin.onMethodCall(MethodCall("clearAccountState", null), signOut)
+        ShadowLooper.idleMainLooper()
+
+        update("b", "muted" to true) // A tap from the old session, delivered late.
+
+        AccountState.sync(context, "synthetic-user")
+        val again = register(revision = 0, epoch = GeofencePlugin.currentAccountEpoch(context))
+        ShadowLooper.idleMainLooper()
+        client.completeAdds()
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, again.value)
+        assertFalse("A signed-out update never reaches the next account", storedB().muted)
+    }
+
+    @Test fun `switching user drops the previous user's pending updates`() {
+        registerAndComplete(revision = 0)
+        update("b", "muted" to true, "picked_at" to 7L)
+
+        val sync = ChannelResult()
+        plugin.onMethodCall(MethodCall("syncUser", mapOf("user_id" to "another-user")), sync)
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, sync.calls)
+        register(revision = 0, user = "another-user")
+        ShadowLooper.idleMainLooper()
+        assertFalse("Another user's registration is not overlaid", storedB().muted)
+        assertNull(storedB().pickedAt)
+
+        // The same user syncing again (every app start) keeps them.
+        update("b", "muted" to true)
+        plugin.onMethodCall(MethodCall("syncUser", mapOf("user_id" to "another-user")), ChannelResult())
+        ShadowLooper.idleMainLooper()
+        register(revision = 0, user = "another-user")
+        ShadowLooper.idleMainLooper()
+        assertTrue(storedB().muted)
+    }
+
     @Test fun `process death after the removal re-adds the same set`() {
         registerAndComplete(revision = 0)
         client.clearCalls()
@@ -307,9 +346,10 @@ class OptionUpdateTest {
         boundary: Map<String, Any?>? = this.boundary,
         revision: Long = 0,
         epoch: Long = 1,
+        user: String = "synthetic-user",
     ): ChannelResult = ChannelResult().also { result ->
         plugin.onMethodCall(MethodCall("registerSet", mapOf(
-            "zones" to zones, "boundary" to boundary, "user_id" to "synthetic-user", "account_epoch" to epoch,
+            "zones" to zones, "boundary" to boundary, "user_id" to user, "account_epoch" to epoch,
             "recovery_generation" to PendingReregister.generation(context), "option_revision" to revision,
         )), result)
     }
