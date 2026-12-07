@@ -145,6 +145,45 @@ class GeofenceRegistrationRecoveryTest {
         assertNull(DwellAlarms.getAttempt(context, gid))
     }
 
+    @Test fun `context source says where the fence context came from without touching the live fence`() {
+        val store = GeofenceMetadataStore(context)
+        fun registered(z: Map<String, Any?>) {
+            register(zones = listOf(z))
+            ShadowLooper.idleMainLooper()
+            client.completeAdds()
+            ShadowLooper.idleMainLooper()
+        }
+        // No search context and no stored fence: the sparse default, also on the same payload again.
+        registered(zone)
+        assertEquals(ContextSource.DEFAULT, store.read(gid)!!.contextSource)
+        registered(zone)
+        assertEquals(ContextSource.DEFAULT, store.read(gid)!!.contextSource)
+
+        val generation = store.generation(gid)
+        val signature = store.readLastHash()
+        val attempt = DwellAlarms.arm(context, gid, 60)!!
+        client.clearCalls()
+        // This search's own context; then a degraded search keeps the stored one. Only the source
+        // changes, so the fence, its signature and the live dwell are untouched.
+        registered(zone + ("dense" to false))
+        assertEquals(ContextSource.SEARCH, store.read(gid)!!.contextSource)
+        registered(zone)
+        assertEquals(ContextSource.STORED, store.read(gid)!!.contextSource)
+        assertEquals(generation, store.generation(gid))
+        assertEquals(signature, store.readLastHash())
+        assertTrue(client.adds.isEmpty())
+        assertEquals(attempt, DwellAlarms.getAttempt(context, gid))
+
+        // A fence stored by 1.0.38 has no source: its context is a stored one.
+        val prefs = context.getSharedPreferences("swipewise_geofence_meta", Context.MODE_PRIVATE)
+        val legacy = org.json.JSONObject(prefs.getString(gid, null)!!).apply { remove("context_source") }
+        prefs.edit().putString(gid, legacy.toString()).commit()
+        assertNull(store.read(gid)!!.contextSource)
+        registered(zone)
+        assertEquals(ContextSource.STORED, store.read(gid)!!.contextSource)
+        assertEquals(attempt, DwellAlarms.getAttempt(context, gid))
+    }
+
     @Test fun `boundary change after reboot cannot keep nonexistent merchant fences`() {
         registerInitialSet()
         simulateBoot()

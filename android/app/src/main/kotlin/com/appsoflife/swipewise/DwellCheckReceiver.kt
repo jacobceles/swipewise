@@ -142,7 +142,9 @@ class DwellCheckReceiver : BroadcastReceiver() {
                     verdictWithFix(context, meta, result.fix, current)
                 } else {
                     RecentMotionStore.observe(context, result.fix?.observation())
-                    val seen = ArrivalObserver.atCheck(context, result.rejectedFix ?: result.fix, SystemClock.elapsedRealtimeNanos())
+                    // Diagnostics only: the ENTER observation never reaches ArrivalPolicy.evaluate.
+                    val seen = ArrivalObserver.atCheck(context, result.rejectedFix ?: result.fix, SystemClock.elapsedRealtimeNanos(),
+                        prior = initialObservation(current) ?: current.entryObservation)
                     if (result.rejectedFix != null) {
                         // A usable next-door fix resolving to no registered store is a definite
                         // rejection, not a missing fix.
@@ -252,20 +254,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 else current
             }
         }
-        val priorObs = if (attempt.initialLat != null && attempt.initialLng != null &&
-            attempt.initialAccuracyM != null && attempt.initialElapsedNanos != null
-        ) {
-            FixObservation(
-                lat = attempt.initialLat,
-                lng = attempt.initialLng,
-                accuracyM = attempt.initialAccuracyM,
-                elapsedRealtimeNanos = attempt.initialElapsedNanos,
-                speedMps = attempt.initialSpeedMps,
-                hasAccuracy = true,
-            )
-        } else {
-            null
-        }
+        val priorObs = initialObservation(attempt)
 
         val fence = FenceGeometry(meta.lat!!, meta.lng!!, meta.radiusM!!)
         val activity = ActivityState.getObservation(context, nowElapsedNanos)
@@ -347,6 +336,23 @@ class DwellCheckReceiver : BroadcastReceiver() {
             }
         }
     }
+
+    /** The attempt's earlier fix, the one the arrival policy compares a check's fix against. */
+    private fun initialObservation(attempt: DwellAttempt): FixObservation? =
+        if (attempt.initialLat != null && attempt.initialLng != null &&
+            attempt.initialAccuracyM != null && attempt.initialElapsedNanos != null
+        ) {
+            FixObservation(
+                lat = attempt.initialLat,
+                lng = attempt.initialLng,
+                accuracyM = attempt.initialAccuracyM,
+                elapsedRealtimeNanos = attempt.initialElapsedNanos,
+                speedMps = attempt.initialSpeedMps,
+                hasAccuracy = true,
+            )
+        } else {
+            null
+        }
 
     /** [truncated]: more stores qualified than the list shows (diagnostics only). */
     private class Resolved(val meta: MerchantMeta, val byFix: Boolean, val truncated: Boolean)
@@ -461,7 +467,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             else -> ArrivalDiagnostics.Event.FALLBACK_NO_FIX
         }
         ArrivalDiagnostics.record(context, event)
-        ArrivalObserver.fallback(context, attempt)
+        ArrivalObserver.fallback(context, current)
         WalkinLog.w("dwell ${attempt.geofenceId}: uncertain fence advice after ${reason.wire}")
         val offered = if (meta.lat != null && meta.lng != null && meta.radiusM != null) {
             val metaBrands = meta.options.mapNotNull { it.brandId }.filter { it.isNotBlank() }.toSet()

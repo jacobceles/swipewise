@@ -84,6 +84,8 @@ data class MerchantMeta(
     // Not persisted: the live fence survived dwell, but no precise current fix did.
     val approximate: Boolean = false,
     val dense: Boolean = false,
+    // Diagnostics only: where [dense] came from. Null in metas written by 1.0.38 and older.
+    val contextSource: ContextSource? = null,
 ) {
     val primary: MerchantOption get() = options.first()
     val isCluster: Boolean get() = options.size > 1
@@ -117,6 +119,8 @@ class GeofenceMetadataStore(private val context: Context) {
                     MerchantMeta.DEFAULT_DWELL_SECONDS,
                 ),
                 dense = o.optBoolean("dense", false),
+                // Never fails the read: an unknown value is no source.
+                contextSource = ContextSource.entries.firstOrNull { it.name.equals(o.optString("context_source"), ignoreCase = true) },
             )
         } catch (e: Exception) {
             null
@@ -131,6 +135,7 @@ class GeofenceMetadataStore(private val context: Context) {
             existing.radiusM == meta.radiusM &&
             existing.dwellSeconds == meta.dwellSeconds &&
             existing.dense == meta.dense
+        // contextSource is diagnostics only: it never replaces the fence or its countdown.
 
         val currentFenceGen = prefs.getLong(genKey(meta.geofenceId), 0L)
         val newFenceGen = if (unchanged) currentFenceGen else currentFenceGen + 1L
@@ -149,6 +154,7 @@ class GeofenceMetadataStore(private val context: Context) {
         if (meta.radiusM != null) o.put("radius_m", meta.radiusM.toDouble())
         o.put("dwell_seconds", meta.dwellSeconds)
         o.put("dense", meta.dense)
+        meta.contextSource?.let { o.put("context_source", it.name.lowercase(java.util.Locale.ROOT)) }
         prefs.edit()
             .putString(meta.geofenceId, o.toString())
             .putLong(genKey(meta.geofenceId), newFenceGen)

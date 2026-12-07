@@ -303,7 +303,7 @@ class DiagnosticsReportTest {
             listOf(0L, minute, minute + 1, 5 * minute, 5 * minute + 1, 30 * minute, 30 * minute + 1, 120 * minute, 120 * minute + 1)
                 .map { DiagnosticsReport.ActivityAge.of(it * 1_000_000L) })
         assertEquals(listOf(DiagnosticsReport.FixSpeed.MISSING, DiagnosticsReport.FixSpeed.MPS0_0_5, DiagnosticsReport.FixSpeed.MPS0_0_5,
-            DiagnosticsReport.FixSpeed.MPS0_5_2, DiagnosticsReport.FixSpeed.MPS0_5_2, DiagnosticsReport.FixSpeed.OVER2),
+            DiagnosticsReport.FixSpeed.MPS0_5_1, DiagnosticsReport.FixSpeed.MPS1_2, DiagnosticsReport.FixSpeed.OVER2),
             listOf(null, 0f, 0.5f, 0.51f, 2f, 2.01f).map { DiagnosticsReport.FixSpeed.of(it) })
         assertEquals("A non-finite or negative speed is no speed", List(4) { DiagnosticsReport.FixSpeed.MISSING },
             listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, -1f).map { DiagnosticsReport.FixSpeed.of(it) })
@@ -341,6 +341,68 @@ class DiagnosticsReportTest {
         stored.getJSONArray("events").getJSONObject(0).put("fixAccuracyBucket", "over50")
         val attempt = DiagnosticsReport.attemptFromStored(stored, attemptId, 0)
         assertEquals("over50", attempt.events[0].json(0).getString("fixAccuracyBucket"))
+    }
+
+    @Test fun `arrival policy 8 speed buckets split walking pace and stored mps0_5_2 rows still read`() {
+        val speeds = listOf(0.72f, 1.37f, 0.5f, 1.0f, 2.0f, 2.1f, null)
+        assertEquals(listOf(DiagnosticsReport.FixSpeed.MPS0_5_1, DiagnosticsReport.FixSpeed.MPS1_2, DiagnosticsReport.FixSpeed.MPS0_0_5,
+            DiagnosticsReport.FixSpeed.MPS0_5_1, DiagnosticsReport.FixSpeed.MPS1_2, DiagnosticsReport.FixSpeed.OVER2,
+            DiagnosticsReport.FixSpeed.MISSING), speeds.map { DiagnosticsReport.FixSpeed.of(it) })
+        assertFalse("mps0_5_2 is read-only", (0..300).any {
+            DiagnosticsReport.FixSpeed.of(it / 100f) == DiagnosticsReport.FixSpeed.MPS0_5_2
+        })
+        // A row queued by 1.0.38 carries mps0_5_2; it must still read after the update.
+        val cap = DiagnosticsReport.Capabilities(A.ENABLED, A.ENABLED, DiagnosticsReport.LocationPermission.BACKGROUND_PRECISE,
+            A.ENABLED, A.ENABLED, A.DISABLED, A.DISABLED, A.ENABLED)
+        val attemptId = "00000000-0000-4000-8000-000000000042"
+        val stored = DiagnosticsReport.Attempt(attemptId, 0, DiagnosticsReport.Context.BASELINE, 15,
+            DiagnosticsReport.VerificationMode.BALANCED, DiagnosticsReport.EntryQuality.COMPATIBLE, cap,
+            DiagnosticsReport.Outcome.REJECTED_MOTION, DiagnosticsReport.Notification.NOT_ATTEMPTED, false,
+            listOf(DiagnosticsReport.Event(DiagnosticsReport.Stage.DECISION, 0, fixSpeed = DiagnosticsReport.FixSpeed.MISSING))).json()
+        stored.getJSONArray("events").getJSONObject(0).put("fixSpeedBucket", "mps0_5_2")
+        val attempt = DiagnosticsReport.attemptFromStored(stored, attemptId, 0)
+        assertEquals("mps0_5_2", attempt.events[0].json(0).getString("fixSpeedBucket"))
+    }
+
+    @Test fun `fix timing after ENTER buckets follow their boundaries`() {
+        val receipt = 100_000_000_000L
+        val second = 1_000_000_000L
+        assertEquals(listOf(DiagnosticsReport.FixPostEnter.UNKNOWN, DiagnosticsReport.FixPostEnter.UNKNOWN,
+            DiagnosticsReport.FixPostEnter.UNKNOWN, DiagnosticsReport.FixPostEnter.PRE_ENTER, DiagnosticsReport.FixPostEnter.PRE_ENTER,
+            DiagnosticsReport.FixPostEnter.S0_5, DiagnosticsReport.FixPostEnter.S0_5, DiagnosticsReport.FixPostEnter.S5_15,
+            DiagnosticsReport.FixPostEnter.S5_15, DiagnosticsReport.FixPostEnter.S15_60, DiagnosticsReport.FixPostEnter.S15_60,
+            DiagnosticsReport.FixPostEnter.OVER60),
+            listOf(null, 0L, -1L, receipt - 1, receipt, receipt + 1, receipt + 5 * second, receipt + 5 * second + 1,
+                receipt + 15 * second, receipt + 15 * second + 1, receipt + 60 * second, receipt + 60 * second + 1)
+                .map { DiagnosticsReport.FixPostEnter.of(it, receipt) })
+        assertEquals(DiagnosticsReport.FixPostEnter.UNKNOWN, DiagnosticsReport.FixPostEnter.of(receipt, 0L))
+    }
+
+    @Test fun `arrival policy 8 details serialize only when set and stored rows round-trip them`() {
+        val cap = DiagnosticsReport.Capabilities(A.ENABLED, A.ENABLED, DiagnosticsReport.LocationPermission.BACKGROUND_PRECISE,
+            A.ENABLED, A.ENABLED, A.DISABLED, A.DISABLED, A.ENABLED)
+        val attempt = DiagnosticsReport.Attempt("00000000-0000-4000-8000-000000000043", 0, DiagnosticsReport.Context.BASELINE, 15,
+            DiagnosticsReport.VerificationMode.BALANCED, DiagnosticsReport.EntryQuality.COARSE, cap,
+            DiagnosticsReport.Outcome.APPROXIMATE, DiagnosticsReport.Notification.SUBMITTED, false, listOf(
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0, enterLag = DiagnosticsReport.EnterLag.S0_15,
+                    entrySpeed = DiagnosticsReport.FixSpeed.MPS1_2),
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.ACQUISITION_RESULT, 23000, DiagnosticsReport.Check.INITIAL,
+                    fixPostEnter = DiagnosticsReport.FixPostEnter.S0_5),
+                DiagnosticsReport.Event(DiagnosticsReport.Stage.FALLBACK, 61000, DiagnosticsReport.Check.RECHECK,
+                    supportSpeed = DiagnosticsReport.FixSpeed.MISSING, supportPostEnter = DiagnosticsReport.FixPostEnter.S0_5),
+            ), contextSource = ContextSource.STORED)
+        val json = attempt.json()
+        assertEquals("stored", json.getString("contextSource"))
+        val events = json.getJSONArray("events")
+        assertEquals("mps1_2", events.getJSONObject(0).getString("entrySpeedBucket"))
+        assertEquals("s0_5", events.getJSONObject(1).getString("fixPostEnterBucket"))
+        assertEquals("missing", events.getJSONObject(2).getString("supportSpeedBucket"))
+        assertEquals("s0_5", events.getJSONObject(2).getString("supportPostEnterBucket"))
+        assertEquals(attempt, DiagnosticsReport.attemptFromStored(json, attempt.attemptId, 0))
+        val bare = attempt.copy(contextSource = null, events = listOf(DiagnosticsReport.Event(DiagnosticsReport.Stage.ENTER, 0)))
+        assertFalse(bare.json().has("contextSource"))
+        assertEquals(setOf("seq", "stage", "elapsedMs"), bare.json().getJSONArray("events").getJSONObject(0).keys().asSequence().toSet())
+        assertEquals(bare, DiagnosticsReport.attemptFromStored(bare.json(), bare.attemptId, 0))
     }
 
     @Test fun `distance and candidate buckets follow their boundaries`() {

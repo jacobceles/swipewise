@@ -77,14 +77,16 @@ internal object ArrivalObserver {
 
     /**
      * What a dwell check knew when it decided: the activity, and with a [fix] (accepted
-     * or not) its nearest store and speed. Empty when nothing would be recorded.
+     * or not) its nearest store and speed, and its distance from a [prior] fix. Empty when
+     * nothing would be recorded.
      */
-    fun atCheck(context: Context, fix: Location?, nowNanos: Long): Detail = try {
+    fun atCheck(context: Context, fix: Location?, nowNanos: Long, prior: FixObservation? = null): Detail = try {
         if (!recorder(context).mayRecord()) Detail() else {
             val (activity, age) = activityOf(ActivityState.getObservation(context, nowNanos), nowNanos)
             Detail(nearest = fix?.let { nearestStore(context, it) },
                 fixSpeed = fix?.let { DiagnosticsReport.FixSpeed.of(if (it.hasSpeed()) it.speed else null) },
-                activity = activity, activityAge = age)
+                activity = activity, activityAge = age,
+                displacement = fix?.let { displacement(prior, it.observation()) })
         }
     } catch (_: Exception) {
         Detail()
@@ -107,10 +109,10 @@ internal object ArrivalObserver {
         return kind to DiagnosticsReport.ActivityAge.of(nowNanos - observation.elapsedRealtimeNanos)
     }
 
-    /** How far this check's fix is from the attempt's earlier one; null unless both are valid and at different times. */
+    /** How far this check's fix is from the attempt's earlier one; null unless both are valid and this one is newer. */
     internal fun displacement(prior: FixObservation?, current: FixObservation): DiagnosticsReport.Displacement? =
         if (prior == null || ArrivalPolicy.isInvalidFix(prior) || ArrivalPolicy.isInvalidFix(current) ||
-            prior.elapsedRealtimeNanos == current.elapsedRealtimeNanos) null
+            current.elapsedRealtimeNanos <= prior.elapsedRealtimeNanos) null
         else DiagnosticsReport.Displacement.of(distanceM(prior.lat, prior.lng, current.lat, current.lng))
 
     /** The visit rule that held a check; null when the visit lets it alert. */
@@ -153,12 +155,15 @@ internal object ArrivalObserver {
             entryQuality = entryQuality(entry, attempt.entryReceiptNanos),
             capabilities = capabilities(context),
             deadlineElapsedMillis = (attempt.deadlineElapsedNanos + NANOS_PER_MS - 1) / NANOS_PER_MS + DEADLINE_GRACE_MS,
+            contextSource = meta?.contextSource,
         )
         val controller = recorder(context)
         controller.beginAttempt(attempt.token, start)
         val first = if (attempt.isNextDoor) DiagnosticsReport.Stage.NEXT_DOOR else DiagnosticsReport.Stage.ENTER
         controller.observeAttemptEvent(attempt.token, DiagnosticsReport.Event(first, ms(attempt, attempt.entryReceiptNanos),
-            enterLag = if (attempt.isNextDoor) null else enterLagBucket(entry, attempt.entryReceiptNanos)))
+            enterLag = if (attempt.isNextDoor) null else enterLagBucket(entry, attempt.entryReceiptNanos),
+            entrySpeed = if (attempt.isNextDoor) null
+                else DiagnosticsReport.FixSpeed.of(if (entry != null && entry.hasSpeed()) entry.speed else null)))
         controller.observeAttemptEvent(attempt.token, DiagnosticsReport.Event(DiagnosticsReport.Stage.ARM,
             ms(attempt, attempt.entryReceiptNanos), scheduledDelayMs = ms(attempt, attempt.scheduledDueElapsedNanos)))
     }
@@ -173,12 +178,18 @@ internal object ArrivalObserver {
         val waited = (now - startNanos) / NANOS_PER_MS
         event(context, attempt, DiagnosticsReport.Event(DiagnosticsReport.Stage.ACQUISITION_RESULT, ms(attempt, now),
             check(attempt), acquisitionMs = waited.takeIf { it in 0L..8_000L }?.toInt(),
-            fixAge = ageBucket(fix, now), fixAccuracy = accuracyBucket(fix), acquisitionCompletion = completion))
+            fixAge = ageBucket(fix, now), fixAccuracy = accuracyBucket(fix), acquisitionCompletion = completion,
+            fixPostEnter = if (attempt.isNextDoor) null
+                else DiagnosticsReport.FixPostEnter.of(fix?.elapsedRealtimeNanos, attempt.entryReceiptNanos)))
     }
 
+    /** [attempt] is the re-validated one, so its support is the one the advice used. */
     fun fallback(context: Context, attempt: DwellAttempt) = guard {
+        val support = attempt.supportingObservation
         event(context, attempt, DiagnosticsReport.Event(DiagnosticsReport.Stage.FALLBACK,
-            ms(attempt, SystemClock.elapsedRealtimeNanos()), check(attempt)))
+            ms(attempt, SystemClock.elapsedRealtimeNanos()), check(attempt),
+            supportSpeed = support?.let { DiagnosticsReport.FixSpeed.of(it.speedMps) },
+            supportPostEnter = support?.let { DiagnosticsReport.FixPostEnter.of(it.elapsedRealtimeNanos, attempt.entryReceiptNanos) }))
     }
 
     fun submitted(context: Context, attempt: DwellAttempt, posted: Boolean) = guard {

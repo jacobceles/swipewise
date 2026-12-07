@@ -218,6 +218,35 @@ it; policy 7 never does. No new fields. The same privacy holds: coarse
 accuracy ranges only, never a coordinate or a raw accuracy, so
 `disclosureVersion` stays 2.
 
+## Arrival policy 8 details and privacy
+
+Reports with `arrivalPolicyVersion` 8 (1.0.39) split `fixSpeedBucket`
+`mps0_5_2` into `mps0_5_1` (0.5–1 m/s) and `mps1_2` (1–2 m/s), and may add
+these optional fields:
+
+| Field | Where | Values |
+|---|---|---|
+| `entrySpeedBucket` | enter event | the `fixSpeedBucket` values |
+| `fixPostEnterBucket` | acquisition_result event | `pre_enter`, `s0_5`, `s5_15`, `s15_60`, `over60`, `unknown` |
+| `supportSpeedBucket` | fallback event | the `fixSpeedBucket` values |
+| `supportPostEnterBucket` | fallback event | the `fixPostEnterBucket` values |
+| `contextSource` | attempt | `search`, `stored`, `default` |
+
+`entrySpeedBucket` is the speed of the geofence ENTER's triggering location
+(`missing` when it has none). `fixPostEnterBucket` is the acquired fix's
+time minus the time the ENTER was received (`pre_enter` when at or before
+it; `unknown` when there is no fix or no time). Both are absent on next-door
+attempts. `supportSpeedBucket` and `supportPostEnterBucket` are the same two
+measures for the supporting observation that fence advice (the approximate
+alert) relied on. `contextSource` says where the zone's dense or sparse
+context came from: `search` (the store search), `stored` (a value kept from
+an earlier registration) or `default` (no evidence, sparse by default).
+
+`mps0_5_2` stays valid: 1.0.38 and older phones, and their queued attempts,
+still send it; policy 8 never does. The same privacy holds: coarse speed and
+time ranges and a three-way source only, never a coordinate, a raw speed or a
+timestamp, so `disclosureVersion` stays 2.
+
 ## Daily health check and privacy
 
 Once a day, on a fixed schedule, the app sends a health check: whether the

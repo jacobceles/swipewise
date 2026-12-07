@@ -446,8 +446,50 @@
           "enum": [
             "missing",
             "mps0_0_5",
+            "mps0_5_1",
+            "mps1_2",
             "mps0_5_2",
             "over2"
+          ]
+        },
+        "entrySpeedBucket": {
+          "enum": [
+            "missing",
+            "mps0_0_5",
+            "mps0_5_1",
+            "mps1_2",
+            "mps0_5_2",
+            "over2"
+          ]
+        },
+        "fixPostEnterBucket": {
+          "enum": [
+            "pre_enter",
+            "s0_5",
+            "s5_15",
+            "s15_60",
+            "over60",
+            "unknown"
+          ]
+        },
+        "supportSpeedBucket": {
+          "enum": [
+            "missing",
+            "mps0_0_5",
+            "mps0_5_1",
+            "mps1_2",
+            "mps0_5_2",
+            "over2"
+          ]
+        },
+        "supportPostEnterBucket": {
+          "enum": [
+            "pre_enter",
+            "s0_5",
+            "s5_15",
+            "s15_60",
+            "over60",
+            "unknown"
           ]
         },
         "sameVisitRule": {
@@ -506,6 +548,13 @@
             "dense",
             "gas",
             "unknown"
+          ]
+        },
+        "contextSource": {
+          "enum": [
+            "search",
+            "stored",
+            "default"
           ]
         },
         "effectiveDwellSeconds": {

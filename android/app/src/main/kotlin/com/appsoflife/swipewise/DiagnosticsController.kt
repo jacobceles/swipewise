@@ -447,6 +447,7 @@ internal class DiagnosticsController internal constructor(
         val entryQuality: DiagnosticsReport.EntryQuality,
         val capabilities: DiagnosticsReport.Capabilities,
         val deadlineElapsedMillis: Long? = null,
+        val contextSource: ContextSource? = null,
     ) {
         init {
             require(effectiveDwellSeconds in 1..3600)
@@ -568,7 +569,9 @@ internal class DiagnosticsController internal constructor(
                 .put("effectiveDwellSeconds", start.effectiveDwellSeconds)
                 .put("verificationMode", start.verificationMode.name.lowercase(java.util.Locale.ROOT))
                 .put("entryQuality", start.entryQuality.name.lowercase(java.util.Locale.ROOT))
-                .put("capabilities", start.capabilities.json()).toString()
+                .put("capabilities", start.capabilities.json())
+                .apply { start.contextSource?.let { put("contextSource", it.name.lowercase(java.util.Locale.ROOT)) } }
+                .toString()
             if (!contentHasRoom(db, summary.toByteArray(Charsets.UTF_8).size + 128)) {
                 db.execSQL("UPDATE attempt_counts SET dropped=MIN(65535,dropped+1) WHERE id=?", arrayOf(row))
                 return@enqueueObservation

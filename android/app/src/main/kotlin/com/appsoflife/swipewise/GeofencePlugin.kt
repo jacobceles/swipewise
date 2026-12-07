@@ -229,9 +229,18 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
         @Suppress("UNCHECKED_CAST")
         val zones = ((args["zones"] as List<Map<String, Any?>>?) ?: emptyList()).map { zone ->
             // Missing context is a degraded discovery, not proof of sparse streets.
-            val dense = zone["dense"] as? Boolean ?: store.read(zone["geofence_id"] as String)?.dense ?: false
+            val searched = zone["dense"] as? Boolean
+            val existing = if (searched == null) store.read(zone["geofence_id"] as String) else null
+            val dense = searched ?: existing?.dense ?: false
+            // Diagnostics only, outside registrationSignature: where that context came from.
+            val source = when {
+                searched != null -> ContextSource.SEARCH
+                existing == null || existing.contextSource == ContextSource.DEFAULT -> ContextSource.DEFAULT
+                else -> ContextSource.STORED
+            }
             val dwell = (zone["dwell_seconds"] as Number).toInt()
-            zone + mapOf("dense" to dense, "dwell_seconds" to if (dense) maxOf(dwell, ArrivalPolicy.DENSE_MIN_DWELL_SECONDS) else dwell)
+            zone + mapOf("dense" to dense, "context_source" to source,
+                "dwell_seconds" to if (dense) maxOf(dwell, ArrivalPolicy.DENSE_MIN_DWELL_SECONDS) else dwell)
         }
         @Suppress("UNCHECKED_CAST")
         val boundary = args["boundary"] as Map<String, Any?>?
@@ -275,6 +284,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                     radiusM = radius,
                     dwellSeconds = dwellSeconds,
                     dense = z["dense"] == true,
+                    contextSource = z["context_source"] as? ContextSource,
                 ),
             )
 

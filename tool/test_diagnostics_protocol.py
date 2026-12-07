@@ -24,6 +24,8 @@ HEALTH_DETAILS = ("registrationTrigger", "registrationOutcome", "coverageBucket"
 # Arrival policy 4 additions (1.0.34), optional on the same terms.
 EVENT_DETAILS_4 = ("activityState", "activityAgeBucket", "fixSpeedBucket", "sameVisitRule", "displacementBucket")
 HEALTH_DETAILS_4 = ("registrationSummary", "refinementUsed", "coverageLimiter", "fenceCountBucket")
+# Arrival policy 8 additions (1.0.39), optional on the same terms; contextSource is on the attempt.
+EVENT_DETAILS_8 = ("entrySpeedBucket", "fixPostEnterBucket", "supportSpeedBucket", "supportPostEnterBucket")
 SUMMARY_KEYS = ("ok", "partial", "deferredDriving", "failed", "boundaryExits", "vehicleExits")
 
 
@@ -437,6 +439,9 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
             del mutant["health"]["properties"][field]
         for bucket in ("m50_75", "m75_150", "over150"):  # arrival policy 7 splits over50
             mutant["event"]["properties"]["fixAccuracyBucket"]["enum"].remove(bucket)
+        for field in EVENT_DETAILS_8:  # fixSpeedBucket (policy 4) is already gone, so its split is too
+            del mutant["event"]["properties"][field]
+        del mutant["attempt"]["properties"]["contextSource"]
         mutant["reportRequest"]["properties"]["schemaVersion"] = {"const": 1}
         for added in ("healthCheckContent", "healthCheckRequest", "request"):
             del mutant[added]
@@ -524,6 +529,44 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         value["content"]["attempts"][0]["events"][0]["fixAccuracyBucket"] = "over999"
         with self.assertRaises(ValueError):
             self.body(value)
+
+    def test_arrival_policy_8_details_and_legacy_mps0_5_2(self):
+        # 1.0.39 sends every new field; each is optional.
+        value = load("valid-report.json", PROTOCOL_V2)
+        value["content"]["arrivalPolicyVersion"] = 8
+        attempt = value["content"]["attempts"][0]
+        attempt["contextSource"] = "search"
+        enter, result, fallback = (attempt["events"][i] for i in (0, 4, 5))
+        enter["entrySpeedBucket"] = "mps0_5_1"
+        result["fixSpeedBucket"] = "mps1_2"
+        result["fixPostEnterBucket"] = "s5_15"
+        fallback["supportSpeedBucket"] = "mps0_0_5"
+        fallback["supportPostEnterBucket"] = "pre_enter"
+        self.body(value)
+        defs = SCHEMA_V2["$defs"]
+        speeds = defs["event"]["properties"]["fixSpeedBucket"]
+        for field in EVENT_DETAILS_8:
+            self.assertEqual({"enum"}, set(defs["event"]["properties"][field]))
+            self.assertNotIn(field, defs["event"]["required"])
+        for field in ("entrySpeedBucket", "supportSpeedBucket"):
+            self.assertEqual(speeds, defs["event"]["properties"][field])
+        self.assertEqual(defs["event"]["properties"]["fixPostEnterBucket"],
+                         defs["event"]["properties"]["supportPostEnterBucket"])
+        self.assertNotIn("contextSource", defs["attempt"]["required"])
+        for source in ("search", "stored", "default"):
+            attempt["contextSource"] = source
+            self.body(value)
+        for bucket in ("pre_enter", "s0_5", "s5_15", "s15_60", "over60", "unknown"):
+            result["fixPostEnterBucket"] = bucket
+            self.body(value)
+        # 1.0.38 phones (policy 7) still send mps0_5_2 and none of the new fields.
+        legacy = load("valid-report.json", PROTOCOL_V2)
+        legacy["content"]["arrivalPolicyVersion"] = 7
+        legacy["content"]["attempts"][0]["events"][4]["fixSpeedBucket"] = "mps0_5_2"
+        self.body(legacy)
+        legacy["content"]["attempts"][0]["events"][4]["fixSpeedBucket"] = "mps2_5"
+        with self.assertRaises(ValueError):
+            self.body(legacy)
 
     def test_health_check_is_a_closed_branch_without_a_capability(self):
         defs = SCHEMA_V2["$defs"]

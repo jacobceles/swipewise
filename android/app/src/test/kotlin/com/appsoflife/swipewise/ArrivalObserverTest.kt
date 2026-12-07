@@ -182,7 +182,99 @@ class ArrivalObserverTest {
         assertEquals("s30_60", firstEvents[0].getString("enterLagBucket"))
         assertEquals("unknown", firstEvents[1].getString("enterLagBucket"))
         assertFalse(firstEvents[2].has("enterLagBucket"))
-        assertEquals(setOf("seq", "stage", "elapsedMs", "enterLagBucket"), firstEvents[0].keys().asSequence().toSet())
+        // No speed on the ENTER location, or no location: missing; never on a next-door check.
+        assertEquals(listOf("missing", "missing"), firstEvents.take(2).map { it.getString("entrySpeedBucket") })
+        assertFalse(firstEvents[2].has("entrySpeedBucket"))
+        assertEquals(setOf("seq", "stage", "elapsedMs", "enterLagBucket", "entrySpeedBucket"), firstEvents[0].keys().asSequence().toSet())
+    }
+
+    @Test fun `ENTER event records the speed the ENTER location reported`() {
+        val attempt = DwellAlarms.arm(context, "obs", 60, triggeringLocation = fix().apply { speed = 1.37f })!!
+        ArrivalObserver.cancelled(context, attempt, Outcome.CANCELLED_INVALIDATED)
+        DwellAlarms.clearAll(context)
+        val next = DwellAlarms.arm(context, "obs", 60, nextDoor = true, triggeringLocation = fix().apply { speed = 1.37f })!!
+        ArrivalObserver.cancelled(context, next, Outcome.CANCELLED_INVALIDATED)
+        val firstEvents = attempts().let { a -> (0 until a.length()).map { events(a.getJSONObject(it)).first() } }
+        assertEquals("mps1_2", firstEvents[0].getString("entrySpeedBucket"))
+        assertFalse(firstEvents[1].has("entrySpeedBucket"))
+    }
+
+    @Test fun `acquisition result says how long after the ENTER its fix was taken`() {
+        val attempt = DwellAlarms.arm(context, "obs", 60, triggeringLocation = fix())!!
+        SystemClock.sleep(60_000L)
+        location.nextFix = fix().apply { elapsedRealtimeNanos = attempt.entryReceiptNanos + 1_600_000_000L }
+        check(attempt)
+        assertEquals(1, notifications.postedMetas.size)
+        // Direct results: 10 s after, exactly at and before the ENTER receipt, then a next-door check.
+        for ((offsetMs, nextDoor) in listOf(10_000L to false, 0L to false, -1_000L to false, 1_600L to true)) {
+            val armed = DwellAlarms.arm(context, "obs", 60, nextDoor = nextDoor, triggeringLocation = fix())!!
+            ArrivalObserver.acquired(context, armed, SystemClock.elapsedRealtimeNanos(),
+                fix().apply { elapsedRealtimeNanos = armed.entryReceiptNanos + offsetMs * 1_000_000L }, null)
+            ArrivalObserver.cancelled(context, armed, Outcome.CANCELLED_INVALIDATED)
+            DwellAlarms.clearAll(context)
+        }
+        val results = attempts().let { a -> (0 until a.length()).map { i ->
+            events(a.getJSONObject(i)).single { it.getString("stage") == "acquisition_result" }
+        } }
+        assertEquals(listOf("s0_5", "s5_15", "pre_enter", "pre_enter"), results.take(4).map { it.getString("fixPostEnterBucket") })
+        assertFalse(results[4].has("fixPostEnterBucket"))
+    }
+
+    @Test fun `JCPenney replay - approximate advice names the support it fell back on`() {
+        store.write(meta.copy(dwellSeconds = 15))
+        // A walking-pace, 58 m ENTER location: support for advice, too coarse to verify.
+        val attempt = DwellAlarms.arm(context, "obs", 15,
+            triggeringLocation = fix(ageMillis = 1_000, accuracy = 58f).apply { speed = 1.37f })!!
+        assertNotNull(attempt.supportingObservation)
+        SystemClock.sleep(15_000L)
+        // The first check only ever sees a 59 m fix without speed, taken 154 ms after the ENTER.
+        location.nextFix = fix(accuracy = 59f).apply { elapsedRealtimeNanos = attempt.entryReceiptNanos + 154_000_000L }
+        check(attempt)
+        val armed = DwellAlarms.getAttemptRaw(context, "obs")!!
+        assertEquals(AttemptPhase.RECHECK_ARMED, armed.phase)
+        SystemClock.sleep((armed.scheduledDueElapsedNanos - SystemClock.elapsedRealtimeNanos()) / 1_000_000L)
+        location.nextFix = null
+        receive(attempt.token, recheck = true)
+        assertTrue(notifications.postedMetas.single().approximate)
+        val recorded = attempts().getJSONObject(0)
+        assertEquals("approximate", recorded.getString("outcome"))
+        val fallback = events(recorded).single { it.getString("stage") == "fallback" }
+        assertEquals("missing", fallback.getString("supportSpeedBucket"))
+        assertEquals("s0_5", fallback.getString("supportPostEnterBucket"))
+    }
+
+    @Test fun `an unaccepted dense fix records how far it is from the ENTER fix`() {
+        store.write(meta.copy(dense = true))
+        // A fresh ENTER fix is the attempt's initial fix; a 20 s old one is only its ENTER observation.
+        for (entryAgeMs in listOf(0L, 20_000L)) {
+            val attempt = DwellAlarms.arm(context, "obs", 60, triggeringLocation = fix(ageMillis = entryAgeMs, accuracy = 15f))!!
+            assertEquals(entryAgeMs == 0L, attempt.initialLat != null)
+            assertNotNull(attempt.entryObservation)
+            SystemClock.sleep(60_000L)
+            // ~5 m north, taken 30 s after the ENTER: too old for the dense 15 s limit, never accepted.
+            location.nextFix = fix(ageMillis = 30_000, accuracy = 15f).apply { latitude = 40.000045 }
+            check(attempt)
+            ArrivalObserver.cancelled(context, attempt, Outcome.CANCELLED_INVALIDATED)
+            DwellAlarms.clearAll(context)
+        }
+        val decisions = attempts().let { a -> (0 until a.length()).map { i ->
+            events(a.getJSONObject(i)).first { it.getString("stage") == "decision" }
+        } }
+        assertEquals(listOf("recheck_scheduled", "recheck_scheduled"), decisions.map { it.getString("outcome") })
+        assertEquals(listOf("m0_10", "m0_10"), decisions.map { it.getString("displacementBucket") })
+    }
+
+    @Test fun `the attempt names where its fence context came from`() {
+        store.write(meta.copy(contextSource = ContextSource.SEARCH))
+        val searched = DwellAlarms.arm(context, "obs", 60, triggeringLocation = fix())!!
+        ArrivalObserver.cancelled(context, searched, Outcome.CANCELLED_INVALIDATED)
+        DwellAlarms.clearAll(context)
+        store.write(meta)
+        val legacy = DwellAlarms.arm(context, "obs", 60, triggeringLocation = fix())!!
+        ArrivalObserver.cancelled(context, legacy, Outcome.CANCELLED_INVALIDATED)
+        val recorded = attempts()
+        assertEquals("search", recorded.getJSONObject(0).getString("contextSource"))
+        assertFalse(recorded.getJSONObject(1).has("contextSource"))
     }
 
     @Test fun `verified post finishes one attempt with its timeline`() {
@@ -504,6 +596,8 @@ class ArrivalObserverTest {
         assertEquals(DiagnosticsReport.Displacement.OVER75, ArrivalObserver.displacement(earlier, current))
         assertNull(ArrivalObserver.displacement(null, current))
         assertNull(ArrivalObserver.displacement(earlier.copy(elapsedRealtimeNanos = now), current))
+        assertNull("A fix older than the earlier one is not a later position",
+            ArrivalObserver.displacement(earlier.copy(elapsedRealtimeNanos = now + 1), current))
         assertNull(ArrivalObserver.displacement(earlier.copy(lat = Double.NaN), current))
     }
 
@@ -546,7 +640,7 @@ class ArrivalObserverTest {
         val decision = decisions().single()
         assertTrue(decision.getString("outcome"), decision.getString("outcome") in setOf("rejected_stale", "approximate"))
         assertEquals("m0_15", decision.getString("nearestStoreBucket"))
-        assertEquals("mps0_5_2", decision.getString("fixSpeedBucket"))
+        assertEquals("mps1_2", decision.getString("fixSpeedBucket"))
         assertEquals("walking", decision.getString("activityState"))
         // The 60 s wait plus the acquisition that never accepted the fix.
         assertEquals("m1_5", decision.getString("activityAgeBucket"))

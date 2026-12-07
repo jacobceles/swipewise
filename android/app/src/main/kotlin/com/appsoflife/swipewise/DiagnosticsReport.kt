@@ -4,6 +4,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
+/**
+ * Where a fence's dense/sparse context came from: this registration's search, a stored fence's
+ * earlier context, or the sparse default. Diagnostics only; top-level because [MerchantMeta] keeps it.
+ */
+enum class ContextSource { SEARCH, STORED, DEFAULT }
+
 /** Closed v2 wire projection. No operational token or arbitrary text has a field here. */
 internal object DiagnosticsReport {
     private fun Enum<*>.wire() = name.lowercase(Locale.ROOT)
@@ -84,15 +90,36 @@ internal object DiagnosticsReport {
             }
         }
     }
-    /** The speed a fix reported, in m/s; upper bounds inclusive. */
+    /**
+     * The speed a fix reported, in m/s; upper bounds inclusive. MPS0_5_2 is legacy (1.0.38 and
+     * older), read-only so queued rows still parse; never emitted since policy 8.
+     */
     enum class FixSpeed {
-        MISSING, MPS0_0_5, MPS0_5_2, OVER2;
+        MISSING, MPS0_0_5, MPS0_5_1, MPS1_2, OVER2, MPS0_5_2;
         companion object {
             fun of(speedMps: Float?): FixSpeed = when {
                 speedMps == null || !speedMps.isFinite() || speedMps < 0f -> MISSING
                 speedMps <= 0.5f -> MPS0_0_5
-                speedMps <= 2f -> MPS0_5_2
+                speedMps <= 1f -> MPS0_5_1
+                speedMps <= 2f -> MPS1_2
                 else -> OVER2
+            }
+        }
+    }
+    /** A fix's time minus the ENTER receipt, both monotonic; upper bounds inclusive. */
+    enum class FixPostEnter {
+        PRE_ENTER, S0_5, S5_15, S15_60, OVER60, UNKNOWN;
+        companion object {
+            fun of(fixNanos: Long?, receiptNanos: Long): FixPostEnter {
+                if (fixNanos == null || fixNanos <= 0L || receiptNanos <= 0L) return UNKNOWN
+                val delta = fixNanos - receiptNanos
+                return when {
+                    delta <= 0L -> PRE_ENTER
+                    delta <= 5_000_000_000L -> S0_5
+                    delta <= 15_000_000_000L -> S5_15
+                    delta <= 60_000_000_000L -> S15_60
+                    else -> OVER60
+                }
             }
         }
     }
@@ -244,6 +271,10 @@ internal object DiagnosticsReport {
         val fixSpeed: FixSpeed? = null,
         val sameVisitRule: SameVisitRule? = null,
         val displacement: Displacement? = null,
+        val entrySpeed: FixSpeed? = null,
+        val fixPostEnter: FixPostEnter? = null,
+        val supportSpeed: FixSpeed? = null,
+        val supportPostEnter: FixPostEnter? = null,
     ) {
         init {
             require(elapsedMs in 0..3_600_000)
@@ -272,6 +303,10 @@ internal object DiagnosticsReport {
                 fixSpeed?.let { put("fixSpeedBucket", it.wire()) }
                 sameVisitRule?.let { put("sameVisitRule", it.wire()) }
                 displacement?.let { put("displacementBucket", it.wire()) }
+                entrySpeed?.let { put("entrySpeedBucket", it.wire()) }
+                fixPostEnter?.let { put("fixPostEnterBucket", it.wire()) }
+                supportSpeed?.let { put("supportSpeedBucket", it.wire()) }
+                supportPostEnter?.let { put("supportPostEnterBucket", it.wire()) }
             }
     }
 
@@ -288,6 +323,7 @@ internal object DiagnosticsReport {
         val notification: Notification,
         val incomplete: Boolean,
         val events: List<Event>,
+        val contextSource: ContextSource? = null,
     ) {
         init {
             require(uuid.matches(attemptId))
@@ -297,6 +333,7 @@ internal object DiagnosticsReport {
         }
         fun json() = JSONObject()
             .put("attemptId", attemptId).put("startedOffsetSeconds", startedOffsetSeconds).put("context", context.wire())
+            .apply { contextSource?.let { put("contextSource", it.wire()) } }
             .put("effectiveDwellSeconds", effectiveDwellSeconds).put("verificationMode", verificationMode.wire())
             .put("entryQuality", entryQuality.wire()).put("capabilities", capabilities.json())
             .put("outcome", outcome.wire()).put("notification", notification.wire())
@@ -414,6 +451,10 @@ internal object DiagnosticsReport {
                 if (event.has("fixSpeedBucket")) enumValue(event.getString("fixSpeedBucket")) else null,
                 if (event.has("sameVisitRule")) enumValue(event.getString("sameVisitRule")) else null,
                 if (event.has("displacementBucket")) enumValue(event.getString("displacementBucket")) else null,
+                if (event.has("entrySpeedBucket")) enumValue(event.getString("entrySpeedBucket")) else null,
+                if (event.has("fixPostEnterBucket")) enumValue(event.getString("fixPostEnterBucket")) else null,
+                if (event.has("supportSpeedBucket")) enumValue(event.getString("supportSpeedBucket")) else null,
+                if (event.has("supportPostEnterBucket")) enumValue(event.getString("supportPostEnterBucket")) else null,
             )
         }
         return Attempt(
@@ -421,6 +462,7 @@ internal object DiagnosticsReport {
             enumValue(json.getString("verificationMode")), enumValue(json.getString("entryQuality")),
             capabilitiesFromStored(json.getJSONObject("capabilities")), enumValue(json.getString("outcome")),
             enumValue(json.getString("notification")), json.getBoolean("incomplete"), events,
+            if (json.has("contextSource")) enumValue(json.getString("contextSource")) else null,
         )
     }
 

@@ -403,7 +403,11 @@ read). Picks live separately in `store_picks` (newest 500 retained).
 exact/inexact scheduling, request failure kind/status, fix/activity ages, attempts and notification channel/submission state. Each fence ENTER
 logs, and its diagnostics `enter` event carries, how late Android delivered it
 (`enterLagBucket`: receipt minus the triggering location's time, as a bucket from
-`s0_15` to `over120`, or `unknown`). Activity events
+`s0_15` to `over120`, or `unknown`) and the speed that location reported (`entrySpeedBucket`).
+Since arrival policy 8 (1.0.39, diagnostics only) acquisition results also bucket their fix's time
+after the ENTER (`fixPostEnterBucket`), approximate fallbacks the speed and time of the support they
+used, attempts say where their dense/sparse context came from (`contextSource`), and unaccepted
+fixes carry `displacementBucket`. Activity events
 use event monotonic time and ignore old/future-invalid batches; a saved old STILL is not
 an all-clear. Silence alone does not prove a transition subscription failed.
 
