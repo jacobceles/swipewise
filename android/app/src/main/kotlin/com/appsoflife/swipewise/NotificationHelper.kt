@@ -38,7 +38,13 @@ class NotificationHelper(private val context: Context) {
     /// True means submitted to Android, not proof of presentation or audibility.
     /// [sampleElapsedMillis] is when the advice was verified, on the monotonic clock:
     /// its age sets the lifetime, so a wall-clock step can't drop or stretch it.
-    fun postDwell(meta: MerchantMeta, sampleElapsedMillis: Long = SystemClock.elapsedRealtime()): Boolean {
+    fun postDwell(
+        meta: MerchantMeta,
+        sampleElapsedMillis: Long = SystemClock.elapsedRealtime(),
+        attemptToken: Long? = null,
+        // Undo: update the Marked notice in place without sound or vibration.
+        silent: Boolean = false,
+    ): Boolean {
         val age = SystemClock.elapsedRealtime() - sampleElapsedMillis
         if (age !in 0 until ARRIVAL_TTL_MS) return false
         val nm = NotificationManagerCompat.from(context)
@@ -81,7 +87,7 @@ class NotificationHelper(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_map)
             .setContentTitle(title)
             .setContentText(body)
@@ -91,10 +97,25 @@ class NotificationHelper(private val context: Context) {
             .setTimeoutAfter(ARRIVAL_TTL_MS - age)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
-            .build()
+            .setOnlyAlertOnce(silent)
+        // Feedback is diagnostics: only for a dwell attempt, and only while collection is on.
+        if (attemptToken != null && AlertFeedback.collecting(context)) {
+            val mark = Intent(context, AlertFeedbackReceiver::class.java).apply {
+                action = AlertFeedback.ACTION_MARK
+                putExtra(AlertFeedback.EXTRA_TOKEN, attemptToken)
+                putExtra(AlertFeedback.EXTRA_EPOCH, GeofencePlugin.currentAccountEpoch(context))
+                putExtra(AlertFeedback.EXTRA_META, AlertFeedback.metaJson(meta))
+                putExtra(AlertFeedback.EXTRA_SAMPLE, sampleElapsedMillis)
+            }
+            builder.addAction(0, if (meta.isCluster) "None of these" else "Wrong place", PendingIntent.getBroadcast(
+                context, MARK_REQUEST_CODE, mark, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            ))
+        }
+        val notification = builder.build()
 
         return try {
-            cancelDwell(context)
+            // Only-alert-once silences an update, not a new post, so silent skips the cancel.
+            if (!silent) cancelDwell(context)
             nm.notify(ARRIVAL_TAG, 0, notification)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val channel = nm.getNotificationChannel(CHANNEL_ID)
@@ -107,6 +128,29 @@ class NotificationHelper(private val context: Context) {
         } catch (e: SecurityException) {
             // POST_NOTIFICATIONS not granted on Android 13+.
             false
+        }
+    }
+
+    /** Replaces the alert after its feedback button; silent, and gone with its Undo after [AlertFeedback.UNDO_MS]. */
+    fun postMarked(cluster: Boolean, attemptToken: Long) {
+        val undo = Intent(context, AlertFeedbackReceiver::class.java).apply {
+            action = AlertFeedback.ACTION_UNDO
+            putExtra(AlertFeedback.EXTRA_TOKEN, attemptToken)
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_map)
+            .setContentTitle(if (cluster) "Marked: none of these" else "Marked as wrong place")
+            .setContentText("Thanks — this helps fix store alerts.")
+            .setOnlyAlertOnce(true)
+            .setTimeoutAfter(AlertFeedback.UNDO_MS)
+            .addAction(0, "Undo", PendingIntent.getBroadcast(
+                context, UNDO_REQUEST_CODE, undo, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            ))
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(ARRIVAL_TAG, 0, notification)
+        } catch (_: SecurityException) {
+            // POST_NOTIFICATIONS revoked since the alert.
         }
     }
 
@@ -138,6 +182,8 @@ class NotificationHelper(private val context: Context) {
         const val ARRIVAL_TTL_MS = 30L * 60_000L
         private const val ARRIVAL_TAG = "swipewise.arrival"
         private const val CONTENT_REQUEST_CODE = 0
+        private const val MARK_REQUEST_CODE = 1
+        private const val UNDO_REQUEST_CODE = 2
         /** Wall clock for the displayed time only; tests step it. */
         internal var wallClock: () -> Long = System::currentTimeMillis
 

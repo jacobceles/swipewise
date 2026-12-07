@@ -85,8 +85,6 @@ class DiagnosticsChannelTest {
             assertEquals(key, "error:INVALID_ARGUMENT", call("diagnostics.observeHealth", registration + (key to "bogus")))
             assertNull(key, call("diagnostics.observeHealth", registration - key))
         }
-        assertEquals("error:INVALID_ARGUMENT", call("diagnostics.reportIssue",
-            mapOf("label" to "Missed", "authorizeOneShot" to true)))
         assertEquals("error:INVALID_ARGUMENT", call("diagnostics.setSharing", mapOf("enabled" to "true")))
         assertEquals("error:INVALID_ARGUMENT", call("diagnostics.unknown"))
     }
@@ -96,20 +94,14 @@ class DiagnosticsChannelTest {
             "trustedR2Origin" to "https://attacker.example", "disclosureAction" to "continue_with")))
     }
 
-    @Test fun `one shot issue report queues an upload request`() {
-        val outcome = call("diagnostics.reportIssue",
-            mapOf("label" to "missed", "arrivalOffsetBucket" to "m1_5", "authorizeOneShot" to true))
-        val state = outcome as? Map<*, *> ?: error("unexpected $outcome")
-        assertEquals(1, state["pendingReports"])
+    @Test fun `the in-app problem report is gone from the channel`() {
+        assertEquals("error:INVALID_ARGUMENT", call("diagnostics.reportIssue",
+            mapOf("label" to "missed", "arrivalOffsetBucket" to "m1_5", "authorizeOneShot" to true)))
+        assertEquals(0, (call("diagnostics.getState") as Map<*, *>)["pendingReports"])
     }
 
-    @Test fun `send now changes nothing and a malformed attempt reference fails closed`() {
+    @Test fun `send now changes nothing`() {
         val before = call("diagnostics.getState")
         assertEquals(before, call("diagnostics.sendNow"))
-        assertEquals("error:INVALID_ARGUMENT", call("diagnostics.reportIssue",
-            mapOf("label" to "missed", "authorizeOneShot" to true, "attemptRef" to "1")))
-        val linked = call("diagnostics.reportIssue",
-            mapOf("label" to "missed", "authorizeOneShot" to false, "attemptRef" to 7)) as Map<*, *>
-        assertEquals(1, linked["pendingReports"])
     }
 }

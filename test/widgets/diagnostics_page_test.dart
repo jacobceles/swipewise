@@ -189,95 +189,14 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
   });
 
-  Future<void> openReportSheet(WidgetTester tester) async {
-    await tester.tap(find.text('Report a problem'));
-    await tester.pumpAndSettle();
-    expect(find.text('Tell us what went wrong with a store alert.'), findsOne);
-    for (final label in [
-      'Missed an alert',
-      'Arrived late',
-      'Wrong place',
-      'Duplicate',
-      'Worked well',
-      'Something else',
-      'Under 1 min',
-      '1–5 min',
-      '5–15 min',
-      'Over 15 min',
-      'Not sure',
-    ]) {
-      expect(find.widgetWithText(ChoiceChip, label), findsOneWidget);
-    }
-  }
-
-  testWidgets('a report sends the defaults one-shot and leaves sharing off', (
-    tester,
-  ) async {
-    await openPage(tester);
-    await openReportSheet(tester);
-    expect(calls.where((c) => c.method == 'diagnostics.reportIssue'), isEmpty);
-    await tester.tap(find.text('Send report'));
-    await tester.pumpAndSettle();
-    expect(find.text('Send report'), findsNothing);
-    expect(calls.last.method, 'diagnostics.reportIssue');
-    expect(calls.last.arguments, {
-      'label': 'missed',
-      'arrivalOffsetBucket': 'unknown',
-      'authorizeOneShot': true,
-    });
-    // Saved, not delivered: only a finished run confirms delivery.
-    expect(
-      find.text('Report saved · it sends with your next upload'),
-      findsOne,
-    );
-    expect(find.text('Report sent'), findsNothing);
-    expect(sharing, isFalse);
-  });
-
-  testWidgets('the report sheet says whether history goes with it', (
-    tester,
-  ) async {
-    await openPage(tester);
-    await openReportSheet(tester);
-    expect(find.textContaining('only this report is sent'), findsOneWidget);
-    expect(find.text('Sent with your recent alert history.'), findsNothing);
-  });
-
-  testWidgets('with sharing on the report sheet says history goes with it', (
-    tester,
-  ) async {
+  testWidgets('the page has no Report a problem row', (tester) async {
     sharing = true;
     effective = true;
     await openPage(tester);
-    await openReportSheet(tester);
-    expect(find.text('Sent with your recent alert history.'), findsOneWidget);
-  });
-
-  testWidgets('a report sends the chosen feedback and arrival time', (
-    tester,
-  ) async {
-    await openPage(tester);
-    await openReportSheet(tester);
-    await tester.tap(find.text('Wrong place'));
-    await tester.tap(find.text('5–15 min'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Send report'));
-    await tester.pumpAndSettle();
-    expect(calls.last.arguments, {
-      'label': 'unwanted_wrong_place',
-      'arrivalOffsetBucket': 'm5_15',
-      'authorizeOneShot': true,
-    });
-  });
-
-  testWidgets('a failed report says so', (tester) async {
-    await openPage(tester);
-    await openReportSheet(tester);
-    unavailable = true;
-    await tester.tap(find.text('Send report'));
-    await tester.pumpAndSettle();
-    expect(find.text('Report sent'), findsNothing);
-    expect(find.textContaining('Alert reports unavailable.'), findsWidgets);
+    expect(find.text('Report a problem'), findsNothing);
+    expect(find.text("What's in a report"), findsOneWidget);
+    expect(find.text('Send reports now'), findsOneWidget);
+    expect(find.text('Delete sent reports'), findsOneWidget);
   });
 
   testWidgets('send reports now is hidden while sharing is off', (

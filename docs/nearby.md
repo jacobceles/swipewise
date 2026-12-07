@@ -95,13 +95,15 @@ collected under the old version is discarded.
   few reports as fit 128 KiB each (usually one) and sends them all in that run. There is
   no daily limit on the phone; the server rate-limits per IP. Offline, server, attestation and "server too old" failures keep the report and retry with
   backoff until it expires; the 6-hour periodic run picks up anything left.
-- **Report a problem** with sharing on is sent with the waiting alert history. With sharing
-  off it sends only that fixed-choice feedback report, with no history, and does not turn
-  sharing on.
 - **Send reports now** (shown while sharing is on) starts the upload at once instead of
   waiting for the 6-hour periodic run. It adds no feedback label. The row shows what is
   waiting, "Sending…" until the run really ends, then "All reports sent" or why it couldn't
   send (tap to retry). It is disabled while paused or when nothing is waiting.
+- **Alert feedback:** while sharing is on, a store alert carries one button: **Wrong place**
+  on a single-store alert, **None of these** on a list. Pressing it replaces the alert with a
+  10 s **Undo** and labels that alert's report `unwanted_wrong_place`; the label is sent only
+  after the 10 s, and Undo brings the alert back silently. It never changes how alerts work
+  (no mute, pick, cooldown or visit change). Missed alerts have no button.
 
 #### Daily health check
 
@@ -120,7 +122,7 @@ receipt.
 
 The 6-hour periodic run sends it once 24 hours (wall clock) have passed since the last
 acknowledged check, so a fresh install sends its first on its first periodic run; a failed
-check waits for the next periodic run. Alerts, **Send reports now** and **Report a problem**
+check waits for the next periodic run. Alerts and **Send reports now**
 never trigger one. The app never shows it: it is in no count, status, "What's in a report"
 or **Delete sent reports**. Native code: `DiagnosticsWorker.run` (after the shown upload
 state is final), `DiagnosticsUploader.sendHealthCheck`, `DiagnosticsEnvironment.healthCheck`.

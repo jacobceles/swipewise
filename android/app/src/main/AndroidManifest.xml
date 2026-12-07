@@ -85,6 +85,9 @@
         <receiver
             android:name=".ReregisterFallbackReceiver"
             android:exported="false"/>
+        <receiver
+            android:name=".AlertFeedbackReceiver"
+            android:exported="false"/>
 
         <service
             android:name=".LinkSyncForegroundService"

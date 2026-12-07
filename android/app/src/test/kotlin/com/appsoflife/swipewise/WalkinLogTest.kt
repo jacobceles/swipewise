@@ -120,6 +120,19 @@ class WalkinLogTest {
         assertFalse(rotated.exists())
     }
 
+    @Test
+    fun `sign-out deletes pending alert feedback before it returns`() {
+        val plugin = GeofencePlugin().apply { initialize(context, RemovingClient()) }
+        val prefs = context.getSharedPreferences("swipewise_alert_feedback", Context.MODE_PRIVATE)
+        prefs.edit().putString("7", "{\"meta\":\"Shop A\"}").commit()
+
+        val result = ChannelResult()
+        plugin.onMethodCall(MethodCall("clearAccountState", null), result)
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, result.calls)
+        assertTrue(prefs.all.isEmpty())
+    }
+
     private class ChannelResult : MethodChannel.Result {
         var calls = 0
         override fun success(result: Any?) { calls++ }

@@ -280,10 +280,14 @@ internal class DiagnosticsController internal constructor(
         db.delete("registration_counters", null, null)
         db.delete("outbox", if (keepOneShot) "one_shot=0" else null, null)
         db.execSQL("DELETE FROM receipts WHERE sent=0 AND report_id NOT IN (SELECT report_id FROM outbox)")
+        AlertFeedback.clear(database.appContext)
     }
 
     /** Cheap hot-path hint: false only when collection is known to be off (UNKNOWN still records). */
     internal fun mayRecord(): Boolean = activeGeneration.get() != DISABLED
+
+    /** Whether collection is effectively on, read from disk. */
+    internal fun collecting(): Boolean = synchronized(lock) { state(database.readableDatabase).effectiveCollection }
 
     fun getState(): State = synchronized(lock) {
         val db = database.writableDatabase
@@ -838,17 +842,28 @@ internal class DiagnosticsController internal constructor(
         db.beginTransaction()
         var flushed: Drops? = null
         var committed = false
+        // An alert's feedback label once its Undo window is over, linked to its attempt
+        // when that attempt is still pending; otherwise it goes unlinked.
+        var label: Long? = null
         try {
             val auth = authorization(db)
             if (!state(db).effectiveCollection) return@synchronized null
             flushed = flushDrops(db, auth.generation)
-            freeze(db, auth, header).also {
+            label = AlertFeedback.due(database.appContext, clock.elapsed(), clock.boot())
+            val ref = label?.let { token ->
+                db.rawQuery("SELECT id FROM attempts WHERE token=? AND generation=?",
+                    arrayOf(token.toString(), auth.generation.toString())).use { if (it.moveToFirst()) it.getLong(0) else null }
+            }
+            val feedback = label?.let { DiagnosticsReport.Feedback(DiagnosticsReport.FeedbackLabel.UNWANTED_WRONG_PLACE) }
+            freeze(db, auth, header, feedback, ref).also {
                 db.setTransactionSuccessful()
                 committed = true
+                if (it == null) label = null // No room for a report: the label waits.
             }
         } finally {
             db.endTransaction()
             if (committed) consumeDrops(flushed)
+            if (committed) label?.let { AlertFeedback.remove(database.appContext, it) }
         }
     }
 

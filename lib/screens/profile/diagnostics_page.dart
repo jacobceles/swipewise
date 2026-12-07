@@ -127,32 +127,6 @@ String diagnosticsBlockedLabel(String reason) => switch (reason) {
   _ => 'Paused for now',
 };
 
-String _feedbackLabel(DiagnosticsFeedback f) => switch (f) {
-  DiagnosticsFeedback.missed => 'Missed an alert',
-  DiagnosticsFeedback.late => 'Arrived late',
-  DiagnosticsFeedback.wrongPlace => 'Wrong place',
-  DiagnosticsFeedback.duplicate => 'Duplicate',
-  DiagnosticsFeedback.helpfulCorrect => 'Worked well',
-  DiagnosticsFeedback.unknown => 'Something else',
-};
-
-const _feedbackOrder = [
-  DiagnosticsFeedback.missed,
-  DiagnosticsFeedback.late,
-  DiagnosticsFeedback.wrongPlace,
-  DiagnosticsFeedback.duplicate,
-  DiagnosticsFeedback.helpfulCorrect,
-  DiagnosticsFeedback.unknown,
-];
-
-String _offsetLabel(DiagnosticsArrivalOffset o) => switch (o) {
-  DiagnosticsArrivalOffset.under1m => 'Under 1 min',
-  DiagnosticsArrivalOffset.m1_5 => '1–5 min',
-  DiagnosticsArrivalOffset.m5_15 => '5–15 min',
-  DiagnosticsArrivalOffset.over15m => 'Over 15 min',
-  DiagnosticsArrivalOffset.unknown => 'Not sure',
-};
-
 /// Wireframe "Improve store alerts — sharing on/off".
 class DiagnosticsPage extends ConsumerStatefulWidget {
   const DiagnosticsPage({super.key});
@@ -167,7 +141,7 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage>
   String? _message;
   Timer? _poll;
 
-  /// Set on Send now (or a problem report) until a run's outcome newer than
+  /// Set on Send now until a run's outcome newer than
   /// [_requestedAt] arrives; only a real outcome may say "sent".
   bool _awaitingRun = false;
   DateTime? _requestedAt;
@@ -308,29 +282,6 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage>
     if (mounted) ref.invalidate(diagnosticsSharingProvider);
   }
 
-  Future<void> _report(
-    DiagnosticsFeedback feedback,
-    DiagnosticsArrivalOffset offset,
-  ) async {
-    final saved = await _perform(
-      () => GeofenceChannel.diagnosticsReportIssue(
-        label: feedback,
-        arrivalOffsetBucket: offset,
-        authorizeOneShot: true,
-      ),
-    );
-    if (!mounted) return;
-    // Native queues the upload; only its outcome may say it was sent.
-    if (saved && _state?.sharingPreference == true) setState(_awaitRun);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          saved ? 'Report saved · it sends with your next upload' : _message!,
-        ),
-      ),
-    );
-  }
-
   Future<void> _sendNow() async {
     setState(_awaitRun);
     final queued = await _perform(GeofenceChannel.diagnosticsSendNow);
@@ -430,20 +381,6 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage>
               chevron: true,
               onTap: () =>
                   showProfileSheet(context, const _ReportContentsSheet()),
-            ),
-            SettingsRow(
-              icon: LucideIcons.messageSquareWarning,
-              title: 'Report a problem',
-              subtitle: 'Missed, late or wrong alert',
-              chevron: true,
-              enabled: !_busy,
-              onTap: () => showProfileSheet(
-                context,
-                _ReportProblemSheet(
-                  onSend: _report,
-                  withHistory: state?.effectiveCollection ?? false,
-                ),
-              ),
             ),
             if (state != null && state.sharingPreference)
               _sendRow(state, palette),
@@ -697,105 +634,6 @@ class _ReportContentsSheet extends StatelessWidget {
             for (final t in _never) item(LucideIcons.x, palette.red, t),
             const SizedBox(height: 4),
             Text(diagnosticsRetention, style: rowSubtitleStyle(palette)),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Wireframe "Sheet — Report a problem". Its caption discloses what is sent,
-/// so sending needs no second confirmation.
-class _ReportProblemSheet extends StatefulWidget {
-  const _ReportProblemSheet({required this.onSend, required this.withHistory});
-
-  final void Function(DiagnosticsFeedback, DiagnosticsArrivalOffset) onSend;
-
-  /// Sharing is on, so native sends the pending alert history with it.
-  final bool withHistory;
-
-  @override
-  State<_ReportProblemSheet> createState() => _ReportProblemSheetState();
-}
-
-class _ReportProblemSheetState extends State<_ReportProblemSheet> {
-  DiagnosticsFeedback _feedback = DiagnosticsFeedback.missed;
-  DiagnosticsArrivalOffset _offset = DiagnosticsArrivalOffset.unknown;
-
-  Widget _chips<T>(
-    List<T> options,
-    T selected,
-    String Function(T) labelOf,
-    ValueChanged<T> onSelected,
-  ) => Wrap(
-    spacing: 8,
-    runSpacing: 8,
-    children: [
-      for (final o in options)
-        ChoiceChip(
-          label: Text(labelOf(o)),
-          selected: o == selected,
-          labelStyle: AppText.bodySm(
-            color: o == selected ? AppColors.onPrimary : null,
-          ),
-          onSelected: (_) => onSelected(o),
-        ),
-    ],
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    final label = AppText.labelSm(color: palette.muted);
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(kGutter, 4, kGutter, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const _SheetHeader(
-              title: 'Report a problem',
-              subtitle: 'Tell us what went wrong with a store alert.',
-            ),
-            const SizedBox(height: 20),
-            Text('What happened?', style: label),
-            const SizedBox(height: 8),
-            _chips(
-              _feedbackOrder,
-              _feedback,
-              _feedbackLabel,
-              (f) => setState(() => _feedback = f),
-            ),
-            const SizedBox(height: 20),
-            Text('How long had you been there?', style: label),
-            const SizedBox(height: 8),
-            _chips(
-              DiagnosticsArrivalOffset.values,
-              _offset,
-              _offsetLabel,
-              (o) => setState(() => _offset = o),
-            ),
-            const SizedBox(height: 24),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(48),
-              ),
-              onPressed: () {
-                Navigator.of(context).pop();
-                widget.onSend(_feedback, _offset);
-              },
-              child: const Text('Send report'),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              widget.withHistory
-                  ? 'Sent with your recent alert history.'
-                  : 'Sharing is off, so only this report is sent, without '
-                        'your alert history.',
-              style: rowSubtitleStyle(palette),
-              textAlign: TextAlign.center,
-            ),
           ],
         ),
       ),

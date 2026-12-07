@@ -23,11 +23,18 @@ private sealed class FallbackRefusal {
 
 interface NotificationPoster {
     fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long): Boolean
+
+    /** A dwell attempt's alert, which may offer feedback on that attempt. */
+    fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long, attemptToken: Long): Boolean =
+        postDwell(context, meta, sampleElapsedMillis)
 }
 
 object DefaultNotificationPoster : NotificationPoster {
     override fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long): Boolean =
         NotificationHelper(context).postDwell(meta, sampleElapsedMillis)
+
+    override fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long, attemptToken: Long): Boolean =
+        NotificationHelper(context).postDwell(meta, sampleElapsedMillis, attemptToken)
 }
 
 /// Fires when a dwell timer armed on fence ENTER survives its full delay
@@ -636,7 +643,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         }
         val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
         val verifiedAt = (if (meta.approximate) nowElapsedNanos else minOf(sampleNanos, nowElapsedNanos)) / 1_000_000L
-        val posted = notificationPoster.postDwell(context, meta, verifiedAt)
+        val posted = notificationPoster.postDwell(context, meta, verifiedAt, attempt.token)
         ArrivalObserver.submitted(context, attempt, posted)
         if (!posted) {
             DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)

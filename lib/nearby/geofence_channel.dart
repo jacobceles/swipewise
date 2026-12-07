@@ -46,22 +46,6 @@ class GeofenceChannel {
   static Future<DiagnosticsState> diagnosticsSetSharing(bool enabled) =>
       _diagnosticsState('diagnostics.setSharing', {'enabled': enabled});
 
-  /// With sharing on, native sends every pending attempt with the report and
-  /// links it to [attemptRef], a local attempt reference that never leaves the
-  /// phone. With sharing off, only this report is sent: no history.
-  static Future<DiagnosticsState> diagnosticsReportIssue({
-    required DiagnosticsFeedback label,
-    DiagnosticsArrivalOffset? arrivalOffsetBucket,
-    required bool authorizeOneShot,
-    int? attemptRef,
-  }) => _diagnosticsState('diagnostics.reportIssue', {
-    'label': label.wireValue,
-    if (arrivalOffsetBucket != null)
-      'arrivalOffsetBucket': arrivalOffsetBucket.wireValue,
-    'authorizeOneShot': authorizeOneShot,
-    'attemptRef': ?attemptRef,
-  });
-
   static Future<DiagnosticsState> diagnosticsDeleteSent() =>
       _diagnosticsState('diagnostics.deleteSent');
 

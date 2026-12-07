@@ -63,13 +63,6 @@ internal object DiagnosticsChannel {
                 val enabled = call.argument<Boolean>("enabled") ?: throw IllegalArgumentException()
                 controller.setSharing(enabled).also { if (enabled) DiagnosticsWorker.schedule(context) }.toMap()
             }
-            "diagnostics.reportIssue" -> {
-                val label = enumArg<DiagnosticsReport.FeedbackLabel>(call, "label")
-                val offset = call.argument<String>("arrivalOffsetBucket")?.let { enumValue<DiagnosticsReport.Offset>(it) }
-                val oneShot = call.argument<Boolean>("authorizeOneShot") ?: throw IllegalArgumentException()
-                val ref = call.argument<Any>("attemptRef")?.let { (it as? Number)?.toLong() ?: throw IllegalArgumentException() }
-                controller.reportIssue(label, offset, oneShot, ref).also { DiagnosticsWorker.requestNow(context) }.toMap()
-            }
             "diagnostics.deleteSent" -> controller.deleteSent().also { DiagnosticsWorker.requestNow(context) }.toMap()
             // Only queues the serialized run; nothing is persisted here.
             "diagnostics.sendNow" -> controller.getState().also { DiagnosticsWorker.requestNow(context) }.toMap()

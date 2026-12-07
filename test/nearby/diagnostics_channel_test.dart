@@ -81,32 +81,6 @@ void main() {
     expect(calls.last.arguments, {'enabled': true});
   });
 
-  test('one-shot feedback has only closed categorical fields', () async {
-    await GeofenceChannel.diagnosticsReportIssue(
-      label: DiagnosticsFeedback.missed,
-      arrivalOffsetBucket: DiagnosticsArrivalOffset.m1_5,
-      authorizeOneShot: true,
-    );
-    expect(calls.single.arguments, {
-      'label': 'missed',
-      'arrivalOffsetBucket': 'm1_5',
-      'authorizeOneShot': true,
-    });
-  });
-
-  test('a problem report may reference one local attempt', () async {
-    await GeofenceChannel.diagnosticsReportIssue(
-      label: DiagnosticsFeedback.late,
-      authorizeOneShot: false,
-      attemptRef: 42,
-    );
-    expect(calls.single.arguments, {
-      'label': 'late',
-      'authorizeOneShot': false,
-      'attemptRef': 42,
-    });
-  });
-
   test('health observer cannot send native counters or raw data', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {

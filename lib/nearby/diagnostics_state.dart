@@ -273,26 +273,3 @@ enum DiagnosticsRegistrationFix {
   const DiagnosticsRegistrationFix(this.wireValue);
   final String wireValue;
 }
-
-enum DiagnosticsFeedback {
-  helpfulCorrect('helpful_correct'),
-  late('late'),
-  missed('missed'),
-  wrongPlace('unwanted_wrong_place'),
-  duplicate('duplicate'),
-  unknown('unknown');
-
-  const DiagnosticsFeedback(this.wireValue);
-  final String wireValue;
-}
-
-enum DiagnosticsArrivalOffset {
-  under1m('under1m'),
-  m1_5('m1_5'),
-  m5_15('m5_15'),
-  over15m('over15m'),
-  unknown('unknown');
-
-  const DiagnosticsArrivalOffset(this.wireValue);
-  final String wireValue;
-}

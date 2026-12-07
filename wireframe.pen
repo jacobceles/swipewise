@@ -85254,7 +85254,7 @@
               "id": "jyBkl",
               "name": "Section Title",
               "fill": "$--foreground",
-              "content": "Diagnostics v2 — “Improve store alerts” (approved 2026-11-27, implemented)",
+              "content": "Diagnostics v2 — “Improve store alerts” (approved 2026-11-27, implemented) · Report a problem removed (2026-12)",
               "fontFamily": "$--font-primary",
               "fontSize": 28,
               "fontWeight": "700"
@@ -85273,7 +85273,7 @@
                   "fill": "$--muted-foreground",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "content": "Implemented in diagnostics_page.dart. Profile row “Improve store alerts” shows On or Off. The page is the “Share alert reports” switch with one status line counting every waiting alert check. Send reports now (while sharing is on) sends everything waiting in one run with no confirm: Sending…, then a green “All reports sent” row + toast only after the server confirms, or a red “Couldn't send: <reason>” with tap to retry; disabled when paused or nothing is waiting. There is no daily upload limit. What's in a report and Report a problem open sheets with Close. Delete sent reports shows the sent count, asks to confirm and says unsent reports are discarded too. If the recorder can't be reached, the switch row is hidden and a red error line sits under the card.",
+                  "content": "Implemented in diagnostics_page.dart. Profile row “Improve store alerts” shows On or Off. The page is the “Share alert reports” switch with one status line counting every waiting alert check. Send reports now (while sharing is on) sends everything waiting in one run with no confirm: Sending…, then a green “All reports sent” row + toast only after the server confirms, or a red “Couldn't send: <reason>” with tap to retry; disabled when paused or nothing is waiting. There is no daily upload limit. What's in a report opens a sheet with Close. Report a problem (row and sheet) was removed in 2026-12: feedback is now a Wrong place / None of these button on the alert notification (see Alert feedback v1). Delete sent reports shows the sent count, asks to confirm and says unsent reports are discarded too. If the recorder can't be reached, the switch row is hidden and a red error line sits under the card.",
                   "lineHeight": 1.4,
                   "fontFamily": "$--font-primary",
                   "fontSize": 15,
@@ -85540,7 +85540,9 @@
                                       "id": "EOmhP",
                                       "name": "Status Text",
                                       "fill": "$--foreground",
-                                      "content": "2 reports waiting · they send on their own",
+                                      "textGrowth": "fixed-width",
+                                      "width": "fill_container",
+                                      "content": "2 alert checks waiting · they send on their own",
                                       "fontFamily": "$--font-primary",
                                       "fontSize": 13,
                                       "fontWeight": "normal"
@@ -85653,111 +85655,6 @@
                                 },
                                 {
                                   "type": "frame",
-                                  "id": "AM1GK",
-                                  "name": "Divider",
-                                  "width": "fill_container",
-                                  "layout": "vertical",
-                                  "padding": [
-                                    0,
-                                    0,
-                                    0,
-                                    60
-                                  ],
-                                  "children": [
-                                    {
-                                      "type": "rectangle",
-                                      "id": "AnzB9",
-                                      "name": "Line",
-                                      "fill": "$--border",
-                                      "width": "fill_container",
-                                      "height": 1
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "Cm4rR",
-                                  "name": "Row Report a problem",
-                                  "width": "fill_container",
-                                  "gap": 12,
-                                  "padding": [
-                                    12,
-                                    16
-                                  ],
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "frame",
-                                      "id": "Zm2rF",
-                                      "name": "Icon Tile",
-                                      "width": 32,
-                                      "height": 32,
-                                      "fill": "$--secondary",
-                                      "cornerRadius": 10,
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "icon",
-                                          "id": "ok2UO",
-                                          "name": "Icon message-square-warning",
-                                          "width": 18,
-                                          "height": 18,
-                                          "icon": "message-square-warning",
-                                          "library": "lucide",
-                                          "fill": "$--foreground"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "wUW4A",
-                                      "name": "Text",
-                                      "width": "fill_container",
-                                      "layout": "vertical",
-                                      "gap": 2,
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "dHSDj",
-                                          "name": "Title",
-                                          "fill": "$--foreground",
-                                          "textGrowth": "fixed-width",
-                                          "width": "fill_container",
-                                          "content": "Report a problem",
-                                          "fontFamily": "$--font-primary",
-                                          "fontSize": 16,
-                                          "fontWeight": "500"
-                                        },
-                                        {
-                                          "type": "text",
-                                          "id": "p51ekK",
-                                          "name": "Subtitle",
-                                          "fill": "$--muted-foreground",
-                                          "textGrowth": "fixed-width",
-                                          "width": "fill_container",
-                                          "content": "Missed, late or wrong alert",
-                                          "lineHeight": 1.35,
-                                          "fontFamily": "$--font-primary",
-                                          "fontSize": 13,
-                                          "fontWeight": "normal"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "icon",
-                                      "id": "mKtDj",
-                                      "name": "Chevron",
-                                      "width": 18,
-                                      "height": 18,
-                                      "icon": "chevron-right",
-                                      "library": "lucide",
-                                      "fill": "$--muted-foreground"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
                                   "id": "oJkZK",
                                   "name": "Divider",
                                   "width": "fill_container",
@@ -85841,7 +85738,7 @@
                                           "fill": "$--muted-foreground",
                                           "textGrowth": "fixed-width",
                                           "width": "fill_container",
-                                          "content": "Don't wait for the automatic send",
+                                          "content": "2 alert checks waiting · don't wait for the automatic send",
                                           "lineHeight": 1.35,
                                           "fontFamily": "$--font-primary",
                                           "fontSize": 13,
@@ -85928,6 +85825,18 @@
                                           "fontFamily": "$--font-primary",
                                           "fontSize": 16,
                                           "fontWeight": "500"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "UUXQ0",
+                                          "name": "Subtitle",
+                                          "fill": "$--muted-foreground",
+                                          "textGrowth": "fixed-width",
+                                          "width": "fill_container",
+                                          "content": "3 sent reports",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 12,
+                                          "fontWeight": "normal"
                                         }
                                       ]
                                     }
@@ -86304,111 +86213,6 @@
                                 },
                                 {
                                   "type": "frame",
-                                  "id": "P8L0Nf",
-                                  "name": "Divider",
-                                  "width": "fill_container",
-                                  "layout": "vertical",
-                                  "padding": [
-                                    0,
-                                    0,
-                                    0,
-                                    60
-                                  ],
-                                  "children": [
-                                    {
-                                      "type": "rectangle",
-                                      "id": "z0cesX",
-                                      "name": "Line",
-                                      "fill": "$--border",
-                                      "width": "fill_container",
-                                      "height": 1
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "RZQuO",
-                                  "name": "Row Report a problem",
-                                  "width": "fill_container",
-                                  "gap": 12,
-                                  "padding": [
-                                    12,
-                                    16
-                                  ],
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "frame",
-                                      "id": "tnJr0",
-                                      "name": "Icon Tile",
-                                      "width": 32,
-                                      "height": 32,
-                                      "fill": "$--secondary",
-                                      "cornerRadius": 10,
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "icon",
-                                          "id": "c5Er1o",
-                                          "name": "Icon message-square-warning",
-                                          "width": 18,
-                                          "height": 18,
-                                          "icon": "message-square-warning",
-                                          "library": "lucide",
-                                          "fill": "$--foreground"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "AbXgq",
-                                      "name": "Text",
-                                      "width": "fill_container",
-                                      "layout": "vertical",
-                                      "gap": 2,
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "iDEkm",
-                                          "name": "Title",
-                                          "fill": "$--foreground",
-                                          "textGrowth": "fixed-width",
-                                          "width": "fill_container",
-                                          "content": "Report a problem",
-                                          "fontFamily": "$--font-primary",
-                                          "fontSize": 16,
-                                          "fontWeight": "500"
-                                        },
-                                        {
-                                          "type": "text",
-                                          "id": "PK7mc",
-                                          "name": "Subtitle",
-                                          "fill": "$--muted-foreground",
-                                          "textGrowth": "fixed-width",
-                                          "width": "fill_container",
-                                          "content": "Missed, late or wrong alert",
-                                          "lineHeight": 1.35,
-                                          "fontFamily": "$--font-primary",
-                                          "fontSize": 13,
-                                          "fontWeight": "normal"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "icon",
-                                      "id": "mmM1h",
-                                      "name": "Chevron",
-                                      "width": 18,
-                                      "height": 18,
-                                      "icon": "chevron-right",
-                                      "library": "lucide",
-                                      "fill": "$--muted-foreground"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
                                   "id": "EZdXQ",
                                   "name": "Divider",
                                   "width": "fill_container",
@@ -86484,6 +86288,18 @@
                                           "fontFamily": "$--font-primary",
                                           "fontSize": 16,
                                           "fontWeight": "500"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "UYreS",
+                                          "name": "Subtitle",
+                                          "fill": "$--muted-foreground",
+                                          "textGrowth": "fixed-width",
+                                          "width": "fill_container",
+                                          "content": "3 sent reports",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 12,
+                                          "fontWeight": "normal"
                                         }
                                       ]
                                     }
@@ -86853,6 +86669,55 @@
                             },
                             {
                               "type": "frame",
+                              "id": "dDy98",
+                              "name": "Item",
+                              "width": "fill_container",
+                              "gap": 12,
+                              "padding": [
+                                0,
+                                0,
+                                12,
+                                0
+                              ],
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "M6fAtm",
+                                  "name": "Icon Slot",
+                                  "width": 18,
+                                  "height": 18,
+                                  "justifyContent": "center",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "icon",
+                                      "id": "V7jjR",
+                                      "name": "Icon check",
+                                      "width": 16,
+                                      "height": 16,
+                                      "icon": "check",
+                                      "library": "lucide",
+                                      "fill": "$--green"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "H5aMzv",
+                                  "name": "Text",
+                                  "fill": "$--foreground",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "Rough timing of each alert check (minutes, not dates)",
+                                  "lineHeight": 1.35,
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 14,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
                               "id": "Knrql",
                               "name": "Divider",
                               "width": "fill_container",
@@ -87073,573 +86938,6 @@
                                   "fontWeight": "normal"
                                 }
                               ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                },
-                {
-                  "type": "frame",
-                  "id": "i9jqD",
-                  "name": "Sheet — Report a problem",
-                  "clip": true,
-                  "width": 390,
-                  "fill": "$--background",
-                  "layout": "vertical",
-                  "children": [
-                    {
-                      "type": "frame",
-                      "id": "I5Ium",
-                      "name": "Dimmed Page",
-                      "width": "fill_container",
-                      "height": 120,
-                      "fill": "$--overlay"
-                    },
-                    {
-                      "type": "frame",
-                      "id": "lsHxw",
-                      "name": "Sheet",
-                      "width": "fill_container",
-                      "fill": "$--card",
-                      "cornerRadius": [
-                        24,
-                        24,
-                        0,
-                        0
-                      ],
-                      "layout": "vertical",
-                      "gap": 20,
-                      "padding": [
-                        10,
-                        20,
-                        28,
-                        20
-                      ],
-                      "children": [
-                        {
-                          "type": "frame",
-                          "id": "oSWkz",
-                          "name": "Handle Wrap",
-                          "width": "fill_container",
-                          "justifyContent": "center",
-                          "children": [
-                            {
-                              "type": "rectangle",
-                              "cornerRadius": 2,
-                              "id": "H4eEh3",
-                              "name": "Handle",
-                              "fill": "$--border",
-                              "width": 36,
-                              "height": 4
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "Qe392",
-                          "name": "Header",
-                          "width": "fill_container",
-                          "gap": 12,
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "frame",
-                              "id": "dxa2K",
-                              "name": "Text",
-                              "width": "fill_container",
-                              "layout": "vertical",
-                              "gap": 2,
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "a0NRc",
-                                  "name": "Title",
-                                  "fill": "$--foreground",
-                                  "textGrowth": "fixed-width",
-                                  "width": "fill_container",
-                                  "content": "Report a problem",
-                                  "fontFamily": "$--font-primary",
-                                  "fontSize": 20,
-                                  "fontWeight": "700"
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "IjFCk",
-                                  "name": "Subtitle",
-                                  "fill": "$--muted-foreground",
-                                  "textGrowth": "fixed-width",
-                                  "width": "fill_container",
-                                  "content": "Tell us what went wrong with a store alert.",
-                                  "lineHeight": 1.35,
-                                  "fontFamily": "$--font-primary",
-                                  "fontSize": 13,
-                                  "fontWeight": "normal"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "o8wKNB",
-                              "name": "Close",
-                              "width": 36,
-                              "height": 36,
-                              "fill": "$--secondary",
-                              "cornerRadius": 18,
-                              "justifyContent": "center",
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "icon",
-                                  "id": "BLLXM",
-                                  "name": "Icon x",
-                                  "width": 18,
-                                  "height": 18,
-                                  "icon": "x",
-                                  "library": "lucide",
-                                  "fill": "$--foreground"
-                                }
-                              ]
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "PIXjz",
-                          "name": "Report Card",
-                          "width": "fill_container",
-                          "fill": "#00000000",
-                          "cornerRadius": 16,
-                          "layout": "vertical",
-                          "gap": 8,
-                          "padding": [
-                            4,
-                            0,
-                            0,
-                            0
-                          ],
-                          "children": [
-                            {
-                              "type": "text",
-                              "id": "l9Ur7",
-                              "name": "Q1",
-                              "fill": "$--muted-foreground",
-                              "textGrowth": "fixed-width",
-                              "width": "fill_container",
-                              "content": "What happened?",
-                              "fontFamily": "$--font-primary",
-                              "fontSize": 11,
-                              "fontWeight": "600"
-                            },
-                            {
-                              "type": "frame",
-                              "id": "EA46X",
-                              "name": "Issue Chips",
-                              "width": "fill_container",
-                              "layout": "vertical",
-                              "gap": 8,
-                              "children": [
-                                {
-                                  "type": "frame",
-                                  "id": "sDqm2",
-                                  "name": "Chip Row",
-                                  "gap": 8,
-                                  "children": [
-                                    {
-                                      "type": "frame",
-                                      "id": "m8x1Z",
-                                      "name": "Chip Missed an alert",
-                                      "height": 34,
-                                      "fill": "$--primary",
-                                      "cornerRadius": 999,
-                                      "padding": [
-                                        0,
-                                        14
-                                      ],
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "ALRi0",
-                                          "name": "Label",
-                                          "fill": "$--primary-foreground",
-                                          "content": "Missed an alert",
-                                          "fontFamily": "$--font-primary",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "D8pCD8",
-                                      "name": "Chip Arrived late",
-                                      "height": 34,
-                                      "fill": "$--secondary",
-                                      "cornerRadius": 999,
-                                      "padding": [
-                                        0,
-                                        14
-                                      ],
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "fDBnJ",
-                                          "name": "Label",
-                                          "fill": "$--foreground",
-                                          "content": "Arrived late",
-                                          "fontFamily": "$--font-primary",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal"
-                                        }
-                                      ]
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "iYdDX",
-                                  "name": "Chip Row",
-                                  "gap": 8,
-                                  "children": [
-                                    {
-                                      "type": "frame",
-                                      "id": "RkFHk",
-                                      "name": "Chip Wrong place",
-                                      "height": 34,
-                                      "fill": "$--secondary",
-                                      "cornerRadius": 999,
-                                      "padding": [
-                                        0,
-                                        14
-                                      ],
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "PPCix",
-                                          "name": "Label",
-                                          "fill": "$--foreground",
-                                          "content": "Wrong place",
-                                          "fontFamily": "$--font-primary",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "cL3d5",
-                                      "name": "Chip Duplicate",
-                                      "height": 34,
-                                      "fill": "$--secondary",
-                                      "cornerRadius": 999,
-                                      "padding": [
-                                        0,
-                                        14
-                                      ],
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "m2pQr",
-                                          "name": "Label",
-                                          "fill": "$--foreground",
-                                          "content": "Duplicate",
-                                          "fontFamily": "$--font-primary",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal"
-                                        }
-                                      ]
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "L9iPDS",
-                                  "name": "Chip Row",
-                                  "gap": 8,
-                                  "children": [
-                                    {
-                                      "type": "frame",
-                                      "id": "Z6PDsN",
-                                      "name": "Chip Worked well",
-                                      "height": 34,
-                                      "fill": "$--secondary",
-                                      "cornerRadius": 999,
-                                      "padding": [
-                                        0,
-                                        14
-                                      ],
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "c98Uwy",
-                                          "name": "Label",
-                                          "fill": "$--foreground",
-                                          "content": "Worked well",
-                                          "fontFamily": "$--font-primary",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "W9eiWx",
-                                      "name": "Chip Something else",
-                                      "height": 34,
-                                      "fill": "$--secondary",
-                                      "cornerRadius": 999,
-                                      "padding": [
-                                        0,
-                                        14
-                                      ],
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "Rn0GO",
-                                          "name": "Label",
-                                          "fill": "$--foreground",
-                                          "content": "Something else",
-                                          "fontFamily": "$--font-primary",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal"
-                                        }
-                                      ]
-                                    }
-                                  ]
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "eSxKX",
-                              "name": "Spacer 4",
-                              "width": 1,
-                              "height": 4
-                            },
-                            {
-                              "type": "text",
-                              "id": "TaFh4",
-                              "name": "Q2",
-                              "fill": "$--muted-foreground",
-                              "textGrowth": "fixed-width",
-                              "width": "fill_container",
-                              "content": "How long had you been there?",
-                              "fontFamily": "$--font-primary",
-                              "fontSize": 11,
-                              "fontWeight": "600"
-                            },
-                            {
-                              "type": "frame",
-                              "id": "X1ydux",
-                              "name": "Time Chips",
-                              "width": "fill_container",
-                              "layout": "vertical",
-                              "gap": 8,
-                              "children": [
-                                {
-                                  "type": "frame",
-                                  "id": "EGpuH",
-                                  "name": "Chip Row",
-                                  "gap": 8,
-                                  "children": [
-                                    {
-                                      "type": "frame",
-                                      "id": "Wkqec",
-                                      "name": "Chip Under 1 min",
-                                      "height": 34,
-                                      "fill": "$--secondary",
-                                      "cornerRadius": 999,
-                                      "padding": [
-                                        0,
-                                        14
-                                      ],
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "yHEgZ",
-                                          "name": "Label",
-                                          "fill": "$--foreground",
-                                          "content": "Under 1 min",
-                                          "fontFamily": "$--font-primary",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "y82GM",
-                                      "name": "Chip 1–5 min",
-                                      "height": 34,
-                                      "fill": "$--secondary",
-                                      "cornerRadius": 999,
-                                      "padding": [
-                                        0,
-                                        14
-                                      ],
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "A5fKnl",
-                                          "name": "Label",
-                                          "fill": "$--foreground",
-                                          "content": "1–5 min",
-                                          "fontFamily": "$--font-primary",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "K6Wak",
-                                      "name": "Chip 5–15 min",
-                                      "height": 34,
-                                      "fill": "$--secondary",
-                                      "cornerRadius": 999,
-                                      "padding": [
-                                        0,
-                                        14
-                                      ],
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "bYSLH",
-                                          "name": "Label",
-                                          "fill": "$--foreground",
-                                          "content": "5–15 min",
-                                          "fontFamily": "$--font-primary",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal"
-                                        }
-                                      ]
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "CNblS",
-                                  "name": "Chip Row",
-                                  "gap": 8,
-                                  "children": [
-                                    {
-                                      "type": "frame",
-                                      "id": "oUx5p",
-                                      "name": "Chip Over 15 min",
-                                      "height": 34,
-                                      "fill": "$--secondary",
-                                      "cornerRadius": 999,
-                                      "padding": [
-                                        0,
-                                        14
-                                      ],
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "l3yRTc",
-                                          "name": "Label",
-                                          "fill": "$--foreground",
-                                          "content": "Over 15 min",
-                                          "fontFamily": "$--font-primary",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "N35fu",
-                                      "name": "Chip Not sure",
-                                      "height": 34,
-                                      "fill": "$--primary",
-                                      "cornerRadius": 999,
-                                      "padding": [
-                                        0,
-                                        14
-                                      ],
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "usGsH",
-                                          "name": "Label",
-                                          "fill": "$--primary-foreground",
-                                          "content": "Not sure",
-                                          "fontFamily": "$--font-primary",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal"
-                                        }
-                                      ]
-                                    }
-                                  ]
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "KxKXr",
-                              "name": "Spacer 8",
-                              "width": 1,
-                              "height": 8
-                            },
-                            {
-                              "type": "frame",
-                              "id": "x1mof",
-                              "name": "Send Button",
-                              "width": "fill_container",
-                              "height": 48,
-                              "fill": "$--primary",
-                              "cornerRadius": 999,
-                              "justifyContent": "center",
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "DJOag",
-                                  "name": "Label",
-                                  "fill": "$--primary-foreground",
-                                  "content": "Send report",
-                                  "fontFamily": "$--font-primary",
-                                  "fontSize": 15,
-                                  "fontWeight": "600"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "text",
-                              "id": "g2aRJ",
-                              "name": "Caption",
-                              "fill": "$--muted-foreground",
-                              "textGrowth": "fixed-width",
-                              "width": "fill_container",
-                              "content": "Sent with your recent alert history. If sharing is off, only this report is sent.",
-                              "lineHeight": 1.35,
-                              "textAlign": "center",
-                              "fontFamily": "$--font-primary",
-                              "fontSize": 13,
-                              "fontWeight": "normal"
                             }
                           ]
                         }
@@ -88253,7 +87551,7 @@
                               "fill": "$--muted-foreground",
                               "textGrowth": "fixed-width",
                               "width": "fill_container",
-                              "content": "Asks our server to delete the reports this phone already sent.",
+                              "content": "Asks our server to delete the reports this phone already sent. Reports not sent yet are discarded too.",
                               "lineHeight": 1.4,
                               "fontFamily": "$--font-primary",
                               "fontSize": 14,
@@ -90464,6 +89762,1442 @@
                   "fill": "$--primary"
                 }
               }
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "M34akc",
+          "x": 75,
+          "y": 11164,
+          "name": "Alert feedback v1 — Wrong place / None of these (proposed 2026-12)",
+          "fill": "#0000000A",
+          "layout": "vertical",
+          "gap": 20,
+          "padding": 24,
+          "children": [
+            {
+              "type": "text",
+              "id": "aB1c5",
+              "name": "Section Title",
+              "fill": "#FFFFFF",
+              "content": "Alert feedback v1 — buttons on the notification; Report a problem removed (proposed 2026-12)",
+              "fontFamily": "Inter",
+              "fontSize": 22,
+              "fontWeight": "700"
+            },
+            {
+              "type": "frame",
+              "id": "Q8Cpd",
+              "name": "Subtitle Wrap",
+              "width": 1700,
+              "layout": "vertical",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "KaDk0",
+                  "name": "Section Subtitle",
+                  "fill": "$--muted-foreground",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "content": "Feedback moves onto the alert notification itself; nothing changes inside the app except removing Report a problem. A single-store alert gets a Wrong place button; a list alert gets None of these (expanded alerts show every store name in full, and Android shows the buttons only when expanded). Pressing replaces the alert with a 10 s Undo; nothing about how alerts work changes.",
+                  "lineHeight": 1.4,
+                  "fontFamily": "$--font-primary",
+                  "fontSize": 14,
+                  "fontWeight": "normal"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "r1ZDC",
+              "name": "Screens Row",
+              "gap": 48,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "egiz2",
+                  "name": "Alert single Column",
+                  "width": 390,
+                  "layout": "vertical",
+                  "gap": 14,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "kOpBj",
+                      "name": "Alert — single store, expanded",
+                      "clip": true,
+                      "width": 390,
+                      "height": 844,
+                      "fill": "#0B0B0D",
+                      "layout": "vertical",
+                      "children": [
+                        {
+                          "id": "xDSaY",
+                          "type": "ref",
+                          "ref": "Elmkk",
+                          "name": "Status Bar"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "KvnNJ",
+                          "name": "Shade",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 8,
+                          "padding": [
+                            8,
+                            12
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "wsMNO",
+                              "name": "Arrival Alert",
+                              "width": "fill_container",
+                              "fill": "#26262B",
+                              "cornerRadius": 24,
+                              "layout": "vertical",
+                              "gap": 6,
+                              "padding": [
+                                14,
+                                18,
+                                10,
+                                18
+                              ],
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "qfiA5",
+                                  "name": "Header",
+                                  "width": "fill_container",
+                                  "gap": 8,
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "galtJ",
+                                      "name": "App Icon",
+                                      "width": 22,
+                                      "height": 22,
+                                      "fill": "$--primary",
+                                      "cornerRadius": 11,
+                                      "layout": "vertical",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "os69s",
+                                          "name": "App Glyph",
+                                          "width": 12,
+                                          "height": 12,
+                                          "icon": "credit-card",
+                                          "library": "lucide",
+                                          "fill": "#FFFFFF"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "text",
+                                      "id": "ddGlz",
+                                      "name": "App Line",
+                                      "fill": "#A1A1AA",
+                                      "content": "SwipeWise · now",
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 12,
+                                      "fontWeight": "normal"
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "QNASs",
+                                      "name": "Spacer",
+                                      "width": "fill_container",
+                                      "height": 1
+                                    },
+                                    {
+                                      "type": "icon",
+                                      "id": "bhvqs",
+                                      "name": "Expand Chevron",
+                                      "width": 16,
+                                      "height": 16,
+                                      "icon": "chevron-up",
+                                      "library": "lucide",
+                                      "fill": "#A1A1AA"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "L9p7h4",
+                                  "name": "Title",
+                                  "fill": "#FFFFFF",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "You’re near Goldfish Swim School - Langhorne",
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 15,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "r4S6nT",
+                                  "name": "Body",
+                                  "fill": "#D4D4D8",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "Use Amex Gold for 4x",
+                                  "lineHeight": 1.35,
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 14,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "aWkma",
+                                  "name": "Actions",
+                                  "width": "fill_container",
+                                  "gap": 20,
+                                  "padding": [
+                                    6,
+                                    0,
+                                    2,
+                                    0
+                                  ],
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "WtK2j",
+                                      "name": "Action Wrong place",
+                                      "fill": "#F5A35C",
+                                      "content": "Wrong place",
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 14,
+                                      "fontWeight": "600"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "aacMB",
+                              "name": "Other App Notification",
+                              "width": "fill_container",
+                              "fill": "#26262B",
+                              "cornerRadius": 24,
+                              "layout": "vertical",
+                              "gap": 6,
+                              "padding": [
+                                14,
+                                18,
+                                10,
+                                18
+                              ],
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "oGhKm",
+                                  "name": "Header",
+                                  "width": "fill_container",
+                                  "gap": 8,
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "hLdkC",
+                                      "name": "App Icon",
+                                      "width": 22,
+                                      "height": 22,
+                                      "fill": "$--primary",
+                                      "cornerRadius": 11,
+                                      "layout": "vertical",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "YoD0h",
+                                          "name": "App Glyph",
+                                          "width": 12,
+                                          "height": 12,
+                                          "icon": "credit-card",
+                                          "library": "lucide",
+                                          "fill": "#FFFFFF"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "text",
+                                      "id": "f7cnQU",
+                                      "name": "App Line",
+                                      "fill": "#A1A1AA",
+                                      "content": "SwipeWise · now",
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 12,
+                                      "fontWeight": "normal"
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "q8wTb",
+                                      "name": "Spacer",
+                                      "width": "fill_container",
+                                      "height": 1
+                                    },
+                                    {
+                                      "type": "icon",
+                                      "id": "W74kEw",
+                                      "name": "Expand Chevron",
+                                      "width": 16,
+                                      "height": 16,
+                                      "icon": "chevron-down",
+                                      "library": "lucide",
+                                      "fill": "#A1A1AA"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "LWG7a",
+                                  "name": "Title",
+                                  "fill": "#FFFFFF",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "Messages",
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 15,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "EeDmu",
+                                  "name": "Body",
+                                  "fill": "#D4D4D8",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "2 new messages",
+                                  "lineHeight": 1.35,
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 14,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "t9cmf",
+                      "name": "Caption",
+                      "fill": "$--muted-foreground",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "content": "1 — Single-store alert, expanded. Same button on “You may be near X” (approximate).",
+                      "lineHeight": 1.4,
+                      "fontFamily": "$--font-primary",
+                      "fontSize": 13,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "U6Bx6",
+                  "name": "Alert list Column",
+                  "width": 390,
+                  "layout": "vertical",
+                  "gap": 14,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "brItZ",
+                      "name": "Alert — list, expanded",
+                      "clip": true,
+                      "width": 390,
+                      "height": 844,
+                      "fill": "#0B0B0D",
+                      "layout": "vertical",
+                      "children": [
+                        {
+                          "id": "EoLvu",
+                          "type": "ref",
+                          "ref": "Elmkk",
+                          "name": "Status Bar"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "JV2Fe",
+                          "name": "Shade",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 8,
+                          "padding": [
+                            8,
+                            12
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "g0gAh",
+                              "name": "Arrival Alert",
+                              "width": "fill_container",
+                              "fill": "#26262B",
+                              "cornerRadius": 24,
+                              "layout": "vertical",
+                              "gap": 6,
+                              "padding": [
+                                14,
+                                18,
+                                10,
+                                18
+                              ],
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "vqk02",
+                                  "name": "Header",
+                                  "width": "fill_container",
+                                  "gap": 8,
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "hedf0",
+                                      "name": "App Icon",
+                                      "width": 22,
+                                      "height": 22,
+                                      "fill": "$--primary",
+                                      "cornerRadius": 11,
+                                      "layout": "vertical",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "bm4uC",
+                                          "name": "App Glyph",
+                                          "width": 12,
+                                          "height": 12,
+                                          "icon": "credit-card",
+                                          "library": "lucide",
+                                          "fill": "#FFFFFF"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "text",
+                                      "id": "Z82aM",
+                                      "name": "App Line",
+                                      "fill": "#A1A1AA",
+                                      "content": "SwipeWise · now",
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 12,
+                                      "fontWeight": "normal"
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "Ro8ZC",
+                                      "name": "Spacer",
+                                      "width": "fill_container",
+                                      "height": 1
+                                    },
+                                    {
+                                      "type": "icon",
+                                      "id": "L0YssC",
+                                      "name": "Expand Chevron",
+                                      "width": 16,
+                                      "height": 16,
+                                      "icon": "chevron-up",
+                                      "library": "lucide",
+                                      "fill": "#A1A1AA"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "LahwK",
+                                  "name": "Title",
+                                  "fill": "#FFFFFF",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "You may be at one of these",
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 15,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "HxRTZ",
+                                  "name": "Body",
+                                  "fill": "#D4D4D8",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "Pho 79 Langhorne PA, Chicken Now, Master Wok, or Gyro Shop Dining — tap to pick",
+                                  "lineHeight": 1.35,
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 14,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "a9a0e",
+                                  "name": "Actions",
+                                  "width": "fill_container",
+                                  "gap": 20,
+                                  "padding": [
+                                    6,
+                                    0,
+                                    2,
+                                    0
+                                  ],
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "t02VJB",
+                                      "name": "Action None of these",
+                                      "fill": "#F5A35C",
+                                      "content": "None of these",
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 14,
+                                      "fontWeight": "600"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "I87yrV",
+                      "name": "Caption",
+                      "fill": "$--muted-foreground",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "content": "2 — List alert, expanded: all names in full, then None of these.",
+                      "lineHeight": 1.4,
+                      "fontFamily": "$--font-primary",
+                      "fontSize": 13,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "b68ZAq",
+                  "name": "Alert undo Column",
+                  "width": 390,
+                  "layout": "vertical",
+                  "gap": 14,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "n16e3",
+                      "name": "Alert — after a press (Undo)",
+                      "clip": true,
+                      "width": 390,
+                      "height": 844,
+                      "fill": "#0B0B0D",
+                      "layout": "vertical",
+                      "children": [
+                        {
+                          "id": "hivpi",
+                          "type": "ref",
+                          "ref": "Elmkk",
+                          "name": "Status Bar"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "WQ9A6",
+                          "name": "Shade",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 8,
+                          "padding": [
+                            8,
+                            12
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "S6Kfi",
+                              "name": "Marked Alert",
+                              "width": "fill_container",
+                              "fill": "#26262B",
+                              "cornerRadius": 24,
+                              "layout": "vertical",
+                              "gap": 6,
+                              "padding": [
+                                14,
+                                18,
+                                10,
+                                18
+                              ],
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "lL3Q9",
+                                  "name": "Header",
+                                  "width": "fill_container",
+                                  "gap": 8,
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "yuisM",
+                                      "name": "App Icon",
+                                      "width": 22,
+                                      "height": 22,
+                                      "fill": "$--primary",
+                                      "cornerRadius": 11,
+                                      "layout": "vertical",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "tfGpM",
+                                          "name": "App Glyph",
+                                          "width": 12,
+                                          "height": 12,
+                                          "icon": "credit-card",
+                                          "library": "lucide",
+                                          "fill": "#FFFFFF"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "text",
+                                      "id": "S5YcD",
+                                      "name": "App Line",
+                                      "fill": "#A1A1AA",
+                                      "content": "SwipeWise · now",
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 12,
+                                      "fontWeight": "normal"
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "hWCmC",
+                                      "name": "Spacer",
+                                      "width": "fill_container",
+                                      "height": 1
+                                    },
+                                    {
+                                      "type": "icon",
+                                      "id": "PCKFd",
+                                      "name": "Expand Chevron",
+                                      "width": 16,
+                                      "height": 16,
+                                      "icon": "chevron-up",
+                                      "library": "lucide",
+                                      "fill": "#A1A1AA"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "JG5G9",
+                                  "name": "Title",
+                                  "fill": "#FFFFFF",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "Marked as wrong place",
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 15,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "pdlJC",
+                                  "name": "Body",
+                                  "fill": "#D4D4D8",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "Thanks — this helps fix store alerts.",
+                                  "lineHeight": 1.35,
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 14,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "mvvua",
+                                  "name": "Actions",
+                                  "width": "fill_container",
+                                  "gap": 20,
+                                  "padding": [
+                                    6,
+                                    0,
+                                    2,
+                                    0
+                                  ],
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "oovLa",
+                                      "name": "Action Undo",
+                                      "fill": "#F5A35C",
+                                      "content": "Undo",
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 14,
+                                      "fontWeight": "600"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "TZIzX",
+                              "name": "Marked Alert List",
+                              "width": "fill_container",
+                              "fill": "#26262B",
+                              "cornerRadius": 24,
+                              "layout": "vertical",
+                              "gap": 6,
+                              "padding": [
+                                14,
+                                18,
+                                10,
+                                18
+                              ],
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "ykeYT",
+                                  "name": "Header",
+                                  "width": "fill_container",
+                                  "gap": 8,
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "e79hw",
+                                      "name": "App Icon",
+                                      "width": 22,
+                                      "height": 22,
+                                      "fill": "$--primary",
+                                      "cornerRadius": 11,
+                                      "layout": "vertical",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "sSbv8",
+                                          "name": "App Glyph",
+                                          "width": 12,
+                                          "height": 12,
+                                          "icon": "credit-card",
+                                          "library": "lucide",
+                                          "fill": "#FFFFFF"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "text",
+                                      "id": "lodjl",
+                                      "name": "App Line",
+                                      "fill": "#A1A1AA",
+                                      "content": "SwipeWise · now",
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 12,
+                                      "fontWeight": "normal"
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "k0MLx",
+                                      "name": "Spacer",
+                                      "width": "fill_container",
+                                      "height": 1
+                                    },
+                                    {
+                                      "type": "icon",
+                                      "id": "CJmbC",
+                                      "name": "Expand Chevron",
+                                      "width": 16,
+                                      "height": 16,
+                                      "icon": "chevron-up",
+                                      "library": "lucide",
+                                      "fill": "#A1A1AA"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "wE8RR",
+                                  "name": "Title",
+                                  "fill": "#FFFFFF",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "Marked: none of these",
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 15,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "r8TJ6",
+                                  "name": "Body",
+                                  "fill": "#D4D4D8",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "content": "Thanks — this helps fix store alerts.",
+                                  "lineHeight": 1.35,
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 14,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "G26ECm",
+                                  "name": "Actions",
+                                  "width": "fill_container",
+                                  "gap": 20,
+                                  "padding": [
+                                    6,
+                                    0,
+                                    2,
+                                    0
+                                  ],
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "dxxhZ",
+                                      "name": "Action Undo",
+                                      "fill": "#F5A35C",
+                                      "content": "Undo",
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 14,
+                                      "fontWeight": "600"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "m80TZu",
+                      "name": "Caption",
+                      "fill": "$--muted-foreground",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "content": "3 — After a press the alert is replaced for 10 s (single and list versions shown). Undo brings the original alert back and drops the label; otherwise it disappears and the label stays.",
+                      "lineHeight": 1.4,
+                      "fontFamily": "$--font-primary",
+                      "fontSize": 13,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "RyfR5",
+                  "name": "Diagnostics page Column",
+                  "width": 390,
+                  "layout": "vertical",
+                  "gap": 14,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "TLXca",
+                      "name": "Improve store alerts — Report a problem removed",
+                      "clip": true,
+                      "width": 390,
+                      "fill": "$--background",
+                      "layout": "vertical",
+                      "children": [
+                        {
+                          "id": "mYeeM",
+                          "type": "ref",
+                          "ref": "Elmkk",
+                          "name": "Status Bar",
+                          "width": "fill_container"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "FffJu",
+                          "name": "App Bar",
+                          "width": "fill_container",
+                          "height": 48,
+                          "gap": 12,
+                          "padding": [
+                            0,
+                            20
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "M4MCH",
+                              "name": "Back Button",
+                              "width": 36,
+                              "height": 36,
+                              "fill": "$--secondary",
+                              "cornerRadius": 18,
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "Y5UVN2",
+                                  "name": "Icon arrow-left",
+                                  "width": 20,
+                                  "height": 20,
+                                  "icon": "arrow-left",
+                                  "library": "lucide",
+                                  "fill": "$--foreground"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "w6fls",
+                              "name": "Title",
+                              "fill": "$--foreground",
+                              "content": "Improve store alerts",
+                              "fontFamily": "$--font-primary",
+                              "fontSize": 20,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "mTBrN",
+                          "name": "Content",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 28,
+                          "padding": [
+                            8,
+                            20,
+                            28,
+                            20
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "cXM6Z",
+                              "name": "Sharing Card",
+                              "clip": true,
+                              "width": "fill_container",
+                              "fill": "$--card",
+                              "cornerRadius": 16,
+                              "layout": "vertical",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "nlbWh",
+                                  "name": "Switch Row",
+                                  "width": "fill_container",
+                                  "gap": 12,
+                                  "padding": [
+                                    14,
+                                    16
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "erguO",
+                                      "name": "Icon Tile",
+                                      "width": 32,
+                                      "height": 32,
+                                      "fill": "$--green-bg",
+                                      "cornerRadius": 10,
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "MvAf6",
+                                          "name": "Icon shield-check",
+                                          "width": 18,
+                                          "height": 18,
+                                          "icon": "shield-check",
+                                          "library": "lucide",
+                                          "fill": "$--green"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "r9xr1p",
+                                      "name": "Text",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 2,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "JzITe",
+                                          "name": "Title",
+                                          "fill": "$--foreground",
+                                          "textGrowth": "fixed-width",
+                                          "width": "fill_container",
+                                          "content": "Share alert reports",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 16,
+                                          "fontWeight": "500"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "LS4o5",
+                                          "name": "Subtitle",
+                                          "fill": "$--muted-foreground",
+                                          "textGrowth": "fixed-width",
+                                          "width": "fill_container",
+                                          "content": "On · sent automatically",
+                                          "lineHeight": 1.35,
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 13,
+                                          "fontWeight": "normal"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "aNixg",
+                                      "name": "Toggle On",
+                                      "width": 48,
+                                      "height": 28,
+                                      "fill": "$--primary",
+                                      "cornerRadius": 14,
+                                      "padding": 2,
+                                      "justifyContent": "end",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "ellipse",
+                                          "id": "v09uB",
+                                          "name": "Knob",
+                                          "fill": "$--foreground",
+                                          "width": 24,
+                                          "height": 24
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "a3k8e",
+                                  "name": "Divider",
+                                  "width": "fill_container",
+                                  "layout": "vertical",
+                                  "padding": [
+                                    0,
+                                    0,
+                                    0,
+                                    16
+                                  ],
+                                  "children": [
+                                    {
+                                      "type": "rectangle",
+                                      "id": "lqUdw",
+                                      "name": "Line",
+                                      "fill": "$--border",
+                                      "width": "fill_container",
+                                      "height": 1
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "FJ1US",
+                                  "name": "Body",
+                                  "width": "fill_container",
+                                  "layout": "vertical",
+                                  "gap": 12,
+                                  "padding": [
+                                    12,
+                                    16,
+                                    14,
+                                    60
+                                  ],
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "mRaqJ",
+                                      "name": "Explainer",
+                                      "fill": "$--muted-foreground",
+                                      "textGrowth": "fixed-width",
+                                      "width": "fill_container",
+                                      "content": "When an alert is missed, late or at the wrong place, a short report helps us find out why. Reports aren't linked to you and are used only to fix store alerts.",
+                                      "lineHeight": 1.35,
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 13,
+                                      "fontWeight": "normal"
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "w7sndC",
+                                      "name": "Status",
+                                      "width": "fill_container",
+                                      "gap": 8,
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "ellipse",
+                                          "id": "Uzpq7",
+                                          "name": "Dot",
+                                          "fill": "$--green",
+                                          "width": 8,
+                                          "height": 8
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "kZO7g",
+                                          "name": "Status Text",
+                                          "fill": "$--foreground",
+                                          "content": "2 reports waiting · they send on their own",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 13,
+                                          "fontWeight": "normal"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "H0CAl",
+                              "name": "More Group",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 8,
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "B8M96m",
+                                  "name": "Card",
+                                  "clip": true,
+                                  "width": "fill_container",
+                                  "fill": "$--card",
+                                  "cornerRadius": 16,
+                                  "layout": "vertical",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "AwLBV",
+                                      "name": "Row What's in a report",
+                                      "width": "fill_container",
+                                      "gap": 12,
+                                      "padding": [
+                                        12,
+                                        16
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "frame",
+                                          "id": "IRsDb",
+                                          "name": "Icon Tile",
+                                          "width": 32,
+                                          "height": 32,
+                                          "fill": "$--secondary",
+                                          "cornerRadius": 10,
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "OWf8h",
+                                              "name": "Icon list-checks",
+                                              "width": 18,
+                                              "height": 18,
+                                              "icon": "list-checks",
+                                              "library": "lucide",
+                                              "fill": "$--foreground"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "i0jrP",
+                                          "name": "Text",
+                                          "width": "fill_container",
+                                          "layout": "vertical",
+                                          "gap": 2,
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "EWJhO",
+                                              "name": "Title",
+                                              "fill": "$--foreground",
+                                              "textGrowth": "fixed-width",
+                                              "width": "fill_container",
+                                              "content": "What's in a report",
+                                              "fontFamily": "$--font-primary",
+                                              "fontSize": 16,
+                                              "fontWeight": "500"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "j5A10n",
+                                              "name": "Subtitle",
+                                              "fill": "$--muted-foreground",
+                                              "textGrowth": "fixed-width",
+                                              "width": "fill_container",
+                                              "content": "What's shared, and what never is",
+                                              "lineHeight": 1.35,
+                                              "fontFamily": "$--font-primary",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "icon",
+                                          "id": "DFpBA",
+                                          "name": "Chevron",
+                                          "width": 18,
+                                          "height": 18,
+                                          "icon": "chevron-right",
+                                          "library": "lucide",
+                                          "fill": "$--muted-foreground"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "LM4pn",
+                                      "name": "Divider",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "padding": [
+                                        0,
+                                        0,
+                                        0,
+                                        60
+                                      ],
+                                      "children": [
+                                        {
+                                          "type": "rectangle",
+                                          "id": "scaVV",
+                                          "name": "Line",
+                                          "fill": "$--border",
+                                          "width": "fill_container",
+                                          "height": 1
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "ag2Mv",
+                                      "name": "Row Send reports now",
+                                      "width": "fill_container",
+                                      "gap": 12,
+                                      "padding": [
+                                        12,
+                                        16
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "frame",
+                                          "id": "p3vYyG",
+                                          "name": "Icon Tile",
+                                          "width": 32,
+                                          "height": 32,
+                                          "fill": "$--secondary",
+                                          "cornerRadius": 10,
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "BqGoe",
+                                              "name": "Icon send",
+                                              "width": 18,
+                                              "height": 18,
+                                              "icon": "send",
+                                              "library": "lucide",
+                                              "fill": "$--foreground"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "GcdMM",
+                                          "name": "Text",
+                                          "width": "fill_container",
+                                          "layout": "vertical",
+                                          "gap": 2,
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "Raw7H",
+                                              "name": "Title",
+                                              "fill": "$--foreground",
+                                              "textGrowth": "fixed-width",
+                                              "width": "fill_container",
+                                              "content": "Send reports now",
+                                              "fontFamily": "$--font-primary",
+                                              "fontSize": 16,
+                                              "fontWeight": "500"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "ISrze",
+                                              "name": "Subtitle",
+                                              "fill": "$--muted-foreground",
+                                              "textGrowth": "fixed-width",
+                                              "width": "fill_container",
+                                              "content": "Don't wait for the automatic send",
+                                              "lineHeight": 1.35,
+                                              "fontFamily": "$--font-primary",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "f9j4F",
+                                      "name": "Divider",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "padding": [
+                                        0,
+                                        0,
+                                        0,
+                                        60
+                                      ],
+                                      "children": [
+                                        {
+                                          "type": "rectangle",
+                                          "id": "J8mXy",
+                                          "name": "Line",
+                                          "fill": "$--border",
+                                          "width": "fill_container",
+                                          "height": 1
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "BRVHy",
+                                      "name": "Row Delete sent reports",
+                                      "width": "fill_container",
+                                      "gap": 12,
+                                      "padding": [
+                                        12,
+                                        16
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "frame",
+                                          "id": "gyXAS",
+                                          "name": "Icon Tile",
+                                          "width": 32,
+                                          "height": 32,
+                                          "fill": "$--red-bg",
+                                          "cornerRadius": 10,
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "f3LBc",
+                                              "name": "Icon trash-2",
+                                              "width": 18,
+                                              "height": 18,
+                                              "icon": "trash-2",
+                                              "library": "lucide",
+                                              "fill": "$--red"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "domZz",
+                                          "name": "Text",
+                                          "width": "fill_container",
+                                          "layout": "vertical",
+                                          "gap": 2,
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "kGaw0",
+                                              "name": "Title",
+                                              "fill": "$--red",
+                                              "textGrowth": "fixed-width",
+                                              "width": "fill_container",
+                                              "content": "Delete sent reports",
+                                              "fontFamily": "$--font-primary",
+                                              "fontSize": 16,
+                                              "fontWeight": "500"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "mPq0H",
+                                  "name": "Caption",
+                                  "width": "fill_container",
+                                  "layout": "vertical",
+                                  "padding": [
+                                    0,
+                                    16
+                                  ],
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "E03W7q",
+                                      "name": "Text",
+                                      "fill": "$--muted-foreground",
+                                      "textGrowth": "fixed-width",
+                                      "width": "fill_container",
+                                      "content": "Reports wait on your phone up to 48 hours until sent. We delete them 90 days after we receive them.",
+                                      "lineHeight": 1.35,
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 13,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "m6SsU",
+                      "name": "Caption",
+                      "fill": "$--muted-foreground",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "content": "4 — Improve store alerts without Report a problem (0 uses since Nov 27).",
+                      "lineHeight": 1.4,
+                      "fontFamily": "$--font-primary",
+                      "fontSize": 13,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                }
+              ]
             }
           ]
         }
