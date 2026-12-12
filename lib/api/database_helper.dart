@@ -212,7 +212,7 @@ class DatabaseHelper {
   }
 
   OpenDatabaseOptions _openOptions() => OpenDatabaseOptions(
-    version: 25,
+    version: 26,
     onConfigure: _onConfigureVersioned,
     onCreate: _onCreate,
     onUpgrade: _onUpgrade,
@@ -305,7 +305,7 @@ class DatabaseHelper {
       merchants_json TEXT NOT NULL,
       fetched_at INTEGER NOT NULL,
       last_accessed_at INTEGER NOT NULL,
-      saturated INTEGER NOT NULL DEFAULT 0,
+      cap_reach_m REAL,
       PRIMARY KEY (cell_id, query_key, center_lat, center_lng)
     )
   ''';
@@ -735,19 +735,17 @@ class DatabaseHelper {
     // v25: saved searches recorded a reply short of Google's 20-place cap as
     // covering the whole search radius (25 mi), so one could stand in for
     // every search nearby for 7 days. They can't be told apart from honest
-    // rows; the cache is disposable and refills as the user moves. `saturated`
-    // now records whether the cap limited a search (the only dense signal).
+    // rows; the cache is disposable and refills as the user moves.
     if (oldVersion < 25 && newVersion >= 25) {
-      final cols = (await db.rawQuery(
-        'PRAGMA table_info(merchant_search_cache)',
-      )).map((r) => r['name'] as String).toSet();
-      if (!cols.contains('saturated')) {
-        await db.execute(
-          'ALTER TABLE merchant_search_cache '
-          'ADD COLUMN saturated INTEGER NOT NULL DEFAULT 0',
-        );
-      }
       await db.delete('merchant_search_cache');
+    }
+    // v26: one `saturated` flag (internal-testing v25 only) could not answer
+    // both "is the area crowded" and "did the cap set the coverage" when the
+    // search's replies disagree. `cap_reach_m` (the shortest reach of a reply
+    // that hit the 20-place cap) answers both. Disposable: rebuilt empty.
+    if (oldVersion < 26 && newVersion >= 26) {
+      await db.execute('DROP TABLE IF EXISTS merchant_search_cache');
+      await db.execute(_createMerchantSearchCacheSql);
     }
   }
 

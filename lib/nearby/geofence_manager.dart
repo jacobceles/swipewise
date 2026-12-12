@@ -364,7 +364,7 @@ class GeofenceManager {
           // The cap only limits when the kept groups end inside the search.
           merchantCapped:
               merchantCapped && effectiveCoverageM < coveredAtBoundary,
-          placesCapped: area.saturated,
+          placesCapped: area.capLimited,
         ),
         fences: DiagnosticsFenceCount.of(count),
       );
@@ -722,11 +722,6 @@ class GeofenceManager {
     return out;
   }
 }
-
-/// Search coverage is a density proxy only for a successful, finite result.
-@visibleForTesting
-bool isDenseWalkinArea(double coveredM, {required bool partial}) =>
-    !partial && coveredM.isFinite && coveredM > 0 && coveredM < 150;
 
 /// Category base wait, else [GeofenceManager.fallbackDwellSeconds].
 @visibleForTesting

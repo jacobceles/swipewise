@@ -286,13 +286,17 @@ class GooglePlacesProvider extends MerchantSearchProvider {
       }
       level = next;
     }
-    // A failed batch covered nothing for its types. The shortest reach bounds
-    // the search, and decides whether the cap (density) limited it.
-    final limiting = partial || coverage.isEmpty
-        ? null
-        : coverage.reduce((a, b) => b.coveredM < a.coveredM ? b : a);
-    final coveredM = limiting?.coveredM ?? 0.0;
-    final saturated = limiting?.saturated ?? false;
+    // A failed batch covered nothing for its types. Coverage is the shortest
+    // reach of any reply; the cap reach is the shortest reach of a reply that
+    // hit the 20-place cap, the only evidence of a crowded area.
+    final complete = !partial && coverage.isNotEmpty;
+    final coveredM = complete
+        ? coverage.map((c) => c.coveredM).reduce(math.min)
+        : 0.0;
+    final capped = coverage.where((c) => c.saturated).map((c) => c.coveredM);
+    final capReachM = complete && capped.isNotEmpty
+        ? capped.reduce(math.min)
+        : null;
 
     // Merge, dedup by place id, preserve closest occurrence.
     final seen = <String, NearbyMerchant>{};
@@ -308,7 +312,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
       centerLng: coarseLng,
       coveredM: coveredM,
       partial: partial,
-      saturated: saturated,
+      capReachM: capReachM,
       refinementRequests: extra,
       arrivalContext: [
         ArrivalContextEvidence(
@@ -317,7 +321,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
           centerLng: coarseLng,
           coveredM: coveredM,
           partial: partial,
-          saturated: saturated,
+          capReachM: capReachM,
           fetchedAt: DateTime.now(),
         ),
       ],

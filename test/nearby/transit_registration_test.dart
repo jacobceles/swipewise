@@ -39,7 +39,7 @@ void main() {
           centerLat: 39.74,
           centerLng: -104.99,
           coveredM: 1000,
-          saturated: true, // a capped search: Places limited it
+          capReachM: 1000, // a cap-limited search: Places limited it
           merchants: [
             for (final type in [
               'bus_stop',

@@ -20,16 +20,20 @@ service, including refinement centres, are rounded to four decimals (roughly 11 
   are requested in parallel, up to `maxRefinementRequests` (six) extra requests per search.
   Sparse searches incur none. A partial search proves zero coverage. Extra requests cost API
   quota; the budget is deliberately finite, not an exhaustive-city guarantee.
-- `NearbySearchResult` separates known merchants, a conservative covered circle and partial
-  failure. A partial result can provide useful fences but must remain retryable.
+- `NearbySearchResult` separates known merchants, a conservative covered circle (the shortest
+  reach of any reply), partial failure and the **cap reach**: the shortest reach of a reply
+  that hit the 20-place cap, or none. A cap reach under 150 m is the only evidence of a dense
+  area, whichever reply set the coverage; when the cap reach is the coverage, the search is
+  cap-limited. A partial result can provide useful fences but must remain retryable.
 - [`tile_cache.dart`](../lib/nearby/tile_cache.dart) stores bounded snapshots in
-  `merchant_search_cache` (DB v22): seven-day TTL, 200-cell LRU and at most 18 footprints
-  per approximately 1 km cell (a block walked with a search at every rounded point keeps
-  every footprint within 150 m). The query identity includes selected types and radius.
-- A normal cache hit requires 150 m of coverage remaining. Successful saturated searches
+  `merchant_search_cache` (DB v22; cap reach since v26): seven-day TTL, 200-cell LRU and at
+  most 18 footprints per approximately 1 km cell (a block walked with a search at every
+  rounded point keeps every footprint within 150 m). The query identity includes selected types and radius.
+- A normal cache hit requires 150 m of coverage remaining. Successful cap-limited searches
   can also be reused at the **same coarse centre**, without claiming adequate coverage:
   recovery still checks location, but does not repeatedly buy the identical capped query
-  while stationary. Partial failures are not reused this way.
+  while stationary. Partial failures and short replies are not reused this way: a short reply
+  may come back fuller.
 - Fresh matching snapshots in the 3×3 neighbourhood contribute known merchants, deduplicated
   and sorted by current distance. Their union is never declared one complete circle.
 - Stale fallback returns nearby known merchants with **zero proven coverage**. Merchant

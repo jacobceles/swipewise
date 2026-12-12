@@ -33,18 +33,6 @@ NearbyMerchant _m(String id, double lat, double lng, double distanceMi) =>
     );
 
 void main() {
-  test(
-    'density proxy distinguishes known dense, sparse and unknown coverage',
-    () {
-      for (final m in [16.0, 59.0, 133.0, 149.0]) {
-        expect(isDenseWalkinArea(m, partial: false), isTrue);
-      }
-      for (final m in [0.0, -1.0, 150.0, 171.0, 527.0, double.nan]) {
-        expect(isDenseWalkinArea(m, partial: false), isFalse);
-      }
-      expect(isDenseWalkinArea(50, partial: true), isFalse);
-    },
-  );
   test('automatic payload passes user waits and marks density', () {
     const dining = NearbyMerchant(
       id: 'dining',

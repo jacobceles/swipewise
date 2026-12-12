@@ -33,11 +33,13 @@ void main() {
     double lat, {
     double coverage = 1000,
     bool partial = false,
+    double? capReachM,
   }) => NearbySearchResult(
     centerLat: lat,
     centerLng: -100,
     coveredM: coverage,
     partial: partial,
+    capReachM: capReachM,
     merchants: [
       NearbyMerchant(id: id, name: id, lat: lat, lng: -100, distanceMi: 0),
     ],
@@ -78,7 +80,7 @@ void main() {
       await cache.write(
         lat: 40,
         lng: -100,
-        result: area('one', 40, coverage: 42),
+        result: area('one', 40, coverage: 42, capReachM: 42),
       );
       expect(await cache.read(lat: 40, lng: -100), isNull);
       expect(
@@ -100,6 +102,25 @@ void main() {
       expect(await cache.read(lat: 40, lng: -100, allowDegraded: true), isNull);
     },
   );
+  // A short reply may come back fuller; only a cap-limited one is repeated
+  // identically. Field case (2026-12): short and full replies at one spot.
+  for (final capReach in [null, 120.0]) {
+    test(
+      'a short reply is not reused as degraded (cap reach $capReach)',
+      () async {
+        final cache = TileCache();
+        await cache.write(
+          lat: 40,
+          lng: -100,
+          result: area('short', 40, coverage: 42, capReachM: capReach),
+        );
+        expect(
+          await cache.read(lat: 40, lng: -100, allowDegraded: true),
+          isNull,
+        );
+      },
+    );
+  }
   test('footprints per cell are bounded', () async {
     final cache = TileCache();
     for (var i = 0; i < TileCache.maxFootprintsPerCell + 4; i++) {
@@ -142,7 +163,7 @@ void main() {
     await cache.write(
       lat: 40.0001,
       lng: -100,
-      result: area('one', 40.0001, coverage: 42),
+      result: area('one', 40.0001, coverage: 42, capReachM: 42),
     );
     expect(
       await cache.read(lat: 40.00012, lng: -100, allowDegraded: true),
@@ -398,6 +419,74 @@ void main() {
       },
     );
   }
+
+  // Two base batches that disagree: [first] places for the first request,
+  // [second] for the second; each entry is a distance north in metres.
+  Future<NearbySearchResult> twoBatches(
+    List<double> first,
+    List<double> second,
+  ) {
+    var calls = 0;
+    List<String>? firstTypes;
+    return GooglePlacesProvider(
+      proxyUrl: 'https://example.invalid/places/nearby',
+      client: MockClient((request) async {
+        calls++;
+        final body = jsonDecode(request.body) as Map;
+        final types = (body['includedTypes'] as List).cast<String>();
+        firstTypes ??= types;
+        // Refinement halves of the first batch answer like their parent.
+        final reply = types.every(firstTypes!.contains) ? first : second;
+        final center = body['locationRestriction']['circle']['center'] as Map;
+        return http.Response(
+          jsonEncode({
+            'places': [
+              for (var i = 0; i < reply.length; i++)
+                {
+                  'id': '$calls-$i',
+                  'displayName': {'text': 'Store'},
+                  'location': {
+                    'latitude': (center['latitude'] as num) + reply[i] / 111195,
+                    'longitude': center['longitude'],
+                  },
+                },
+            ],
+          }),
+          200,
+        );
+      }),
+    ).nearbyCovered(lat: 40, lng: -100, radiusMi: 25);
+  }
+
+  test(
+    'a capped reply sets the cap reach even when a short reply is closer',
+    () async {
+      final r = await twoBatches(
+        [for (var i = 1; i <= 20; i++) i * 6.0], // capped at 120 m
+        [10, 40], // short, 40 m
+      );
+      expect(r.coveredM, closeTo(40, 1));
+      expect(r.capReachM, closeTo(120, 1));
+      expect(r.capLimited, isFalse);
+    },
+  );
+
+  test('an empty reply keeps the capped reply\'s cap reach', () async {
+    final r = await twoBatches([for (var i = 1; i <= 20; i++) i * 4.0], []);
+    expect(r.coveredM, 0);
+    expect(r.capReachM, closeTo(80, 1));
+    expect(r.capLimited, isFalse);
+  });
+
+  test('a search limited by the cap is cap-limited', () async {
+    final r = await twoBatches(
+      [for (var i = 1; i <= 20; i++) i * 6.0], // capped at 120 m
+      [500, 900], // short but farther
+    );
+    expect(r.coveredM, closeTo(120, 1));
+    expect(r.capReachM, closeTo(120, 1));
+    expect(r.capLimited, isTrue);
+  });
 
   test('lookups and refinements are rounded to four decimals', () async {
     final centers = <Map>[];
@@ -841,7 +930,11 @@ class _AreaSearch extends MerchantSearchProvider {
           kind == 'partial' ||
           kind == 'partial-covered',
       // Only a reply that hit Google's cap reports the Places limit.
-      saturated: kind == 'dense' || kind == 'capped-places',
+      capReachM: switch (kind) {
+        'dense' => 42,
+        'capped-places' => 45,
+        _ => null,
+      },
       merchants: kind.startsWith('capped')
           ? [
               for (var y = -4; y < 4; y++)

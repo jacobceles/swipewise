@@ -11,7 +11,8 @@ void main() {
     double lng = 0,
     double coverage = 40,
     bool partial = false,
-    bool saturated = true,
+    // Default: a cap-limited reply (cap reach = coverage).
+    double? capReach = double.nan,
     Duration age = const Duration(minutes: 1),
   }) => ArrivalContextEvidence(
     queryKey: query,
@@ -19,7 +20,7 @@ void main() {
     centerLng: lng,
     coveredM: coverage,
     partial: partial,
-    saturated: saturated,
+    capReachM: capReach != null && capReach.isNaN ? coverage : capReach,
     fetchedAt: now.subtract(age),
   );
   bool? resolve(List<ArrivalContextEvidence> rows, {double distanceM = 0}) =>
@@ -46,7 +47,18 @@ void main() {
 
   test('a short reply is never dense, however close its stores', () {
     // Under the 20-place cap: few stores, not a crowded area.
-    expect(resolve([evidence(coverage: 40, saturated: false)]), isFalse);
+    expect(resolve([evidence(coverage: 40, capReach: null)]), isFalse);
+  });
+
+  test('density comes from any capped reply, not the shortest reply', () {
+    // A short reply covered 40 m; another hit the cap at 120 m: crowded.
+    expect(resolve([evidence(coverage: 40, capReach: 120)]), isTrue);
+    // An empty reply (coverage 0) cannot hide a capped reply's density.
+    expect(resolve([evidence(coverage: 0, capReach: 80)]), isTrue);
+    // Capped only far out: not crowded, and the short reply bounds it.
+    expect(resolve([evidence(coverage: 40, capReach: 2000)]), isFalse);
+    // Coverage 0 and no cap: no evidence either way.
+    expect(resolve([evidence(coverage: 0, capReach: null)]), isNull);
   });
 
   test('150 m coverage is sparse and still bounded by locality', () {

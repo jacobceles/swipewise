@@ -72,8 +72,8 @@ void main() {
     required List<NearbyMerchant> merchants,
     String? query,
     bool partial = false,
-    // Fixture rows under 150 m model capped (saturated) dense searches.
-    bool? saturated,
+    // Fixture rows under 150 m model cap-limited dense searches.
+    double? capReachM,
   }) async {
     await TileCache().write(
       lat: center,
@@ -85,7 +85,7 @@ void main() {
         coveredM: coverage,
         merchants: merchants,
         partial: partial,
-        saturated: saturated ?? coverage < 150,
+        capReachM: capReachM ?? (coverage < 150 ? coverage : null),
       ),
     );
     await db.update(
@@ -399,7 +399,7 @@ void main() {
             centerLng: 0,
             coveredM: 1000,
             partial: false,
-            saturated: false,
+            capReachM: null,
             fetchedAt: fetched,
           ),
         ],

@@ -35,7 +35,7 @@ class NearbySearchResult {
     required this.centerLng,
     required this.coveredM,
     this.partial = false,
-    this.saturated = false,
+    this.capReachM,
     this.arrivalContext = const [],
     this.refinementRequests,
   });
@@ -48,9 +48,13 @@ class NearbySearchResult {
   /// Failed batches/fallback data may name known places, not complete coverage.
   final bool partial;
 
-  /// The reply that set [coveredM] hit Google's 20-place cap: places beyond
-  /// it are crowded out, not absent. Only this marks a dense area.
-  final bool saturated;
+  /// The shortest reach of a reply that hit Google's 20-place cap, or null
+  /// when none did. Places beyond it are crowded out, not absent.
+  final double? capReachM;
+
+  /// The cap, not a short reply, set [coveredM]: repeating the identical
+  /// request returns the same places.
+  bool get capLimited => isCapLimited(coveredM, capReachM);
 
   /// Footprint evidence is independent of the merchant occurrence kept by dedup.
   final List<ArrivalContextEvidence> arrivalContext;
@@ -67,7 +71,7 @@ class ArrivalContextEvidence {
     required this.centerLng,
     required this.coveredM,
     required this.partial,
-    required this.saturated,
+    required this.capReachM,
     required this.fetchedAt,
   });
 
@@ -76,13 +80,21 @@ class ArrivalContextEvidence {
   final double centerLng;
   final double coveredM;
   final bool partial;
-  final bool saturated;
+  final double? capReachM;
   final DateTime fetchedAt;
 }
 
+/// Whether the 20-place cap set [coveredM] (see [NearbySearchResult.capLimited]).
+bool isCapLimited(double coveredM, double? capReachM) =>
+    capReachM != null && coveredM > 0 && capReachM <= coveredM;
+
+/// A reply hit the 20-place cap within 150 m: a crowded area.
+bool isDenseEvidence(double? capReachM) =>
+    capReachM != null && capReachM.isFinite && capReachM > 0 && capReachM < 150;
+
 /// The local coverage proxy does not claim discovery coverage outside its circle.
-/// Dense evidence (a saturated reply covering under 150 m) may conservatively
-/// tag a known merchant within 150 m.
+/// Dense evidence ([isDenseEvidence]) may conservatively tag a known merchant
+/// within 150 m, even when another reply covered less (or nothing).
 Map<String, bool?> resolveArrivalContext({
   required List<NearbyMerchant> merchants,
   required List<ArrivalContextEvidence> evidence,
@@ -101,7 +113,7 @@ Map<String, bool?> resolveArrivalContext({
             e.centerLng >= -180 &&
             e.centerLng <= 180 &&
             e.coveredM.isFinite &&
-            e.coveredM > 0 &&
+            (e.coveredM > 0 || isDenseEvidence(e.capReachM)) &&
             !e.fetchedAt.isAfter(now) &&
             now.difference(e.fetchedAt) <= const Duration(days: 7),
       )
@@ -121,7 +133,7 @@ Map<String, bool?> resolveArrivalContext({
     bool? dense;
     for (final e in valid) {
       final distance = distanceMeters(e.centerLat, e.centerLng, m.lat, m.lng);
-      final candidate = e.saturated && e.coveredM < 150;
+      final candidate = isDenseEvidence(e.capReachM);
       if (!distance.isFinite ||
           distance > 150 ||
           (!candidate && distance > e.coveredM)) {

@@ -77,11 +77,16 @@ class TileCache {
         bestLeft = left;
       }
     }
-    // Reuse a saturated but successful query at the same coarse point. Recovery
-    // still checks location; repeating the identical capped request adds no coverage.
+    // Reuse a cap-limited but successful query at the same coarse point.
+    // Recovery still checks location; repeating the identical capped request
+    // adds no coverage. A short reply is not reused: it may come back fuller.
     if (selected == null && allowDegraded) {
       for (final r in rows) {
         if (r['partial'] == 0 &&
+            isCapLimited(
+              (r['covered_m'] as num).toDouble(),
+              (r['cap_reach_m'] as num?)?.toDouble(),
+            ) &&
             r['center_lat'] == double.parse(lat.toStringAsFixed(4)) &&
             r['center_lng'] == double.parse(lng.toStringAsFixed(4))) {
           selected = r;
@@ -108,7 +113,7 @@ class TileCache {
       centerLat: (selected['center_lat'] as num).toDouble(),
       centerLng: (selected['center_lng'] as num).toDouble(),
       coveredM: (selected['covered_m'] as num).toDouble(),
-      saturated: selected['saturated'] != 0,
+      capReachM: (selected['cap_reach_m'] as num?)?.toDouble(),
       arrivalContext: _context(rows),
     );
   }
@@ -144,7 +149,7 @@ class TileCache {
         centerLng: (r['center_lng'] as num).toDouble(),
         coveredM: (r['covered_m'] as num).toDouble(),
         partial: r['partial'] != 0,
-        saturated: r['saturated'] != 0,
+        capReachM: (r['cap_reach_m'] as num?)?.toDouble(),
         fetchedAt: DateTime.fromMillisecondsSinceEpoch(r['fetched_at'] as int),
       ),
   ];
@@ -196,7 +201,7 @@ class TileCache {
           e.centerLng == result.centerLng &&
           e.coveredM == result.coveredM &&
           e.partial == result.partial &&
-          e.saturated == result.saturated,
+          e.capReachM == result.capReachM,
     );
     final fetchedAt = matching.isEmpty
         ? now
@@ -206,7 +211,7 @@ class TileCache {
       await txn.rawInsert(
         'INSERT OR REPLACE INTO $_table (cell_id, query_key, center_lat, '
         'center_lng, covered_m, partial, merchants_json, fetched_at, '
-        'last_accessed_at, saturated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'last_accessed_at, cap_reach_m) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           cell,
           queryKey,
@@ -228,7 +233,7 @@ class TileCache {
           ]),
           fetchedAt,
           now,
-          result.saturated ? 1 : 0,
+          result.capReachM,
         ],
       );
       await txn.rawDelete(
