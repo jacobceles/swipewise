@@ -172,7 +172,8 @@ searches if needed, ranks merchants and calls native `registerSet`.
   estimated footprint edge rather than blindly comparing pins. The cluster uses the shortest
   wait among its stores. Waits are fixed per kind (`SettingsRepository.defaultDwellSeconds`:
   15 s, Gas 10 s; Department Stores/Wholesale take the Big-box entry); there is no user setting.
-  An app update re-registers, so fences stored by an older build pick up the current waits.
+  An app update forces a full re-add, as a boot does: Play services may drop the fences on
+  update, so an unchanged payload must not be skipped. Fences also pick up the current waits.
 - A boundary tripwire is the searched coverage, clamped to 150 m–10 km, centred on the fix
   rounded to 4 decimals (~11 m); coverage is measured from that same centre and against the
   merchant cap. The minimum is for practical geofencing, **not a claim of 150 m search

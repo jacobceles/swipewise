@@ -34,13 +34,14 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         WalkinLog.attach(context)
         if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-            // An update keeps OS fences and their stored waits; registering rewrites
-            // them with this build's waits instead of waiting for the next app open,
-            // reboot or boundary EXIT. Live attempts are left alone.
+            // After an update Play services may hold none of our fences (seen on a Pixel,
+            // Dec 2026), so an unchanged payload must still re-add them, as after a boot.
+            // This also rewrites them with this build's waits. Live attempts are left
+            // alone: their alarms survive the update.
             WalkinLog.w("update: enqueueing re-register")
             // An update can drop the activity subscription; re-assert it while alerts are on.
             ActivitySubscriber.startIfAlertsOn(context)
-            PendingReregister.request(context, 0L, "update")
+            PendingReregister.request(context, 0L, "update", force = true)
             ReregisterTrigger.note(context, DiagnosticsReport.RegistrationTrigger.UPDATE)
             workScheduler.scheduleBootReregister(context)
             return

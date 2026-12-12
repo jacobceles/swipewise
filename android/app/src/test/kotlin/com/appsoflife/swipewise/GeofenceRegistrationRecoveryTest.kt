@@ -661,6 +661,28 @@ class GeofenceRegistrationRecoveryTest {
         assertNotNull(DwellAlarms.getAttempt(context, newGid))
     }
 
+    // Field case (2026-12): after an update Play services held none of the app's fences, and an
+    // unchanged payload "kept" them, leaving the phone with no store fences all day.
+    @Test fun `same payload after an app update readds fences and keeps live attempts`() {
+        registerInitialSet()
+        val attempt = DwellAlarms.arm(context, gid, 60)!!
+        client.active.clear()
+        client.clearCalls()
+        recreateProcessState()
+        BootReceiver().onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+        assertForcedPending(PendingReregister.generation(context))
+
+        val result = register()
+        ShadowLooper.idleMainLooper()
+        assertEquals(setOf(gid, "synthetic-boundary"), client.addedIds())
+        client.completeAdds()
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, result.value)
+        assertEquals(setOf(gid, "synthetic-boundary"), client.activeIds())
+        assertFalse(PendingReregister.forceRecovery(context))
+        assertEquals(attempt.token, DwellAlarms.validateAttempt(context, gid, attempt.token)?.token)
+    }
+
     private fun registerInitialSet() {
         val result = register()
         ShadowLooper.idleMainLooper()
