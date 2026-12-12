@@ -72,6 +72,8 @@ void main() {
     required List<NearbyMerchant> merchants,
     String? query,
     bool partial = false,
+    // Fixture rows under 150 m model capped (saturated) dense searches.
+    bool? saturated,
   }) async {
     await TileCache().write(
       lat: center,
@@ -83,6 +85,7 @@ void main() {
         coveredM: coverage,
         merchants: merchants,
         partial: partial,
+        saturated: saturated ?? coverage < 150,
       ),
     );
     await db.update(
@@ -308,6 +311,14 @@ void main() {
                   'primaryType': 'store',
                   'location': {'latitude': 0.0001, 'longitude': 0},
                 },
+                {
+                  // ~222 m out: the reply covers that far, so the cache can
+                  // stand in for it at the user's point.
+                  'id': 'far',
+                  'displayName': {'text': 'Far store'},
+                  'primaryType': 'store',
+                  'location': {'latitude': 0.002, 'longitude': 0},
+                },
               ],
             }),
             200,
@@ -327,7 +338,11 @@ void main() {
       await register(provider);
       expect(calls, callsAfterFresh);
       expect(jsonEncode(zones), fresh);
-      expect(zones.single['dense'], isFalse);
+      // A short reply is not dense, however close its stores.
+      expect(
+        zones.singleWhere((z) => z['geofence_id'] == 'm_local')['dense'],
+        isFalse,
+      );
     },
   );
 
@@ -384,6 +399,7 @@ void main() {
             centerLng: 0,
             coveredM: 1000,
             partial: false,
+            saturated: false,
             fetchedAt: fetched,
           ),
         ],

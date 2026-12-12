@@ -212,7 +212,7 @@ class DatabaseHelper {
   }
 
   OpenDatabaseOptions _openOptions() => OpenDatabaseOptions(
-    version: 24,
+    version: 25,
     onConfigure: _onConfigureVersioned,
     onCreate: _onCreate,
     onUpgrade: _onUpgrade,
@@ -305,6 +305,7 @@ class DatabaseHelper {
       merchants_json TEXT NOT NULL,
       fetched_at INTEGER NOT NULL,
       last_accessed_at INTEGER NOT NULL,
+      saturated INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (cell_id, query_key, center_lat, center_lng)
     )
   ''';
@@ -730,6 +731,23 @@ class DatabaseHelper {
           whereArgs: ['nearby_dwell_by_category'],
         );
       }
+    }
+    // v25: saved searches recorded a reply short of Google's 20-place cap as
+    // covering the whole search radius (25 mi), so one could stand in for
+    // every search nearby for 7 days. They can't be told apart from honest
+    // rows; the cache is disposable and refills as the user moves. `saturated`
+    // now records whether the cap limited a search (the only dense signal).
+    if (oldVersion < 25 && newVersion >= 25) {
+      final cols = (await db.rawQuery(
+        'PRAGMA table_info(merchant_search_cache)',
+      )).map((r) => r['name'] as String).toSet();
+      if (!cols.contains('saturated')) {
+        await db.execute(
+          'ALTER TABLE merchant_search_cache '
+          'ADD COLUMN saturated INTEGER NOT NULL DEFAULT 0',
+        );
+      }
+      await db.delete('merchant_search_cache');
     }
   }
 

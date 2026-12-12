@@ -29,7 +29,7 @@ void main() {
   // release before v22, v22 = the release before v23, v23 = the release
   // before v24), run the real _onUpgrade, and require the end state to
   // equal a fresh install's schema.
-  const currentVersion = 24;
+  const currentVersion = 25;
 
   Future<Map<String, String>> schemaOf(Database db) async {
     final rows = await db.rawQuery(
@@ -1033,7 +1033,7 @@ void main() {
             'auth_time': 1700000000,
           },
         ]);
-        expect(await upgraded.getVersion(), 24);
+        expect(await upgraded.getVersion(), 25);
         expect(await upgraded.rawQuery('PRAGMA foreign_key_check'), isEmpty);
         // Foreign keys are back on and point at the rebuilt table.
         expect((await upgraded.rawQuery('PRAGMA foreign_keys')).single.values, [
@@ -1075,6 +1075,45 @@ void main() {
         expect(await db.query('cards'), hasLength(1));
       },
     );
+  });
+
+  test('v24→25 empties the saved store searches and nothing else', () async {
+    final db = await _openDatabase(inMemoryDatabasePath);
+    await DatabaseHelper.bootstrapSchema(db);
+    // The v24 table, before `saturated`.
+    await db.execute('DROP TABLE merchant_search_cache');
+    await db.execute('''
+      CREATE TABLE merchant_search_cache (
+        cell_id TEXT NOT NULL, query_key TEXT NOT NULL,
+        center_lat REAL NOT NULL, center_lng REAL NOT NULL,
+        covered_m REAL NOT NULL, partial INTEGER NOT NULL,
+        merchants_json TEXT NOT NULL, fetched_at INTEGER NOT NULL,
+        last_accessed_at INTEGER NOT NULL,
+        PRIMARY KEY (cell_id, query_key, center_lat, center_lng)
+      )
+    ''');
+    await db.insert('merchant_search_cache', {
+      'cell_id': '1:1',
+      'query_key': 'k',
+      'center_lat': 0.01,
+      'center_lng': 0.01,
+      'covered_m': 40233.5,
+      'partial': 0,
+      'merchants_json': '[]',
+      'fetched_at': 1,
+      'last_accessed_at': 1,
+    });
+    await db.insert('store_picks', {'merchant_id': 'p', 'picked_at': 1});
+    await DatabaseHelper.runUpgrade(db, 24, 25);
+    await DatabaseHelper.runUpgrade(db, 24, 25); // re-runnable
+    expect(await db.query('merchant_search_cache'), isEmpty);
+    expect(
+      (await db.rawQuery(
+        'PRAGMA table_info(merchant_search_cache)',
+      )).map((r) => r['name']),
+      contains('saturated'),
+    );
+    expect(await db.query('store_picks'), hasLength(1));
   });
 }
 

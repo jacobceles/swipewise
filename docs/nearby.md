@@ -12,8 +12,9 @@ arrival verifier. A nearby pin, elapsed timer, missing location or silent activi
 service, including refinement centres, are rounded to four decimals (roughly 11 m).
 
 - Requests contain at most 50 types and return at most 20 nearest results, with no next page.
-  Base batches interleave the selected types. A saturated batch proves coverage only to its
-  farthest result; a failed batch proves none for its types.
+  Base batches interleave the selected types. Any batch proves coverage only to its farthest
+  result, and an empty one proves none: Google has returned short replies in towns with many
+  more matching places. A failed batch proves none for its types.
 - Dense searches split saturated type batches into halves, breadth-first: every base batch
   is split before any half, and within a level the smallest coverage goes first. Both halves
   are requested in parallel, up to `maxRefinementRequests` (six) extra requests per search.

@@ -35,6 +35,7 @@ class NearbySearchResult {
     required this.centerLng,
     required this.coveredM,
     this.partial = false,
+    this.saturated = false,
     this.arrivalContext = const [],
     this.refinementRequests,
   });
@@ -46,6 +47,10 @@ class NearbySearchResult {
 
   /// Failed batches/fallback data may name known places, not complete coverage.
   final bool partial;
+
+  /// The reply that set [coveredM] hit Google's 20-place cap: places beyond
+  /// it are crowded out, not absent. Only this marks a dense area.
+  final bool saturated;
 
   /// Footprint evidence is independent of the merchant occurrence kept by dedup.
   final List<ArrivalContextEvidence> arrivalContext;
@@ -62,6 +67,7 @@ class ArrivalContextEvidence {
     required this.centerLng,
     required this.coveredM,
     required this.partial,
+    required this.saturated,
     required this.fetchedAt,
   });
 
@@ -70,11 +76,13 @@ class ArrivalContextEvidence {
   final double centerLng;
   final double coveredM;
   final bool partial;
+  final bool saturated;
   final DateTime fetchedAt;
 }
 
 /// The local coverage proxy does not claim discovery coverage outside its circle.
-/// Dense evidence may conservatively tag a known merchant within 150 m.
+/// Dense evidence (a saturated reply covering under 150 m) may conservatively
+/// tag a known merchant within 150 m.
 Map<String, bool?> resolveArrivalContext({
   required List<NearbyMerchant> merchants,
   required List<ArrivalContextEvidence> evidence,
@@ -113,7 +121,7 @@ Map<String, bool?> resolveArrivalContext({
     bool? dense;
     for (final e in valid) {
       final distance = distanceMeters(e.centerLat, e.centerLng, m.lat, m.lng);
-      final candidate = e.coveredM < 150;
+      final candidate = e.saturated && e.coveredM < 150;
       if (!distance.isFinite ||
           distance > 150 ||
           (!candidate && distance > e.coveredM)) {

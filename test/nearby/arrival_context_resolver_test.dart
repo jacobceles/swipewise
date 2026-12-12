@@ -11,6 +11,7 @@ void main() {
     double lng = 0,
     double coverage = 40,
     bool partial = false,
+    bool saturated = true,
     Duration age = const Duration(minutes: 1),
   }) => ArrivalContextEvidence(
     queryKey: query,
@@ -18,6 +19,7 @@ void main() {
     centerLng: lng,
     coveredM: coverage,
     partial: partial,
+    saturated: saturated,
     fetchedAt: now.subtract(age),
   );
   bool? resolve(List<ArrivalContextEvidence> rows, {double distanceM = 0}) =>
@@ -40,6 +42,11 @@ void main() {
     expect(resolve([evidence()], distanceM: 100), isTrue);
     expect(resolve([evidence()], distanceM: 149.99), isTrue);
     expect(resolve([evidence()], distanceM: 150.01), isNull);
+  });
+
+  test('a short reply is never dense, however close its stores', () {
+    // Under the 20-place cap: few stores, not a crowded area.
+    expect(resolve([evidence(coverage: 40, saturated: false)]), isFalse);
   });
 
   test('150 m coverage is sparse and still bounded by locality', () {

@@ -197,7 +197,7 @@ void main() {
     final boundary = payload['boundary'] as Map;
     expect(boundary['lat'], 40);
     expect(boundary['lng'], -100);
-    expect(boundary['radius_m'], greaterThan(1000));
+    expect(boundary['radius_m'], greaterThan(800)); // the store's distance
     expect(refreshRequests, 0);
     expect(health.last['registration'], 'registered');
     expect(health.last['incomplete'], false);
@@ -816,8 +816,10 @@ class _CrashlyticsHost implements TestFirebaseCrashlyticsHostApi {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+// ~890 m north (inside the 1 km stale fallback): a reply covers only to its
+// farthest store.
 const _merchantBody = '''{"places":[{
   "id":"synthetic-dining", "displayName":{"text":"Synthetic Dining"},
-  "primaryType":"restaurant", "location":{"latitude":40,"longitude":-100},
+  "primaryType":"restaurant", "location":{"latitude":40.008,"longitude":-100},
   "businessStatus":"OPERATIONAL"
 }]}''';

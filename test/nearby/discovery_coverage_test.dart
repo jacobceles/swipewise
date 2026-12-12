@@ -239,7 +239,10 @@ void main() {
                       'displayName': {'text': 'Store'},
                       'primaryType': 'clothing_store',
                       'location': {
-                        'latitude': (center['latitude'] as num) + i * 0.00001,
+                        // Sparse: the one store sits ~111 m north.
+                        'latitude':
+                            (center['latitude'] as num) +
+                            (dense ? i * 0.00001 : 0.001),
                         'longitude': center['longitude'],
                       },
                     },
@@ -261,7 +264,9 @@ void main() {
               ? inInclusiveRange(2, 7) // One base request plus six extra calls.
               : 1,
         );
-        expect(result.coveredM, dense ? lessThan(300) : greaterThan(1000));
+        // A short reply proves coverage only to its farthest store, never the
+        // whole search radius.
+        expect(result.coveredM, dense ? lessThan(300) : closeTo(111, 1));
         expect(result.partial, isFalse);
         // Every call past the one base batch split a saturated type set.
         expect(result.refinementRequests, calls - 1);
@@ -343,6 +348,56 @@ void main() {
       expect(result.coveredM, lessThan(300));
     },
   );
+
+  // Field case (2026-12): Google returned fewer than 20 places for every batch
+  // in a town with hundreds of stores; trusting that as "everything within the
+  // radius" hid a store 1.7 km away for a week.
+  for (final empty in [false, true]) {
+    test(
+      '${empty ? 'an empty' : 'a short'} reply covers only to its farthest store and is not split',
+      () async {
+        var calls = 0;
+        final provider = GooglePlacesProvider(
+          proxyUrl: 'https://example.invalid/places/nearby',
+          client: MockClient((request) async {
+            calls++;
+            final center =
+                ((jsonDecode(request.body)
+                        as Map)['locationRestriction']['circle']['center'])
+                    as Map;
+            return http.Response(
+              jsonEncode({
+                'places': [
+                  for (var i = 0; i < (empty ? 0 : 16); i++)
+                    {
+                      'id': '$calls-$i',
+                      'displayName': {'text': 'Store'},
+                      'location': {
+                        // Farthest of the 16 is ~250 m north.
+                        'latitude':
+                            (center['latitude'] as num) + (i + 1) * 0.000141,
+                        'longitude': center['longitude'],
+                      },
+                    },
+                ],
+              }),
+              200,
+            );
+          }),
+        );
+        final result = await provider.nearbyCovered(
+          lat: 40,
+          lng: -100,
+          radiusMi: 25,
+        );
+        expect(result.coveredM, empty ? 0 : closeTo(251, 1));
+        expect(result.partial, isFalse);
+        // Splitting only helps a reply that hit the 20-place cap.
+        expect(result.refinementRequests, 0);
+        expect(calls, lessThanOrEqualTo(2));
+      },
+    );
+  }
 
   test('lookups and refinements are rounded to four decimals', () async {
     final centers = <Map>[];
@@ -512,10 +567,11 @@ void main() {
           expect(observed.containsKey('fenceCountBucket'), isFalse);
         case 'uncovered':
           // A complete search that covered nothing has no coverage to bucket.
-          expect(observed['coverageLimiter'], 'places_cap');
+          expect(observed['coverageLimiter'], 'none');
           expect(observed.containsKey('coverageBucket'), isFalse);
         case 'complete-empty':
-          expect(observed['coverageLimiter'], 'places_cap');
+          // An empty reply hit no cap.
+          expect(observed['coverageLimiter'], 'none');
           expect(observed['fenceCountBucket'], 'zero');
         case 'full-radius':
           expect(observed['coverageLimiter'], 'none');
@@ -784,6 +840,8 @@ class _AreaSearch extends MerchantSearchProvider {
           kind == 'partial-empty' ||
           kind == 'partial' ||
           kind == 'partial-covered',
+      // Only a reply that hit Google's cap reports the Places limit.
+      saturated: kind == 'dense' || kind == 'capped-places',
       merchants: kind.startsWith('capped')
           ? [
               for (var y = -4; y < 4; y++)

@@ -364,7 +364,7 @@ class GeofenceManager {
           // The cap only limits when the kept groups end inside the search.
           merchantCapped:
               merchantCapped && effectiveCoverageM < coveredAtBoundary,
-          placesCapped: area.coveredM < _searchRadiusM(radiusMi) - 1,
+          placesCapped: area.saturated,
         ),
         fences: DiagnosticsFenceCount.of(count),
       );
@@ -569,10 +569,6 @@ class GeofenceManager {
           ),
     );
   }
-
-  /// The radius a Places search asks for (GooglePlacesProvider caps it at 50 km).
-  static double _searchRadiusM(int radiusMi) =>
-      (radiusMi * 1609.34).clamp(0, 50000).toDouble();
 
   /// The one rounding of the boundary centre (4 decimals, ~11 m), so every
   /// coverage calculation measures from the centre native registers.

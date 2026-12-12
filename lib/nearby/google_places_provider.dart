@@ -192,12 +192,14 @@ class GooglePlacesProvider extends MerchantSearchProvider {
           return (
             merchants: r.merchants,
             coveredM: r.coveredM,
+            saturated: r.saturated,
             error: null as Object?,
           );
         } catch (e) {
           return (
             merchants: <NearbyMerchant>[],
             coveredM: 0.0,
+            saturated: false,
             error: e as Object?,
           );
         }
@@ -226,17 +228,24 @@ class GooglePlacesProvider extends MerchantSearchProvider {
     var level = [
       for (var i = 0; i < outcomes.length; i++)
         if (outcomes[i].error == null)
-          (types: batches[i], coveredM: outcomes[i].coveredM),
+          (
+            types: batches[i],
+            coveredM: outcomes[i].coveredM,
+            saturated: outcomes[i].saturated,
+          ),
     ];
-    final coverage = <double>[];
+    final coverage =
+        <({List<String> types, double coveredM, bool saturated})>[];
     while (level.isNotEmpty) {
       level.sort((a, b) => a.coveredM.compareTo(b.coveredM));
-      final next = <({List<String> types, double coveredM})>[];
+      final next = <({List<String> types, double coveredM, bool saturated})>[];
       for (final node in level) {
-        if (node.coveredM >= targetM ||
+        // Only a reply that hit the result cap can hide nearer places.
+        if (!node.saturated ||
+            node.coveredM >= targetM ||
             node.types.length < 2 ||
             extra + 2 > maxRefinementRequests) {
-          coverage.add(node.coveredM);
+          coverage.add(node);
           continue;
         }
         extra += 2;
@@ -258,10 +267,18 @@ class GooglePlacesProvider extends MerchantSearchProvider {
                   types: half,
                 );
                 known.addAll(r.merchants);
-                return (types: half, coveredM: r.coveredM);
+                return (
+                  types: half,
+                  coveredM: r.coveredM,
+                  saturated: r.saturated,
+                );
               } catch (_) {
                 // Parent still proves this smaller circle.
-                return (types: half, coveredM: node.coveredM);
+                return (
+                  types: half,
+                  coveredM: node.coveredM,
+                  saturated: node.saturated,
+                );
               }
             }),
           ),
@@ -269,10 +286,13 @@ class GooglePlacesProvider extends MerchantSearchProvider {
       }
       level = next;
     }
-    // A failed batch covered nothing for its types.
-    final coveredM = partial || coverage.isEmpty
-        ? 0.0
-        : coverage.reduce(math.min);
+    // A failed batch covered nothing for its types. The shortest reach bounds
+    // the search, and decides whether the cap (density) limited it.
+    final limiting = partial || coverage.isEmpty
+        ? null
+        : coverage.reduce((a, b) => b.coveredM < a.coveredM ? b : a);
+    final coveredM = limiting?.coveredM ?? 0.0;
+    final saturated = limiting?.saturated ?? false;
 
     // Merge, dedup by place id, preserve closest occurrence.
     final seen = <String, NearbyMerchant>{};
@@ -288,6 +308,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
       centerLng: coarseLng,
       coveredM: coveredM,
       partial: partial,
+      saturated: saturated,
       refinementRequests: extra,
       arrivalContext: [
         ArrivalContextEvidence(
@@ -296,15 +317,19 @@ class GooglePlacesProvider extends MerchantSearchProvider {
           centerLng: coarseLng,
           coveredM: coveredM,
           partial: partial,
+          saturated: saturated,
           fetchedAt: DateTime.now(),
         ),
       ],
     );
   }
 
-  /// [coveredM]: the search radius when the batch came back short of its
-  /// 20-place cap, else the farthest result's distance from the search centre.
-  Future<({List<NearbyMerchant> merchants, double coveredM})> _fetchBatch({
+  /// [coveredM]: the farthest result's distance from the search centre (0 when
+  /// empty). A reply short of the 20-place cap is not proof that nothing lies
+  /// beyond it: Google has returned short replies in towns with hundreds of
+  /// matching places. [saturated]: the reply hit the cap.
+  Future<({List<NearbyMerchant> merchants, double coveredM, bool saturated})>
+  _fetchBatch({
     required double coarseLat,
     required double coarseLng,
     required double radiusM,
@@ -422,7 +447,8 @@ class GooglePlacesProvider extends MerchantSearchProvider {
     }
     return (
       merchants: out,
-      coveredM: places.length >= _maxResultCount ? farthestM : radiusM,
+      coveredM: farthestM,
+      saturated: places.length >= _maxResultCount,
     );
   }
 }

@@ -108,6 +108,7 @@ class TileCache {
       centerLat: (selected['center_lat'] as num).toDouble(),
       centerLng: (selected['center_lng'] as num).toDouble(),
       coveredM: (selected['covered_m'] as num).toDouble(),
+      saturated: selected['saturated'] != 0,
       arrivalContext: _context(rows),
     );
   }
@@ -143,6 +144,7 @@ class TileCache {
         centerLng: (r['center_lng'] as num).toDouble(),
         coveredM: (r['covered_m'] as num).toDouble(),
         partial: r['partial'] != 0,
+        saturated: r['saturated'] != 0,
         fetchedAt: DateTime.fromMillisecondsSinceEpoch(r['fetched_at'] as int),
       ),
   ];
@@ -193,7 +195,8 @@ class TileCache {
           e.centerLat == result.centerLat &&
           e.centerLng == result.centerLng &&
           e.coveredM == result.coveredM &&
-          e.partial == result.partial,
+          e.partial == result.partial &&
+          e.saturated == result.saturated,
     );
     final fetchedAt = matching.isEmpty
         ? now
@@ -201,7 +204,9 @@ class TileCache {
     final cell = cellIdFor(lat, lng);
     await db.transaction((txn) async {
       await txn.rawInsert(
-        'INSERT OR REPLACE INTO $_table VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT OR REPLACE INTO $_table (cell_id, query_key, center_lat, '
+        'center_lng, covered_m, partial, merchants_json, fetched_at, '
+        'last_accessed_at, saturated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           cell,
           queryKey,
@@ -223,6 +228,7 @@ class TileCache {
           ]),
           fetchedAt,
           now,
+          result.saturated ? 1 : 0,
         ],
       );
       await txn.rawDelete(
