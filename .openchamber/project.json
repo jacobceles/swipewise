@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "setupWorktree": ["flutter pub get"],
+  "projectActions": [
+    {
+      "id": "emulator",
+      "name": "Emulator (headless)",
+      "command": "emulator -avd receipt_research -no-window -no-audio -no-snapshot-save",
+      "icon": "server",
+      "platforms": ["macos"]
+    },
+    {
+      "id": "run",
+      "name": "flutter run (debug)",
+      "command": "flutter run --dart-define-from-file=keys.free.json --dart-define-from-file=$HOME/.secrets/swipewise/keys.debug.json",
+      "icon": "play"
+    },
+    {
+      "id": "test",
+      "name": "Tests",
+      "command": "flutter test",
+      "icon": "flask"
+    },
+    {
+      "id": "quality",
+      "name": "Quality check",
+      "command": "./.claude/quality-check.sh",
+      "icon": "lint"
+    }
+  ]
+}

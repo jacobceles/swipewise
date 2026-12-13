@@ -90,7 +90,7 @@ the server. Signing in can authenticate a user; it does not itself grant bank-sy
 
   | Build | Provider | To make it attest |
   |---|---|---|
-  | debug (`.dev`) | debug provider | Register one token at Firebase Console → App Check → **Manage debug tokens**, put it in the git-ignored `keys.debug.json` (`{"APP_CHECK_DEBUG_TOKEN": "<uuid>"}`) and build with `--dart-define-from-file=keys.free.json --dart-define-from-file=keys.debug.json`. Without the file the build mints a random per-install secret (logged once: `Enter this debug secret (…)`) |
+  | debug (`.dev`) | debug provider | Register one token at Firebase Console → App Check → **Manage debug tokens**, put it in `~/.secrets/swipewise/keys.debug.json`, outside the repo (`{"APP_CHECK_DEBUG_TOKEN": "<uuid>"}`), and build with `--dart-define-from-file=keys.free.json --dart-define-from-file=$HOME/.secrets/swipewise/keys.debug.json`. Without the file the build mints a random per-install secret (logged once: `Enter this debug secret (…)`) |
   | release, locally signed | Play Integrity | Not a supported attestation path for our production app; use a Play-recognized artifact |
   | release, Play-signed and sideloaded | Play Integrity | Supported by Firebase with the correct settings; fresh-install runtime testing is required, including Google's separate licensing protection |
   | release, testable | Play Integrity | Upload via Play **Internal App Sharing** (an install link, Play-signed, no release needed) or the internal-testing track |
@@ -174,7 +174,7 @@ a live 410 before anyone looked. Refresh it by copying the backend engine's buil
 
 ```bash
 # debug — normal app configuration plus your authorized App Check debug token
-flutter run --dart-define-from-file=keys.free.json --dart-define-from-file=keys.debug.json
+flutter run --dart-define-from-file=keys.free.json --dart-define-from-file=$HOME/.secrets/swipewise/keys.debug.json
 
 # release — APK for the gate, AAB for Play. Same source, same defines.
 flutter clean
@@ -182,6 +182,11 @@ flutter build apk --release --dart-define-from-file=keys.free.json
 python3 tool/verify_release_apk.py     # gate: fails if the keys file carries credentials
 flutter build appbundle --release --dart-define-from-file=keys.free.json
 ```
+
+**Release signing.** Release builds read `~/.secrets/swipewise/key.properties`, outside the repo
+(`SWIPEWISE_SECRETS_DIR` overrides the folder). It holds `storeFile` (absolute path to the upload
+keystore), `storePassword`, `keyAlias` and `keyPassword`. Without it a release build fails, unless
+`-PallowDebugReleaseSigning=true` is passed for a non-publishable build (CI gates).
 
 The gate only reads the APK (`build/app/outputs/flutter-apk/app-release.apk`), so build both —
 the AAB carries the same compiled Dart and native code, so a clean APK gate covers it.

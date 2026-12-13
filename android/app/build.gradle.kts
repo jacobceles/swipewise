@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.io.File
 import java.io.FileInputStream
 import java.net.URI
 import groovy.json.JsonSlurper
@@ -13,13 +14,15 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// Release signing is driven by a gitignored `android/key.properties` that points at the
+// Release signing is driven by a `key.properties` kept outside the repo, in ~/.secrets/swipewise/
+// (SWIPEWISE_SECRETS_DIR overrides the folder), that points at the
 // org upload keystore (see docs/setup.md). When it's absent, a release build FAILS unless
 // `-PallowDebugReleaseSigning=true` is passed (CI gates, OSS contributors), in which case
 // it is signed with the debug key. Never a silent fallback: a debug-signed release that
 // looks fine is exactly the artifact that must not reach the Play Store.
 val keystoreProperties = Properties()
-val keystorePropertiesFile = rootProject.file("key.properties")
+val secretsDir = File(System.getenv("SWIPEWISE_SECRETS_DIR") ?: "${System.getProperty("user.home")}/.secrets/swipewise")
+val keystorePropertiesFile = secretsDir.resolve("key.properties")
 val hasReleaseKeystore = keystorePropertiesFile.exists()
 if (hasReleaseKeystore) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
@@ -166,8 +169,8 @@ if (!hasReleaseKeystore &&
     gradle.taskGraph.whenReady {
         if (allTasks.any { it.project == project && it.name.matches(Regex("(assemble|bundle|package).*Release")) }) {
             throw GradleException(
-                "Release build requested but android/key.properties is missing, so it would be " +
-                    "signed with the DEBUG key. Provide key.properties (docs/setup.md), or pass " +
+                "Release build requested but $keystorePropertiesFile is missing, so it would be " +
+                    "signed with the DEBUG key. Provide key.properties there (docs/setup.md), or pass " +
                     "-PallowDebugReleaseSigning=true for a non-publishable build (CI gates)."
             )
         }
