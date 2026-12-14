@@ -1,4 +1,6 @@
+import contextlib
 import copy
+import io
 import json
 import unittest
 from pathlib import Path
@@ -27,20 +29,50 @@ class CatalogSchemaTest(unittest.TestCase):
     def test_dangling_references_fail(self):
         self.assertFails(lambda c: c["reward_rules"][0].update(card_product_id="nope"), "missing card nope")
         self.assertFails(lambda c: c["reward_rules"][0].update(point_system_id="nope"), "missing point system nope")
+        self.assertFails(lambda c: c["reward_rules"][0].update(selection_group="nope"), "missing selection group nope")
         self.assertFails(lambda c: c["product_perks"][0].update(card_product_id="nope"), "missing card nope")
         self.assertFails(lambda c: c["reward_rule_exclusions"][0].update(rule_id="nope"), "missing rule nope")
+        self.assertFails(lambda c: c["bonus_selections"][0].update(card_product_id="nope"), "missing card nope")
 
-    def test_duplicates_schema_version_and_dropped_columns_fail(self):
+    def test_duplicates_fail(self):
         self.assertFails(lambda c: c["card_products"].append(c["card_products"][0]), "duplicate card_product_id")
         self.assertFails(lambda c: c["reward_rules"].append(c["reward_rules"][0]), "duplicate rule_id")
-        self.assertFails(lambda c: c.update(schemaVersion=2), "schemaVersion must be 1")
-        self.assertFails(lambda c: c["card_products"][0].pop("annual_fee_usd"), "annual_fee_usd")
-        self.assertFails(lambda c: c.update(point_systems=[]), "point_systems must be a non-empty array")
+        self.assertFails(lambda c: c["bonus_selections"].append(c["bonus_selections"][0]), "duplicate bonus_selections id")
+
+    def test_contract_rejects_shape_changes(self):
+        self.assertFails(lambda c: c.update(schemaVersion=2), "schemaVersion: 2 is not one of [1]")
+        self.assertFails(lambda c: c["card_products"][0].pop("annual_fee_usd"), "missing annual_fee_usd")
+        self.assertFails(lambda c: c["card_products"][0].update(surprise=1), "unexpected field surprise")
+        self.assertFails(lambda c: c.update(new_table=[]), "unexpected field new_table")
+        self.assertFails(lambda c: c.pop("bonus_selections"), "missing bonus_selections")
+        self.assertFails(lambda c: c["reward_rules"][0].update(kind="mystery"), "'mystery' is not one of")
+        self.assertFails(lambda c: c["reward_rules"][0].update(rate="2"), "rate: expected number")
+        self.assertFails(lambda c: c["point_systems"][0].update(reviewed_at="yesterday"), "does not match")
+        self.assertFails(lambda c: c["card_products"][0].update(display_name=""), "must not be empty")
+        self.assertFails(lambda c: c.update(point_systems=[]), "needs at least 1 item")
 
     def test_bad_versions_and_non_objects_fail(self):
         self.assertFails(lambda c: c.update(catalogVersion="2026-01-01"), "catalogVersion")
-        self.assertFails(lambda c: c.update(dataVersion="1"), "dataVersion")
-        self.assertEqual(schema.check([]), ["catalog is not a JSON object"])
+        self.assertFails(lambda c: c.update(dataVersion="1"), "dataVersion: expected integer")
+        self.assertEqual(schema.check([]), ["$: expected object, got list"])
+
+
+class ValidatorTest(unittest.TestCase):
+    def test_unsupported_keyword_is_an_error_not_ignored(self):
+        with self.assertRaises(ValueError):
+            schema.validate(1, {"type": "integer", "maximum": 0})
+
+    def test_booleans_are_not_numbers(self):
+        self.assertTrue(schema.validate(True, {"type": "number"}))
+        self.assertEqual(schema.validate(2, {"type": "number"}), [])
+        self.assertEqual(schema.validate(None, {"type": ["string", "null"]}), [])
+
+    def test_cli_exit_codes(self):
+        # Output captured: a "::error::" line would show as a GitHub Actions annotation.
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(schema.main(["x", str(COMMITTED)]), 0)
+            self.assertEqual(schema.main(["x", "/nonexistent/free.json"]), 1)
+        self.assertIn("::error::cannot check", out.getvalue())
 
 
 if __name__ == "__main__":
