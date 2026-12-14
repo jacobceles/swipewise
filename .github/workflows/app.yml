@@ -3,6 +3,8 @@
 # Two jobs, and the second is the point of the whole file:
 #
 #   analyze-test  — Flutter analysis/tests, Python tool tests and catalog validation.
+# The bundled-catalog freshness check is separate (catalog-floor.yml): it depends on
+# the live catalog, so it runs only when the bundle changes, not on every app push.
 #   release-gate  — clean release APK, credential scan, native lint and native tests.
 # Both jobs run on matching pushes (any branch) and pull requests.
 # The gate's APK is debug-signed (-PallowDebugReleaseSigning) — it is inspected, never shipped.
@@ -111,20 +113,9 @@ jobs:
       - name: Test CI guards and release tools (offline)
         run: python3 -m unittest discover -s tool -p 'test_*.py'
 
-      # The bundled offline floor is what a FRESH INSTALL boots on before its first
-      # fetch, so a stale one ships wrong rates to exactly the users with no cached
-      # catalog. It goes stale silently: the backend engine's publish job copies free.json into
-      # a CI checkout so the publish CLI can read it, but nothing commits it back —
-      # refreshing the committed copy is a manual step in a different repo. That is how
-      # the app once shipped a 223-card floor against a live 410.
-      #
-      # Compare with the live Worker. Bounded retries tolerate transient failures;
-      # an outage or invalid response must fail, not silently skip verification.
+      # The bundle against the catalog contract (assets/catalog/free.schema.json).
       - name: Catalog schema and referential integrity
         run: python3 tool/check_catalog_schema.py
-
-      - name: Offline floor matches the published catalog
-        run: python3 tool/check_catalog_floor.py
 
   release-gate:
     # No `if:` guard any more, and that is the point. The gate used to need a

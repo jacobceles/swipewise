@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Fail CI unless the bundled catalog version matches a verified live version.
+"""Fail unless the bundled catalog version matches the verified live version.
 
-The API is an intentional dependency of this check. Retry transient failures,
-but never turn inability to verify freshness into a passing check.
+Reads the live version from the Worker's /healthz, which stays reachable (App Check
+exempt) even once the catalog routes enforce App Check. Runs before a release
+(tool/release.sh) and in CI only when the bundle or this check changes
+(.github/workflows/catalog-floor.yml), so a catalog publish doesn't turn
+unrelated app CI red. The API is an intentional dependency: retry transient
+failures, but never turn inability to verify freshness into a passing check.
 """
 
 import json
@@ -67,7 +71,7 @@ def main(
             or not urlparse(base).hostname
         ):
             raise ValueError("keys.free.json must contain a valid HTTPS R2_BASE_URL")
-        live = live_version(base.rstrip("/") + "/catalog.json")
+        live = live_version(base.rstrip("/") + "/healthz")
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"::error::Cannot verify the bundled catalog: {exc}")
         return 1

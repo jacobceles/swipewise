@@ -126,16 +126,20 @@ class CatalogFloorTest(unittest.TestCase):
         self.assertIn("--fail", command)
         self.assertEqual(command[command.index("--connect-timeout") + 1], "5")
         self.assertEqual(command[command.index("--max-time") + 1], "15")
-        self.assertEqual(command[-1], "https://assets.example/catalog.json")
+        self.assertEqual(command[-1], "https://assets.example/healthz")
         self.assertEqual(options["timeout"], 20)
         self.assertTrue(options["check"])
 
     def test_workflow_runs_tests_and_gate_and_triggers_for_config(self):
-        workflow = (
-            Path(__file__).resolve().parents[1] / ".github/workflows/app.yml"
-        ).read_text()
+        workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+        workflow = (workflows / "app.yml").read_text()
+        floor = (workflows / "catalog-floor.yml").read_text()
         self.assertIn("python3 -m unittest discover -s tool -p 'test_*.py'", workflow)
-        self.assertIn("run: python3 tool/check_catalog_floor.py", workflow)
+        # The freshness gate runs only where the bundle (or the gate) changes.
+        self.assertNotIn("check_catalog_floor.py", workflow)
+        self.assertIn("run: python3 tool/check_catalog_floor.py", floor)
+        for path in ("- 'assets/catalog/**'", "- 'keys*.json'", "- 'tool/check_catalog_floor.py'"):
+            self.assertEqual(floor.count(path), 2, path)  # push and pull_request
         # keys*.json covers keys.free.json; .github/workflows/** covers app.yml.
         self.assertEqual(workflow.count("- 'keys*.json'"), 2)
         self.assertEqual(workflow.count("- '.github/workflows/**'"), 2)

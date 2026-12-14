@@ -1,0 +1,37 @@
+# Is the bundled offline catalog (assets/catalog/free.json) the published version?
+#
+# The bundle is what a FRESH INSTALL boots on before its first fetch, so a stale one
+# ships wrong rates to exactly the users with no cached catalog. It is refreshed by
+# hand at release time (docs/setup.md), and tool/release.sh refuses to release a stale
+# one. This workflow checks it whenever the bundle, the keys file or the check
+# changes. It is deliberately NOT part of app.yml: it depends on the live catalog, so
+# there every catalog publish would turn unrelated pushes red.
+name: catalog-floor
+
+on:
+  push:
+    paths:
+      - 'assets/catalog/**'
+      - 'keys*.json'
+      - 'tool/check_catalog_floor.py'
+      - '.github/workflows/catalog-floor.yml'
+  pull_request:
+    paths:
+      - 'assets/catalog/**'
+      - 'keys*.json'
+      - 'tool/check_catalog_floor.py'
+      - '.github/workflows/catalog-floor.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  floor:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # Compares with the live Worker's /healthz. Bounded retries tolerate transient
+      # failures; an outage or invalid response fails rather than skipping the check.
+      - name: Offline floor matches the published catalog
+        run: python3 tool/check_catalog_floor.py
