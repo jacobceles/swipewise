@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Release gate: prove the published APK carries no aggregator credentials.
 
-    flutter clean
-    flutter build apk --release --dart-define-from-file=keys.free.json \
-        --obfuscate --split-debug-info=build/symbols
+    tool/build_release.sh apk          # the release recipe (docs/setup.md)
     python3 tool/verify_release_apk.py [keys-file] [--apk path/to/app.apk]
 
 For an externally downloaded APK, the input check validates the local config,

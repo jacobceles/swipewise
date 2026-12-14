@@ -176,11 +176,10 @@ a live 410 before anyone looked. Refresh it by copying the backend engine's buil
 # debug — normal app configuration plus your authorized App Check debug token
 flutter run --dart-define-from-file=keys.free.json --dart-define-from-file=$HOME/.secrets/swipewise/keys.debug.json
 
-# release — APK for the gate, AAB for Play. Same source, same defines.
-flutter clean
-flutter build apk --release --dart-define-from-file=keys.free.json
+# release — APK for the gate, AAB for Play. Same source, same defines, one script
+# (CI's release gate runs the same script with --debug-signing).
+tool/build_release.sh apk appbundle
 python3 tool/verify_release_apk.py     # gate: fails if the keys file carries credentials
-flutter build appbundle --release --dart-define-from-file=keys.free.json
 ```
 
 **Release signing.** Release builds read `~/.secrets/swipewise/key.properties`, outside the repo
