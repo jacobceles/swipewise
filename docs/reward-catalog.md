@@ -14,8 +14,9 @@ called a *future* state is now reality.
 
 ## Distribution
 
-The build doesn't ship in the app binary — it's served by
-`swipewise-api`, the catalog service:
+The live catalog is served by `swipewise-api`, the catalog service. A snapshot also ships in
+the app binary (`assets/catalog/free.json`) as the offline floor: a fresh install with no
+network boots on it until its first fetch lands (`CatalogLoader`).
 
 ```mermaid
 flowchart LR
@@ -27,7 +28,8 @@ flowchart LR
 ```
 
 - **Publish** (`npm run publish:catalog`) downloads each card's art into R2, rewrites
-  `image_url` to the R2 public URL, and uploads **only changed** objects (sha256 diff
+  `image_url` to the Worker's `/cards/…` route (the bucket itself is private), and uploads
+  **only changed** objects (sha256 diff
   against an R2 manifest) — an unchanged catalog costs zero writes.
 - **Serve** — the Worker reads `catalog.json` /
   `brands.json` from R2 and serves them ETag-gated, plus derived per-bank, per-card, and
@@ -74,8 +76,9 @@ brand / rotating / promo / partner_portal) and carries validity dates, spend cap
 exclusions, rotation windows, and a `point_system_id`. See
 [database.md](database.md#rewards) for the exact columns.
 
-> Card-art URLs point at issuer CDNs; they're functional image links (data) the producer
-> supplies, not something the app generates. The build is **owned** by the catalog
+> In the bundled snapshot, card-art URLs point at issuer CDNs (the producer's raw data); the
+> live catalog's point at the Worker's `/cards/…` route after publish rewrites them. Neither is
+> something the app generates. The build is **owned** by the catalog
 > data-product domain (see [architecture.md](architecture.md)).
 
 ### Two countries, one catalog

@@ -110,8 +110,8 @@ the server. Signing in can authenticate a user; it does not itself grant bank-sy
 - `R2_BASE_URL` — base URL of the **catalog API** (`swipewise-api`),
   the Cloudflare Worker the app fetches `catalog.json` and `brands.json` from (e.g.
   `https://swipewise-api.<subdomain>.workers.dev`). The Worker reads those from R2 and
-  serves them ETag-gated; card-art URLs inside the catalog still point at R2's public
-  domain directly. See [reward-catalog.md](reward-catalog.md#distribution) for how the
+  serves them ETag-gated; card art is served through the Worker's `/cards/…` route too (the
+  bucket is private). See [reward-catalog.md](reward-catalog.md#distribution) for how the
   catalog is published and served.
 - `ACCOUNT_API_URL` — the account service (wallet backup, entitlement, and the aggregator
   signing proxy). Unset means the app has no backup feature and cannot link a bank; it hides
@@ -164,11 +164,12 @@ lands, and what *every* install falls back to if the fetch ever fails. **Check i
 python3 -c "import json;a=json.load(open('assets/catalog/free.json'));print(a['dataVersion'],len(a['card_products']))"
 ```
 
-Only local `make publish` refreshes it (the `cp` into `$(APP_DIR)`). **CI publish does not** — it
-copies the file into a throwaway checkout to publish *from* and never commits it back, so every
-CI-driven publish advances R2 and silently leaves the bundle behind. It reached 223 cards against
-a live 410 before anyone looked. Refresh it by copying the backend engine's built
-`output/catalog/free.json` over `assets/catalog/free.json`, and commit it.
+Nothing refreshes it automatically: a catalog publish advances R2 and leaves the bundle behind
+(it once reached 223 cards against a live 410 before anyone looked). Refresh it at release time
+by copying the backend engine's built `output/catalog/free.json` over `assets/catalog/free.json`,
+and commit it. `python3 tool/check_catalog_floor.py` compares it with the live version
+(`/healthz`); `tool/release.sh` runs it and refuses to release a stale floor, and CI runs it
+whenever the bundle changes (`catalog-floor.yml`).
 
 ## Run & build
 
@@ -180,6 +181,10 @@ flutter run --dart-define-from-file=keys.free.json --dart-define-from-file=$HOME
 # (CI's release gate runs the same script with --debug-signing).
 tool/build_release.sh apk appbundle
 python3 tool/verify_release_apk.py     # gate: fails if the keys file carries credentials
+
+# or all of it, plus the catalog checks and the upload to Play's internal track:
+tool/release.sh --dry-run              # without the upload
+tool/release.sh
 ```
 
 **Release signing.** Release builds read `~/.secrets/swipewise/key.properties`, outside the repo

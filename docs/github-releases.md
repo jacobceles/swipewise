@@ -32,7 +32,9 @@ production release. Preview mode does not need a Play lookup.
 With Automatic Protection turned off in Play Console, every new release upload produces
 an unencumbered, Play-signed universal APK.
 
-After deploying the AAB to Play via `gplay` and seeing it published on the production track:
+After uploading the AAB to the internal track with `tool/release.sh` (checks, build, credential gate
+and `gplay` upload in one command), testing it, promoting it, and seeing it published on the
+production track:
 
 ```bash
 # Preview and verify:

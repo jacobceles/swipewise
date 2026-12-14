@@ -49,9 +49,9 @@ class CatalogLoader {
   /// Deliberately allowed to go stale. It is a floor, not a mirror: [hydrateIfNeeded]
   /// tries R2 on every boot, so this is only ever read by an install that has never
   /// once fetched successfully, and their first online launch replaces it. Its
-  /// freshness is bounded by the last `make publish` before the release build —
-  /// which is all the freshness it can have anyway, since the APK freezes it at
-  /// build time. A pre-commit hook used to re-sync it on every card edit; that was
+  /// freshness is bounded by the last refresh before the release build (checked
+  /// by `tool/check_catalog_floor.py`, which `tool/release.sh` runs) — which is
+  /// all the freshness it can have anyway, since the APK freezes it at build time. A pre-commit hook used to re-sync it on every card edit; that was
   /// removed because it churned 2.3 MB through git history without changing what
   /// any user ever saw.
   static const String _bundledCatalogAsset = 'assets/catalog/free.json';
