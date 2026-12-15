@@ -24,8 +24,8 @@ version=$(sed -n 's/^version: *//p' pubspec.yaml)
 echo "== release ${version} (upload: ${upload})"
 
 echo "== 1/5 clean working tree (the uploaded build must match a commit)"
-if ! git diff --quiet || ! git diff --cached --quiet; then
-  echo "Uncommitted changes. Commit or stash them first." >&2
+if [ -n "$(git status --porcelain)" ]; then
+  echo "Uncommitted or untracked files. Commit, stash or remove them first." >&2
   exit 1
 fi
 

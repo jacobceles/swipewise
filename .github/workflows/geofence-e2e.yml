@@ -134,6 +134,8 @@ jobs:
           "$sdk" --install "platform-tools" "emulator" "platforms;android-37.0" \
             "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1" \
             "system-images;android-36.1;google_apis;x86_64" > /dev/null
+          # The contract needs the SDK's adb on PATH (owned_avd.py finds it with which).
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
       # The smoke builds offline (-Pandroid.builder.sdkDownload=false), so warm the pinned
       # Gradle distribution and every dependency once, online, with the fixture's flags.
@@ -164,7 +166,7 @@ jobs:
       # metadata, coordinates, notification logs or keys (they stay under $RUNNER_TEMP).
       - name: Upload the smoke summary
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: os-smoke-summary
           path: ${{ runner.temp }}/out/os-smoke.json

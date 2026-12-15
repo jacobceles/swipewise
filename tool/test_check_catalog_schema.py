@@ -38,6 +38,8 @@ class CatalogSchemaTest(unittest.TestCase):
         self.assertFails(lambda c: c["card_products"].append(c["card_products"][0]), "duplicate card_product_id")
         self.assertFails(lambda c: c["reward_rules"].append(c["reward_rules"][0]), "duplicate rule_id")
         self.assertFails(lambda c: c["bonus_selections"].append(c["bonus_selections"][0]), "duplicate bonus_selections id")
+        self.assertFails(lambda c: c["point_systems"].append(c["point_systems"][0]), "duplicate point_system_id")
+        self.assertFails(lambda c: c["product_perks"].append(c["product_perks"][0]), "duplicate product_perks")
 
     def test_contract_rejects_shape_changes(self):
         self.assertFails(lambda c: c.update(schemaVersion=2), "schemaVersion: 2 is not one of [1]")
@@ -55,6 +57,11 @@ class CatalogSchemaTest(unittest.TestCase):
         # The producer emits image_url: null when it has no art; the app falls back to a gradient.
         self.assertEqual(self.broken(lambda c: c["card_products"][0].update(image_url=None)), [])
 
+    def test_values_the_producer_can_emit_are_allowed(self):
+        self.assertEqual(self.broken(lambda c: c["reward_rules"][0].update(cap_period="lifetime")), [])
+        self.assertEqual(self.broken(lambda c: c["product_perks"][0].update(kind=None, description=None)), [])
+        self.assertEqual(self.broken(lambda c: c["bonus_selections"][0].update(period="year")), [])
+
     def test_bad_versions_and_non_objects_fail(self):
         self.assertFails(lambda c: c.update(catalogVersion="2026-01-01"), "catalogVersion")
         self.assertFails(lambda c: c.update(dataVersion="1"), "dataVersion: expected integer")
@@ -65,6 +72,12 @@ class ValidatorTest(unittest.TestCase):
     def test_unsupported_keyword_is_an_error_not_ignored(self):
         with self.assertRaises(ValueError):
             schema.validate(1, {"type": "integer", "maximum": 0})
+
+    def test_enums_are_type_strict(self):
+        # Python says True == 1 and 1.0 == 1; JSON Schema (and the Dart loader) do not.
+        self.assertTrue(schema.validate(True, {"enum": [0, 1]}))
+        self.assertTrue(schema.validate(1.0, {"enum": [1]}))
+        self.assertEqual(schema.validate(1, {"enum": [0, 1]}), [])
 
     def test_booleans_are_not_numbers(self):
         self.assertTrue(schema.validate(True, {"type": "number"}))

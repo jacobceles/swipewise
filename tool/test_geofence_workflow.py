@@ -47,6 +47,7 @@ class GeofenceWorkflowExecutionTests(unittest.TestCase):
         job = workflow[workflow.index('\n  os-smoke:'):]
         self.assertIn("if: github.event_name == 'workflow_dispatch'", job)
         self.assertIn('tool/geofence_qualification/os_smoke.py --output', job)
+        self.assertIn('echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"', job)  # contract: adb on PATH
         # The script owns its AVD; an emulator-runner action must not also own one.
         self.assertNotIn('android-emulator-runner', workflow)
         # Raw logs, coordinates and keys stay on the runner: only the JSON summary uploads.

@@ -38,7 +38,8 @@ def validate(value, schema, path="$") -> list[str]:
     unknown = set(schema) - KEYWORDS - ANNOTATIONS
     if unknown:
         raise ValueError(f"schema at {path} uses unsupported keyword(s) {sorted(unknown)}")
-    if "enum" in schema and value not in schema["enum"]:
+    # Type-strict, like JSON Schema: Python's `True == 1` and `1.0 == 1` must not match.
+    if "enum" in schema and not any(value == o and type(value) is type(o) for o in schema["enum"]):
         return [f"{path}: {value!r} is not one of {schema['enum']}"]
     if "type" in schema:
         allowed = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
@@ -75,7 +76,11 @@ def references(catalog) -> list[str]:
     groups = [b["id"] for b in catalog["bonus_selections"]]
     card_set, rule_set, group_set = set(cards), set(rules), set(groups)
     systems = {p["point_system_id"] for p in catalog["point_systems"]}
-    for name, ids in (("card_product_id", cards), ("rule_id", rules), ("bonus_selections id", groups)):
+    points = [p["point_system_id"] for p in catalog["point_systems"]]
+    perks = [(p["card_product_id"], p["perk_id"]) for p in catalog["product_perks"]]
+    # Each of these is a PRIMARY KEY on the device: a duplicate aborts the catalog import.
+    for name, ids in (("card_product_id", cards), ("rule_id", rules), ("bonus_selections id", groups),
+                      ("point_system_id", points), ("product_perks (card_product_id, perk_id)", perks)):
         if len(set(ids)) != len(ids):
             errors.append(f"duplicate {name}")
     for r in catalog["reward_rules"]:

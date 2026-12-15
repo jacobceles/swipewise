@@ -193,7 +193,8 @@
               null,
               "month",
               "quarter",
-              "year"
+              "year",
+              "lifetime"
             ]
           },
           "cap_spend_amount_usd": {
@@ -378,10 +379,14 @@
             "minLength": 1
           },
           "description": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "kind": {
             "enum": [
+              null,
               "BenefitPerk",
               "CreditPerk"
             ]
@@ -460,7 +465,8 @@
             "enum": [
               null,
               "month",
-              "quarter"
+              "quarter",
+              "year"
             ]
           }
         }
