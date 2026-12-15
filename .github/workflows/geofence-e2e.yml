@@ -88,3 +88,84 @@ jobs:
             build/app/test-results/testDebugUnitTest/
             build/app/reports/lint-results-debug.xml
             tool/geofence_qualification/observer/build/reports/lint-results-debug.xml
+
+  # Live emulator smoke (tool/geofence_qualification/README.md, "CI executable contract").
+  # Manual only until it has proven stable on Linux KVM: the README notes Linux support is
+  # not yet evidence of a Linux execution. Exit 0 = both scenarios PASS, 1 = assertion
+  # failure, 2 = prerequisite/infrastructure block; there are no retries that turn a
+  # failure into a pass. The script owns its AVD, so no emulator-runner action is used.
+  os-smoke:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # The contract's exact SDK: compile SDK 37.0, build-tools 36.0.0, Flutter's pinned
+      # NDK, and the x86_64 API 36.1 image. CI installs these; the owner's Mac never does.
+      - name: Provision the Android SDK
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdk" --licenses > /dev/null
+          "$sdk" --install "platform-tools" "emulator" "platforms;android-37.0" \
+            "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1" \
+            "system-images;android-36.1;google_apis;x86_64" > /dev/null
+
+      # The smoke builds offline (-Pandroid.builder.sdkDownload=false), so warm the pinned
+      # Gradle distribution and every dependency once, online, with the fixture's flags.
+      - name: Warm Gradle for the offline fixture and observer builds
+        run: |
+          flutter pub get
+          flutter build apk --debug --config-only --dart-define-from-file=keys.free.json
+          keytool -genkeypair -keystore "$RUNNER_TEMP/warm.keystore" \
+            -storepass android -keypass android -alias qualification \
+            -keyalg RSA -keysize 2048 -validity 2 -dname "CN=Warm-up Only"
+          (cd android && ./gradlew --no-daemon --max-workers=2 \
+            -Ptarget=integration_test/geofence_fixture.dart -Ptarget-platform=android-x64 \
+            -PqualificationFixture=true -PqualificationKeystore="$RUNNER_TEMP/warm.keystore" \
+            :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug)
+          (cd android && ./gradlew --no-daemon --max-workers=2 \
+            -p ../tool/geofence_qualification/observer \
+            -PobserverKeystore="$RUNNER_TEMP/warm.keystore" assembleDebug lintDebug)
+          rm -f "$RUNNER_TEMP/warm.keystore"
+
+      - name: Run the emulator smoke (sanitized summary only)
+        run: |
+          mkdir -p "$RUNNER_TEMP/smoke/opencode" "$RUNNER_TEMP/out"
+          export TMPDIR="$RUNNER_TEMP/smoke"
+          flutter pub get --offline
+          python3 -B tool/geofence_qualification/os_smoke.py --output "$RUNNER_TEMP/out/os-smoke.json"
+
+      # Only the sanitized summary leaves the runner: never raw emulator logs, ADB
+      # metadata, coordinates, notification logs or keys (they stay under $RUNNER_TEMP).
+      - name: Upload the smoke summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-smoke-summary
+          path: ${{ runner.temp }}/out/os-smoke.json
+          if-no-files-found: warn

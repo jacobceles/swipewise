@@ -42,5 +42,15 @@ class GeofenceWorkflowExecutionTests(unittest.TestCase):
         self.assertNotIn('SCHEDULE_EXACT_ALARM 2>/dev/null || true', workflow)
 
 
+    def test_emulator_smoke_is_manual_and_uploads_only_the_summary(self):
+        workflow = WORKFLOW.read_text()
+        job = workflow[workflow.index('\n  os-smoke:'):]
+        self.assertIn("if: github.event_name == 'workflow_dispatch'", job)
+        self.assertIn('tool/geofence_qualification/os_smoke.py --output', job)
+        # The script owns its AVD; an emulator-runner action must not also own one.
+        self.assertNotIn('android-emulator-runner', workflow)
+        # Raw logs, coordinates and keys stay on the runner: only the JSON summary uploads.
+        self.assertRegex(job, r'path: \$\{\{ runner\.temp \}\}/out/os-smoke\.json\n')
+
 if __name__ == '__main__':
     unittest.main()
