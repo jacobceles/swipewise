@@ -386,10 +386,10 @@
           },
           "kind": {
             "enum": [
-              null,
               "BenefitPerk",
               "CreditPerk"
-            ]
+            ],
+            "description": "Required: the app lists a perk under Credits or Benefits by kind, and hides one with any other value."
           },
           "calendar_max_year_amount": {
             "type": [

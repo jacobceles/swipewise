@@ -59,7 +59,9 @@ class CatalogSchemaTest(unittest.TestCase):
 
     def test_values_the_producer_can_emit_are_allowed(self):
         self.assertEqual(self.broken(lambda c: c["reward_rules"][0].update(cap_period="lifetime")), [])
-        self.assertEqual(self.broken(lambda c: c["product_perks"][0].update(kind=None, description=None)), [])
+        self.assertEqual(self.broken(lambda c: c["product_perks"][0].update(description=None)), [])
+        # A perk without a kind would be hidden in the app, so it must fail loudly instead.
+        self.assertFails(lambda c: c["product_perks"][0].update(kind=None), "product_perks[0].kind")
         self.assertEqual(self.broken(lambda c: c["bonus_selections"][0].update(period="year")), [])
 
     def test_bad_versions_and_non_objects_fail(self):

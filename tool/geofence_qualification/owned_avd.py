@@ -262,7 +262,9 @@ class OwnedAvd:
                 self.guard()
                 if self.raw_identity_read(['shell', 'getprop', 'sys.boot_completed']) == '1':
                     return
-            except (InfrastructureError, OSError, subprocess.SubprocessError) as exc:
+            except InfrastructureError as exc:
+                last_error = str(exc)  # a fixed code like TARGET_TRANSPORT_UNAVAILABLE, safe to report
+            except (OSError, subprocess.SubprocessError) as exc:
                 last_error = type(exc).__name__
             time.sleep(1)
         raise InfrastructureError(f'BOUNDED_BOOT_FAILURE_{last_error}')
