@@ -95,7 +95,11 @@
             ]
           },
           "image_url": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "null when the producer has no card art; the app falls back to a gradient."
           },
           "network": {
             "type": [

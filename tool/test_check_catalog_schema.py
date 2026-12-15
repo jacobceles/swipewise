@@ -51,6 +51,10 @@ class CatalogSchemaTest(unittest.TestCase):
         self.assertFails(lambda c: c["card_products"][0].update(display_name=""), "must not be empty")
         self.assertFails(lambda c: c.update(point_systems=[]), "needs at least 1 item")
 
+    def test_a_card_without_art_is_allowed(self):
+        # The producer emits image_url: null when it has no art; the app falls back to a gradient.
+        self.assertEqual(self.broken(lambda c: c["card_products"][0].update(image_url=None)), [])
+
     def test_bad_versions_and_non_objects_fail(self):
         self.assertFails(lambda c: c.update(catalogVersion="2026-01-01"), "catalogVersion")
         self.assertFails(lambda c: c.update(dataVersion="1"), "dataVersion: expected integer")
