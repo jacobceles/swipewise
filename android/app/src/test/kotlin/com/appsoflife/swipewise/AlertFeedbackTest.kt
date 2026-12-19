@@ -19,7 +19,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** The one-tap "Wrong place" / "None of these" button on a store alert, and its Undo. */
+/** The one-tap "Wrong store" (or "None of these") and "Just passing" buttons on a store alert, and their Undo. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AlertFeedbackTest {
@@ -89,25 +89,31 @@ class AlertFeedbackTest {
 
     // T1: which alerts get the button.
 
-    @Test fun `single store alerts offer Wrong place and lists offer None of these`() {
+    @Test fun `single store alerts offer Wrong store and lists None of these, both with Just passing`() {
         post(single)
-        assertEquals(listOf("Wrong place"), actions())
+        assertEquals(listOf("Wrong store", "Just passing"), actions())
         post(single.copy(approximate = true))
         assertEquals("You may be near Shop A", title())
-        assertEquals(listOf("Wrong place"), actions())
+        assertEquals(listOf("Wrong store", "Just passing"), actions())
         post(cluster)
         assertEquals("You may be at one of these", title())
-        assertEquals(listOf("None of these"), actions())
+        assertEquals(listOf("None of these", "Just passing"), actions())
         post(cluster.copy(usualFirst = true))
         assertEquals("You're probably at Shop A", title())
-        assertEquals(listOf("None of these"), actions())
+        assertEquals(listOf("None of these", "Just passing"), actions())
         post(cluster.copy(approximate = true))
         assertEquals("Nearby card advice", title())
-        assertEquals(listOf("None of these"), actions())
-        val pi = shown().actions[0].actionIntent
-        assertTrue(shadowOf(pi).isBroadcastIntent)
-        assertTrue(shadowOf(pi).flags and PendingIntent.FLAG_IMMUTABLE != 0)
-        assertNotEquals(shadowOf(shown().contentIntent).requestCode, shadowOf(pi).requestCode)
+        assertEquals(listOf("None of these", "Just passing"), actions())
+        val codes = mutableSetOf(shadowOf(shown().contentIntent).requestCode)
+        for (action in shown().actions) {
+            val pi = action.actionIntent
+            assertTrue(shadowOf(pi).isBroadcastIntent)
+            assertTrue(shadowOf(pi).flags and PendingIntent.FLAG_IMMUTABLE != 0)
+            // Its own request code, or one PendingIntent would carry the other's label.
+            assertTrue(codes.add(shadowOf(pi).requestCode))
+        }
+        assertEquals(listOf("WRONG_STORE", "PASSING"),
+            shown().actions.map { shadowOf(it.actionIntent).savedIntent.getStringExtra(AlertFeedback.EXTRA_LABEL) })
     }
 
     @Test fun `no button with sharing off or without an attempt`() {
@@ -173,7 +179,7 @@ class AlertFeedbackTest {
         val before = arrivalState()
         press()
         assertEquals(before, arrivalState())
-        assertEquals("Marked as wrong place", title())
+        assertEquals("Marked as wrong store", title())
         assertEquals("Thanks — this helps fix store alerts.", body())
         assertEquals(listOf("Undo"), actions())
         assertEquals(10_000L, shown().timeoutAfter)
@@ -185,18 +191,53 @@ class AlertFeedbackTest {
         press()
         assertEquals("Marked: none of these", title())
         assertEquals(listOf("Undo"), actions())
+
+        post(single, armed.token + 2)
+        press(shown().actions[1].actionIntent)
+        assertEquals(before, arrivalState())
+        assertEquals("Marked as just passing", title())
+        assertEquals(listOf("Undo"), actions())
+        post(cluster, armed.token + 3)
+        press(shown().actions[1].actionIntent)
+        assertEquals("Marked as just passing", title())
     }
 
     // T3: the label waits out the Undo window.
 
-    @Test fun `a report frozen within ten seconds of the press has no feedback`() {
+    @Test fun `a report frozen within ten seconds of the press holds the labelled attempt back`() {
+        attempt(TOKEN - 1)
         attempt()
         post(single)
         press()
         SystemClock.sleep(5_000L)
-        val first = reports()
-        assertEquals(1, first.size)
-        assertFalse(first.single().has("feedback"))
+        val first = reports().single()
+        assertFalse(first.has("feedback"))
+        assertEquals(1, first.getJSONArray("attempts").length()) // only the unlabelled one
+        SystemClock.sleep(5_000L)
+        val second = reports()[1]
+        assertEquals(second.getJSONArray("attempts").getJSONObject(0).getString("attemptId"),
+            second.getJSONObject("feedback").getString("attemptId"))
+    }
+
+    // Gemini review: a label still in its Undo window lost its attempt to the report of a
+    // label that came due first, then went up unlinked.
+    @Test fun `a label in its Undo window keeps its attempt out of an earlier label's report`() {
+        attempt(TOKEN)
+        attempt(TOKEN + 1)
+        post(single, TOKEN)
+        press()
+        SystemClock.sleep(6_000L)
+        post(single, TOKEN + 1)
+        press(shown().actions[1].actionIntent)
+        SystemClock.sleep(5_000L) // the first label is due, the second is not
+        val first = reports().single()
+        assertEquals(1, first.getJSONArray("attempts").length())
+        assertEquals("unwanted_wrong_place", first.getJSONObject("feedback").getString("label"))
+        SystemClock.sleep(5_000L)
+        val second = reports()[1]
+        assertEquals("unwanted_passing", second.getJSONObject("feedback").getString("label"))
+        assertEquals(second.getJSONArray("attempts").getJSONObject(0).getString("attemptId"),
+            second.getJSONObject("feedback").getString("attemptId"))
     }
 
     @Test fun `after ten seconds the label is linked to its attempt in the same report`() {
@@ -208,8 +249,40 @@ class AlertFeedbackTest {
         val report = reports().single()
         val feedback = report.getJSONObject("feedback")
         assertEquals("unwanted_wrong_place", feedback.getString("label"))
-        assertEquals(report.getJSONArray("attempts").getJSONObject(1).getString("attemptId"), feedback.getString("attemptId"))
+        // The labelled attempt goes first in its report.
+        assertEquals(report.getJSONArray("attempts").getJSONObject(0).getString("attemptId"), feedback.getString("attemptId"))
         assertEquals(1, feedbacks().size) // committed once, then cleared
+    }
+
+    @Test fun `Just passing sends its own label`() {
+        attempt()
+        post(single)
+        press(shown().actions[1].actionIntent)
+        SystemClock.sleep(10_000L)
+        val feedback = reports().single().getJSONObject("feedback")
+        assertEquals("unwanted_passing", feedback.getString("label"))
+        assertTrue(feedback.has("attemptId"))
+    }
+
+    // Field case (2026-12): two labels due in one run; the first report took both
+    // attempts, so the second label went out unlinked.
+    @Test fun `two labels due in one run each link to their own attempt`() {
+        attempt(TOKEN)
+        attempt(TOKEN + 1)
+        post(single, TOKEN)
+        press()
+        post(single, TOKEN + 1)
+        press(shown().actions[1].actionIntent)
+        SystemClock.sleep(10_000L)
+        val all = reports()
+        assertEquals(2, all.size)
+        for (report in all) {
+            val attempts = report.getJSONArray("attempts")
+            assertEquals(1, attempts.length())
+            assertEquals(attempts.getJSONObject(0).getString("attemptId"), report.getJSONObject("feedback").getString("attemptId"))
+        }
+        assertEquals(listOf("unwanted_wrong_place", "unwanted_passing"),
+            all.map { it.getJSONObject("feedback").getString("label") })
     }
 
     // T4: Undo.
@@ -307,8 +380,8 @@ class AlertFeedbackTest {
     @Test fun `a label whose attempt was already sent goes unlinked in the next report`() {
         attempt()
         post(single)
+        assertFalse(reports().single().has("feedback")) // sent before the press
         press()
-        assertFalse(reports().single().has("feedback"))
         SystemClock.sleep(10_000L)
         val all = reports()
         assertEquals(2, all.size)

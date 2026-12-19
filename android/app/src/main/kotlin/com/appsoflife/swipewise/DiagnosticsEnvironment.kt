@@ -27,8 +27,11 @@ internal object DiagnosticsEnvironment {
      * 8 (1.0.39): fix speed splits mps0_5_2 into mps0_5_1 and mps1_2; entrySpeedBucket, fixPostEnterBucket,
      * supportSpeedBucket, supportPostEnterBucket and contextSource; displacement on unaccepted fixes.
      * Arrival rules unchanged.
+     * 9 (1.0.44): lastCarSpeedBucket and storeApproach on decisions, departureBucket on posted
+     * alerts, the unwanted_passing label. A recheck owed to displacement needs the motion
+     * recheck's stop near the first check, like one owed to speed.
      */
-    private const val ARRIVAL_POLICY_VERSION = 8
+    private const val ARRIVAL_POLICY_VERSION = 9
 
     private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
         if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED

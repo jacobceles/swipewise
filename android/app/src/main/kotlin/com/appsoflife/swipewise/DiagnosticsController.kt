@@ -281,6 +281,7 @@ internal class DiagnosticsController internal constructor(
         db.delete("outbox", if (keepOneShot) "one_shot=0" else null, null)
         db.execSQL("DELETE FROM receipts WHERE sent=0 AND report_id NOT IN (SELECT report_id FROM outbox)")
         AlertFeedback.clear(database.appContext)
+        ArrivalObserver.clearCarSpeed(database.appContext)
     }
 
     /** Cheap hot-path hint: false only when collection is known to be off (UNKNOWN still records). */
@@ -629,7 +630,33 @@ internal class DiagnosticsController internal constructor(
                 put("outcome", outcome.name.lowercase(java.util.Locale.ROOT))
                 put("notification", notification.name.lowercase(java.util.Locale.ROOT))
                 put("finished", 1)
+                // A posted alert's departure is watched for CarSpeedGap.WINDOW_MS.
+                if (notification == DiagnosticsReport.Notification.SUBMITTED) put("posted_at", clock.wall())
             }, "token=? AND generation=? AND finished=0", arrayOf(token.toString(), generation.toString()))
+        }
+    }
+
+    /**
+     * A fix at [DiagnosticsReport.CarSpeedGap.CAR_SPEED_MPS] or faster, sampled at [sampleWallMs]
+     * ([sampleNanos] on [boot]): remembered for [ArrivalObserver.lastCarSpeed], and the first one
+     * after a posted alert sets its departure. Only a bucket of the gap is kept. Written here,
+     * after the authorization check and under the lock, so nothing is kept while collection is off.
+     */
+    fun observeCarSpeed(sampleWallMs: Long, boot: Int, sampleNanos: Long) {
+        enqueueObservation(DropKind.EVENT) { db, generation ->
+            ArrivalObserver.rememberCarSpeed(database.appContext, boot, sampleNanos)
+            db.rawQuery(
+                "SELECT id, posted_at FROM attempts WHERE generation=? AND posted_at IS NOT NULL AND departure IS NULL " +
+                    "AND posted_at<=? AND posted_at>=?",
+                arrayOf(generation.toString(), sampleWallMs.toString(),
+                    (sampleWallMs - DiagnosticsReport.CarSpeedGap.WINDOW_MS).toString()),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val gap = DiagnosticsReport.CarSpeedGap.of(sampleWallMs - c.getLong(1))
+                    db.execSQL("UPDATE attempts SET departure=? WHERE id=?",
+                        arrayOf<Any>(gap.name.lowercase(java.util.Locale.ROOT), c.getLong(0)))
+                }
+            }
         }
     }
 
@@ -709,8 +736,11 @@ internal class DiagnosticsController internal constructor(
         val generation = auth.generation.toString()
         val window = arrayOf(generation, (now - RETENTION_MS).toString(), now.toString())
         val rows = mutableListOf<Selected>()
+        // An attempt with a feedback label, due or still in its Undo window, goes only in that
+        // label's report, so the label can link to it.
+        val labelled = AlertFeedback.labelledTokens(database.appContext)
         db.rawQuery(
-            "SELECT id, captured_at, summary, outcome, notification, incomplete, dropped_events " +
+            "SELECT id, captured_at, summary, outcome, notification, incomplete, dropped_events, posted_at, departure, token " +
                 "$SENDABLE_ATTEMPTS ORDER BY id LIMIT ${DiagnosticsReport.MAX_ATTEMPTS}",
             sendableArgs(auth.generation, now),
         ).use { c ->
@@ -720,12 +750,23 @@ internal class DiagnosticsController internal constructor(
                     .use { e -> while (e.moveToNext()) events.put(JSONObject(e.getString(0))) }
                 val stored = JSONObject(c.getString(2)).put("outcome", c.getString(3))
                     .put("notification", c.getString(4)).put("incomplete", c.getInt(5) != 0).put("events", events)
+                // A posted alert's departure: as seen, "none" once its window is over with
+                // none seen, absent while the window is still open.
+                if (!c.isNull(7) && c.getString(4) == "submitted") {
+                    val departure = c.getString(8)
+                        ?: "none".takeIf { now - c.getLong(7) > DiagnosticsReport.CarSpeedGap.WINDOW_MS }
+                    departure?.let { stored.put("departureBucket", it) }
+                }
                 val attempt = DiagnosticsReport.attemptFromStored(
                     stored, UUID.randomUUID().toString(), DiagnosticsReport.startedOffsetSeconds(now, c.getLong(1)),
                 )
-                rows.add(Selected(c.getLong(0), c.getLong(1), attempt, c.getInt(6)))
+                if (c.getLong(0) == attemptRef || c.getLong(9) !in labelled) {
+                    rows.add(Selected(c.getLong(0), c.getLong(1), attempt, c.getInt(6)))
+                }
             }
         }
+        // The labelled attempt goes first, so a split report cannot leave it behind.
+        rows.sortBy { it.id != attemptRef }
         var earliest = rows.minOfOrNull { it.capturedAt } ?: now
         var countedDrops = 0
         var countedDroppedEvents = 0
@@ -842,19 +883,21 @@ internal class DiagnosticsController internal constructor(
         db.beginTransaction()
         var flushed: Drops? = null
         var committed = false
-        // An alert's feedback label once its Undo window is over, linked to its attempt
-        // when that attempt is still pending; otherwise it goes unlinked.
+        // One feedback label per report, once its Undo window is over, linked to its attempt
+        // when that attempt is still pending; otherwise it goes unlinked. freeze holds the
+        // attempts of the other labels for their own reports.
         var label: Long? = null
         try {
             val auth = authorization(db)
             if (!state(db).effectiveCollection) return@synchronized null
             flushed = flushDrops(db, auth.generation)
-            label = AlertFeedback.due(database.appContext, clock.elapsed(), clock.boot())
-            val ref = label?.let { token ->
+            val due = AlertFeedback.allDue(database.appContext, clock.elapsed(), clock.boot()).firstOrNull()
+            val ref = due?.let {
                 db.rawQuery("SELECT id FROM attempts WHERE token=? AND generation=?",
-                    arrayOf(token.toString(), auth.generation.toString())).use { if (it.moveToFirst()) it.getLong(0) else null }
+                    arrayOf(it.token.toString(), auth.generation.toString())).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
             }
-            val feedback = label?.let { DiagnosticsReport.Feedback(DiagnosticsReport.FeedbackLabel.UNWANTED_WRONG_PLACE) }
+            label = due?.token
+            val feedback = due?.let { DiagnosticsReport.Feedback(it.label) }
             freeze(db, auth, header, feedback, ref).also {
                 db.setTransactionSuccessful()
                 committed = true

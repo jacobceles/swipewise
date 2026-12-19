@@ -93,6 +93,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                     WalkinLog.clear(context)
                     // Pending alert labels keep store names for Undo: gone now, not after the revoke.
                     AlertFeedback.clear(context)
+                    ArrivalObserver.clearCarSpeed(context)
                     // Sign-out stops collection and clears pending content; privacy receipts and an
                     // explicit off choice survive. Disk I/O, so off the main thread.
                     DiagnosticsChannel.revokeForSignOut(context)

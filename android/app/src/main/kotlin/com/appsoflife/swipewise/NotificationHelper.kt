@@ -100,16 +100,22 @@ class NotificationHelper(private val context: Context) {
             .setOnlyAlertOnce(silent)
         // Feedback is diagnostics: only for a dwell attempt, and only while collection is on.
         if (attemptToken != null && AlertFeedback.collecting(context)) {
-            val mark = Intent(context, AlertFeedbackReceiver::class.java).apply {
-                action = AlertFeedback.ACTION_MARK
-                putExtra(AlertFeedback.EXTRA_TOKEN, attemptToken)
-                putExtra(AlertFeedback.EXTRA_EPOCH, GeofencePlugin.currentAccountEpoch(context))
-                putExtra(AlertFeedback.EXTRA_META, AlertFeedback.metaJson(meta))
-                putExtra(AlertFeedback.EXTRA_SAMPLE, sampleElapsedMillis)
+            fun mark(label: AlertFeedback.Label, title: String, requestCode: Int) {
+                val intent = Intent(context, AlertFeedbackReceiver::class.java).apply {
+                    action = AlertFeedback.ACTION_MARK
+                    putExtra(AlertFeedback.EXTRA_TOKEN, attemptToken)
+                    putExtra(AlertFeedback.EXTRA_EPOCH, GeofencePlugin.currentAccountEpoch(context))
+                    putExtra(AlertFeedback.EXTRA_META, AlertFeedback.metaJson(meta))
+                    putExtra(AlertFeedback.EXTRA_SAMPLE, sampleElapsedMillis)
+                    putExtra(AlertFeedback.EXTRA_LABEL, label.name)
+                }
+                // Own request codes: one PendingIntent would overwrite the other's label.
+                builder.addAction(0, title, PendingIntent.getBroadcast(
+                    context, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                ))
             }
-            builder.addAction(0, if (meta.isCluster) "None of these" else "Wrong place", PendingIntent.getBroadcast(
-                context, MARK_REQUEST_CODE, mark, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            ))
+            mark(AlertFeedback.Label.WRONG_STORE, if (meta.isCluster) "None of these" else "Wrong store", MARK_REQUEST_CODE)
+            mark(AlertFeedback.Label.PASSING, "Just passing", PASSING_REQUEST_CODE)
         }
         val notification = builder.build()
 
@@ -132,14 +138,18 @@ class NotificationHelper(private val context: Context) {
     }
 
     /** Replaces the alert after its feedback button; silent, and gone with its Undo after [AlertFeedback.UNDO_MS]. */
-    fun postMarked(cluster: Boolean, attemptToken: Long) {
+    internal fun postMarked(cluster: Boolean, attemptToken: Long, label: AlertFeedback.Label) {
         val undo = Intent(context, AlertFeedbackReceiver::class.java).apply {
             action = AlertFeedback.ACTION_UNDO
             putExtra(AlertFeedback.EXTRA_TOKEN, attemptToken)
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_map)
-            .setContentTitle(if (cluster) "Marked: none of these" else "Marked as wrong place")
+            .setContentTitle(when {
+                label == AlertFeedback.Label.PASSING -> "Marked as just passing"
+                cluster -> "Marked: none of these"
+                else -> "Marked as wrong store"
+            })
             .setContentText("Thanks — this helps fix store alerts.")
             .setOnlyAlertOnce(true)
             .setTimeoutAfter(AlertFeedback.UNDO_MS)
@@ -184,6 +194,7 @@ class NotificationHelper(private val context: Context) {
         private const val CONTENT_REQUEST_CODE = 0
         private const val MARK_REQUEST_CODE = 1
         private const val UNDO_REQUEST_CODE = 2
+        private const val PASSING_REQUEST_CODE = 3
         /** Wall clock for the displayed time only; tests step it. */
         internal var wallClock: () -> Long = System::currentTimeMillis
 

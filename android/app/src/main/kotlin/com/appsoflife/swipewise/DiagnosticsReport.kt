@@ -37,7 +37,7 @@ internal object DiagnosticsReport {
         REJECTED_INVALID, REJECTED_OUTSIDE, REJECTED_SECURITY, NEXT_DOOR_HELD, NEXT_DOOR_CONSUMED,
         NOTIFICATION_SUBMITTED, NOTIFICATIONS_DISABLED, NOTIFICATION_FAILED, INCOMPLETE,
     }
-    enum class FeedbackLabel { HELPFUL_CORRECT, LATE, MISSED, UNWANTED_WRONG_PLACE, DUPLICATE, UNKNOWN }
+    enum class FeedbackLabel { HELPFUL_CORRECT, LATE, MISSED, UNWANTED_WRONG_PLACE, DUPLICATE, UNKNOWN, UNWANTED_PASSING }
     enum class Offset { UNDER1M, M1_5, M5_15, OVER15M, UNKNOWN }
     /** Whether the app has store areas registered; never how many or which. */
     enum class StoreAreas { REGISTERED, NOT_REGISTERED, UNKNOWN }
@@ -138,6 +138,40 @@ internal object DiagnosticsReport {
                 metres <= 35.0 -> M20_35
                 metres <= 75.0 -> M35_75
                 else -> OVER75
+            }
+        }
+    }
+    // Arrival policy 9 details (v2 README): buckets only, never a time, speed or distance.
+    /**
+     * Time between two moments, bucketed up to 30 minutes; upper bounds inclusive. Used for
+     * an alert's departure (alert to the first fix at [CAR_SPEED_MPS]) and for the last such
+     * fix before a check. NONE: none within 30 minutes.
+     */
+    enum class CarSpeedGap {
+        S0_60, M1_3, M3_10, M10_30, NONE;
+        companion object {
+            /** Faster than running or everyday cycling: the phone is in a vehicle. */
+            const val CAR_SPEED_MPS = 8f
+            const val WINDOW_MS = 30 * 60_000L
+            fun of(gapMs: Long): CarSpeedGap = when {
+                gapMs < 0L || gapMs > WINDOW_MS -> NONE
+                gapMs <= 60_000L -> S0_60
+                gapMs <= 3 * 60_000L -> M1_3
+                gapMs <= 10 * 60_000L -> M3_10
+                else -> M10_30
+            }
+        }
+    }
+    /** How the distance to the nearest store changed from the attempt's earlier fix to this one. */
+    enum class StoreApproach {
+        CLOSER, SAME, FARTHER;
+        companion object {
+            /** The smallest [Displacement] bucket: a smaller change is GPS noise. */
+            const val SAME_M = 10.0
+            fun of(priorM: Double, currentM: Double): StoreApproach = when {
+                currentM < priorM - SAME_M -> CLOSER
+                currentM > priorM + SAME_M -> FARTHER
+                else -> SAME
             }
         }
     }
@@ -275,6 +309,8 @@ internal object DiagnosticsReport {
         val fixPostEnter: FixPostEnter? = null,
         val supportSpeed: FixSpeed? = null,
         val supportPostEnter: FixPostEnter? = null,
+        val lastCarSpeed: CarSpeedGap? = null,
+        val storeApproach: StoreApproach? = null,
     ) {
         init {
             require(elapsedMs in 0..3_600_000)
@@ -307,6 +343,8 @@ internal object DiagnosticsReport {
                 fixPostEnter?.let { put("fixPostEnterBucket", it.wire()) }
                 supportSpeed?.let { put("supportSpeedBucket", it.wire()) }
                 supportPostEnter?.let { put("supportPostEnterBucket", it.wire()) }
+                lastCarSpeed?.let { put("lastCarSpeedBucket", it.wire()) }
+                storeApproach?.let { put("storeApproach", it.wire()) }
             }
     }
 
@@ -324,9 +362,12 @@ internal object DiagnosticsReport {
         val incomplete: Boolean,
         val events: List<Event>,
         val contextSource: ContextSource? = null,
+        /** Posted alerts only: see [CarSpeedGap]. */
+        val departure: CarSpeedGap? = null,
     ) {
         init {
             require(uuid.matches(attemptId))
+            require(departure == null || notification == Notification.SUBMITTED)
             require(startedOffsetSeconds in 0..MAX_OFFSET_SECONDS && startedOffsetSeconds % 60 == 0)
             require(effectiveDwellSeconds in 1..3600 && events.size <= 20)
             require(events.zipWithNext().all { (a, b) -> a.elapsedMs <= b.elapsedMs })
@@ -334,6 +375,7 @@ internal object DiagnosticsReport {
         fun json() = JSONObject()
             .put("attemptId", attemptId).put("startedOffsetSeconds", startedOffsetSeconds).put("context", context.wire())
             .apply { contextSource?.let { put("contextSource", it.wire()) } }
+            .apply { departure?.let { put("departureBucket", it.wire()) } }
             .put("effectiveDwellSeconds", effectiveDwellSeconds).put("verificationMode", verificationMode.wire())
             .put("entryQuality", entryQuality.wire()).put("capabilities", capabilities.json())
             .put("outcome", outcome.wire()).put("notification", notification.wire())
@@ -455,6 +497,8 @@ internal object DiagnosticsReport {
                 if (event.has("fixPostEnterBucket")) enumValue(event.getString("fixPostEnterBucket")) else null,
                 if (event.has("supportSpeedBucket")) enumValue(event.getString("supportSpeedBucket")) else null,
                 if (event.has("supportPostEnterBucket")) enumValue(event.getString("supportPostEnterBucket")) else null,
+                if (event.has("lastCarSpeedBucket")) enumValue(event.getString("lastCarSpeedBucket")) else null,
+                if (event.has("storeApproach")) enumValue(event.getString("storeApproach")) else null,
             )
         }
         return Attempt(
@@ -463,6 +507,7 @@ internal object DiagnosticsReport {
             capabilitiesFromStored(json.getJSONObject("capabilities")), enumValue(json.getString("outcome")),
             enumValue(json.getString("notification")), json.getBoolean("incomplete"), events,
             if (json.has("contextSource")) enumValue(json.getString("contextSource")) else null,
+            if (json.has("departureBucket")) enumValue(json.getString("departureBucket")) else null,
         )
     }
 

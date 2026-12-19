@@ -247,6 +247,50 @@ still send it; policy 8 never does. The same privacy holds: coarse speed and
 time ranges and a three-way source only, never a coordinate, a raw speed or a
 timestamp, so `disclosureVersion` stays 2.
 
+## Arrival policy 9 details and privacy
+
+Reports with `arrivalPolicyVersion` 9 (1.0.44) may add these optional fields
+and one feedback label. They let a report say, without asking the user, whether
+an alert came while driving past (a red light, traffic) or at a real stop.
+
+| Field | Where | Values |
+|---|---|---|
+| `lastCarSpeedBucket` | decision event | `s0_60`, `m1_3`, `m3_10`, `m10_30`, `none` |
+| `storeApproach` | decision event | `closer`, `same`, `farther` |
+| `departureBucket` | attempt | the `lastCarSpeedBucket` values |
+| `unwanted_passing` | feedback `label` | |
+
+A car-speed fix is a location the app already received (a geofence event's
+location or a check's fix) that reports at least 8 m/s with an accuracy of
+50 m or better. The app requests no location for it.
+
+- `lastCarSpeedBucket`: how long before the check the last car-speed fix was
+  (seconds, then minutes; upper bound inclusive), not counting the check's own
+  fix (that is `fixSpeedBucket`). `none` when there was none in the last 30
+  minutes of this boot.
+- `storeApproach`: how the distance to the nearest registered store's edge
+  changed from the attempt's earlier fix (the one `displacementBucket` uses) to
+  this one: more than 10 m `closer` or `farther`, else `same`. The nearest
+  store may differ between the two fixes. Only when `displacementBucket` is
+  set and a store is registered.
+- `departureBucket`, only on an attempt whose `notification` is `submitted`:
+  how long after the alert was posted the first car-speed fix came; `none`
+  when none came within 30 minutes. Absent when the report was sent before
+  the 30 minutes were over.
+- `unwanted_passing`: the alert's "Just passing" button (driving by, stopped
+  in traffic). `unwanted_wrong_place` is now the "Wrong store" or "None of
+  these" button.
+
+Policy 9 also changes one arrival rule: a recheck owed to displacement (two
+fixes implying motion) needs the same stop near the first check as a recheck
+owed to speed.
+
+The same privacy holds: coarse time ranges and three-way directions only, never
+a coordinate, a distance, a raw speed or a timestamp. On the phone, a pending
+attempt keeps its alert's post time until it is sent, and the time of the last
+car-speed fix is kept; both are cleared on sign-out and when diagnostics are
+turned off. So `disclosureVersion` stays 2.
+
 ## Daily health check and privacy
 
 Once a day, on a fixed schedule, the app sends a health check: whether the

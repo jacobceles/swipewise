@@ -61,6 +61,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
         triggeredGeofenceIds.forEach { DwellAlarms.invalidateIfStale(context, it, now) }
         val observation = triggeringLocation?.observation()
         RecentMotionStore.observe(context, observation, now)
+        ArrivalObserver.sawFix(context, observation)
         WalkinLog.w("fence ${if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) "ENTER" else "EXIT"} " +
                 triggeredGeofenceIds.joinToString(",") { id ->
                     id + if (store.read(id) == null) "(no_meta)" else ""

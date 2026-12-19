@@ -393,6 +393,75 @@ class ArrivalObserverTest {
         assertFalse(decision.getBoolean("candidatesTruncated"))
         assertEquals("m0_15", decision.getString("nearestStoreBucket"))
         assertFalse(decision.has("motionRejectReason"))
+        // No car speed seen; the ENTER fix was as close to the store as this one.
+        assertEquals("none", decision.getString("lastCarSpeedBucket"))
+        assertEquals("same", decision.getString("storeApproach"))
+    }
+
+    // Policy 9 (field case 2026-12, red lights): a check says how long ago the phone was last
+    // at car speed and whether it moved toward the store since the attempt's earlier fix.
+    @Test fun `a decision records the last car speed and whether it moved toward the store`() {
+        // A car-speed fix 30 s before the ENTER: 90 s before the check.
+        ArrivalObserver.sawFix(context, fix(ageMillis = 30_000).apply { speed = 12f }.observation())
+        // ENTER ~67 m north of the store, then a check at the store.
+        val attempt = DwellAlarms.arm(context, "obs", 60, triggeringLocation = fix().apply { latitude = 40.0006 })!!
+        SystemClock.sleep(60_000L)
+        location.nextFix = fix()
+        check(attempt)
+        ArrivalObserver.cancelled(context, attempt, Outcome.CANCELLED_INVALIDATED)
+        val decision = decisions().single()
+        assertEquals("m1_3", decision.getString("lastCarSpeedBucket"))
+        assertEquals("closer", decision.getString("storeApproach"))
+    }
+
+    // Gemini review: on a cold start the controller has not read its state yet and still
+    // records; a car-speed fix seen then must not be kept when diagnostics are off.
+    @Test fun `a car-speed fix seen before a cold start knows diagnostics are off is not kept`() {
+        DiagnosticsController.get(context).setSharing(false)
+        val queued = mutableListOf<Runnable>()
+        DiagnosticsDatabase(context).use { database ->
+            val cold = DiagnosticsController(database, "https://diagnostics.example", java.util.concurrent.Executor { queued.add(it) })
+            assertTrue(cold.mayRecord())
+            ArrivalObserver.recorder = { cold }
+            ArrivalObserver.sawFix(context, fix().apply { speed = 12f }.observation())
+            while (queued.isNotEmpty()) queued.removeAt(0).run()
+        }
+        assertEquals(DiagnosticsReport.CarSpeedGap.NONE, ArrivalObserver.lastCarSpeed(context, SystemClock.elapsedRealtimeNanos()))
+    }
+
+    @Test fun `turning diagnostics off forgets the last car speed`() {
+        ArrivalObserver.sawFix(context, fix().apply { speed = 12f }.observation())
+        val now = SystemClock.elapsedRealtimeNanos()
+        assertEquals(DiagnosticsReport.CarSpeedGap.S0_60, ArrivalObserver.lastCarSpeed(context, now))
+        DiagnosticsController.get(context).setSharing(false)
+        assertEquals(DiagnosticsReport.CarSpeedGap.NONE, ArrivalObserver.lastCarSpeed(context, now))
+    }
+
+    @Test fun `a check's own car-speed fix is not its last car speed`() {
+        val attempt = DwellAlarms.arm(context, "obs", 60, triggeringLocation = fix())!!
+        SystemClock.sleep(60_000L)
+        location.nextFix = fix().apply { speed = 12f }
+        check(attempt)
+        ArrivalObserver.cancelled(context, attempt, Outcome.CANCELLED_INVALIDATED)
+        // Its own speed is fixSpeedBucket; lastCarSpeedBucket is what came before it.
+        assertEquals("none", decisions().single().getString("lastCarSpeedBucket"))
+    }
+
+    @Test fun `a posted alert's departure comes from the next car-speed fence location`() {
+        arriveAndCheck()
+        SystemClock.sleep(20_000L)
+        fun enter(speed: Float, accuracy: Float = 12f) = MerchantGeofenceReceiver().handleTransition(
+            context, com.google.android.gms.location.Geofence.GEOFENCE_TRANSITION_ENTER, emptyList(),
+            fix(accuracy = accuracy).apply { this.speed = speed })
+        enter(7.9f) // a fast run or a bike, not a car
+        enter(20f, accuracy = 500f) // too coarse to trust its speed
+        fun departure() = DiagnosticsDatabase(context).use { db ->
+            db.readableDatabase.rawQuery("SELECT departure FROM attempts", null).use { it.moveToFirst(); it.getString(0) }
+        }
+        assertNull(departure())
+        enter(8f)
+        assertEquals("s0_60", departure())
+        assertEquals("s0_60", attempts().getJSONObject(0).getString("departureBucket"))
     }
 
     @Test fun `more than four resolved stores are reported as truncated`() {

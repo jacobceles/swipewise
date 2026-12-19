@@ -83,7 +83,10 @@ changes (disclosure version 2 added each check's rough timing), no one is asked 
 sharing that was on stays on under the new version, and an off choice stays off. Content
 collected under the old version is discarded.
 
-- **Collected:** alert timing, coarse location-quality buckets, motion-derived outcomes,
+- **Collected:** alert timing, coarse location-quality buckets, motion-derived outcomes
+  (including, as rough time ranges, how long before a check the phone last moved at vehicle
+  speed and how soon after an alert it did, and whether it moved toward a store between two
+  checks; never a raw speed or distance),
   Android capability states (notifications, permissions, battery/background restrictions),
   app build, manufacturer category, Android version and optional fixed-choice feedback. Each
   visit in a report also carries how many whole minutes before the report was packaged it
@@ -104,11 +107,12 @@ collected under the old version is discarded.
   waiting for the 6-hour periodic run. It adds no feedback label. The row shows what is
   waiting, "Sending…" until the run really ends, then "All reports sent" or why it couldn't
   send (tap to retry). It is disabled while paused or when nothing is waiting.
-- **Alert feedback:** while sharing is on, a store alert carries one button: **Wrong place**
-  on a single-store alert, **None of these** on a list. Pressing it replaces the alert with a
-  10 s **Undo** and labels that alert's report `unwanted_wrong_place`; the label is sent only
-  after the 10 s, and Undo brings the alert back silently. It never changes how alerts work
-  (no mute, pick, cooldown or visit change). Missed alerts have no button.
+- **Alert feedback:** while sharing is on, a store alert carries two buttons: **Wrong store**
+  (**None of these** on a list), labelled `unwanted_wrong_place`, and **Just passing** (driving
+  by, stopped in traffic), labelled `unwanted_passing`. Pressing one replaces the alert with a
+  10 s **Undo** and labels that alert's report; the label is sent only after the 10 s, each in
+  its own report with its own alert, and Undo brings the alert back silently. It never changes
+  how alerts work (no mute, pick, cooldown or visit change). Missed alerts have no button.
 
 #### Daily health check
 
@@ -252,10 +256,11 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
 4. [`ArrivalPolicy.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/ArrivalPolicy.kt)
    restores the practical MVP policy: a live dwell and usable in-fence fix need not also
    prove STILL or a perfect pair of GPS samples. Known driving, speed above 2 m/s (on a stale
-   fix too, when it was sampled after ENTER) or displacement motion still defers once and
-   rejects a moving recheck. A fresh walking transition matters only in dense areas: it defers
-   the first check, and the recheck rejects only a walk that began at or after the first
-   check's fix; a stable pair of samples after an older walk still posts.
+   fix too, when it was sampled after ENTER) or displacement motion still defers once; that
+   recheck posts only once stopped near the first check, with no newer motion. A fresh walking
+   transition matters only in dense areas: it defers the first check, and the recheck rejects
+   only a walk that began at or after the first check's fix; a stable pair of samples after an
+   older walk still posts.
 5. Missing, timed-out, stale or repeatedly coarse fixes can produce **uncertain fence advice**
    when not known to be driving. This deliberately restores the old fallback rather than
    silently dropping the arrival. The advice uses current registered options and says

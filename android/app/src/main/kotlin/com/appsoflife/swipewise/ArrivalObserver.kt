@@ -20,6 +20,8 @@ internal object ArrivalObserver {
     private const val NANOS_PER_MS = 1_000_000L
     private const val MAX_MS = 3_600_000L
     private const val DEADLINE_GRACE_MS = 2 * 60_000L
+    /** The last fix at car speed: boot and sample time only. Diagnostics only, never read by arrivals. */
+    private const val CAR_SPEED_PREFS = "swipewise_diagnostics_car_speed"
 
     /** Test seam only. */
     @Volatile internal var recorder: (Context) -> DiagnosticsController = { DiagnosticsController.get(it) }
@@ -73,6 +75,8 @@ internal object ArrivalObserver {
         /** Kept only on a same-visit decision. */
         val sameVisitRule: DiagnosticsReport.SameVisitRule? = null,
         val displacement: DiagnosticsReport.Displacement? = null,
+        val lastCarSpeed: DiagnosticsReport.CarSpeedGap? = null,
+        val storeApproach: DiagnosticsReport.StoreApproach? = null,
     )
 
     /**
@@ -83,10 +87,13 @@ internal object ArrivalObserver {
     fun atCheck(context: Context, fix: Location?, nowNanos: Long, prior: FixObservation? = null): Detail = try {
         if (!recorder(context).mayRecord()) Detail() else {
             val (activity, age) = activityOf(ActivityState.getObservation(context, nowNanos), nowNanos)
+            val current = fix?.observation()
             Detail(nearest = fix?.let { nearestStore(context, it) },
                 fixSpeed = fix?.let { DiagnosticsReport.FixSpeed.of(if (it.hasSpeed()) it.speed else null) },
                 activity = activity, activityAge = age,
-                displacement = fix?.let { displacement(prior, it.observation()) })
+                displacement = current?.let { displacement(prior, it) },
+                lastCarSpeed = lastCarSpeed(context, nowNanos),
+                storeApproach = current?.let { storeApproach(context, prior, it) })
         }
     } catch (_: Exception) {
         Detail()
@@ -126,12 +133,60 @@ internal object ArrivalObserver {
 
     /** Bucket of the fix's distance to the edge of the nearest registered store; null when none or on error.
      *  Only [atCheck] calls it, after its own mayRecord check. */
-    fun nearestStore(context: Context, fix: Location): DiagnosticsReport.NearestStore? = try {
+    fun nearestStore(context: Context, fix: Location): DiagnosticsReport.NearestStore? =
+        nearestM(context, fix.latitude, fix.longitude)?.let { DiagnosticsReport.NearestStore.of(it) }
+
+    private fun nearestM(context: Context, lat: Double, lng: Double): Double? = try {
         val stores = GeofenceMetadataStore(context).readAll().flatMap { it.options }
-        StoreResolver.nearestM(StoreResolver.candidates(stores, fix.latitude, fix.longitude, Double.MAX_VALUE))
-            ?.let { DiagnosticsReport.NearestStore.of(it) }
+        StoreResolver.nearestM(StoreResolver.candidates(stores, lat, lng, Double.MAX_VALUE))
     } catch (_: Exception) {
         null
+    }
+
+    /** Same validity rule as [displacement]: both fixes valid and this one newer. */
+    internal fun storeApproach(context: Context, prior: FixObservation?, current: FixObservation): DiagnosticsReport.StoreApproach? {
+        if (displacement(prior, current) == null) return null
+        val before = nearestM(context, prior!!.lat, prior.lng) ?: return null
+        val after = nearestM(context, current.lat, current.lng) ?: return null
+        return DiagnosticsReport.StoreApproach.of(before, after)
+    }
+
+    /**
+     * Any fix the app already received (a fence's triggering location, a check's fix). One at
+     * [DiagnosticsReport.CarSpeedGap.CAR_SPEED_MPS] or faster is remembered (its time only) and
+     * sets the departure of alerts posted before it. Diagnostics only: arrivals never read it.
+     */
+    fun sawFix(context: Context, fix: FixObservation?) = guard {
+        if (fix == null || !recorder(context).mayRecord()) return@guard
+        val speed = fix.speedMps ?: return@guard
+        if (ArrivalPolicy.isInvalidFix(fix) || fix.accuracyM > ArrivalPolicy.MAX_ACCURACY_M ||
+            speed < DiagnosticsReport.CarSpeedGap.CAR_SPEED_MPS) return@guard
+        val now = SystemClock.elapsedRealtimeNanos()
+        if (fix.elapsedRealtimeNanos > now) return@guard
+        recorder(context).observeCarSpeed(System.currentTimeMillis() - (now - fix.elapsedRealtimeNanos) / NANOS_PER_MS,
+            BootIdentity.getBootCount(context), fix.elapsedRealtimeNanos)
+    }
+
+    /** Only [DiagnosticsController.observeCarSpeed] calls it, once collection is known to be on. */
+    internal fun rememberCarSpeed(context: Context, boot: Int, sampleNanos: Long) {
+        val prefs = context.getSharedPreferences(CAR_SPEED_PREFS, Context.MODE_PRIVATE)
+        if (prefs.getInt("boot", BootIdentity.UNKNOWN_BOOT_COUNT) != boot || prefs.getLong("sample", 0L) < sampleNanos) {
+            prefs.edit().putInt("boot", boot).putLong("sample", sampleNanos).commit()
+        }
+    }
+
+    /** How long before [nowNanos] the last car-speed fix was; NONE when unknown or over 30 minutes. */
+    internal fun lastCarSpeed(context: Context, nowNanos: Long): DiagnosticsReport.CarSpeedGap {
+        val prefs = context.getSharedPreferences(CAR_SPEED_PREFS, Context.MODE_PRIVATE)
+        val boot = BootIdentity.getBootCount(context)
+        val sample = prefs.getLong("sample", 0L)
+        if (boot == BootIdentity.UNKNOWN_BOOT_COUNT || prefs.getInt("boot", BootIdentity.UNKNOWN_BOOT_COUNT) != boot ||
+            sample <= 0L) return DiagnosticsReport.CarSpeedGap.NONE
+        return DiagnosticsReport.CarSpeedGap.of((nowNanos - sample) / NANOS_PER_MS)
+    }
+
+    fun clearCarSpeed(context: Context) {
+        context.getSharedPreferences(CAR_SPEED_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     /** New attempt armed: begin, then ENTER (or NEXT_DOOR) and ARM. */
@@ -220,7 +275,7 @@ internal object ArrivalObserver {
             candidateCount = count, candidatesTruncated = detail.truncated.takeIf { count != null },
             nearestStore = detail.nearest, activity = detail.activity, activityAge = detail.activityAge,
             fixSpeed = detail.fixSpeed, sameVisitRule = detail.sameVisitRule.takeIf { outcome == DwellOutcome.SAME_VISIT },
-            displacement = detail.displacement))
+            displacement = detail.displacement, lastCarSpeed = detail.lastCarSpeed, storeApproach = detail.storeApproach))
         if (!live) recorder(context).finishAttempt(attempt.token, final, notification)
     }
 

@@ -100,6 +100,51 @@ class DiagnosticsControllerTest {
     private fun frozenContent(id: String) =
         org.json.JSONObject(String(requireNotNull(payload(id)), Charsets.UTF_8)).getJSONObject("content")
 
+    // Policy 9: whether an alert was followed by car speed, and how soon, labels red lights
+    // and drive-bys without asking the user. Only the bucket of the gap is kept.
+    @Test fun `a posted alert's departure is the first car-speed fix after it`() {
+        val clock = FakeClaimClock()
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        fun alert(token: Long, posted: Boolean = true) {
+            controller.beginAttempt(token, start())
+            controller.finishAttempt(token, DiagnosticsReport.Outcome.VERIFIED,
+                if (posted) DiagnosticsReport.Notification.SUBMITTED else DiagnosticsReport.Notification.NOT_ATTEMPTED)
+            drain()
+        }
+        alert(1)
+        alert(2, posted = false)
+        clock.advance(90_000L)
+        controller.observeCarSpeed(clock.now - 5_000L, 1, 1L) // 85 s after alert 1
+        controller.observeCarSpeed(clock.now, 1, 1L) // only the first counts
+        drain()
+        alert(3)
+        controller.observeCarSpeed(clock.now - 1_000L, 1, 1L) // sampled before alert 3 was posted
+        drain()
+        clock.advance(DiagnosticsReport.CarSpeedGap.WINDOW_MS + 1_000L)
+        controller.observeCarSpeed(clock.now, 1, 1L) // alert 3's window is over
+        drain()
+        alert(4) // window still open at the freeze
+        val attempts = frozenContent(requireNotNull(freeze())).getJSONArray("attempts")
+        val departures = (0 until attempts.length()).map { attempts.getJSONObject(it).optString("departureBucket", "absent") }
+        assertEquals(listOf("m1_3", "absent", "none", "absent"), departures)
+    }
+
+    @Test fun `car speed bucket boundaries`() {
+        val min = 60_000L
+        assertEquals(DiagnosticsReport.CarSpeedGap.S0_60, DiagnosticsReport.CarSpeedGap.of(0L))
+        assertEquals(DiagnosticsReport.CarSpeedGap.S0_60, DiagnosticsReport.CarSpeedGap.of(min))
+        assertEquals(DiagnosticsReport.CarSpeedGap.M1_3, DiagnosticsReport.CarSpeedGap.of(min + 1))
+        assertEquals(DiagnosticsReport.CarSpeedGap.M3_10, DiagnosticsReport.CarSpeedGap.of(3 * min + 1))
+        assertEquals(DiagnosticsReport.CarSpeedGap.M10_30, DiagnosticsReport.CarSpeedGap.of(30 * min))
+        assertEquals(DiagnosticsReport.CarSpeedGap.NONE, DiagnosticsReport.CarSpeedGap.of(30 * min + 1))
+        assertEquals(DiagnosticsReport.CarSpeedGap.NONE, DiagnosticsReport.CarSpeedGap.of(-1L))
+        assertEquals(DiagnosticsReport.StoreApproach.CLOSER, DiagnosticsReport.StoreApproach.of(40.0, 29.0))
+        assertEquals(DiagnosticsReport.StoreApproach.SAME, DiagnosticsReport.StoreApproach.of(40.0, 30.0))
+        assertEquals(DiagnosticsReport.StoreApproach.SAME, DiagnosticsReport.StoreApproach.of(40.0, 50.0))
+        assertEquals(DiagnosticsReport.StoreApproach.FARTHER, DiagnosticsReport.StoreApproach.of(40.0, 51.0))
+    }
+
     @Test fun `default is on but observation requires configuration and affirmative disclosure`() {
         val initial = controller.getState()
         assertTrue(initial.sharingPreference)

@@ -12,8 +12,9 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     File(context.noBackupFilesDir, "diagnostics-v1.db").absolutePath,
     null,
-    // v1 (1.0.25–1.0.27), v2 (1.0.28), v3 (1.0.29–1.0.30), v4 (1.0.31–1.0.32) and v5 (1.0.33) shipped; onUpgrade migrates them.
-    6,
+    // v1 (1.0.25–1.0.27), v2 (1.0.28), v3 (1.0.29–1.0.30), v4 (1.0.31–1.0.32), v5 (1.0.33) and v6
+    // (1.0.34–1.0.43) shipped; onUpgrade migrates them.
+    7,
     { throw SQLiteException("Diagnostics database corrupt") },
 ) {
     internal val appContext = context.applicationContext
@@ -123,7 +124,7 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
                 captured_at INTEGER NOT NULL, summary TEXT NOT NULL, outcome TEXT NOT NULL,
                 notification TEXT NOT NULL, incomplete INTEGER NOT NULL DEFAULT 0,
                 dropped_events INTEGER NOT NULL DEFAULT 0, finished INTEGER NOT NULL DEFAULT 0,
-                boot INTEGER, deadline_elapsed INTEGER,
+                boot INTEGER, deadline_elapsed INTEGER, posted_at INTEGER, departure TEXT,
                 UNIQUE(token, generation)
             )""",
         )
@@ -151,6 +152,9 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
      * (DiagnosticsReport.RegistrationHealth wire JSON); existing rows have none.
      *
      * v5 → v6: adds the empty registration_counters table.
+     *
+     * v6 → v7: adds attempts.posted_at (wall time an alert was posted) and departure (its
+     * DiagnosticsReport.CarSpeedGap); existing rows have neither.
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
@@ -200,6 +204,10 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
         if (oldVersion < 4) createHealthCheck(db)
         if (oldVersion < 5) db.execSQL("ALTER TABLE health_events ADD COLUMN registration_detail TEXT")
         if (oldVersion < 6) createRegistrationCounters(db)
+        if (oldVersion < 7) {
+            db.execSQL("ALTER TABLE attempts ADD COLUMN posted_at INTEGER")
+            db.execSQL("ALTER TABLE attempts ADD COLUMN departure TEXT")
+        }
     }
 
     companion object {

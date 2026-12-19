@@ -513,6 +513,22 @@
             "m35_75",
             "over75"
           ]
+        },
+        "lastCarSpeedBucket": {
+          "enum": [
+            "s0_60",
+            "m1_3",
+            "m3_10",
+            "m10_30",
+            "none"
+          ]
+        },
+        "storeApproach": {
+          "enum": [
+            "closer",
+            "same",
+            "farther"
+          ]
         }
       }
     },
@@ -555,6 +571,15 @@
             "search",
             "stored",
             "default"
+          ]
+        },
+        "departureBucket": {
+          "enum": [
+            "s0_60",
+            "m1_3",
+            "m3_10",
+            "m10_30",
+            "none"
           ]
         },
         "effectiveDwellSeconds": {
@@ -622,7 +647,8 @@
             "missed",
             "unwanted_wrong_place",
             "duplicate",
-            "unknown"
+            "unknown",
+            "unwanted_passing"
           ]
         },
         "attemptId": {

@@ -68,7 +68,7 @@ class DiagnosticsMigrationTest {
         val database = DiagnosticsDatabase(context)
         try {
             val db = database.writableDatabase
-            assertEquals(6, db.version)
+            assertEquals(7, db.version)
             val tables = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null)
                 .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
             assertTrue(tables.containsAll(setOf("outbox", "receipts", "upload_outcome")))
@@ -139,7 +139,7 @@ class DiagnosticsMigrationTest {
         val database = DiagnosticsDatabase(context)
         try {
             val db = database.writableDatabase
-            assertEquals(6, db.version)
+            assertEquals(7, db.version)
             val columns = db.rawQuery("PRAGMA table_info(authorization)", null)
                 .use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } }
             assertEquals(listOf("id", "preference", "disclosure_version", "eligible_version", "origin", "signed_out",
@@ -168,17 +168,57 @@ class DiagnosticsMigrationTest {
             db.execSQL("DROP TABLE health_check")
             oldHealthEvents(db)
             db.execSQL("DROP TABLE registration_counters")
+            oldAttempts(db)
             db.version = 3
         }
         DiagnosticsDatabase(context).use { database ->
             val db = database.writableDatabase
-            assertEquals(6, db.version)
+            assertEquals(7, db.version)
             assertEquals(listOf("id", "sent_at"), db.rawQuery("PRAGMA table_info(health_check)", null)
                 .use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } })
             assertEquals(0, db.rawQuery("SELECT COUNT(*) FROM health_check", null).use { it.moveToFirst(); it.getInt(0) })
             assertEquals(1, db.rawQuery("SELECT COUNT(*) FROM receipts WHERE report_id='kept'", null).use { it.moveToFirst(); it.getInt(0) })
             // A health check is due at once after the update.
             assertTrue(DiagnosticsController(database, "https://diagnostics.example", Executor { it.run() }).healthCheckDue())
+        }
+    }
+
+    /** attempts as v1–v6 created it, before posted_at and departure. */
+    private fun oldAttempts(db: SQLiteDatabase) {
+        db.execSQL("DROP TABLE attempt_events")
+        db.execSQL("DROP TABLE attempts")
+        db.execSQL("""CREATE TABLE attempts (
+            id INTEGER PRIMARY KEY, token INTEGER NOT NULL, generation INTEGER NOT NULL,
+            captured_at INTEGER NOT NULL, summary TEXT NOT NULL, outcome TEXT NOT NULL,
+            notification TEXT NOT NULL, incomplete INTEGER NOT NULL DEFAULT 0,
+            dropped_events INTEGER NOT NULL DEFAULT 0, finished INTEGER NOT NULL DEFAULT 0,
+            boot INTEGER, deadline_elapsed INTEGER,
+            UNIQUE(token, generation))""")
+        db.execSQL("""CREATE TABLE attempt_events (
+            attempt_id INTEGER NOT NULL REFERENCES attempts(id) ON DELETE CASCADE,
+            seq INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL, payload TEXT NOT NULL,
+            PRIMARY KEY (attempt_id, seq))""")
+    }
+
+    /** v6 (1.0.34–1.0.43) is the current schema without the alert departure columns. */
+    @Test fun `v6 database keeps its attempts and gains empty departure columns`() {
+        file.delete()
+        DiagnosticsDatabase(context).use { database ->
+            val db = database.writableDatabase
+            oldAttempts(db)
+            db.execSQL("INSERT INTO attempts (token, generation, captured_at, summary, outcome, notification, finished) " +
+                "VALUES (7, 1, 1, '{}', 'verified', 'submitted', 1)")
+            db.version = 6
+        }
+        DiagnosticsDatabase(context).use { database ->
+            val db = database.writableDatabase
+            assertEquals(7, db.version)
+            db.rawQuery("SELECT token, posted_at, departure FROM attempts", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(7L, it.getLong(0))
+                assertTrue(it.isNull(1))
+                assertTrue(it.isNull(2))
+            }
         }
     }
 
@@ -199,11 +239,12 @@ class DiagnosticsMigrationTest {
             db.execSQL("DROP TABLE registration_counters")
             db.execSQL("INSERT INTO health_events (generation, captured_at, discovery, registration, cache, incomplete) " +
                 "VALUES (1, 1, 'available', 'registered', 'hit', 0)")
+            oldAttempts(db)
             db.version = 4
         }
         DiagnosticsDatabase(context).use { database ->
             val db = database.writableDatabase
-            assertEquals(6, db.version)
+            assertEquals(7, db.version)
             db.rawQuery("SELECT discovery, registration_detail FROM health_events", null).use {
                 assertTrue(it.moveToFirst())
                 assertEquals("available", it.getString(0))
@@ -220,11 +261,12 @@ class DiagnosticsMigrationTest {
             db.execSQL("DROP TABLE registration_counters")
             db.execSQL("INSERT INTO health_events (generation, captured_at, discovery, registration, cache, incomplete, " +
                 "registration_detail) VALUES (1, 1, 'available', 'registered', 'hit', 0, '{\"registrationOutcome\":\"ok_cache\"}')")
+            oldAttempts(db)
             db.version = 5
         }
         DiagnosticsDatabase(context).use { database ->
             val db = database.writableDatabase
-            assertEquals(6, db.version)
+            assertEquals(7, db.version)
             assertEquals(listOf("id", "generation", "captured_at", "kind"),
                 db.rawQuery("PRAGMA table_info(registration_counters)", null)
                     .use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } })

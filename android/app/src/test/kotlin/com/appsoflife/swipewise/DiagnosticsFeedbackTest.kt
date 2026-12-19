@@ -180,7 +180,8 @@ class DiagnosticsFeedbackTest {
         assertEquals("available", content.getJSONObject("health").getString("discovery"))
         val feedback = content.getJSONObject("feedback")
         assertEquals("late", feedback.getString("label"))
-        assertEquals(attempts.getJSONObject(1).getString("attemptId"), feedback.getString("attemptId"))
+        // The linked attempt goes first.
+        assertEquals(attempts.getJSONObject(0).getString("attemptId"), feedback.getString("attemptId"))
     }
 
     @Test fun `an unknown attempt reference sends the report unlinked`() {
@@ -218,7 +219,7 @@ class DiagnosticsFeedbackTest {
         val header = DiagnosticsEnvironment.capture(context)
         assertEquals(39, header.appBuild)
         assertEquals(DiagnosticsReport.LocationPermission.FOREGROUND_COARSE, header.capabilities.locationPermission)
-        assertEquals(8, header.arrivalPolicyVersion)
+        assertEquals(9, header.arrivalPolicyVersion)
     }
 
     @Test fun `off racing a one shot claim prevents any post revoke start`() {

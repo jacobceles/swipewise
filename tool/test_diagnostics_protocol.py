@@ -26,6 +26,9 @@ EVENT_DETAILS_4 = ("activityState", "activityAgeBucket", "fixSpeedBucket", "same
 HEALTH_DETAILS_4 = ("registrationSummary", "refinementUsed", "coverageLimiter", "fenceCountBucket")
 # Arrival policy 8 additions (1.0.39), optional on the same terms; contextSource is on the attempt.
 EVENT_DETAILS_8 = ("entrySpeedBucket", "fixPostEnterBucket", "supportSpeedBucket", "supportPostEnterBucket")
+# Arrival policy 9 additions (1.0.44); departureBucket is on the attempt, unwanted_passing a feedback label.
+EVENT_DETAILS_9 = ("lastCarSpeedBucket", "storeApproach")
+CAR_SPEED_GAPS = ("s0_60", "m1_3", "m3_10", "m10_30", "none")
 SUMMARY_KEYS = ("ok", "partial", "deferredDriving", "failed", "boundaryExits", "vehicleExits")
 
 
@@ -442,6 +445,10 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         for field in EVENT_DETAILS_8:  # fixSpeedBucket (policy 4) is already gone, so its split is too
             del mutant["event"]["properties"][field]
         del mutant["attempt"]["properties"]["contextSource"]
+        for field in EVENT_DETAILS_9:
+            del mutant["event"]["properties"][field]
+        del mutant["attempt"]["properties"]["departureBucket"]
+        mutant["feedback"]["properties"]["label"]["enum"].remove("unwanted_passing")
         mutant["reportRequest"]["properties"]["schemaVersion"] = {"const": 1}
         for added in ("healthCheckContent", "healthCheckRequest", "request"):
             del mutant[added]
@@ -527,6 +534,38 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
                 value["content"]["attempts"][0]["events"][0]["fixAccuracyBucket"] = bucket
                 self.body(value)
         value["content"]["attempts"][0]["events"][0]["fixAccuracyBucket"] = "over999"
+        with self.assertRaises(ValueError):
+            self.body(value)
+
+    def test_arrival_policy_9_details(self):
+        # 1.0.44 sends every new field; each is optional, and older reports stay valid.
+        value = load("valid-report.json", PROTOCOL_V2)
+        value["content"]["arrivalPolicyVersion"] = 9
+        attempt = value["content"]["attempts"][0]
+        self.assertEqual("submitted", attempt["notification"])
+        decision = attempt["events"][-1]  # the schema does not tie fields to a stage
+        defs = SCHEMA_V2["$defs"]
+        for field in EVENT_DETAILS_9:
+            self.assertEqual({"enum"}, set(defs["event"]["properties"][field]))
+            self.assertNotIn(field, defs["event"]["required"])
+        self.assertEqual(list(CAR_SPEED_GAPS), defs["event"]["properties"]["lastCarSpeedBucket"]["enum"])
+        self.assertEqual(list(CAR_SPEED_GAPS), defs["attempt"]["properties"]["departureBucket"]["enum"])
+        self.assertNotIn("departureBucket", defs["attempt"]["required"])
+        for gap in CAR_SPEED_GAPS:
+            decision["lastCarSpeedBucket"] = gap
+            attempt["departureBucket"] = gap
+            self.body(value)
+        for approach in ("closer", "same", "farther"):
+            decision["storeApproach"] = approach
+            self.body(value)
+        value["content"]["feedback"] = {"label": "unwanted_passing", "attemptId": attempt["attemptId"]}
+        self.body(value)
+        for bad in (("lastCarSpeedBucket", "m30_60"), ("storeApproach", "toward")):
+            broken = json.loads(json.dumps(value))
+            broken["content"]["attempts"][0]["events"][-1][bad[0]] = bad[1]
+            with self.assertRaises(ValueError):
+                self.body(broken)
+        value["content"]["feedback"]["label"] = "unwanted_traffic"
         with self.assertRaises(ValueError):
             self.body(value)
 

@@ -152,6 +152,8 @@ class DwellCheckReceiver : BroadcastReceiver() {
                     // Diagnostics only: the ENTER observation never reaches ArrivalPolicy.evaluate.
                     val seen = ArrivalObserver.atCheck(context, result.rejectedFix ?: result.fix, SystemClock.elapsedRealtimeNanos(),
                         prior = initialObservation(current) ?: current.entryObservation)
+                    // After atCheck: a check's own speed is its fixSpeed, not its last car speed.
+                    ArrivalObserver.sawFix(context, result.fix?.observation())
                     if (result.rejectedFix != null) {
                         // A usable next-door fix resolving to no registered store is a definite
                         // rejection, not a missing fix.
@@ -234,7 +236,10 @@ class DwellCheckReceiver : BroadcastReceiver() {
             hasAccuracy = fix.hasAccuracy(),
         )
         RecentMotionStore.observe(context, currentObs, nowElapsedNanos)
-        val atFix = ArrivalObserver.atCheck(context, fix, nowElapsedNanos)
+        val priorObs = initialObservation(attempt)
+        val atFix = ArrivalObserver.atCheck(context, fix, nowElapsedNanos, prior = priorObs)
+        // After atCheck: a check's own speed is its fixSpeed, not its last car speed.
+        ArrivalObserver.sawFix(context, currentObs)
         if (attempt.lastUncertainExitNanos > 0L &&
             currentObs.elapsedRealtimeNanos <= attempt.lastUncertainExitNanos) {
             quarantineRecheck(context, meta, attempt, DwellOutcome.STALE_FIX, atFix)
@@ -261,8 +266,6 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 else current
             }
         }
-        val priorObs = initialObservation(attempt)
-
         val fence = FenceGeometry(meta.lat!!, meta.lng!!, meta.radiusM!!)
         val activity = ActivityState.getObservation(context, nowElapsedNanos)
 
@@ -290,8 +293,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         QualificationObserver.emit(QualificationObserver.Event(QualificationObserver.Stage.DECISION,
             attempt.geofenceId, attempt.token, decision.verdict, decision.outcome))
         val measured = DwellFix(decision.distanceM, fix.accuracy, decision.allowedM)
-        val detail = atFix.copy(motionReject = decision.motionReject, stopProof = decision.stopProof,
-            displacement = ArrivalObserver.displacement(priorObs, currentObs))
+        val detail = atFix.copy(motionReject = decision.motionReject, stopProof = decision.stopProof)
         WalkinLog.w("dwell decision $decision dense=${meta.dense} recheck=${attempt.isRecheck} " +
                 "speed=${currentObs.speedMps} ${ActivityState.diagnostic(context, nowElapsedNanos)}",
         )

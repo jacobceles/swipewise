@@ -8,7 +8,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * One tap on a store alert says it named the wrong place. The label waits [UNDO_MS] in
+ * One tap on a store alert says it named the wrong store, or that the user was only passing
+ * (driving by, a red light). The label waits [UNDO_MS] in
  * these local prefs, keyed by the alert's attempt token, so Undo can delete it; only then
  * may a report carry it ([DiagnosticsController] commits it). The entry keeps the alert's
  * advice so Undo can show it again; store names never reach a report. Diagnostics only:
@@ -21,8 +22,18 @@ object AlertFeedback {
     internal const val EXTRA_EPOCH = "epoch"
     internal const val EXTRA_META = "meta"
     internal const val EXTRA_SAMPLE = "sample"
+    internal const val EXTRA_LABEL = "label"
     internal const val ACTION_MARK = "com.appsoflife.swipewise.ALERT_FEEDBACK_MARK"
     internal const val ACTION_UNDO = "com.appsoflife.swipewise.ALERT_FEEDBACK_UNDO"
+
+    /** The two buttons. A press from an alert posted before 1.0.44 has no label: wrong store. */
+    internal enum class Label(val report: DiagnosticsReport.FeedbackLabel) {
+        WRONG_STORE(DiagnosticsReport.FeedbackLabel.UNWANTED_WRONG_PLACE),
+        PASSING(DiagnosticsReport.FeedbackLabel.UNWANTED_PASSING),
+    }
+
+    /** A label past its Undo window and the alert attempt it belongs to. */
+    internal data class Due(val token: Long, val label: DiagnosticsReport.FeedbackLabel)
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -62,7 +73,8 @@ object AlertFeedback {
         // A second press keeps the first: one label, and its Undo window is not extended.
         if (prefs(context).contains(token.toString())) return
         val meta = try { metaFrom(raw) } catch (_: Exception) { NotificationHelper.cancelDwell(context); return }
-        NotificationHelper(context).postMarked(meta.isCluster, token)
+        val label = Label.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_LABEL) } ?: Label.WRONG_STORE
+        NotificationHelper(context).postMarked(meta.isCluster, token, label)
         // After the Marked notice, so its 10 s timeout ends before the label is due.
         prefs(context).edit().putString(token.toString(), JSONObject()
             .put("epoch", epoch)
@@ -70,6 +82,7 @@ object AlertFeedback {
             .put("boot", BootIdentity.getBootCount(context))
             .put("sample", intent.getLongExtra(EXTRA_SAMPLE, 0L))
             .put("meta", raw)
+            .put("label", label.name)
             .toString()).commit()
     }
 
@@ -89,27 +102,31 @@ object AlertFeedback {
     }
 
     /**
-     * The token of a label past its Undo window, for the next report. A label from an
-     * earlier boot is past it (uptime restarted). Labels from another account epoch, and
-     * damaged entries, are dropped here so they never block a report.
+     * Labels past their Undo window, oldest press first. A label from an earlier boot is
+     * past it (uptime restarted). Labels from another account epoch, and damaged entries,
+     * are dropped here so they never block a report.
      */
-    internal fun due(context: Context, elapsed: Long, boot: Int): Long? {
+    internal fun allDue(context: Context, elapsed: Long, boot: Int): List<Due> {
         val epoch = GeofencePlugin.currentAccountEpoch(context)
-        var found: Long? = null
+        val found = mutableListOf<Pair<Long, Due>>()
         for ((key, value) in prefs(context).all) {
             try {
                 val entry = JSONObject(value as String)
                 if (entry.getLong("epoch") != epoch) prefs(context).edit().remove(key).commit()
-                else if (found == null &&
-                    (entry.getInt("boot") != boot || elapsed - entry.getLong("pressed_at") !in 0 until UNDO_MS)) {
-                    found = key.toLong()
+                else if (entry.getInt("boot") != boot || elapsed - entry.getLong("pressed_at") !in 0 until UNDO_MS) {
+                    val label = Label.entries.firstOrNull { it.name == entry.optString("label") } ?: Label.WRONG_STORE
+                    found += entry.getLong("pressed_at") to Due(key.toLong(), label.report)
                 }
             } catch (_: Exception) {
                 prefs(context).edit().remove(key).commit()
             }
         }
-        return found
+        return found.sortedWith(compareBy({ it.first }, { it.second.token })).map { it.second }
     }
+
+    /** Every alert with a stored label, due or still in its Undo window. */
+    internal fun labelledTokens(context: Context): Set<Long> =
+        prefs(context).all.keys.mapNotNull { it.toLongOrNull() }.toSet()
 
     internal fun remove(context: Context, token: Long) {
         prefs(context).edit().remove(token.toString()).commit()
