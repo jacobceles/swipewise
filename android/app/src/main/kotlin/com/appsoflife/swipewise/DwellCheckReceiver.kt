@@ -283,6 +283,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             entryReceiptNanos = attempt.entryReceiptNanos,
             latestMotionNanos = motion,
             orderedStop = orderedStop,
+            motionRecheck = live.motionRecheck,
             entryFixNanos = attempt.entryObservation?.elapsedRealtimeNanos ?: attempt.entryReceiptNanos,
         )
 

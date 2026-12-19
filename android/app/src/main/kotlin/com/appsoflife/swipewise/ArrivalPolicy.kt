@@ -139,6 +139,9 @@ object ArrivalPolicy {
         latestMotionNanos: Long = 0L,
         /// A walking-then-STILL stop after [latestMotionNanos], with a compatible fresh fix.
         orderedStop: Boolean = false,
+        /// This recheck is owed to motion the first check saw, including displacement,
+        /// which never sets [latestMotionNanos].
+        motionRecheck: Boolean = false,
         /// Sample time of the ENTER fix (its receipt when there was none).
         entryFixNanos: Long = entryReceiptNanos,
     ): ArrivalDecision {
@@ -168,6 +171,10 @@ object ArrivalPolicy {
         // alert needs a sample taken after the user was seen entering. With the 15 s sparse
         // wait the ENTER fix can be at most 15 s old, so its age alone proves nothing.
         val predatesEntry = !isNextDoor && currentFix.elapsedRealtimeNanos <= entryReceiptNanos
+        val isStaleDriving = activity != null &&
+            activity.type == DetectedActivity.IN_VEHICLE &&
+            activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
+            nowElapsedNanos - activity.elapsedRealtimeNanos in 0 until AR_DRIVE_LONG_WINDOW_NANOS
         if (currentFix.speedMps != null && currentFix.speedMps > MOVING_SPEED_MPS && ageNanos > MAX_FIX_AGE_NANOS) {
             // Motion seen after ENTER earns the one recheck owed to motion; the recheck never another.
             val recheck = !isRecheck && !predatesEntry && ageNanos <= MAX_IN_FENCE_FIX_AGE_NANOS
@@ -176,17 +183,14 @@ object ArrivalPolicy {
                 motionReject = DiagnosticsReport.MotionRejectReason.SPEED)
         }
         if (predatesEntry || ageNanos > MAX_FIX_AGE_NANOS && (dense || ageNanos > MAX_IN_FENCE_FIX_AGE_NANOS)) {
-            val driving = activity != null && activity.type == DetectedActivity.IN_VEHICLE &&
-                activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
-                nowElapsedNanos - activity.elapsedRealtimeNanos in 0 until AR_DRIVE_LONG_WINDOW_NANOS
-            return if (driving || isNextDoor || dense) {
+            return if (isStaleDriving || isNextDoor || dense) {
                 decision(
-                    if (dense && !isRecheck && !driving) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT,
-                    if (driving) DwellOutcome.MOVING_RECHECK else DwellOutcome.STALE_FIX,
-                    if (driving) "stale_fix_while_driving" else if (dense) "stale_fix_dense" else "stale_fix_next_door",
+                    if (dense && !isRecheck && !isStaleDriving) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT,
+                    if (isStaleDriving) DwellOutcome.MOVING_RECHECK else DwellOutcome.STALE_FIX,
+                    if (isStaleDriving) "stale_fix_while_driving" else if (dense) "stale_fix_dense" else "stale_fix_next_door",
                     distance,
                     maxReach,
-                    motionReject = if (driving) DiagnosticsReport.MotionRejectReason.AR_DRIVING else null,
+                    motionReject = if (isStaleDriving) DiagnosticsReport.MotionRejectReason.AR_DRIVING else null,
                 )
             } else {
                 decision(
@@ -274,12 +278,7 @@ object ArrivalPolicy {
             )
         }
 
-        val isStaleDriving = activity != null &&
-            activity.type == DetectedActivity.IN_VEHICLE &&
-            activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
-            (nowElapsedNanos - activity.elapsedRealtimeNanos) < AR_DRIVE_LONG_WINDOW_NANOS
-
-        if (isRecheck && (hasDefiniteMotion || isStaleDriving || latestMotionNanos > 0L)) {
+        if (isRecheck && (motionRecheck || hasDefiniteMotion || isStaleDriving || latestMotionNanos > 0L)) {
             // The one recheck owed to motion: a stationary sample near the first check, with
             // no newer motion. Still IN_VEHICLE, the first check itself must have been stationary.
             val initialNanos = priorFix?.elapsedRealtimeNanos ?: 0L

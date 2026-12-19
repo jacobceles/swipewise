@@ -205,6 +205,27 @@ class ArrivalScenarioTest {
         assertTrue(notifications.postedMetas.isEmpty())
     }
 
+    // Field case (2026-12): a recheck owed to displacement alone (no reported speed) posted
+    // as a live dwell 104 m from the fence centre, with no proof of a stop.
+    @Test fun `recheck owed to displacement still needs a stop`() {
+        val attempt = enter(fix(northM = -60.0))
+        fire(attempt, fix(northM = 20.0)) // 80 m in 15 s: displacement motion, no speed
+        val recheck = recheckOf()
+        assertTrue(recheck.motionRecheck)
+        assertEquals(0L, recheck.motionBoundaryNanos) // displacement never marks speed motion
+        // Still moving, 40 m from the first check, yet within the shop's reach (60 m).
+        fire(recheck, fix(northM = 60.0))
+        assertTrue(notifications.postedMetas.isEmpty())
+        assertNull(DwellAlarms.getAttempt(context, sparse))
+    }
+
+    @Test fun `recheck owed to displacement posts once stopped near the first check`() {
+        val attempt = enter(fix(northM = -60.0))
+        fire(attempt, fix(northM = 20.0))
+        fire(recheckOf(), fix(northM = 30.0, speed = 0f))
+        assertFalse(notifications.postedMetas.single().approximate)
+    }
+
     @Test fun `walking then STILL after motion still proves the stop more than 120 s later`() {
         store.write(store.read(sparse)!!.copy(dwellSeconds = 120))
         RecentMotionStore.observe(context, fix(speed = 5f).observation())
