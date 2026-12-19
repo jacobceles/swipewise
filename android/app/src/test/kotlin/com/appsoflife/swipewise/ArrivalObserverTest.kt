@@ -306,7 +306,8 @@ class ArrivalObserverTest {
         assertEquals("m10_25", events[3].getString("fixAccuracyBucket"))
         assertEquals("notification_submitted", events[4].getString("outcome"))
         assertEquals("verified", events[5].getString("outcome"))
-        val text = a.toString()
+        // The random attemptId (hex and dashes only) can contain "-74" by chance.
+        val text = org.json.JSONObject(a.toString()).apply { remove("attemptId") }.toString()
         listOf(attempt.token.toString(), "obs", "shop", "Shop", "40.0", "-74").forEach { assertFalse(it, text.contains(it)) }
 
     }
