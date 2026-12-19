@@ -30,8 +30,11 @@ internal object DiagnosticsEnvironment {
      * 9 (1.0.44): lastCarSpeedBucket and storeApproach on decisions, departureBucket on posted
      * alerts, the unwanted_passing label. A recheck owed to displacement needs the motion
      * recheck's stop near the first check, like one owed to speed.
+     * 10 (1.0.45): stayBucket and fenceRadiusBucket on attempts, runnerUpGapBucket on decisions;
+     * fix speed over2 splits into mps2_5, mps5_8, over8, accuracy m0_25 into m0_10, m10_25,
+     * nearest store m15_35 into m15_25, m25_35. Arrival rules unchanged.
      */
-    private const val ARRIVAL_POLICY_VERSION = 9
+    private const val ARRIVAL_POLICY_VERSION = 10
 
     private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
         if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED

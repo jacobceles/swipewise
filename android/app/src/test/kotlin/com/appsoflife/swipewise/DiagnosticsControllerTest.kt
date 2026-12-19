@@ -130,6 +130,69 @@ class DiagnosticsControllerTest {
         assertEquals(listOf("m1_3", "absent", "none", "absent"), departures)
     }
 
+    // Policy 10: how long the phone stayed after an alert labels it without a tap; a red
+    // light is left within a minute, a real stop is not.
+    @Test fun `a posted alert's stay is the first time it is seen leaving after it`() {
+        val clock = FakeClaimClock()
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        fun alert(token: Long, posted: Boolean = true) {
+            controller.beginAttempt(token, start())
+            controller.finishAttempt(token, DiagnosticsReport.Outcome.VERIFIED,
+                if (posted) DiagnosticsReport.Notification.SUBMITTED else DiagnosticsReport.Notification.NOT_ATTEMPTED)
+            drain()
+        }
+        alert(1)
+        alert(2, posted = false)
+        clock.advance(45_000L)
+        controller.observeStay(clock.now - 5_000L) // 40 s after alert 1
+        controller.observeStay(clock.now) // only the first counts
+        drain()
+        alert(3)
+        controller.observeStay(clock.now - 1_000L) // left before alert 3 was posted
+        drain()
+        clock.advance(DiagnosticsReport.CarSpeedGap.WINDOW_MS + 1_000L)
+        controller.observeStay(clock.now) // alert 3's window is over
+        drain()
+        alert(4) // window still open at the freeze
+        val attempts = frozenContent(requireNotNull(freeze())).getJSONArray("attempts")
+        val stays = (0 until attempts.length()).map { attempts.getJSONObject(it).optString("stayBucket", "absent") }
+        assertEquals(listOf("s30_60", "absent", "none", "absent"), stays)
+    }
+
+    @Test fun `policy 10 bucket boundaries`() {
+        assertEquals(DiagnosticsReport.FixSpeed.MPS1_2, DiagnosticsReport.FixSpeed.of(2f))
+        assertEquals(DiagnosticsReport.FixSpeed.MPS2_5, DiagnosticsReport.FixSpeed.of(2.01f))
+        assertEquals(DiagnosticsReport.FixSpeed.MPS2_5, DiagnosticsReport.FixSpeed.of(5f))
+        assertEquals(DiagnosticsReport.FixSpeed.MPS5_8, DiagnosticsReport.FixSpeed.of(7.99f))
+        assertEquals(DiagnosticsReport.FixSpeed.OVER8, DiagnosticsReport.FixSpeed.of(DiagnosticsReport.CarSpeedGap.CAR_SPEED_MPS)) // car speed is over8
+        assertEquals(DiagnosticsReport.NearestStore.M0_15, DiagnosticsReport.NearestStore.of(15.0))
+        assertEquals(DiagnosticsReport.NearestStore.M15_25, DiagnosticsReport.NearestStore.of(25.0))
+        assertEquals(DiagnosticsReport.NearestStore.M25_35, DiagnosticsReport.NearestStore.of(35.0))
+        assertEquals(DiagnosticsReport.NearestStore.M35_60, DiagnosticsReport.NearestStore.of(35.1))
+        assertEquals(DiagnosticsReport.Stay.S0_30, DiagnosticsReport.Stay.of(30_000L))
+        assertEquals(DiagnosticsReport.Stay.S30_60, DiagnosticsReport.Stay.of(60_000L))
+        assertEquals(DiagnosticsReport.Stay.M1_3, DiagnosticsReport.Stay.of(180_000L))
+        assertEquals(DiagnosticsReport.Stay.M3_10, DiagnosticsReport.Stay.of(600_000L))
+        assertEquals(DiagnosticsReport.Stay.M10_30, DiagnosticsReport.Stay.of(DiagnosticsReport.CarSpeedGap.WINDOW_MS))
+        assertEquals(DiagnosticsReport.Stay.NONE, DiagnosticsReport.Stay.of(DiagnosticsReport.CarSpeedGap.WINDOW_MS + 1))
+        assertEquals(DiagnosticsReport.Stay.NONE, DiagnosticsReport.Stay.of(-1L))
+        assertEquals(DiagnosticsReport.FenceRadius.M0_100, DiagnosticsReport.FenceRadius.of(100f))
+        assertEquals(DiagnosticsReport.FenceRadius.M100_150, DiagnosticsReport.FenceRadius.of(150f))
+        assertEquals(DiagnosticsReport.FenceRadius.OVER150, DiagnosticsReport.FenceRadius.of(180f))
+        assertEquals(DiagnosticsReport.RunnerUpGap.NONE, DiagnosticsReport.RunnerUpGap.of(null))
+        assertEquals(DiagnosticsReport.RunnerUpGap.M0_15, DiagnosticsReport.RunnerUpGap.of(15.0))
+        assertEquals(DiagnosticsReport.RunnerUpGap.M15_35, DiagnosticsReport.RunnerUpGap.of(35.0))
+        assertEquals(DiagnosticsReport.RunnerUpGap.OVER35, DiagnosticsReport.RunnerUpGap.of(35.1))
+        // The values they replace are read-only now: stored rows from 1.0.44 still parse.
+        val speeds = (0..3000).map { DiagnosticsReport.FixSpeed.of(it / 100f) }.toSet()
+        assertFalse(DiagnosticsReport.FixSpeed.OVER2 in speeds)
+        val distances = (0..1000).map { DiagnosticsReport.NearestStore.of(it / 10.0) }.toSet()
+        assertFalse(DiagnosticsReport.NearestStore.M15_35 in distances)
+        val accuracies = (1..300).map { ArrivalObserver.accuracyBucket(android.location.Location("t").apply { accuracy = it / 2f }) }.toSet()
+        assertFalse(DiagnosticsReport.FixAccuracy.M0_25 in accuracies)
+    }
+
     @Test fun `car speed bucket boundaries`() {
         val min = 60_000L
         assertEquals(DiagnosticsReport.CarSpeedGap.S0_60, DiagnosticsReport.CarSpeedGap.of(0L))

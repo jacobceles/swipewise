@@ -453,6 +453,7 @@ internal class DiagnosticsController internal constructor(
         val capabilities: DiagnosticsReport.Capabilities,
         val deadlineElapsedMillis: Long? = null,
         val contextSource: ContextSource? = null,
+        val fenceRadius: DiagnosticsReport.FenceRadius? = null,
     ) {
         init {
             require(effectiveDwellSeconds in 1..3600)
@@ -576,6 +577,7 @@ internal class DiagnosticsController internal constructor(
                 .put("entryQuality", start.entryQuality.name.lowercase(java.util.Locale.ROOT))
                 .put("capabilities", start.capabilities.json())
                 .apply { start.contextSource?.let { put("contextSource", it.name.lowercase(java.util.Locale.ROOT)) } }
+                .apply { start.fenceRadius?.let { put("fenceRadiusBucket", it.name.lowercase(java.util.Locale.ROOT)) } }
                 .toString()
             if (!contentHasRoom(db, summary.toByteArray(Charsets.UTF_8).size + 128)) {
                 db.execSQL("UPDATE attempt_counts SET dropped=MIN(65535,dropped+1) WHERE id=?", arrayOf(row))
@@ -655,6 +657,27 @@ internal class DiagnosticsController internal constructor(
                     val gap = DiagnosticsReport.CarSpeedGap.of(sampleWallMs - c.getLong(1))
                     db.execSQL("UPDATE attempts SET departure=? WHERE id=?",
                         arrayOf<Any>(gap.name.lowercase(java.util.Locale.ROOT), c.getLong(0)))
+                }
+            }
+        }
+    }
+
+    /**
+     * The phone was first seen leaving a posted alert's spot at [sampleWallMs] (a reliable EXIT of
+     * the visit's fence, or 250 m behind it): sets the stay of alerts posted before it. Only a
+     * bucket of the gap is kept.
+     */
+    fun observeStay(sampleWallMs: Long) {
+        enqueueObservation(DropKind.EVENT) { db, generation ->
+            db.rawQuery(
+                "SELECT id, posted_at FROM attempts WHERE generation=? AND posted_at IS NOT NULL AND stay IS NULL " +
+                    "AND posted_at<=? AND posted_at>=?",
+                arrayOf(generation.toString(), sampleWallMs.toString(),
+                    (sampleWallMs - DiagnosticsReport.CarSpeedGap.WINDOW_MS).toString()),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    db.execSQL("UPDATE attempts SET stay=? WHERE id=?", arrayOf<Any>(
+                        DiagnosticsReport.Stay.of(sampleWallMs - c.getLong(1)).name.lowercase(java.util.Locale.ROOT), c.getLong(0)))
                 }
             }
         }
@@ -740,7 +763,7 @@ internal class DiagnosticsController internal constructor(
         // label's report, so the label can link to it.
         val labelled = AlertFeedback.labelledTokens(database.appContext)
         db.rawQuery(
-            "SELECT id, captured_at, summary, outcome, notification, incomplete, dropped_events, posted_at, departure, token " +
+            "SELECT id, captured_at, summary, outcome, notification, incomplete, dropped_events, posted_at, departure, token, stay " +
                 "$SENDABLE_ATTEMPTS ORDER BY id LIMIT ${DiagnosticsReport.MAX_ATTEMPTS}",
             sendableArgs(auth.generation, now),
         ).use { c ->
@@ -750,12 +773,12 @@ internal class DiagnosticsController internal constructor(
                     .use { e -> while (e.moveToNext()) events.put(JSONObject(e.getString(0))) }
                 val stored = JSONObject(c.getString(2)).put("outcome", c.getString(3))
                     .put("notification", c.getString(4)).put("incomplete", c.getInt(5) != 0).put("events", events)
-                // A posted alert's departure: as seen, "none" once its window is over with
-                // none seen, absent while the window is still open.
+                // A posted alert's departure and stay: as seen, "none" once the window is over
+                // with none seen, absent while the window is still open.
                 if (!c.isNull(7) && c.getString(4) == "submitted") {
-                    val departure = c.getString(8)
-                        ?: "none".takeIf { now - c.getLong(7) > DiagnosticsReport.CarSpeedGap.WINDOW_MS }
-                    departure?.let { stored.put("departureBucket", it) }
+                    val over = now - c.getLong(7) > DiagnosticsReport.CarSpeedGap.WINDOW_MS
+                    (c.getString(8) ?: "none".takeIf { over })?.let { stored.put("departureBucket", it) }
+                    (c.getString(10) ?: "none".takeIf { over })?.let { stored.put("stayBucket", it) }
                 }
                 val attempt = DiagnosticsReport.attemptFromStored(
                     stored, UUID.randomUUID().toString(), DiagnosticsReport.startedOffsetSeconds(now, c.getLong(1)),

@@ -461,8 +461,10 @@ object VisitLock {
     /// confirms departure; it is also used by the boundary receiver.
     fun observeDeparture(context: Context, fix: android.location.Location?) {
         if (fix == null) return
+        val here = read(context)?.departed == false
         if (update(context) { departed(it, fix.observation(), SystemClock.elapsedRealtimeNanos()) }) {
             NotificationHelper.cancelDwell(context)
+            if (here) ArrivalObserver.leftAlert(context, fix.observation())
         }
     }
 

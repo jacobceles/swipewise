@@ -28,6 +28,8 @@ HEALTH_DETAILS_4 = ("registrationSummary", "refinementUsed", "coverageLimiter", 
 EVENT_DETAILS_8 = ("entrySpeedBucket", "fixPostEnterBucket", "supportSpeedBucket", "supportPostEnterBucket")
 # Arrival policy 9 additions (1.0.44); departureBucket is on the attempt, unwanted_passing a feedback label.
 EVENT_DETAILS_9 = ("lastCarSpeedBucket", "storeApproach")
+# Arrival policy 10 (1.0.45): finer speed, accuracy and distance, plus stay, fence radius and runner-up gap.
+SPEED_SPLIT_10 = ("mps2_5", "mps5_8", "over8")
 CAR_SPEED_GAPS = ("s0_60", "m1_3", "m3_10", "m10_30", "none")
 SUMMARY_KEYS = ("ok", "partial", "deferredDriving", "failed", "boundaryExits", "vehicleExits")
 
@@ -449,6 +451,11 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
             del mutant["event"]["properties"][field]
         del mutant["attempt"]["properties"]["departureBucket"]
         mutant["feedback"]["properties"]["label"]["enum"].remove("unwanted_passing")
+        del mutant["event"]["properties"]["runnerUpGapBucket"]
+        for field in ("fenceRadiusBucket", "stayBucket"):
+            del mutant["attempt"]["properties"][field]
+        for bucket in ("m0_10", "m10_25"):
+            mutant["event"]["properties"]["fixAccuracyBucket"]["enum"].remove(bucket)
         mutant["reportRequest"]["properties"]["schemaVersion"] = {"const": 1}
         for added in ("healthCheckContent", "healthCheckRequest", "request"):
             del mutant[added]
@@ -537,6 +544,49 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.body(value)
 
+    def test_arrival_policy_10_details(self):
+        # 1.0.45 sends the finer buckets and new fields; 1.0.44 values stay valid.
+        value = load("valid-report.json", PROTOCOL_V2)
+        value["content"]["arrivalPolicyVersion"] = 10
+        attempt = value["content"]["attempts"][0]
+        event = attempt["events"][-1]
+        defs = SCHEMA_V2["$defs"]
+        props = defs["event"]["properties"]
+        for field in ("fixSpeedBucket", "entrySpeedBucket", "supportSpeedBucket"):
+            for bucket in SPEED_SPLIT_10 + ("over2",):
+                self.assertIn(bucket, props[field]["enum"])
+                event[field] = bucket
+                self.body(value)
+            del event[field]
+        for bucket in ("m0_10", "m10_25", "m0_25"):
+            event["fixAccuracyBucket"] = bucket
+            self.body(value)
+        for bucket in ("m15_25", "m25_35", "m15_35"):
+            event["nearestStoreBucket"] = bucket
+            self.body(value)
+        for bucket in ("none", "m0_15", "m15_35", "over35"):
+            event["runnerUpGapBucket"] = bucket
+            self.body(value)
+        for bucket in ("m0_100", "m100_150", "over150"):
+            attempt["fenceRadiusBucket"] = bucket
+            self.body(value)
+        for bucket in ("s0_30", "s30_60", "m1_3", "m3_10", "m10_30", "none"):
+            attempt["stayBucket"] = bucket
+            self.body(value)
+        for field in ("fenceRadiusBucket", "stayBucket"):
+            self.assertNotIn(field, defs["attempt"]["required"])
+        self.assertNotIn("runnerUpGapBucket", defs["event"]["required"])
+        for target, field, bad in ((attempt, "stayBucket", "over30m"), (attempt, "fenceRadiusBucket", "m150_300"),
+                                   (event, "runnerUpGapBucket", "m35_75"), (event, "fixSpeedBucket", "mps8_12")):
+            good = target.get(field)
+            target[field] = bad
+            with self.assertRaises(ValueError):
+                self.body(value)
+            if good is None:
+                del target[field]
+            else:
+                target[field] = good
+
     def test_arrival_policy_9_details(self):
         # 1.0.44 sends every new field; each is optional, and older reports stay valid.
         value = load("valid-report.json", PROTOCOL_V2)
@@ -603,7 +653,7 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         legacy["content"]["arrivalPolicyVersion"] = 7
         legacy["content"]["attempts"][0]["events"][4]["fixSpeedBucket"] = "mps0_5_2"
         self.body(legacy)
-        legacy["content"]["attempts"][0]["events"][4]["fixSpeedBucket"] = "mps2_5"
+        legacy["content"]["attempts"][0]["events"][4]["fixSpeedBucket"] = "mps8_12"
         with self.assertRaises(ValueError):
             self.body(legacy)
 

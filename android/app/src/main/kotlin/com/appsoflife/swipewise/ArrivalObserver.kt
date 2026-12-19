@@ -77,6 +77,7 @@ internal object ArrivalObserver {
         val displacement: DiagnosticsReport.Displacement? = null,
         val lastCarSpeed: DiagnosticsReport.CarSpeedGap? = null,
         val storeApproach: DiagnosticsReport.StoreApproach? = null,
+        val runnerUpGap: DiagnosticsReport.RunnerUpGap? = null,
     )
 
     /**
@@ -93,7 +94,8 @@ internal object ArrivalObserver {
                 activity = activity, activityAge = age,
                 displacement = current?.let { displacement(prior, it) },
                 lastCarSpeed = lastCarSpeed(context, nowNanos),
-                storeApproach = current?.let { storeApproach(context, prior, it) })
+                storeApproach = current?.let { storeApproach(context, prior, it) },
+                runnerUpGap = fix?.let { runnerUpGap(context, it) })
         }
     } catch (_: Exception) {
         Detail()
@@ -141,6 +143,34 @@ internal object ArrivalObserver {
         StoreResolver.nearestM(StoreResolver.candidates(stores, lat, lng, Double.MAX_VALUE))
     } catch (_: Exception) {
         null
+    }
+
+    /**
+     * Second-nearest minus nearest store edge, over the stores [nearestM] measures (plaza pins
+     * dropped when a store is in reach), one entry per store. Null on error.
+     */
+    private fun runnerUpGap(context: Context, fix: Location): DiagnosticsReport.RunnerUpGap? = try {
+        val stores = GeofenceMetadataStore(context).readAll().flatMap { it.options }
+        val eligible = StoreResolver.candidates(stores, fix.latitude, fix.longitude, Double.MAX_VALUE)
+            .filter { it.option.walkinEligible }
+        val sorted = eligible.filterNot { it.option.plaza }.ifEmpty { eligible }
+            .sortedBy { it.distanceM }.distinctBy { it.option.merchantId }
+        // No store at all: no bucket, like nearestStoreBucket.
+        if (sorted.isEmpty()) null
+        else DiagnosticsReport.RunnerUpGap.of(if (sorted.size < 2) null else sorted[1].distanceM - sorted[0].distanceM)
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * The phone was seen leaving the spot of the last alert, at [fix] (a reliable EXIT of the
+     * visit's fence, or a fix 250 m away). Sets the stay of alerts posted before it.
+     */
+    fun leftAlert(context: Context, fix: FixObservation) = guard {
+        if (!recorder(context).mayRecord()) return@guard
+        val now = SystemClock.elapsedRealtimeNanos()
+        if (fix.elapsedRealtimeNanos > now) return@guard
+        recorder(context).observeStay(System.currentTimeMillis() - (now - fix.elapsedRealtimeNanos) / NANOS_PER_MS)
     }
 
     /** Same validity rule as [displacement]: both fixes valid and this one newer. */
@@ -211,6 +241,7 @@ internal object ArrivalObserver {
             capabilities = capabilities(context),
             deadlineElapsedMillis = (attempt.deadlineElapsedNanos + NANOS_PER_MS - 1) / NANOS_PER_MS + DEADLINE_GRACE_MS,
             contextSource = meta?.contextSource,
+            fenceRadius = meta?.radiusM?.let { DiagnosticsReport.FenceRadius.of(it) },
         )
         val controller = recorder(context)
         controller.beginAttempt(attempt.token, start)
@@ -275,7 +306,8 @@ internal object ArrivalObserver {
             candidateCount = count, candidatesTruncated = detail.truncated.takeIf { count != null },
             nearestStore = detail.nearest, activity = detail.activity, activityAge = detail.activityAge,
             fixSpeed = detail.fixSpeed, sameVisitRule = detail.sameVisitRule.takeIf { outcome == DwellOutcome.SAME_VISIT },
-            displacement = detail.displacement, lastCarSpeed = detail.lastCarSpeed, storeApproach = detail.storeApproach))
+            displacement = detail.displacement, lastCarSpeed = detail.lastCarSpeed, storeApproach = detail.storeApproach,
+            runnerUpGap = detail.runnerUpGap))
         if (!live) recorder(context).finishAttempt(attempt.token, final, notification)
     }
 
@@ -368,7 +400,8 @@ internal object ArrivalObserver {
         val accuracy = fix.accuracy
         return when {
             !accuracy.isFinite() || accuracy <= 0f -> DiagnosticsReport.FixAccuracy.INVALID
-            accuracy <= 25f -> DiagnosticsReport.FixAccuracy.M0_25
+            accuracy <= 10f -> DiagnosticsReport.FixAccuracy.M0_10
+            accuracy <= 25f -> DiagnosticsReport.FixAccuracy.M10_25
             accuracy <= 50f -> DiagnosticsReport.FixAccuracy.M25_50
             accuracy <= 75f -> DiagnosticsReport.FixAccuracy.M50_75
             accuracy <= 150f -> DiagnosticsReport.FixAccuracy.M75_150

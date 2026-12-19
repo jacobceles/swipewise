@@ -85,8 +85,8 @@ collected under the old version is discarded.
 
 - **Collected:** alert timing, coarse location-quality buckets, motion-derived outcomes
   (including, as rough time ranges, how long before a check the phone last moved at vehicle
-  speed and how soon after an alert it did, and whether it moved toward a store between two
-  checks; never a raw speed or distance),
+  speed and how soon after an alert it did, how long after an alert it stayed, and whether it
+  moved toward a store between two checks; never a raw speed or distance),
   Android capability states (notifications, permissions, battery/background restrictions),
   app build, manufacturer category, Android version and optional fixed-choice feedback. Each
   visit in a report also carries how many whole minutes before the report was packaged it

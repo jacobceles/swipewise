@@ -135,7 +135,7 @@ class ArrivalObserverTest {
         assertEquals(DiagnosticsReport.FixAge.INVALID, ArrivalObserver.ageBucket(Location("t"), now))
         assertEquals(DiagnosticsReport.FixAccuracy.MISSING, ArrivalObserver.accuracyBucket(Location("t")))
         // Policy 7 splits the old over50 so a 60 m indoor fix is told apart from 400 m; upper bound inclusive.
-        assertEquals(listOf(DiagnosticsReport.FixAccuracy.M0_25, DiagnosticsReport.FixAccuracy.M25_50,
+        assertEquals(listOf(DiagnosticsReport.FixAccuracy.M10_25, DiagnosticsReport.FixAccuracy.M25_50,
             DiagnosticsReport.FixAccuracy.M25_50, DiagnosticsReport.FixAccuracy.M50_75,
             DiagnosticsReport.FixAccuracy.M50_75, DiagnosticsReport.FixAccuracy.M75_150,
             DiagnosticsReport.FixAccuracy.M75_150, DiagnosticsReport.FixAccuracy.OVER150),
@@ -303,7 +303,7 @@ class ArrivalObserverTest {
         assertEquals("initial", events[2].getString("check"))
         assertEquals("current", events[3].getString("acquisitionCompletion"))
         assertEquals("s0_15", events[3].getString("fixAgeBucket"))
-        assertEquals("m0_25", events[3].getString("fixAccuracyBucket"))
+        assertEquals("m10_25", events[3].getString("fixAccuracyBucket"))
         assertEquals("notification_submitted", events[4].getString("outcome"))
         assertEquals("verified", events[5].getString("outcome"))
         val text = a.toString()
@@ -427,6 +427,56 @@ class ArrivalObserverTest {
             while (queued.isNotEmpty()) queued.removeAt(0).run()
         }
         assertEquals(DiagnosticsReport.CarSpeedGap.NONE, ArrivalObserver.lastCarSpeed(context, SystemClock.elapsedRealtimeNanos()))
+    }
+
+    @Test fun `the attempt names its fence size and the decision how far the next store is`() {
+        // A second store ~22 m north of the first; the fix is at the first.
+        store.write(meta.copy(radiusM = 180f, options = meta.options + meta.primary.copy(
+            merchantId = "next", name = "Next", lat = 40.0002, lng = -74.0)))
+        arriveAndCheck()
+        val attempt = attempts().getJSONObject(0)
+        assertEquals("over150", attempt.getString("fenceRadiusBucket"))
+        assertEquals("m15_35", events(attempt).last { it.getString("stage") == "decision" }.getString("runnerUpGapBucket"))
+    }
+
+    @Test fun `one store has no runner-up and a sharp fix is m0_10`() {
+        arriveAndCheck()
+        val attempt = attempts().getJSONObject(0)
+        assertEquals("m0_100", attempt.getString("fenceRadiusBucket"))
+        val decision = events(attempt).last { it.getString("stage") == "decision" }
+        assertEquals("none", decision.getString("runnerUpGapBucket"))
+        assertEquals("m10_25", events(attempt).first { it.getString("stage") == "acquisition_result" }.getString("fixAccuracyBucket"))
+        // fix() is 12 m; a 10 m fix is m0_10.
+        assertEquals(DiagnosticsReport.FixAccuracy.M0_10, ArrivalObserver.accuracyBucket(fix(accuracy = 10f)))
+    }
+
+    private fun stay() = DiagnosticsDatabase(context).use { db ->
+        db.readableDatabase.rawQuery("SELECT stay FROM attempts", null).use { it.moveToFirst(); it.getString(0) }
+    }
+
+    @Test fun `leaving 250 m behind ends a posted alert's stay`() {
+        arriveAndCheck()
+        SystemClock.sleep(20_000L)
+        VisitLock.observeDeparture(context, fix().apply { latitude = 40.004 }) // ~445 m north
+        assertEquals("s0_30", stay())
+    }
+
+    // The gap's buckets are pinned in DiagnosticsControllerTest; here, which EXITs count.
+    @Test fun `a reliable EXIT of the alerted fence ends its stay, another fence's does not`() {
+        arriveAndCheck()
+        // ~167 m north: out of the 100 m fence, inside 250 m.
+        // An EXIT sampled no later than the visit's anchor fix says nothing.
+        MerchantGeofenceReceiver().handleTransition(context,
+            com.google.android.gms.location.Geofence.GEOFENCE_TRANSITION_EXIT, listOf("obs"), fix().apply { latitude = 40.0015 })
+        assertNull(stay())
+        SystemClock.sleep(5_000L)
+        val outside = fix().apply { latitude = 40.0015 }
+        MerchantGeofenceReceiver().handleTransition(context,
+            com.google.android.gms.location.Geofence.GEOFENCE_TRANSITION_EXIT, listOf("elsewhere"), outside)
+        assertNull(stay())
+        MerchantGeofenceReceiver().handleTransition(context,
+            com.google.android.gms.location.Geofence.GEOFENCE_TRANSITION_EXIT, listOf("obs"), outside)
+        assertEquals("s0_30", stay())
     }
 
     @Test fun `turning diagnostics off forgets the last car speed`() {

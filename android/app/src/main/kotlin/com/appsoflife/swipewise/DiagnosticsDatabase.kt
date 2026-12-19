@@ -12,9 +12,9 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     File(context.noBackupFilesDir, "diagnostics-v1.db").absolutePath,
     null,
-    // v1 (1.0.25–1.0.27), v2 (1.0.28), v3 (1.0.29–1.0.30), v4 (1.0.31–1.0.32), v5 (1.0.33) and v6
-    // (1.0.34–1.0.43) shipped; onUpgrade migrates them.
-    7,
+    // v1 (1.0.25–1.0.27), v2 (1.0.28), v3 (1.0.29–1.0.30), v4 (1.0.31–1.0.32), v5 (1.0.33), v6
+    // (1.0.34–1.0.43) and v7 (1.0.44) shipped; onUpgrade migrates them.
+    8,
     { throw SQLiteException("Diagnostics database corrupt") },
 ) {
     internal val appContext = context.applicationContext
@@ -124,7 +124,7 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
                 captured_at INTEGER NOT NULL, summary TEXT NOT NULL, outcome TEXT NOT NULL,
                 notification TEXT NOT NULL, incomplete INTEGER NOT NULL DEFAULT 0,
                 dropped_events INTEGER NOT NULL DEFAULT 0, finished INTEGER NOT NULL DEFAULT 0,
-                boot INTEGER, deadline_elapsed INTEGER, posted_at INTEGER, departure TEXT,
+                boot INTEGER, deadline_elapsed INTEGER, posted_at INTEGER, departure TEXT, stay TEXT,
                 UNIQUE(token, generation)
             )""",
         )
@@ -155,6 +155,8 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
      *
      * v6 → v7: adds attempts.posted_at (wall time an alert was posted) and departure (its
      * DiagnosticsReport.CarSpeedGap); existing rows have neither.
+     *
+     * v7 → v8: adds attempts.stay (a posted alert's DiagnosticsReport.Stay).
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
@@ -208,6 +210,7 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
             db.execSQL("ALTER TABLE attempts ADD COLUMN posted_at INTEGER")
             db.execSQL("ALTER TABLE attempts ADD COLUMN departure TEXT")
         }
+        if (oldVersion < 8) db.execSQL("ALTER TABLE attempts ADD COLUMN stay TEXT")
     }
 
     companion object {

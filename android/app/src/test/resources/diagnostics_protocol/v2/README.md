@@ -291,6 +291,41 @@ attempt keeps its alert's post time until it is sent, and the time of the last
 car-speed fix is kept; both are cleared on sign-out and when diagnostics are
 turned off. So `disclosureVersion` stays 2.
 
+## Arrival policy 10 details and privacy
+
+Reports with `arrivalPolicyVersion` 10 (1.0.45) split three existing buckets
+where alerts at red lights and real stops overlap, and may add three fields.
+Arrival rules are unchanged.
+
+| Field | Where | Values |
+|---|---|---|
+| `fixSpeedBucket`, `entrySpeedBucket`, `supportSpeedBucket` | as before | `over2` splits into `mps2_5`, `mps5_8` (5 m/s up to, not including, 8) and `over8` (8 m/s or more: car speed) |
+| `fixAccuracyBucket` | as before | `m0_25` splits into `m0_10`, `m10_25` |
+| `nearestStoreBucket` | as before | `m15_35` splits into `m15_25`, `m25_35` |
+| `stayBucket` | attempt | `s0_30`, `s30_60`, `m1_3`, `m3_10`, `m10_30`, `none` |
+| `fenceRadiusBucket` | attempt | `m0_100`, `m100_150`, `over150` |
+| `runnerUpGapBucket` | decision event | `none`, `m0_15`, `m15_35`, `over35` |
+
+- `stayBucket`, only on an attempt whose `notification` is `submitted`: how
+  long after the alert was posted the phone was first seen leaving its spot,
+  either a reliable geofence EXIT of the visit's own store area (newer than
+  the fix the visit was anchored on) or a sharp fix more than 250 m from it.
+  Upper bounds inclusive. `none` when neither came within 30 minutes; absent
+  when the report was sent before the 30 minutes were over. Two alerts next
+  door to each other share the moment the phone left the plaza.
+- `fenceRadiusBucket`: the radius of the store area whose ENTER started the
+  attempt (100 m for most stores, larger for big stores).
+- `runnerUpGapBucket`, on a decision with a location fix: how much farther the
+  second-nearest registered store's edge was than the nearest's (one entry per
+  store, a shopping plaza's own pin left out when a store is in reach); `none`
+  with one store. Upper bounds inclusive.
+
+`over2`, `m0_25` and `m15_35` stay valid: 1.0.44 and older phones, and their
+queued attempts, still send them; policy 10 never does. The same privacy holds:
+coarse ranges only, never a coordinate, a distance, a raw speed, a store or a
+timestamp. A pending attempt keeps how long its alert stayed until it is sent,
+and nothing else is stored. So `disclosureVersion` stays 2.
+
 ## Daily health check and privacy
 
 Once a day, on a fixed schedule, the app sends a health check: whether the

@@ -26,7 +26,8 @@ internal object DiagnosticsReport {
     enum class Check { INITIAL, RECHECK, NEXT_DOOR }
     enum class FixAge { MISSING, INVALID, FUTURE, S0_15, S15_60, S60_120, OVER120, UNKNOWN }
     /** OVER50 is legacy (1.0.37 and older), read-only so queued rows still parse; never emitted since policy 7. */
-    enum class FixAccuracy { MISSING, INVALID, M0_25, M25_50, M50_75, M75_150, OVER150, OVER50, UNKNOWN }
+    // M0_25 (policy 9 and older) split into M0_10 and M10_25 in policy 10; still parses.
+    enum class FixAccuracy { MISSING, INVALID, M0_10, M10_25, M25_50, M50_75, M75_150, OVER150, M0_25, OVER50, UNKNOWN }
     /** How late Android delivered a fence ENTER, as a duration bucket; never a time. */
     enum class EnterLag { S0_15, S15_30, S30_60, S60_120, OVER120, UNKNOWN }
     enum class AcquisitionCompletion { CURRENT, ACTIVE_UPDATE, NULL, TIMEOUT, ACTIVE_UNAVAILABLE, SECURITY, API_ERROR, CANCELLED }
@@ -59,11 +60,13 @@ internal object DiagnosticsReport {
     }
     /** Fix to the edge of the nearest registered store; upper bounds inclusive. */
     enum class NearestStore {
-        M0_15, M15_35, M35_60, OVER60;
+        // M15_35 (policy 9 and older) split into M15_25 and M25_35 in policy 10; still parses.
+        M0_15, M15_25, M25_35, M35_60, OVER60, M15_35;
         companion object {
             fun of(metres: Double): NearestStore = when {
                 metres <= 15.0 -> M0_15
-                metres <= 35.0 -> M15_35
+                metres <= 25.0 -> M15_25
+                metres <= 35.0 -> M25_35
                 metres <= 60.0 -> M35_60
                 else -> OVER60
             }
@@ -95,14 +98,17 @@ internal object DiagnosticsReport {
      * older), read-only so queued rows still parse; never emitted since policy 8.
      */
     enum class FixSpeed {
-        MISSING, MPS0_0_5, MPS0_5_1, MPS1_2, OVER2, MPS0_5_2;
+        // OVER2 (policy 9 and older) split in policy 10; OVER8 is car speed (CarSpeedGap).
+        MISSING, MPS0_0_5, MPS0_5_1, MPS1_2, MPS2_5, MPS5_8, OVER8, OVER2, MPS0_5_2;
         companion object {
             fun of(speedMps: Float?): FixSpeed = when {
                 speedMps == null || !speedMps.isFinite() || speedMps < 0f -> MISSING
                 speedMps <= 0.5f -> MPS0_0_5
                 speedMps <= 1f -> MPS0_5_1
                 speedMps <= 2f -> MPS1_2
-                else -> OVER2
+                speedMps <= 5f -> MPS2_5
+                speedMps < CarSpeedGap.CAR_SPEED_MPS -> MPS5_8
+                else -> OVER8
             }
         }
     }
@@ -172,6 +178,44 @@ internal object DiagnosticsReport {
                 currentM < priorM - SAME_M -> CLOSER
                 currentM > priorM + SAME_M -> FARTHER
                 else -> SAME
+            }
+        }
+    }
+    // Arrival policy 10 details (v2 README): buckets only.
+    /** How long after a posted alert the phone was first seen leaving it; upper bounds inclusive. */
+    enum class Stay {
+        S0_30, S30_60, M1_3, M3_10, M10_30, NONE;
+        companion object {
+            fun of(gapMs: Long): Stay = when {
+                gapMs < 0L || gapMs > CarSpeedGap.WINDOW_MS -> NONE
+                gapMs <= 30_000L -> S0_30
+                gapMs <= 60_000L -> S30_60
+                gapMs <= 3 * 60_000L -> M1_3
+                gapMs <= 10 * 60_000L -> M3_10
+                else -> M10_30
+            }
+        }
+    }
+    /** Radius of the fence whose ENTER started the attempt (100 m, or larger for a big store). */
+    enum class FenceRadius {
+        M0_100, M100_150, OVER150;
+        companion object {
+            fun of(metres: Float): FenceRadius = when {
+                metres <= 100f -> M0_100
+                metres <= 150f -> M100_150
+                else -> OVER150
+            }
+        }
+    }
+    /** How much farther the second-nearest store's edge is than the nearest's; NONE with one store. */
+    enum class RunnerUpGap {
+        NONE, M0_15, M15_35, OVER35;
+        companion object {
+            fun of(gapM: Double?): RunnerUpGap = when {
+                gapM == null -> NONE
+                gapM <= 15.0 -> M0_15
+                gapM <= 35.0 -> M15_35
+                else -> OVER35
             }
         }
     }
@@ -311,6 +355,7 @@ internal object DiagnosticsReport {
         val supportPostEnter: FixPostEnter? = null,
         val lastCarSpeed: CarSpeedGap? = null,
         val storeApproach: StoreApproach? = null,
+        val runnerUpGap: RunnerUpGap? = null,
     ) {
         init {
             require(elapsedMs in 0..3_600_000)
@@ -345,6 +390,7 @@ internal object DiagnosticsReport {
                 supportPostEnter?.let { put("supportPostEnterBucket", it.wire()) }
                 lastCarSpeed?.let { put("lastCarSpeedBucket", it.wire()) }
                 storeApproach?.let { put("storeApproach", it.wire()) }
+                runnerUpGap?.let { put("runnerUpGapBucket", it.wire()) }
             }
     }
 
@@ -364,10 +410,14 @@ internal object DiagnosticsReport {
         val contextSource: ContextSource? = null,
         /** Posted alerts only: see [CarSpeedGap]. */
         val departure: CarSpeedGap? = null,
+        val fenceRadius: FenceRadius? = null,
+        /** Posted alerts only: see [Stay]. */
+        val stay: Stay? = null,
     ) {
         init {
             require(uuid.matches(attemptId))
             require(departure == null || notification == Notification.SUBMITTED)
+            require(stay == null || notification == Notification.SUBMITTED)
             require(startedOffsetSeconds in 0..MAX_OFFSET_SECONDS && startedOffsetSeconds % 60 == 0)
             require(effectiveDwellSeconds in 1..3600 && events.size <= 20)
             require(events.zipWithNext().all { (a, b) -> a.elapsedMs <= b.elapsedMs })
@@ -376,6 +426,8 @@ internal object DiagnosticsReport {
             .put("attemptId", attemptId).put("startedOffsetSeconds", startedOffsetSeconds).put("context", context.wire())
             .apply { contextSource?.let { put("contextSource", it.wire()) } }
             .apply { departure?.let { put("departureBucket", it.wire()) } }
+            .apply { fenceRadius?.let { put("fenceRadiusBucket", it.wire()) } }
+            .apply { stay?.let { put("stayBucket", it.wire()) } }
             .put("effectiveDwellSeconds", effectiveDwellSeconds).put("verificationMode", verificationMode.wire())
             .put("entryQuality", entryQuality.wire()).put("capabilities", capabilities.json())
             .put("outcome", outcome.wire()).put("notification", notification.wire())
@@ -499,6 +551,7 @@ internal object DiagnosticsReport {
                 if (event.has("supportPostEnterBucket")) enumValue(event.getString("supportPostEnterBucket")) else null,
                 if (event.has("lastCarSpeedBucket")) enumValue(event.getString("lastCarSpeedBucket")) else null,
                 if (event.has("storeApproach")) enumValue(event.getString("storeApproach")) else null,
+                if (event.has("runnerUpGapBucket")) enumValue(event.getString("runnerUpGapBucket")) else null,
             )
         }
         return Attempt(
@@ -508,6 +561,8 @@ internal object DiagnosticsReport {
             enumValue(json.getString("notification")), json.getBoolean("incomplete"), events,
             if (json.has("contextSource")) enumValue(json.getString("contextSource")) else null,
             if (json.has("departureBucket")) enumValue(json.getString("departureBucket")) else null,
+            if (json.has("fenceRadiusBucket")) enumValue(json.getString("fenceRadiusBucket")) else null,
+            if (json.has("stayBucket")) enumValue(json.getString("stayBucket")) else null,
         )
     }
 

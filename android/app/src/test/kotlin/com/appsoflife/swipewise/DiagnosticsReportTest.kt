@@ -303,7 +303,7 @@ class DiagnosticsReportTest {
             listOf(0L, minute, minute + 1, 5 * minute, 5 * minute + 1, 30 * minute, 30 * minute + 1, 120 * minute, 120 * minute + 1)
                 .map { DiagnosticsReport.ActivityAge.of(it * 1_000_000L) })
         assertEquals(listOf(DiagnosticsReport.FixSpeed.MISSING, DiagnosticsReport.FixSpeed.MPS0_0_5, DiagnosticsReport.FixSpeed.MPS0_0_5,
-            DiagnosticsReport.FixSpeed.MPS0_5_1, DiagnosticsReport.FixSpeed.MPS1_2, DiagnosticsReport.FixSpeed.OVER2),
+            DiagnosticsReport.FixSpeed.MPS0_5_1, DiagnosticsReport.FixSpeed.MPS1_2, DiagnosticsReport.FixSpeed.MPS2_5),
             listOf(null, 0f, 0.5f, 0.51f, 2f, 2.01f).map { DiagnosticsReport.FixSpeed.of(it) })
         assertEquals("A non-finite or negative speed is no speed", List(4) { DiagnosticsReport.FixSpeed.MISSING },
             listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, -1f).map { DiagnosticsReport.FixSpeed.of(it) })
@@ -346,7 +346,7 @@ class DiagnosticsReportTest {
     @Test fun `arrival policy 8 speed buckets split walking pace and stored mps0_5_2 rows still read`() {
         val speeds = listOf(0.72f, 1.37f, 0.5f, 1.0f, 2.0f, 2.1f, null)
         assertEquals(listOf(DiagnosticsReport.FixSpeed.MPS0_5_1, DiagnosticsReport.FixSpeed.MPS1_2, DiagnosticsReport.FixSpeed.MPS0_0_5,
-            DiagnosticsReport.FixSpeed.MPS0_5_1, DiagnosticsReport.FixSpeed.MPS1_2, DiagnosticsReport.FixSpeed.OVER2,
+            DiagnosticsReport.FixSpeed.MPS0_5_1, DiagnosticsReport.FixSpeed.MPS1_2, DiagnosticsReport.FixSpeed.MPS2_5,
             DiagnosticsReport.FixSpeed.MISSING), speeds.map { DiagnosticsReport.FixSpeed.of(it) })
         assertFalse("mps0_5_2 is read-only", (0..300).any {
             DiagnosticsReport.FixSpeed.of(it / 100f) == DiagnosticsReport.FixSpeed.MPS0_5_2
@@ -406,7 +406,7 @@ class DiagnosticsReportTest {
     }
 
     @Test fun `distance and candidate buckets follow their boundaries`() {
-        assertEquals(listOf(DiagnosticsReport.NearestStore.M0_15, DiagnosticsReport.NearestStore.M0_15, DiagnosticsReport.NearestStore.M15_35, DiagnosticsReport.NearestStore.M15_35, DiagnosticsReport.NearestStore.M35_60, DiagnosticsReport.NearestStore.M35_60, DiagnosticsReport.NearestStore.OVER60),
+        assertEquals(listOf(DiagnosticsReport.NearestStore.M0_15, DiagnosticsReport.NearestStore.M0_15, DiagnosticsReport.NearestStore.M15_25, DiagnosticsReport.NearestStore.M25_35, DiagnosticsReport.NearestStore.M35_60, DiagnosticsReport.NearestStore.M35_60, DiagnosticsReport.NearestStore.OVER60),
             listOf(0.0, 15.0, 15.01, 35.0, 35.01, 60.0, 60.01).map { DiagnosticsReport.NearestStore.of(it) })
         assertEquals(DiagnosticsReport.CandidateCount.ONE, DiagnosticsReport.CandidateCount.of(1))
         assertEquals(DiagnosticsReport.CandidateCount.TWO_TO_FOUR, DiagnosticsReport.CandidateCount.of(2))

@@ -352,6 +352,8 @@
             "missing",
             "invalid",
             "m0_25",
+            "m0_10",
+            "m10_25",
             "m25_50",
             "m50_75",
             "m75_150",
@@ -419,9 +421,11 @@
         "nearestStoreBucket": {
           "enum": [
             "m0_15",
-            "m15_35",
+            "m15_25",
+            "m25_35",
             "m35_60",
-            "over60"
+            "over60",
+            "m15_35"
           ]
         },
         "activityState": {
@@ -448,6 +452,9 @@
             "mps0_0_5",
             "mps0_5_1",
             "mps1_2",
+            "mps2_5",
+            "mps5_8",
+            "over8",
             "mps0_5_2",
             "over2"
           ]
@@ -458,6 +465,9 @@
             "mps0_0_5",
             "mps0_5_1",
             "mps1_2",
+            "mps2_5",
+            "mps5_8",
+            "over8",
             "mps0_5_2",
             "over2"
           ]
@@ -478,6 +488,9 @@
             "mps0_0_5",
             "mps0_5_1",
             "mps1_2",
+            "mps2_5",
+            "mps5_8",
+            "over8",
             "mps0_5_2",
             "over2"
           ]
@@ -529,6 +542,14 @@
             "same",
             "farther"
           ]
+        },
+        "runnerUpGapBucket": {
+          "enum": [
+            "none",
+            "m0_15",
+            "m15_35",
+            "over35"
+          ]
         }
       }
     },
@@ -576,6 +597,23 @@
         "departureBucket": {
           "enum": [
             "s0_60",
+            "m1_3",
+            "m3_10",
+            "m10_30",
+            "none"
+          ]
+        },
+        "fenceRadiusBucket": {
+          "enum": [
+            "m0_100",
+            "m100_150",
+            "over150"
+          ]
+        },
+        "stayBucket": {
+          "enum": [
+            "s0_30",
+            "s30_60",
             "m1_3",
             "m3_10",
             "m10_30",

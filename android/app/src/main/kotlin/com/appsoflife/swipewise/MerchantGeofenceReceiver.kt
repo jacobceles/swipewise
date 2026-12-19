@@ -111,6 +111,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
                 val orderedAfterEntry = observation != null &&
                     observation.elapsedRealtimeNanos > maxOf(latestEntry, latestAnchor)
                 if (orderedAfterEntry) VisitLock.observeDeparture(context, triggeringLocation)
+                observeLeftVisit(context, store, triggeredGeofenceIds, observation, now)
                 for (gid in triggeredGeofenceIds) {
                     val meta = store.read(gid)
                     val fence = if (meta?.lat != null && meta.lng != null && meta.radiusM != null)
@@ -147,6 +148,21 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
                     VisitLock.markLeft(context, triggeredGeofenceIds)
                 }
             }
+        }
+    }
+
+    /// Diagnostics only: a reliable EXIT of the visit's own fence, newer than its anchor, is
+    /// the first sign of leaving an alert's spot (a stay of a few seconds is a drive-by).
+    private fun observeLeftVisit(context: Context, store: GeofenceMetadataStore, ids: List<String>,
+        observation: FixObservation?, now: Long) {
+        val visit = VisitLock.read(context) ?: return
+        val fenceId = visit.fenceId ?: return
+        if (visit.departed || observation == null || fenceId !in ids) return
+        if (observation.elapsedRealtimeNanos <= (visit.anchorObservation?.elapsedRealtimeNanos ?: 0L)) return
+        val meta = store.read(fenceId) ?: return
+        if (meta.lat == null || meta.lng == null || meta.radiusM == null) return
+        if (ArrivalPolicy.reliableExit(observation, FenceGeometry(meta.lat, meta.lng, meta.radiusM), now)) {
+            ArrivalObserver.leftAlert(context, observation)
         }
     }
 
