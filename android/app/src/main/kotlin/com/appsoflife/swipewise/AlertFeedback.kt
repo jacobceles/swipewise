@@ -75,6 +75,7 @@ object AlertFeedback {
         val meta = try { metaFrom(raw) } catch (_: Exception) { NotificationHelper.cancelDwell(context); return }
         val label = Label.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_LABEL) } ?: Label.WRONG_STORE
         NotificationHelper(context).postMarked(meta.isCluster, token, label)
+        WalkinLog.alert(listOf("feedback token=$token label=${label.name}"))
         // After the Marked notice, so its 10 s timeout ends before the label is due.
         prefs(context).edit().putString(token.toString(), JSONObject()
             .put("epoch", epoch)
@@ -90,6 +91,7 @@ object AlertFeedback {
     fun undo(context: Context, token: Long) {
         val raw = prefs(context).getString(token.toString(), null)
         prefs(context).edit().remove(token.toString()).commit()
+        if (raw != null) WalkinLog.alert(listOf("feedback_undo token=$token"))
         // Gone when the alert can't come back (expired, notifications off, or a damaged entry).
         val shown = raw != null && try {
             val entry = JSONObject(raw)
@@ -140,6 +142,8 @@ object AlertFeedback {
 /** The alert's feedback button and the Marked notice's Undo. Never opens the app. */
 class AlertFeedbackReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // A press can come after the process that posted the alert has died.
+        WalkinLog.attach(context)
         when (intent.action) {
             AlertFeedback.ACTION_MARK -> AlertFeedback.mark(context, intent)
             AlertFeedback.ACTION_UNDO -> AlertFeedback.undo(context, intent.getLongExtra(AlertFeedback.EXTRA_TOKEN, 0L))

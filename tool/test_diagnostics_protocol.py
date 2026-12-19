@@ -544,6 +544,18 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.body(value)
 
+    def test_arrival_policy_11_candidate_count(self):
+        # 1.0.46 lists up to eight stores; one and two_to_four stay valid, nothing past eight is.
+        value = load("valid-report.json", PROTOCOL_V2)
+        value["content"]["arrivalPolicyVersion"] = 11
+        event = value["content"]["attempts"][0]["events"][-1]
+        for bucket in ("one", "two_to_four", "five_to_eight"):
+            event["candidateCount"] = bucket
+            self.body(value)
+        event["candidateCount"] = "nine_plus"
+        with self.assertRaises(ValueError):
+            self.body(value)
+
     def test_arrival_policy_10_details(self):
         # 1.0.45 sends the finer buckets and new fields; 1.0.44 values stay valid.
         value = load("valid-report.json", PROTOCOL_V2)

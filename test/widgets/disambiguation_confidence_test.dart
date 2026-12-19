@@ -101,6 +101,36 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Not listed closes the sheet asking for all nearby stores, '
+      'and picks nothing', (tester) async {
+    final repo = _PickRepo();
+    bool? result;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [dataRepositoryProvider.overrideWithValue(repo)],
+        child: MaterialApp(
+          theme: darkTheme(),
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => result = await showDisambiguationSheet(
+                context,
+                options: options,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Not listed? See all nearby stores'));
+    await tester.pumpAndSettle();
+    expect(result, isTrue);
+    expect(repo.picked, isEmpty);
+    expect(find.text('First choice'), findsNothing);
+  });
+
   for (final confidence in PendingMerchantConfidence.values) {
     testWidgets(
       'cluster sheet retains ${confidence.name} confidence without selecting a store',

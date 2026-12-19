@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +22,7 @@ import 'package:swipewise/providers/payment_reminder_provider.dart';
 import 'package:swipewise/providers/settings_provider.dart';
 import 'package:swipewise/screens/home_screen.dart';
 import 'package:swipewise/screens/onboarding/setup_flow.dart';
+import 'package:swipewise/screens/widgets/nearby_stores_view.dart';
 import 'package:swipewise/theme/app_theme.dart';
 import '../support/entitlement_fakes.dart';
 
@@ -142,6 +145,112 @@ void main() {
     });
     await tester.pump();
     expect(find.byType(SetupFlow), findsNothing);
+  });
+
+  // The alert can open its sheet over a pushed page and another tab; "Not
+  // listed?" must land on Advisor's nearby stores, not under that page.
+  testWidgets('Not listed? leaves pushed pages for the nearby stores list', (
+    tester,
+  ) async {
+    final navigator = GlobalKey<NavigatorState>();
+    String? pending;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const geofence = MethodChannel('com.appsoflife/geofence');
+    messenger.setMockMethodCallHandler(geofence, (call) async {
+      if (call.method != 'consumePendingMerchant') return null;
+      final value = pending;
+      pending = null;
+      return value;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(geofence, null));
+    final container = ProviderContainer(
+      overrides: [
+        authProvider.overrideWith(_Guest.new),
+        proEntitlementProvider.overrideWith(FreeUser.new),
+        advisorViewProvider.overrideWith(_CategoriesView.new),
+        nearbyEnabledProvider.overrideWith(_NearbyOff.new),
+        backupSupportedProvider.overrideWithValue(false),
+        walletBackupControllerProvider.overrideWithValue(_NoBackup()),
+        paymentReminderControllerProvider.overrideWithValue(
+          _NoPaymentReminders(),
+        ),
+        activationReminderControllerProvider.overrideWithValue(
+          _NoActivationReminders(),
+        ),
+        catalogReadyProvider.overrideWith(
+          (_) async => CatalogLoadResult.upToDate,
+        ),
+        categoryTilesProvider.overrideWith((_) async => []),
+        brandTilesProvider.overrideWith((_) async => []),
+        nearbyMerchantsProvider.overrideWith((_) async => []),
+        alertChecksProvider.overrideWith((_) async => {}),
+        locationReducedAccuracyProvider.overrideWith((_) async => false),
+        cardsProvider.overrideWith((ref) async => []),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          navigatorKey: navigator,
+          theme: darkTheme(),
+          home: const HomeScreen(),
+        ),
+      ),
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+    for (
+      var i = 0;
+      i < 30 && !container.read(permissionGateCompleteProvider);
+      i++
+    ) {
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      await tester.pump();
+    }
+    await tester.tap(find.text('Cards'));
+    await tester.pump();
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('A pushed page')),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+
+    pending = jsonEncode({
+      'version': 1,
+      'confidence': 'resolved',
+      'options': [
+        {'merchant_id': 'a', 'name': 'Store A'},
+        {'merchant_id': 'b', 'name': 'Store B'},
+      ],
+    });
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Store B'), findsOneWidget);
+    expect(find.byType(NearbyStoresView), findsNothing);
+
+    await tester.tap(find.text('Not listed? See all nearby stores'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('A pushed page'), findsNothing);
+    expect(find.text('Store B'), findsNothing);
+    expect(find.byType(NearbyStoresView), findsOneWidget);
+
+    // Drain the sqflite timers the screens' database reads armed.
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 30));
   });
 
   testWidgets('a launch restore from a newer build says to update', (
@@ -314,6 +423,16 @@ void main() {
 class _Guest extends AuthNotifier {
   @override
   AuthState build() => AuthState(isLoggedIn: true, userId: 'u1');
+}
+
+class _CategoriesView extends AdvisorViewNotifier {
+  @override
+  AdvisorView build() => AdvisorView.categories;
+}
+
+class _NearbyOff extends NearbyEnabledNotifier {
+  @override
+  bool build() => false;
 }
 
 class _NoBackup implements WalletBackupController {

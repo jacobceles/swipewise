@@ -1,11 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:swipewise/api/database_helper.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:swipewise/models/card.dart';
 import 'package:swipewise/models/reward_category.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/settings_provider.dart';
+import 'package:swipewise/providers/nearby_providers.dart';
 import 'package:swipewise/screens/advisor_screen.dart';
+import 'package:swipewise/screens/widgets/nearby_stores_view.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
 /// The Advisor stays mounted off-screen in Home's IndexedStack. A sync ends by
@@ -54,9 +59,73 @@ void main() {
     expect(find.textContaining('Old Card'), findsNothing);
     expect(find.textContaining('New Card'), findsOneWidget);
   });
+  // The alert sheet's "Not listed?" brings Advisor to its nearby stores list.
+  testWidgets('a stores request shows the nearby stores, closing search', (
+    tester,
+  ) async {
+    sqfliteFfiInit();
+    DatabaseHelper.setTestDatabaseFactory(
+      () => databaseFactoryFfi.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: 1,
+          onCreate: (db, _) => DatabaseHelper.bootstrapSchema(db),
+        ),
+      ),
+    );
+    addTearDown(() async {
+      await (await DatabaseHelper().database).close();
+      DatabaseHelper.setTestDatabaseFactory(null);
+    });
+    tester.view.physicalSize = const Size(1000, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final container = ProviderContainer(
+      overrides: [
+        advisorViewProvider.overrideWith(_CategoriesView.new),
+        categoryTilesProvider.overrideWith(
+          (ref) async => const [
+            CategoryTileData(
+              category: RewardCategory.dining,
+              bestRate: 3,
+              bestCardName: 'Card',
+              isBonus: true,
+              brandBonusCount: 0,
+            ),
+          ],
+        ),
+        nearbyMerchantsProvider.overrideWith((ref) async => []),
+        nearbyEnabledProvider.overrideWith(_Off.new),
+        cardsProvider.overrideWith((ref) async => const <CardSummary>[]),
+        travelIsForeignProvider.overrideWith((ref) async => false),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(theme: darkTheme(), home: const AdvisorScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byType(NearbyStoresView), findsNothing);
+
+    container.read(advisorStoresRequestProvider.notifier).show();
+    await tester.pumpAndSettle();
+    expect(find.byType(NearbyStoresView), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+  });
 }
 
 class _CategoriesView extends AdvisorViewNotifier {
   @override
   AdvisorView build() => AdvisorView.categories;
+}
+
+class _Off extends NearbyEnabledNotifier {
+  @override
+  bool build() => false;
 }

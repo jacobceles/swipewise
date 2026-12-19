@@ -412,7 +412,8 @@
         "candidateCount": {
           "enum": [
             "one",
-            "two_to_four"
+            "two_to_four",
+            "five_to_eight"
           ]
         },
         "candidatesTruncated": {

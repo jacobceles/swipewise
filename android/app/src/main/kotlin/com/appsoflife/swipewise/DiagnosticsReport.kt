@@ -49,11 +49,12 @@ internal object DiagnosticsReport {
     /** What proved the stop when the arrival policy verified it. */
     enum class StopProof { STILL_ONLY, TWO_SAMPLE, POST_DRIVE_RECHECK, LIVE_DWELL }
     enum class CandidateCount {
-        ONE, TWO_TO_FOUR;
+        ONE, TWO_TO_FOUR, FIVE_TO_EIGHT;
         companion object {
             fun of(count: Int): CandidateCount? = when (count) {
                 1 -> ONE
-                in 2..StoreResolver.MAX_OPTIONS -> TWO_TO_FOUR
+                in 2..4 -> TWO_TO_FOUR
+                in 5..StoreResolver.MAX_OPTIONS -> FIVE_TO_EIGHT
                 else -> null
             }
         }

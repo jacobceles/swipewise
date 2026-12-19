@@ -552,6 +552,46 @@ class DwellCheckReceiver : BroadcastReceiver() {
         return DwellAlarms.updateEvidence(context, attempt) { it.copy(supportingObservation = obs) } ?: attempt
     }
 
+    /**
+     * Debug builds: a posted alert's whole store table (rank by edge distance, pin distance,
+     * footprint, type, brand, offered or cut), so a wrong list can be explained after the
+     * walk-in log and the fences have rolled over. Registered walk-in stores only (the store
+     * keeps no others). Distances only, never a coordinate.
+     */
+    private fun recordAlert(
+        context: Context, attempt: DwellAttempt, meta: MerchantMeta, lat: Double?, lng: Double?, atFix: Boolean,
+        fix: DwellFix?, byFix: Boolean, detail: ArrivalObserver.Detail,
+    ) {
+        if (!WalkinLog.fileEnabled) return
+        try {
+            val metas = GeofenceMetadataStore(context).readAll()
+            val fence = metas.firstOrNull { it.geofenceId == attempt.geofenceId }
+            val kind = if (meta.approximate) "approximate" else if (byFix) "resolved" else "fence"
+            val window = fix?.let { it.accuracyM.toDouble().coerceIn(StoreResolver.MIN_AMBIGUITY_M, StoreResolver.MAX_AMBIGUITY_M).toInt() }
+            val head = "alert token=${attempt.token} fence=${attempt.geofenceId} owner=${meta.geofenceId} kind=$kind " +
+                "at=${if (lat == null || lng == null) "none" else if (atFix) "fix" else "fence"} acc=${fix?.accuracyM?.toInt()} " +
+                "window=$window radius=${fence?.radiusM?.toInt()} dense=${fence?.dense} usual=${meta.usualFirst} " +
+                "truncated=${detail.truncated} stop=${detail.stopProof?.name}"
+            if (lat == null || lng == null) {
+                WalkinLog.alert(listOf(head))
+                return
+            }
+            val offered = meta.options.map { it.merchantId }.toSet()
+            val rows = metas.flatMap { it.options }.distinctBy { it.merchantId }
+                .mapNotNull { o -> if (o.lat == null || o.lng == null) null else o to distanceM(lat, lng, o.lat, o.lng) }
+                .sortedBy { (o, pin) -> maxOf(0.0, pin - o.footprintM) }
+                .take(ALERT_RECORD_ROWS)
+                .mapIndexed { i, (o, pin) ->
+                    "  #${i + 1} ${if (o.merchantId in offered) "offered" else "cut"} " +
+                        "edge=${maxOf(0.0, pin - o.footprintM).toInt()} pin=${pin.toInt()} foot=${o.footprintM.toInt()} " +
+                        "type=${o.placeType} brand=${o.brandId}" +
+                        (if (o.plaza) " plaza" else "") + (if (o.muted) " muted" else "") +
+                        " id=…${o.merchantId.takeLast(6)} \"${o.name}\""
+                }
+            WalkinLog.alert(listOf(head) + rows)
+        } catch (_: Exception) {}
+    }
+
     /** Distances only: the nearest registered stores to a fix that resolved to none. */
     private fun logNearest(context: Context, geofenceId: String, fix: Location) {
         if (!WalkinLog.isActive) return
@@ -656,6 +696,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         if (visitLat != null && visitLng != null) {
             VisitLock.write(context, VisitLock.anchored(visitLat, visitLng, now, meta.geofenceId, meta.options, observation))
         }
+        recordAlert(context, attempt, meta, visitLat, visitLng, atLat != null, fix, byFix, counted)
         cooldown.markNotified(primary, now)
         DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
         QualificationObserver.emit(QualificationObserver.Event(QualificationObserver.Stage.OUTCOME,
@@ -684,6 +725,8 @@ class DwellCheckReceiver : BroadcastReceiver() {
         /// Alarms may be delivered this much before their due time.
         private const val EARLY_DELIVERY_TOLERANCE_NANOS = 1_000_000_000L
         private const val DENSE_CONFIRMATION_SECONDS = 30
+        /// Nearest stores kept per alert in the debug alert record.
+        private const val ALERT_RECORD_ROWS = 12
         private const val MIN_CONFIRMATION_SECONDS = 15
 
         /// Delay before a next-door confirmation. The dense arrival wait has already

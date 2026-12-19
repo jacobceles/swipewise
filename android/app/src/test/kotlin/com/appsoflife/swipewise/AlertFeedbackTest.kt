@@ -89,6 +89,23 @@ class AlertFeedbackTest {
 
     // T1: which alerts get the button.
 
+    // Lists can hold eight stores; the text names a few and counts the rest.
+    @Test fun `a long list names the first stores and counts the rest`() {
+        fun shops(n: Int) = MerchantMeta("fence", (0 until n).map {
+            MerchantOption("s$it", "Shop ${'A' + it}", "Dining", "Card", 1.0 + it)
+        })
+        post(shops(4))
+        assertEquals("Shop A, Shop B, Shop C, or Shop D — tap to pick", body())
+        post(shops(6))
+        assertEquals("Shop A, Shop B, Shop C +3 more — tap to pick", body())
+        post(shops(4).copy(usualFirst = true))
+        assertTrue(body(), body().endsWith(" · or Shop B, Shop C, Shop D — tap to switch"))
+        post(shops(8).copy(usualFirst = true))
+        assertTrue(body(), body().endsWith(" · or Shop B, Shop C +5 more — tap to switch"))
+        post(shops(6).copy(approximate = true))
+        assertEquals("Shop A, Shop B, Shop C +3 more — tap to pick", body())
+    }
+
     @Test fun `single store alerts offer Wrong store and lists None of these, both with Just passing`() {
         post(single)
         assertEquals(listOf("Wrong store", "Just passing"), actions())

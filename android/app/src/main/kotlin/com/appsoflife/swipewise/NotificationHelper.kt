@@ -63,7 +63,7 @@ class NotificationHelper(private val context: Context) {
             // The user picked this store here before; the others stay one tap away.
             val opt = meta.primary
             title = "You're probably at ${opt.name}"
-            body = "${cardLine(opt)} · or ${meta.options.drop(1).joinToString(", ") { it.name }} — tap to switch"
+            body = "${cardLine(opt)} · or ${shortList(meta.options.drop(1).map { it.name }, 3)} — tap to switch"
         } else if (meta.isCluster) {
             val names = meta.options.map { it.name }
             title = "You may be at one of these"
@@ -172,9 +172,15 @@ class NotificationHelper(private val context: Context) {
 
     private fun formatClusterBody(names: List<String>): String {
         if (names.size <= 2) return "${names.joinToString(" or ")} — tap to pick"
+        if (names.size > 4) return "${shortList(names, 4)} — tap to pick"
         val front = names.dropLast(1).joinToString(", ")
         return "$front, or ${names.last()} — tap to pick"
     }
+
+    /** Up to [max] names; past that, one fewer and a count, so "+N more" is never "+1 more". */
+    private fun shortList(names: List<String>, max: Int): String =
+        if (names.size <= max) names.joinToString(", ")
+        else "${names.take(max - 1).joinToString(", ")} +${names.size - max + 1} more"
 
     private fun notificationPayload(meta: MerchantMeta): String {
         val arr = JSONArray()

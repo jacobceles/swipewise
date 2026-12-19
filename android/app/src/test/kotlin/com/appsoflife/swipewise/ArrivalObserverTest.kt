@@ -514,14 +514,14 @@ class ArrivalObserverTest {
         assertEquals("s0_60", attempts().getJSONObject(0).getString("departureBucket"))
     }
 
-    @Test fun `more than four resolved stores are reported as truncated`() {
-        store.write(meta.copy(options = (1..6).map {
+    @Test fun `more than eight resolved stores are reported as truncated`() {
+        store.write(meta.copy(options = (1..10).map {
             MerchantOption("s$it", "Store $it", "Dining", "Card A", 3.0, lat = 40.0, lng = -74.0)
         }))
         arriveAndCheck()
-        assertEquals(4, notifications.postedMetas.single().options.size)
+        assertEquals(8, notifications.postedMetas.single().options.size)
         val decision = decisions().single()
-        assertEquals("two_to_four", decision.getString("candidateCount"))
+        assertEquals("five_to_eight", decision.getString("candidateCount"))
         assertTrue(decision.getBoolean("candidatesTruncated"))
     }
 
@@ -581,6 +581,52 @@ class ArrivalObserverTest {
         val decision = events(attempts().getJSONObject(0)).last { it.getString("stage") == "decision" }
         assertEquals("rejected_motion", decision.getString("outcome"))
         assertEquals("recent_motion", decision.getString("motionRejectReason"))
+    }
+
+    // The debug log rolls over in about two days; a posted alert keeps its whole store table
+    // (no coordinates) in its own file, so a wrong list can be explained weeks later.
+    @Test fun `a posted alert keeps its store table and its feedback in the debug alert record`() {
+        val record = java.io.File(context.noBackupFilesDir, "walkin-alerts.log")
+        WalkinLog.fileEnabled = true
+        WalkinLog.attach(context)
+        try {
+            store.write(meta.copy(options = meta.options + listOf(
+                meta.primary.copy(merchantId = "next", name = "Next", lat = 40.0002, lng = -74.0),
+                meta.primary.copy(merchantId = "chain", name = "Chain", lat = 40.00065, lng = -74.0,
+                    footprintM = 80.0, placeType = "discount_store", brandId = "chain-brand"),
+            )))
+            val attempt = arriveAndCheck()
+            val lines = record.readText()
+            assertTrue(lines, lines.contains("alert token=${attempt.token} fence=obs"))
+            // A 12 m fix: Shop and Chain (edge 0 by its footprint) are offered, Next is cut.
+            assertTrue(lines, Regex("""#[12] offered edge=0 pin=72 foot=80 type=discount_store brand=chain-brand .*"Chain"""").containsMatchIn(lines))
+            assertTrue(lines, Regex("""#[12] offered edge=0 pin=0 foot=0 .*"Shop"""").containsMatchIn(lines))
+            assertTrue(lines, Regex("""#3 cut edge=22 pin=22 foot=0 .*"Next"""").containsMatchIn(lines))
+            // Never a coordinate (the time stamp's fraction follows a colon).
+            assertFalse(lines, Regex("""(?<![:\d])\d{1,3}\.\d{3,}""").containsMatchIn(lines))
+
+            // The press comes in a new process: nothing has attached the log yet.
+            WalkinLog.fileEnabled = false
+            WalkinLog.attach(context)
+            WalkinLog.fileEnabled = true
+            fun press(action: String, label: AlertFeedback.Label? = null) = AlertFeedbackReceiver().onReceive(context,
+                android.content.Intent(action).apply {
+                    putExtra(AlertFeedback.EXTRA_TOKEN, attempt.token)
+                    putExtra(AlertFeedback.EXTRA_EPOCH, GeofencePlugin.currentAccountEpoch(context))
+                    putExtra(AlertFeedback.EXTRA_META, AlertFeedback.metaJson(meta))
+                    label?.let { putExtra(AlertFeedback.EXTRA_LABEL, it.name) }
+                })
+            press(AlertFeedback.ACTION_MARK, AlertFeedback.Label.WRONG_STORE)
+            press(AlertFeedback.ACTION_UNDO)
+            val after = record.readText()
+            assertTrue(after, after.contains("feedback token=${attempt.token} label=WRONG_STORE"))
+            assertTrue(after, after.contains("feedback_undo token=${attempt.token}"))
+        } finally {
+            WalkinLog.fileEnabled = false
+            WalkinLog.attach(context)
+            WalkinLog.fileEnabled = BuildConfig.DEBUG
+        }
+        assertFalse("Release builds and a cleared log keep no record", record.exists())
     }
 
     @Test fun `the dwell check writes its lines to the debug log file`() {

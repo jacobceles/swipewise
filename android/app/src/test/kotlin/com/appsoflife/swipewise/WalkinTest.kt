@@ -66,10 +66,23 @@ class WalkinTest {
     @Test
     fun `the list is capped and de-duplicated across overlapping fences`() {
         val picked = StoreResolver.resolve(
-            listOf(c("a", 1.0), c("a", 2.0), c("b", 3.0), c("c", 4.0), c("d", 5.0), c("e", 6.0)),
+            listOf(c("a", 1.0), c("a", 2.0)) + ('b'..'j').mapIndexed { i, id -> c("$id", 3.0 + i) },
             10.0,
         )
-        assertEquals(listOf("a", "b", "c", "d"), picked.map { it.merchantId })
+        assertEquals(listOf("a", "b", "c", "d", "e", "f", "g", "h"), picked.map { it.merchantId })
+        assertTrue(StoreResolver.resolveTruncated(listOf(c("a", 1.0)) + ('b'..'j').map { c("$it", 3.0) }, 10.0))
+    }
+
+    // 2026-12-19: six storefronts within 19 m and a 17 m fix; the store the owner was in came 5th
+    // and a four-store list left it out. Every store the fix can't tell apart is offered.
+    @Test
+    fun `every storefront the fix can't tell apart is offered, up to eight`() {
+        val picked = StoreResolver.resolve(
+            listOf(c("salon", 3.0), c("curry", 5.0), c("street", 9.0), c("phone", 12.0),
+                c("chicken", 14.0), c("halal", 14.0), c("pharmacy", 30.0)),
+            17.0,
+        )
+        assertEquals(listOf("salon", "curry", "street", "phone", "chicken", "halal"), picked.map { it.merchantId })
     }
 
     @Test
@@ -220,10 +233,11 @@ class WalkinTest {
     }
 
     @Test
-    fun `the fallback list is capped to the closest four`() {
-        val opts = (1..7).map { at("s$it", 40.5014 + it * 0.0001) }.reversed()
+    fun `the fallback list is capped to the closest eight`() {
+        val opts = (1..10).map { at("s$it", 40.5014 + it * 0.0001) }.reversed()
         val capped = StoreResolver.capped(opts, 40.5014, -74.8549)
-        assertEquals(listOf("s1", "s2", "s3", "s4"), capped.map { it.merchantId })
+        assertEquals((1..8).map { "s$it" }, capped.map { it.merchantId })
+        assertTrue(StoreResolver.cappedTruncated(opts, 40.5014, -74.8549))
     }
 
     @Test
@@ -321,7 +335,7 @@ class WalkinTest {
             shop("doner", 0.00015, "Dining Card"),
             shop("chicken", 0.00005, "Dining Card"),
         ), 40.0, -74.0)
-        assertEquals(listOf("thai", "chicken", "pizza", "doner"), choices.map { it.merchantId })
+        assertEquals(listOf("thai", "chicken", "pizza", "doner", "mobile", "carwash"), choices.map { it.merchantId })
         val (remembered, reordered) = StoreResolver.preferPicked(choices, mapOf("chicken" to 10L))
         assertTrue(reordered)
         assertEquals("chicken", remembered.first().merchantId)

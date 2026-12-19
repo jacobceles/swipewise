@@ -65,7 +65,7 @@ internal object ArrivalObserver {
     data class Detail(
         val motionReject: DiagnosticsReport.MotionRejectReason? = null,
         val stopProof: DiagnosticsReport.StopProof? = null,
-        /** Unmuted stores offered after resolution, at most [StoreResolver.MAX_OPTIONS]. */
+        /** Unmuted stores offered after resolution, at most [StoreResolver.MAX_OPTIONS] (8). */
         val candidates: Int? = null,
         val truncated: Boolean? = null,
         val nearest: DiagnosticsReport.NearestStore? = null,

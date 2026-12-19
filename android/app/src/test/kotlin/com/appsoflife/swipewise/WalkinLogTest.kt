@@ -109,8 +109,11 @@ class WalkinLogTest {
         WalkinLog.fileEnabled = true
         val plugin = GeofencePlugin().apply { initialize(context, RemovingClient()) }
         WalkinLog.w("fence ENTER cluster")
+        WalkinLog.alert(listOf("alert token=1 fence=m_a"))
         rotated.writeText("older line\n")
+        File(context.noBackupFilesDir, "walkin-alerts.log.1").writeText("older alert\n")
         assertTrue(log.exists())
+        assertTrue(File(context.noBackupFilesDir, "walkin-alerts.log").exists())
 
         val result = ChannelResult()
         plugin.onMethodCall(MethodCall("clearAccountState", null), result)
@@ -118,6 +121,30 @@ class WalkinLogTest {
         assertEquals(1, result.calls)
         assertFalse(log.exists())
         assertFalse(rotated.exists())
+        assertFalse(File(context.noBackupFilesDir, "walkin-alerts.log").exists())
+        assertFalse(File(context.noBackupFilesDir, "walkin-alerts.log.1").exists())
+    }
+
+    @Test
+    fun `the alert record rotates once on its own and is off with the file`() {
+        val record = File(context.noBackupFilesDir, "walkin-alerts.log")
+        WalkinLog.fileEnabled = true
+        WalkinLog.alertMaxBytes = 200
+        WalkinLog.attach(context)
+        try {
+            repeat(50) { WalkinLog.alert(listOf("alert token=$it", "  #1 offered edge=0")) }
+            assertTrue(File(context.noBackupFilesDir, "walkin-alerts.log.1").exists())
+            assertTrue(record.length() < 200 + 120)
+            assertTrue(record.readText().contains("alert token=49\n"))
+            assertFalse("The walk-in log is a separate file", log.exists())
+        } finally {
+            WalkinLog.alertMaxBytes = 256 * 1024
+        }
+        WalkinLog.fileEnabled = false
+        WalkinLog.attach(context)
+        assertFalse(record.exists())
+        WalkinLog.alert(listOf("alert token=50"))
+        assertFalse(record.exists())
     }
 
     @Test

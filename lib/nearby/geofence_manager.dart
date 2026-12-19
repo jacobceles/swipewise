@@ -62,6 +62,48 @@ class GeofenceManager {
     'shopping_mall',
   };
 
+  /// Big-format chains whose Google type may not say so (a Walmart Supercenter
+  /// is often a `supermarket`, a Target a `discount_store`). Size is physical: a
+  /// reward category is not, as "department stores" also holds dollar stores,
+  /// beauty and phone shops, and a dollar store 72 m away once led a strip
+  /// plaza's list ahead of the store the user was in (2026-12-19).
+  static const Set<String> bigBoxBrandIds = {
+    'walmart',
+    'target',
+    'costco',
+    'sams-club',
+    'bjs-wholesale-club',
+    'home-depot',
+    'lowes',
+    'menards',
+    'ikea',
+    'meijer',
+    'kohls',
+    'macys',
+  };
+
+  /// A big-format brand's main sales floor. Its pad-site counters keep a plain
+  /// fence: "Walmart Fuel Station" or "Walmart Pharmacy" resolve to the brand too.
+  static const Set<String?> bigBoxFloorPlaceTypes = {
+    null,
+    'store',
+    'department_store',
+    'discount_store',
+    'supermarket',
+    'grocery_store',
+    'discount_supermarket',
+    'hypermarket',
+    'warehouse_store',
+    'wholesaler',
+    'home_improvement_store',
+    'hardware_store',
+    'home_goods_store',
+    'furniture_store',
+    'clothing_store',
+  };
+
+  /// Reward categories whose visits use the "Big-box" wait. Not size: see
+  /// [bigBoxBrandIds].
   static const Set<RewardCategory> bigBoxCategories = {
     RewardCategory.departmentStores,
     RewardCategory.wholesale,
@@ -650,7 +692,8 @@ class GeofenceManager {
         if (dwell == 0 || wait < dwell) dwell = wait;
         final storeFootprint =
             (bigBoxPlaceTypes.contains(m.placeType) ||
-                bigBoxCategories.contains(category))
+                (bigBoxBrandIds.contains(brandId) &&
+                    bigBoxFloorPlaceTypes.contains(m.placeType)))
             ? (clusterDense == true ? denseBigBoxFootprintM : bigBoxFootprintM)
             : 0;
         footprint = math.max(footprint, storeFootprint);

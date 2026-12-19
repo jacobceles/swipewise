@@ -8,16 +8,18 @@ import '../util/category_icons.dart';
 import '../util/logger.dart';
 import 'reward_ranking_sheet.dart';
 
-/// Wireframe `H0wTB` - Shown when a clustered geofence fires (e.g. a strip
+/// Wireframe `H0wTB` (v2 with Not listed: `k6XLY`) - Shown when a clustered geofence fires (e.g. a strip
 /// mall) and we can't tell which merchant the user actually walked into.
 /// First option (the user's last pick here, else the closest) is highlighted
 /// green. Tapping one records the pick so the next alert here puts it first.
-Future<void> showDisambiguationSheet(
+/// Completes with true when the user's store isn't listed and they asked to
+/// see every nearby store instead.
+Future<bool?> showDisambiguationSheet(
   BuildContext context, {
   required List<PendingMerchantOption> options,
   PendingMerchantConfidence confidence = PendingMerchantConfidence.unknown,
 }) {
-  return showModalBottomSheet<void>(
+  return showModalBottomSheet<bool>(
     context: context,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
@@ -79,6 +81,19 @@ class _DisambiguationSheet extends StatelessWidget {
               separatorBuilder: (_, _) => const SizedBox(height: 12),
               itemBuilder: (_, i) =>
                   _OptionRow(option: options[i], highlighted: i == 0),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Center(
+            child: TextButton.icon(
+              onPressed: () => Navigator.of(context).pop(true),
+              icon: Icon(LucideIcons.search, size: 16, color: palette.muted),
+              label: Text(
+                'Not listed? See all nearby stores',
+                style: AppText.bodySm(
+                  color: palette.muted,
+                ).copyWith(fontWeight: FontWeight.w600, fontSize: 14),
+              ),
             ),
           ),
         ],

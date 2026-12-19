@@ -120,9 +120,10 @@ On a `decision` event:
   10–150 s apart, within 20 m of each other), `post_drive_recheck` (the motion recheck
   found the user stopped), `live_dwell` (the fence dwell survived and a usable
   fix was inside it).
-- `candidateCount` (`one`, `two_to_four`) and `candidatesTruncated` (more than
-  four stores qualified and the list was cut to four), when stores were
-  resolved for an alert.
+- `candidateCount` (`one`, `two_to_four`, and from policy 11 `five_to_eight`) and
+  `candidatesTruncated` (more stores qualified than the list holds, four before
+  policy 11 and eight from it, and the list was cut), when stores were resolved
+  for an alert.
 - `nearestStoreBucket`, when the check had a location fix: how far that fix was
   from the edge of the nearest registered store (`m0_15`, `m15_35`, `m35_60`,
   `over60` metres; each upper bound inclusive; beyond 60 m plus the fix's
@@ -325,6 +326,17 @@ queued attempts, still send them; policy 10 never does. The same privacy holds:
 coarse ranges only, never a coordinate, a distance, a raw speed, a store or a
 timestamp. A pending attempt keeps how long its alert stayed until it is sent,
 and nothing else is stored. So `disclosureVersion` stays 2.
+
+## Arrival policy 11 details and privacy
+
+Reports with `arrivalPolicyVersion` 11 (1.0.46) come from a build whose store
+list holds up to eight stores instead of four, so `candidateCount` may be
+`five_to_eight` and `candidatesTruncated` means more than eight qualified. A
+big-box footprint now comes only from a store's physical kind (its place type,
+or a big-format brand's main floor), not its reward category, which changes
+which stores are offered and `fenceRadiusBucket`. No field is added; the same
+privacy holds: coarse ranges only, never a coordinate, a distance, a store or a
+timestamp. So `disclosureVersion` stays 2.
 
 ## Daily health check and privacy
 

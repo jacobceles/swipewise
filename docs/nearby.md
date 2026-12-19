@@ -176,7 +176,11 @@ searches if needed, ranks merchants and calls native `registerSet`.
 - Merchants within 50 m share a stable place-ID-anchored cluster. Up to 50 closest clusters
   are registered. Each option retains its own position and mute flag.
 - Merchant fences default to 100 m; big-box footprints add 80 m, or 25 m in a dense cluster.
-  Supermarket and discount-store place types alone are not big-box. Resolution measures to the
+  Big-box is physical: a big-box place type (department, warehouse, hypermarket, home
+  improvement, mall), or the main floor of a big-format brand (`GeofenceManager.bigBoxBrandIds`:
+  Walmart, Target, Costco …; its fuel or pharmacy counter is not). A reward category is not:
+  "department stores" also holds dollar stores and small chains. Supermarket and discount-store
+  place types alone are not big-box. Resolution measures to the
   estimated footprint edge rather than blindly comparing pins. The cluster uses the shortest
   wait among its stores. Waits are fixed per kind (`SettingsRepository.defaultDwellSeconds`:
   15 s, Gas 10 s; Department Stores/Wholesale take the Big-box entry); there is no user setting.
@@ -278,7 +282,8 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    muted shop cannot be replaced by an unmuted neighbour. The nearest non-plaza footprint
    must be within 60 m plus accuracy. Options within the fix's accuracy (clamped to 12–25 m)
    of the nearest are ambiguous,
-   capped at four. Independent businesses keep their identities even when card advice
+   capped at eight (the notification names a few and counts the rest; the sheet lists them all,
+   then "Not listed? See all nearby stores", which opens Advisor's Stores list). Independent businesses keep their identities even when card advice
    matches. Only a counter with the same brand, card, rate and currency can fold into a
    matching main store; unrelated restaurants or standalone stores do not disappear.
    Remembered picks reorder ambiguity, not proof of presence.

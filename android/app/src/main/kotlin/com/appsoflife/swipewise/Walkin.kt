@@ -24,6 +24,11 @@ object WalkinLog {
     private const val DEBUG_FILE = "walkin-debug.log"
     private const val ROTATED_FILE = "walkin-debug.log.1"
 
+    /// Debug builds: each posted alert's store table and the feedback on it. The walk-in
+    /// log rolls over in about two days, before a travelling phone is back at the laptop.
+    private const val ALERT_FILE = "walkin-alerts.log"
+    private const val ALERT_ROTATED_FILE = "walkin-alerts.log.1"
+
     /// Lines name stores and Place IDs, so release builds write none.
     @Volatile internal var enabled: Boolean = BuildConfig.DEBUG
 
@@ -31,6 +36,7 @@ object WalkinLog {
     /// field miss can be explained later. Never coordinates, tokens or user IDs.
     @Volatile internal var fileEnabled: Boolean = BuildConfig.DEBUG
     internal var maxBytes: Long = 512 * 1024
+    internal var alertMaxBytes: Long = 256 * 1024
     @Volatile private var dir: File? = null
 
     /// Callers skip building costly lines when nothing would record them.
@@ -54,8 +60,7 @@ object WalkinLog {
 
     private fun delete(noBackup: File) {
         try {
-            File(noBackup, DEBUG_FILE).delete()
-            File(noBackup, ROTATED_FILE).delete()
+            for (name in listOf(DEBUG_FILE, ROTATED_FILE, ALERT_FILE, ALERT_ROTATED_FILE)) File(noBackup, name).delete()
         } catch (_: Exception) {}
     }
 
@@ -66,18 +71,29 @@ object WalkinLog {
 
     fun w(message: String) {
         if (enabled) Log.w(TAG, message)
+        append(DEBUG_FILE, ROTATED_FILE, maxBytes, "${stamp()} $message\n")
+    }
+
+    /// Debug builds only: lines kept in the alert record, the first one stamped.
+    fun alert(lines: List<String>) {
+        if (lines.isEmpty()) return
+        append(ALERT_FILE, ALERT_ROTATED_FILE, alertMaxBytes, "${stamp()} ${lines.joinToString("\n")}\n")
+    }
+
+    private fun stamp() = "${Instant.now()} [+${SystemClock.elapsedRealtime() / 1000}s]"
+
+    private fun append(name: String, rotatedName: String, limit: Long, text: String) {
         val target = dir ?: return
         if (!fileEnabled) return
         try {
-            val line = "${Instant.now()} [+${SystemClock.elapsedRealtime() / 1000}s] $message\n"
             synchronized(this) {
-                val file = File(target, DEBUG_FILE)
-                if (file.length() >= maxBytes) {
-                    val rotated = File(target, ROTATED_FILE)
+                val file = File(target, name)
+                if (file.length() >= limit) {
+                    val rotated = File(target, rotatedName)
                     rotated.delete()
                     file.renameTo(rotated)
                 }
-                file.appendText(line)
+                file.appendText(text)
             }
         } catch (_: Exception) {}
     }
@@ -97,8 +113,10 @@ object StoreResolver {
     const val MIN_AMBIGUITY_M = 12.0
     const val MAX_AMBIGUITY_M = 25.0
 
-    /// At most this many stores in a "you may be at one of these" list.
-    const val MAX_OPTIONS = 4
+    /// At most this many stores in a "you may be at one of these" list. Four cut the
+    /// store the user was in from a strip plaza's six storefronts within a 17 m fix
+    /// (2026-12-19); the notification text names a few and counts the rest.
+    const val MAX_OPTIONS = 8
 
     /// A fix worse than this can't order stores 25 m apart; name the fence's
     /// own stores instead (capped, closest first).

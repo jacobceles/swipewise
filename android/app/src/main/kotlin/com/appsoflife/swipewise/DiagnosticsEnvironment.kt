@@ -33,8 +33,11 @@ internal object DiagnosticsEnvironment {
      * 10 (1.0.45): stayBucket and fenceRadiusBucket on attempts, runnerUpGapBucket on decisions;
      * fix speed over2 splits into mps2_5, mps5_8, over8, accuracy m0_25 into m0_10, m10_25,
      * nearest store m15_35 into m15_25, m25_35. Arrival rules unchanged.
+     * 11 (1.0.46): a store list holds up to 8 stores (candidateCount five_to_eight), and only
+     * physically big stores get the big-box footprint (place type, or a big-format brand's
+     * main floor; no longer a reward category).
      */
-    private const val ARRIVAL_POLICY_VERSION = 10
+    private const val ARRIVAL_POLICY_VERSION = 11
 
     private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
         if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED

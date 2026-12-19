@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -228,55 +229,60 @@ void main() {
     },
   );
 
-  test(
-    'merchant whose brand resolves to departmentStores receives big-box footprint and fence radius',
-    () {
-      applyCategoriesJson(
-        File('assets/vocab/categories.json').readAsStringSync(),
+  // 2026-12-19: a dollar store 72 m away took the first of four slots ahead of the store
+  // the owner was in, because "department stores" (a reward category that also holds dollar
+  // stores, beauty and phone shops) gave it a big-box footprint. Size is physical: Google's
+  // place type, or a big-format brand's main store.
+  test('only physically big stores get the big-box footprint and fence', () {
+    applyCategoriesJson(
+      File('assets/vocab/categories.json').readAsStringSync(),
+    );
+    applyBrandsJson(File('assets/vocab/brands.json').readAsStringSync());
+    NearbyMerchant store(String id, String name, String type) => NearbyMerchant(
+      id: id,
+      name: name,
+      placeType: type,
+      lat: 40.5,
+      lng: -74.8,
+      distanceMi: 0.05,
+    );
+    final cases = {
+      store('dollar', 'Dollar General', 'discount_store'): 0,
+      store('clothing', 'Burlington', 'clothing_store'): 0,
+      store('beauty', 'Sephora', 'beauty_store'): 0,
+      store('dept', 'Marshalls', 'department_store'): 80,
+      store('walmart', 'Walmart Supercenter', 'supermarket'): 80,
+      store('target', 'Target', 'discount_store'): 80,
+      store('warehouse', 'Costco Wholesale', 'warehouse_store'): 80,
+      store('fuel', 'Walmart Fuel Station', 'gas_station'): 0,
+      store('rx', 'Walmart Pharmacy', 'pharmacy'): 0,
+    };
+    final payload = buildPayloadForTest(
+      merchants: cases.keys.toList(),
+      lookup: const BestCardLookup(byCategory: {}, byBrand: {}),
+    );
+    for (final fence in payload) {
+      final option = (fence['options'] as List).cast<Map>().single;
+      final want = cases.entries
+          .firstWhere((e) => e.key.id == option['merchant_id'])
+          .value;
+      expect(option['footprint_m'], want, reason: option['name'] as String);
+      expect(
+        fence['radius_m'],
+        GeofenceManager.defaultMerchantRadiusM + want,
+        reason: option['name'] as String,
       );
-      applyBrandsJson(File('assets/vocab/brands.json').readAsStringSync());
+    }
+  });
 
-      const lookup = BestCardLookup(byCategory: {}, byBrand: {});
-      const burlingtonClothing = NearbyMerchant(
-        id: 'burlington_clothing',
-        name: 'Burlington',
-        placeType: 'clothing_store',
-        lat: 40.5014,
-        lng: -74.8549,
-        distanceMi: 0.05,
-      );
-      const burlingtonDiscount = NearbyMerchant(
-        id: 'burlington_discount',
-        name: 'Burlington',
-        placeType: 'discount_store',
-        lat: 40.5015,
-        lng: -74.8549,
-        distanceMi: 0.05,
-      );
-      const marshalls = NearbyMerchant(
-        id: 'marshalls_dept',
-        name: 'Marshalls',
-        placeType: 'department_store',
-        lat: 40.5016,
-        lng: -74.8549,
-        distanceMi: 0.06,
-      );
-
-      final payload = buildPayloadForTest(
-        merchants: const [burlingtonClothing, burlingtonDiscount, marshalls],
-        lookup: lookup,
-      );
-
-      expect(payload.length, 3);
-      for (final fence in payload) {
-        expect(fence['radius_m'], 180);
-        expect(fence['dwell_seconds'], 15);
-        final options = (fence['options'] as List).cast<Map>();
-        expect(options.single['footprint_m'], 80);
-        expect(options.single['category_enum'], 'departmentStores');
-      }
-    },
-  );
+  test('every big-format brand exists in the brand vocabulary', () {
+    final ids =
+        (jsonDecode(File('assets/vocab/brands.json').readAsStringSync())
+                as List)
+            .map((b) => (b as Map)['brandId'])
+            .toSet();
+    expect(GeofenceManager.bigBoxBrandIds.difference(ids), isEmpty);
+  });
 
   test(
     'every big-box kind widens its fence by the footprint, 25 m when dense',

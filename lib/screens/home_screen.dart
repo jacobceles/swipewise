@@ -361,11 +361,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       final pending = await GeofenceChannel.consumePendingMerchant();
       if (pending == null || pending.options.isEmpty || !mounted) return;
       if (pending.options.length > 1) {
-        await showDisambiguationSheet(
+        final showAll = await showDisambiguationSheet(
           context,
           options: pending.options,
           confidence: pending.confidence,
         );
+        // Not listed: the nearby stores list, closest first.
+        if (showAll == true && mounted) {
+          // The alert may have opened over a pushed page; the list is on the shell.
+          Navigator.of(context).popUntil((route) => route.isFirst);
+          setState(() => _userPicked = ShellTab.advisor);
+          ref.read(advisorStoresRequestProvider.notifier).show();
+        }
         return;
       }
       final only = pending.options.single;

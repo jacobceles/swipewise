@@ -23,6 +23,17 @@ import '../util/units.dart';
 /// control; the search box runs one global lookup across all three (stores,
 /// categories, brands). The tune button (Stores mode only) pushes the Nearby
 /// Categories filter screen.
+/// Bumped to bring Advisor to its Stores list: the alert sheet's "Not listed?".
+class AdvisorStoresRequest extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void show() => state++;
+}
+
+final advisorStoresRequestProvider =
+    NotifierProvider<AdvisorStoresRequest, int>(AdvisorStoresRequest.new);
+
 class AdvisorScreen extends ConsumerStatefulWidget {
   const AdvisorScreen({super.key});
 
@@ -69,6 +80,14 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    ref.listen<int>(advisorStoresRequestProvider, (_, _) {
+      setState(() {
+        _viewOverride = AdvisorView.stores;
+        _searchOpen = false;
+        _query = '';
+        _searchController.clear();
+      });
+    });
     // Kept mounted off-screen in Home's IndexedStack. No sync watch needed:
     // the tile providers watch walletGenerationProvider, which a sync bumps.
     final tilesAsync = ref.watch(categoryTilesProvider);

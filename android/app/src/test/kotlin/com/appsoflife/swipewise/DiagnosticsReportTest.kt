@@ -411,6 +411,9 @@ class DiagnosticsReportTest {
         assertEquals(DiagnosticsReport.CandidateCount.ONE, DiagnosticsReport.CandidateCount.of(1))
         assertEquals(DiagnosticsReport.CandidateCount.TWO_TO_FOUR, DiagnosticsReport.CandidateCount.of(2))
         assertEquals(DiagnosticsReport.CandidateCount.TWO_TO_FOUR, DiagnosticsReport.CandidateCount.of(4))
+        assertEquals(DiagnosticsReport.CandidateCount.FIVE_TO_EIGHT, DiagnosticsReport.CandidateCount.of(5))
+        assertEquals(DiagnosticsReport.CandidateCount.FIVE_TO_EIGHT, DiagnosticsReport.CandidateCount.of(8))
+        assertEquals(null, DiagnosticsReport.CandidateCount.of(9))
         assertEquals(null, DiagnosticsReport.CandidateCount.of(0))
     }
 }
