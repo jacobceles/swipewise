@@ -6,6 +6,7 @@ import 'package:swipewise/api/database_helper.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:swipewise/models/card.dart';
 import 'package:swipewise/models/reward_category.dart';
+import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/settings_provider.dart';
 import 'package:swipewise/providers/nearby_providers.dart';
@@ -82,6 +83,8 @@ void main() {
     addTearDown(tester.view.reset);
     final container = ProviderContainer(
       overrides: [
+        // A fixed session: the real one queries the database in the background.
+        authProvider.overrideWith(_Guest.new),
         advisorViewProvider.overrideWith(_CategoriesView.new),
         categoryTilesProvider.overrideWith(
           (ref) async => const [
@@ -117,12 +120,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(NearbyStoresView), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
+
+    // Drain the settings reads the screen armed before the database closes.
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 30));
   });
 }
 
 class _CategoriesView extends AdvisorViewNotifier {
   @override
   AdvisorView build() => AdvisorView.categories;
+}
+
+class _Guest extends AuthNotifier {
+  @override
+  AuthState build() => AuthState(isLoggedIn: true, userId: 'u1');
 }
 
 class _Off extends NearbyEnabledNotifier {
