@@ -1,6 +1,6 @@
 [
   {
     "language": "en-US",
-    "text": "• Prevents repeated alerts inside warehouse stores and shopping centers\n• Nearby businesses stay separate even when recommended cards match\n• Alert waits start at 10 seconds in 10-second steps; default is 30 seconds\n• Upgrades legacy 1-minute default to 30 seconds automatically\n• Keeps uncertain fence advice, driving/cancellation guards and 30-minute expiry"
+    "text": "• Store alerts have two quick buttons: Wrong store and Just passing\n• Fewer alerts when you have only just stopped after driving\n• Better alert reports to cut alerts at red lights and drive-bys"
   }
 ]
