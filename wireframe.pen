@@ -92056,6 +92056,838 @@
               ]
             }
           ]
+        },
+        {
+          "type": "frame",
+          "id": "PZrxR",
+          "x": 75,
+          "y": 13576,
+          "name": "Store list v2 — up to 8 stores + Not listed (proposed 2026-12-19)",
+          "fill": "#0000000A",
+          "layout": "vertical",
+          "gap": 20,
+          "padding": 24,
+          "children": [
+            {
+              "type": "text",
+              "id": "kAsHX",
+              "name": "Section Title",
+              "fill": "#FFFFFF",
+              "fontFamily": "Inter",
+              "fontSize": 22,
+              "fontWeight": "700",
+              "content": "Store list v2 — up to 8 equally close stores, and Not listed (proposed 2026-12-19)"
+            },
+            {
+              "type": "frame",
+              "id": "ryEXA",
+              "name": "Subtitle Wrap",
+              "width": 1700,
+              "layout": "vertical",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "Q1QhZV",
+                  "name": "Section Subtitle",
+                  "width": "fill_container",
+                  "fill": "$--muted-foreground",
+                  "fontFamily": "$--font-primary",
+                  "fontSize": 14,
+                  "fontWeight": "normal",
+                  "lineHeight": 1.4,
+                  "content": "When up to 8 stores are equally close, the sheet lists them all, closest first; the notification names three and counts the rest. A last row, Not listed? See all nearby stores, opens Advisor on its Stores list. A small chain is no longer ranked ahead of nearer stores. Notification buttons unchanged.",
+                  "textGrowth": "fixed-width"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "osUdi",
+              "name": "Screens Row",
+              "gap": 48,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "D2tD3J",
+                  "name": "Alert list Column",
+                  "width": 390,
+                  "layout": "vertical",
+                  "gap": 14,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "DqCSH",
+                      "name": "Alert — list, expanded",
+                      "width": 390,
+                      "height": 844,
+                      "fill": "#0B0B0D",
+                      "layout": "vertical",
+                      "clip": true,
+                      "children": [
+                        {
+                          "id": "up2AE",
+                          "type": "ref",
+                          "ref": "Elmkk",
+                          "name": "Status Bar"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "T1DHHM",
+                          "name": "Shade",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 8,
+                          "padding": [
+                            8,
+                            12
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "t0uMna",
+                              "name": "Arrival Alert",
+                              "width": "fill_container",
+                              "fill": "#26262B",
+                              "cornerRadius": 24,
+                              "layout": "vertical",
+                              "gap": 6,
+                              "padding": [
+                                14,
+                                18,
+                                10,
+                                18
+                              ],
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "nCozX",
+                                  "name": "Header",
+                                  "width": "fill_container",
+                                  "gap": 8,
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "HapCr",
+                                      "name": "App Icon",
+                                      "width": 22,
+                                      "height": 22,
+                                      "fill": "$--primary",
+                                      "cornerRadius": 11,
+                                      "layout": "vertical",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "O86qa",
+                                          "name": "App Glyph",
+                                          "width": 12,
+                                          "height": 12,
+                                          "library": "lucide",
+                                          "icon": "credit-card",
+                                          "fill": "#FFFFFF"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "text",
+                                      "id": "dZaEo",
+                                      "name": "App Line",
+                                      "fill": "#A1A1AA",
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 12,
+                                      "fontWeight": "normal",
+                                      "content": "SwipeWise · now"
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "sTaNs",
+                                      "name": "Spacer",
+                                      "width": "fill_container",
+                                      "height": 1
+                                    },
+                                    {
+                                      "type": "icon",
+                                      "id": "reD8i",
+                                      "name": "Expand Chevron",
+                                      "width": 16,
+                                      "height": 16,
+                                      "library": "lucide",
+                                      "icon": "chevron-up",
+                                      "fill": "#A1A1AA"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "s45gP",
+                                  "name": "Title",
+                                  "width": "fill_container",
+                                  "fill": "#FFFFFF",
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 15,
+                                  "fontWeight": "600",
+                                  "content": "You may be at one of these",
+                                  "textGrowth": "fixed-width"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "jvFp4",
+                                  "name": "Body",
+                                  "width": "fill_container",
+                                  "fill": "#D4D4D8",
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 14,
+                                  "fontWeight": "normal",
+                                  "lineHeight": 1.35,
+                                  "content": "Chicken Now, Curry House, Nail Bar +5 more — tap to pick",
+                                  "textGrowth": "fixed-width"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "O8RUi7",
+                                  "name": "Actions",
+                                  "width": "fill_container",
+                                  "gap": 20,
+                                  "padding": [
+                                    6,
+                                    0,
+                                    2,
+                                    0
+                                  ],
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "T2XMeS",
+                                      "name": "Action None of these",
+                                      "fill": "#F5A35C",
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 14,
+                                      "fontWeight": "600",
+                                      "content": "None of these"
+                                    },
+                                    {
+                                      "type": "text",
+                                      "id": "h6dfi1",
+                                      "name": "Action Just passing",
+                                      "fill": "#F5A35C",
+                                      "fontFamily": "$--font-primary",
+                                      "fontSize": 14,
+                                      "fontWeight": "600",
+                                      "content": "Just passing"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "RHlqn",
+                      "name": "Caption",
+                      "width": "fill_container",
+                      "fill": "$--muted-foreground",
+                      "fontFamily": "$--font-primary",
+                      "fontSize": 13,
+                      "fontWeight": "normal",
+                      "lineHeight": 1.4,
+                      "content": "1 — List alert, expanded: three names and a count. Buttons unchanged.",
+                      "textGrowth": "fixed-width"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "Q2xZF",
+                  "name": "Sheet Column",
+                  "width": 390,
+                  "layout": "vertical",
+                  "gap": 14,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "k6XLY",
+                      "name": "Store sheet — 6 stores + Not listed",
+                      "width": 390,
+                      "height": 844,
+                      "fill": "$--overlay",
+                      "layout": "vertical",
+                      "justifyContent": "end",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "Cw4Q3",
+                          "name": "Sheet",
+                          "width": "fill_container",
+                          "fill": "$--sheet",
+                          "cornerRadius": [
+                            24,
+                            24,
+                            0,
+                            0
+                          ],
+                          "layout": "vertical",
+                          "gap": 16,
+                          "padding": [
+                            12,
+                            20,
+                            24,
+                            20
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "n5wS21",
+                              "name": "Handle Wrap",
+                              "width": "fill_container",
+                              "justifyContent": "center",
+                              "children": [
+                                {
+                                  "type": "rectangle",
+                                  "id": "B5KrOT",
+                                  "name": "Handle",
+                                  "width": 36,
+                                  "height": 4,
+                                  "fill": "$--muted-foreground",
+                                  "cornerRadius": 2
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "AFJPu",
+                              "name": "Header",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 4,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "hq7hS",
+                                  "name": "Title",
+                                  "fill": "$--foreground",
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 20,
+                                  "fontWeight": "700",
+                                  "content": "You may be at one of these"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "sefHL",
+                                  "name": "Subtitle",
+                                  "width": "fill_container",
+                                  "fill": "$--muted-foreground",
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 14,
+                                  "fontWeight": "normal",
+                                  "content": "Closest first — tap the store you went to",
+                                  "textGrowth": "fixed-width"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "asluj",
+                              "name": "Options",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 10,
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "VcsFM",
+                                  "name": "Chicken Now Option",
+                                  "width": "fill_container",
+                                  "stroke": "#34C75950",
+                                  "strokeWidth": 1.5,
+                                  "strokeAlignment": "inner",
+                                  "fill": "#34C75912",
+                                  "cornerRadius": 14,
+                                  "gap": 12,
+                                  "padding": 14,
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "wmPsC",
+                                      "name": "Whole Foods Market Icon",
+                                      "width": 40,
+                                      "height": 40,
+                                      "fill": "#0A3A1A",
+                                      "cornerRadius": 20,
+                                      "layout": "vertical",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "WmzMZ",
+                                          "name": "Whole Foods Market Ico",
+                                          "width": 20,
+                                          "height": 20,
+                                          "library": "lucide",
+                                          "icon": "utensils",
+                                          "fill": "$--green"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "FbtKt",
+                                      "name": "Whole Foods Market Info",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 3,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "brXuH",
+                                          "name": "Chicken Now Name",
+                                          "fill": "$--foreground",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 15,
+                                          "fontWeight": "600",
+                                          "content": "Chicken Now"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "c3wKz8",
+                                          "name": "Chicken Now Sub",
+                                          "width": "fill_container",
+                                          "fill": "$--muted-foreground",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 12,
+                                          "fontWeight": "normal",
+                                          "content": "Dining · Best: Savor · 3%",
+                                          "textGrowth": "fixed-width"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "g0OgU",
+                                  "name": "Curry House Option",
+                                  "width": "fill_container",
+                                  "stroke": "$--border",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "fill": "$--accent",
+                                  "cornerRadius": 14,
+                                  "gap": 12,
+                                  "padding": 14,
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "c5YZt8",
+                                      "name": "Trader Joe's Icon",
+                                      "width": 40,
+                                      "height": 40,
+                                      "fill": "#0A3A1A",
+                                      "cornerRadius": 20,
+                                      "layout": "vertical",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "N2C2x",
+                                          "name": "Trader Joe's Ico",
+                                          "width": 20,
+                                          "height": 20,
+                                          "library": "lucide",
+                                          "icon": "utensils",
+                                          "fill": "$--green"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "LeWOb",
+                                      "name": "Trader Joe's Info",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 3,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "LvDQX",
+                                          "name": "Curry House Name",
+                                          "fill": "$--foreground",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 15,
+                                          "fontWeight": "600",
+                                          "content": "Curry House"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "X0koLz",
+                                          "name": "Curry House Sub",
+                                          "width": "fill_container",
+                                          "fill": "$--muted-foreground",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 12,
+                                          "fontWeight": "normal",
+                                          "content": "Dining · Best: Savor · 3%",
+                                          "textGrowth": "fixed-width"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "vkcDl",
+                                  "name": "Nail Bar Option",
+                                  "width": "fill_container",
+                                  "stroke": "$--border",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "fill": "$--accent",
+                                  "cornerRadius": 14,
+                                  "gap": 12,
+                                  "padding": 14,
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "DfMV8",
+                                      "name": "Trader Joe's Icon",
+                                      "width": 40,
+                                      "height": 40,
+                                      "fill": "#0A3A1A",
+                                      "cornerRadius": 20,
+                                      "layout": "vertical",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "q9hp8",
+                                          "name": "Trader Joe's Ico",
+                                          "width": 20,
+                                          "height": 20,
+                                          "library": "lucide",
+                                          "icon": "sparkles",
+                                          "fill": "$--green"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "DNgAP",
+                                      "name": "Trader Joe's Info",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 3,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "ho34F",
+                                          "name": "Nail Bar Name",
+                                          "fill": "$--foreground",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 15,
+                                          "fontWeight": "600",
+                                          "content": "Nail Bar"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "Tbpvl",
+                                          "name": "Nail Bar Sub",
+                                          "width": "fill_container",
+                                          "fill": "$--muted-foreground",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 12,
+                                          "fontWeight": "normal",
+                                          "content": "Beauty · Best: Freedom Flex · 1.5%",
+                                          "textGrowth": "fixed-width"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "STCYB",
+                                  "name": "Spice Kitchen Option",
+                                  "width": "fill_container",
+                                  "stroke": "$--border",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "fill": "$--accent",
+                                  "cornerRadius": 14,
+                                  "gap": 12,
+                                  "padding": 14,
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "sPRTL",
+                                      "name": "Trader Joe's Icon",
+                                      "width": 40,
+                                      "height": 40,
+                                      "fill": "#0A3A1A",
+                                      "cornerRadius": 20,
+                                      "layout": "vertical",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "nxMCG",
+                                          "name": "Trader Joe's Ico",
+                                          "width": 20,
+                                          "height": 20,
+                                          "library": "lucide",
+                                          "icon": "utensils",
+                                          "fill": "$--green"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "LfRhG",
+                                      "name": "Trader Joe's Info",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 3,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "Xy7ap",
+                                          "name": "Spice Kitchen Name",
+                                          "fill": "$--foreground",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 15,
+                                          "fontWeight": "600",
+                                          "content": "Spice Kitchen"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "au89G",
+                                          "name": "Spice Kitchen Sub",
+                                          "width": "fill_container",
+                                          "fill": "$--muted-foreground",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 12,
+                                          "fontWeight": "normal",
+                                          "content": "Dining · Best: Savor · 3%",
+                                          "textGrowth": "fixed-width"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "tikPC",
+                                  "name": "Street Food Co Option",
+                                  "width": "fill_container",
+                                  "stroke": "$--border",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "fill": "$--accent",
+                                  "cornerRadius": 14,
+                                  "gap": 12,
+                                  "padding": 14,
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "paAxO",
+                                      "name": "Trader Joe's Icon",
+                                      "width": 40,
+                                      "height": 40,
+                                      "fill": "#0A3A1A",
+                                      "cornerRadius": 20,
+                                      "layout": "vertical",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "D0Rs8v",
+                                          "name": "Trader Joe's Ico",
+                                          "width": 20,
+                                          "height": 20,
+                                          "library": "lucide",
+                                          "icon": "utensils",
+                                          "fill": "$--green"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "yc22O",
+                                      "name": "Trader Joe's Info",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 3,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "ExHkF",
+                                          "name": "Street Food Co Name",
+                                          "fill": "$--foreground",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 15,
+                                          "fontWeight": "600",
+                                          "content": "Street Food Co"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "SdsMp",
+                                          "name": "Street Food Co Sub",
+                                          "width": "fill_container",
+                                          "fill": "$--muted-foreground",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 12,
+                                          "fontWeight": "normal",
+                                          "content": "Dining · Best: Savor · 3%",
+                                          "textGrowth": "fixed-width"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "s6PNJ",
+                                  "name": "Phone Shop Option",
+                                  "width": "fill_container",
+                                  "stroke": "$--border",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "fill": "$--accent",
+                                  "cornerRadius": 14,
+                                  "gap": 12,
+                                  "padding": 14,
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "BjE6Q",
+                                      "name": "Trader Joe's Icon",
+                                      "width": 40,
+                                      "height": 40,
+                                      "fill": "#0A3A1A",
+                                      "cornerRadius": 20,
+                                      "layout": "vertical",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "HnFxg",
+                                          "name": "Trader Joe's Ico",
+                                          "width": 20,
+                                          "height": 20,
+                                          "library": "lucide",
+                                          "icon": "smartphone",
+                                          "fill": "$--green"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "yrUvz",
+                                      "name": "Trader Joe's Info",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 3,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "Ek3pT",
+                                          "name": "Phone Shop Name",
+                                          "fill": "$--foreground",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 15,
+                                          "fontWeight": "600",
+                                          "content": "Phone Shop"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "U7HZAC",
+                                          "name": "Phone Shop Sub",
+                                          "width": "fill_container",
+                                          "fill": "$--muted-foreground",
+                                          "fontFamily": "$--font-primary",
+                                          "fontSize": 12,
+                                          "fontWeight": "normal",
+                                          "content": "Shopping · Best: Freedom Flex · 1.5%",
+                                          "textGrowth": "fixed-width"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "jsYPC",
+                              "name": "Not listed Row",
+                              "width": "fill_container",
+                              "gap": 10,
+                              "padding": [
+                                6,
+                                4
+                              ],
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "woHu4",
+                                  "name": "Not listed Icon",
+                                  "width": 16,
+                                  "height": 16,
+                                  "library": "lucide",
+                                  "icon": "search",
+                                  "fill": "$--muted-foreground"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "nYUHc",
+                                  "name": "Not listed Label",
+                                  "fill": "$--muted-foreground",
+                                  "fontFamily": "$--font-primary",
+                                  "fontSize": 14,
+                                  "fontWeight": "600",
+                                  "content": "Not listed? See all nearby stores"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "dVqWV",
+                      "name": "Caption",
+                      "width": "fill_container",
+                      "fill": "$--muted-foreground",
+                      "fontFamily": "$--font-primary",
+                      "fontSize": 13,
+                      "fontWeight": "normal",
+                      "lineHeight": 1.4,
+                      "content": "2 — Tapping the alert: every equally close store, closest first, then Not listed. Tapping a store remembers it, as today.",
+                      "textGrowth": "fixed-width"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         }
       ]
     }
