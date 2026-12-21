@@ -31,7 +31,7 @@ class ReregisterFallbackReceiver : BroadcastReceiver() {
             arm(context)
             return
         }
-        if (ActivityState.isLikelyDriving(context)) {
+        if (ActivityState.isLikelyDriving(context) || SettleProbe.sawDriving(context, now)) {
             PendingReregister.defer(context, FootReregister.COOLDOWN_MS)
             return
         }

@@ -249,6 +249,42 @@ class SettleProbeTest {
         assertTrue(triggers.isEmpty())
     }
 
+    // Gemini holistic review: in city stop-and-go a probe search at each red light re-centres a
+    // 150 m boundary that the car leaves at speed seconds later.
+    @Test fun `a probe search buys no new probes for five minutes`() {
+        boundaryExit(fix(speed = 18f))
+        probe(fix(speed = 0f))
+        assertEquals(1, triggers.size)
+        SystemClock.sleep(20_000L)
+        boundaryExit(fix(speed = 18f))
+        assertEquals("driving", PendingReregister.reason(context))
+        assertTrue("the fallback alarm owes it, as in 1.0.47", probeAlarms().isEmpty())
+        SystemClock.sleep(FootReregister.COOLDOWN_MS)
+        boundaryExit(fix(speed = 18f))
+        assertEquals(1, probeAlarms().size)
+    }
+
+    /** Fires the fallback alarm at its due time. */
+    private fun fallback() {
+        SystemClock.sleep(maxOf(0L, PendingReregister.due(context) - SystemClock.elapsedRealtime()))
+        ReregisterFallbackReceiver().onReceive(context, Intent())
+    }
+
+    @Test fun `the fallback waits while probes still see the drive`() {
+        boundaryExit(fix(speed = 18f))
+        repeat(5) { probe(fix(speed = 25f)) }
+        fallback()
+        assertTrue(triggers.isEmpty())
+        assertTrue(PendingReregister.due(context) > SystemClock.elapsedRealtime())
+    }
+
+    @Test fun `the fallback still runs when probes saw no drive, like parking with no fix`() {
+        boundaryExit(fix(speed = 18f))
+        repeat(5) { probe(null) }
+        fallback()
+        assertEquals(listOf(DiagnosticsReport.RegistrationTrigger.FALLBACK), triggers)
+    }
+
     @Test fun `probes stop after ten`() {
         boundaryExit(fix(speed = 18f))
         repeat(SettleProbe.MAX_PROBES) { probe(fix(speed = 15f)) }

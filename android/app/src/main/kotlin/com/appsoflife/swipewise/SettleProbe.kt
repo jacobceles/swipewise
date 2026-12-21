@@ -29,6 +29,12 @@ internal object SettleProbe {
     private const val KEY_EPOCH = "probe_epoch"
     private const val KEY_LAST = "probe_last"
     private const val KEY_TOKEN = "probe_token"
+    /// Outlive a chain (elapsed realtime, with the boot they were written in).
+    private const val KEY_SEARCHED_AT = "probe_searched_at"
+    private const val KEY_MOVING_AT = "probe_moving_at"
+    private const val KEY_MARK_BOOT = "probe_mark_boot"
+    /// A probe that saw the drive this recently holds the fallback alarm back.
+    private const val MOVING_HOLD_MS = 2 * INTERVAL_MS
     private const val REQ_PROBE = 3002
 
     enum class Verdict { SETTLED, MOVING, UNKNOWN }
@@ -53,11 +59,18 @@ internal object SettleProbe {
         return if (distanceM(last.lat, last.lng, fix.lat, fix.lng) <= SETTLED_DISTANCE_M) Verdict.SETTLED else Verdict.MOVING
     }
 
-    /// A new chain from the EXIT fix; replaces any running one.
+    /// A new chain from the EXIT fix; replaces any running one. Not within five minutes of a
+    /// probe's own search: in city stop-and-go, each red light would re-centre a 150 m boundary
+    /// the car leaves seconds later (Gemini review). The fallback alarm owes it then, as in 1.0.47.
     fun start(context: Context, exitFix: FixObservation) {
         val boot = BootIdentity.getBootCount(context)
         if (boot == BootIdentity.UNKNOWN_BOOT_COUNT) {
             WalkinLog.w("settle probe: unknown boot count -> fallback alarm only")
+            return
+        }
+        val searched = marked(context, KEY_SEARCHED_AT)
+        if (searched > 0L && SystemClock.elapsedRealtime() - searched < FootReregister.COOLDOWN_MS) {
+            WalkinLog.w("settle probe: searched within 5 min -> fallback alarm only")
             return
         }
         prefs(context).edit().putLong(KEY_TOKEN, java.util.Random().nextLong())
@@ -124,8 +137,10 @@ internal object SettleProbe {
         // Like AR's settle after a drive it skips the foot cooldown. The 60 s since the last
         // search that AR's settle keeps holds by construction: probes start 60 s after the
         // chain, and a search since the chain started ends it.
+        if (verdict == Verdict.MOVING) mark(context, KEY_MOVING_AT, now)
         if (verdict == Verdict.SETTLED) {
             stop(context)
+            mark(context, KEY_SEARCHED_AT, now)
             FootReregister.mark(context, now)
             PendingReregister.defer(context, FootReregister.COOLDOWN_MS)
             ReregisterScheduler.enqueue(context, DiagnosticsReport.RegistrationTrigger.FALLBACK)
@@ -135,6 +150,23 @@ internal object SettleProbe {
             prefs(context).edit().putString(KEY_LAST, observation.json().toString()).commit()
         }
         if (chain.count >= MAX_PROBES) stop(context) else arm(context)
+    }
+
+    /// A probe saw the drive within the last two minutes: the fallback alarm should not search
+    /// mid-drive, as it would for AR's IN_VEHICLE. Only positive evidence: probes with no fix
+    /// (parked indoors) leave the fallback to run.
+    fun sawDriving(context: Context, nowMs: Long = SystemClock.elapsedRealtime()): Boolean {
+        val moving = marked(context, KEY_MOVING_AT)
+        return moving > 0L && nowMs - moving in 0 until MOVING_HOLD_MS
+    }
+
+    private fun mark(context: Context, key: String, nowMs: Long) {
+        prefs(context).edit().putLong(key, nowMs).putInt(KEY_MARK_BOOT, BootIdentity.getBootCount(context)).commit()
+    }
+
+    private fun marked(context: Context, key: String): Long {
+        val p = prefs(context)
+        return if (p.getInt(KEY_MARK_BOOT, -1) == BootIdentity.getBootCount(context)) p.getLong(key, 0L) else 0L
     }
 
     private fun chain(context: Context): Chain? {

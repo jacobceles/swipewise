@@ -238,9 +238,12 @@ stands in for its settle: an exact alarm every 60 s, at most ten, each taking on
 Stopped is at most 2 m/s, or no speed and within 50 m of the last fix. A probe whose chain
 changed while it waited for its fix does nothing; one without location permission ends it. The first stop runs the owed search like AR's
 settle (no foot cooldown). The chain ends when a search completes or ran since it started,
-AR reports driving (also checked after each fix), or after ten probes; it is scoped to the boot and account and cleared on
+AR reports driving (also checked after each fix), or after ten probes. No chain starts
+within 5 min of a probe's own search (city stop-and-go would re-centre a 150 m boundary at
+every red light), and the fallback alarm waits while a probe saw the drive in the last
+2 min, as it does for AR's IN_VEHICLE; it is scoped to the boot and account and cleared on
 sign-out. Each probe's fix also feeds departure, motion and diagnostics like any other. The
-cost: a probe at a long red light runs the search there.
+cost: a probe at a long red light runs the search there, at most once per 5 min.
 Partial empty results retain old fences and schedule recovery; complete empty results can
 register an empty merchant set **with a current boundary**, avoiding a stranded tripwire.
 
