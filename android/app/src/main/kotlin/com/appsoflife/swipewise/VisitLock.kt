@@ -512,6 +512,7 @@ object VisitLock {
         val observation = fix.observation()
         val kind = departure(visit, observation, SystemClock.elapsedRealtimeNanos()) ?: return
         write(context, visit.copy(departed = true, left = true, nextDoorCandidateId = null, candidateSampleNanos = 0L))
+        if (visit.confirmed) CooldownStore(context).departed(visit.merchantIds, System.currentTimeMillis())
         NotificationHelper.cancelDwell(context)
         ArrivalObserver.leftAlert(context, observation)
         visit.attemptToken?.let { ArrivalObserver.healed(context, it, kind == Departure.CAR_SPEED, observation) }

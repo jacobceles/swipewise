@@ -313,11 +313,37 @@ private fun JSONObject.nullableString(key: String): String? {
 /// (`category_notification_cooldown` is no longer used: its 30-min strip-mall
 /// suppression is [VisitLock]'s job now, and it silenced real second visits
 /// such as dinner, then dessert across the road.)
+/// When each store last alerted, and when a visit naming it last ended (`ended:<id>`). A store
+/// alerts again after [TTL_MS], or after [REALERT_MS] once its visit ended or another store
+/// alerted since (2026-12-21: a store revisited 2 h later stayed silent). A visit ended within
+/// [DRIVE_BY_MS] of the alert was a drive-by: its stores may alert again at once.
 class CooldownStore(private val context: Context) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun lastMerchantNotified(merchantId: String): Long? =
         if (prefs.contains(merchantId)) prefs.getLong(merchantId, 0L) else null
+
+    fun mayAlert(merchantId: String, nowMillis: Long): Boolean {
+        val alerted = lastMerchantNotified(merchantId) ?: return true
+        val since = nowMillis - alerted
+        if (since >= TTL_MS) return true
+        if (since < REALERT_MS) return false // a clock set back stays blocked, as before
+        if (prefs.getLong(ENDED + merchantId, Long.MIN_VALUE) >= alerted) return true
+        return prefs.all.any { (key, value) -> !key.startsWith(ENDED) && value is Long && value > alerted }
+    }
+
+    /// A visit naming [merchantIds] ended at [atMillis] (VisitLock.observeDeparture).
+    fun departed(merchantIds: List<String>, atMillis: Long) {
+        val edit = prefs.edit()
+        for (id in merchantIds) {
+            val alerted = lastMerchantNotified(id) ?: continue
+            when (atMillis - alerted) {
+                in 0 until DRIVE_BY_MS -> edit.remove(id).remove(ENDED + id)
+                in DRIVE_BY_MS until TTL_MS -> edit.putLong(ENDED + id, atMillis)
+            }
+        }
+        edit.apply()
+    }
 
     fun markNotified(option: MerchantOption, atMillis: Long) {
         val edit = prefs.edit()
@@ -333,8 +359,10 @@ class CooldownStore(private val context: Context) {
 
     companion object {
         private const val PREFS = "swipewise_cooldowns"
-        // DwellCheckReceiver's merchant cooldown.
+        private const val ENDED = "ended:"
         private const val TTL_MS = 6L * 60L * 60L * 1000L
+        private const val REALERT_MS = 30L * 60L * 1000L
+        private const val DRIVE_BY_MS = 3L * 60L * 1000L
 
         fun clear(context: Context) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()

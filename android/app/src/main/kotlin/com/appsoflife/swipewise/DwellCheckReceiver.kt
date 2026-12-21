@@ -714,8 +714,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 return
             }
         }
-        val lastMerchant = cooldown.lastMerchantNotified(primary.merchantId)
-        if (lastMerchant != null && now - lastMerchant < MERCHANT_COOLDOWN_MS) {
+        if (!cooldown.mayAlert(primary.merchantId, now)) {
             DwellAlarms.reject(context, attempt.geofenceId, attempt.token)
             done(context, attempt, meta, DwellOutcome.MERCHANT_COOLDOWN, fix, counted)
             return
@@ -771,7 +770,6 @@ class DwellCheckReceiver : BroadcastReceiver() {
         /// sample window: see TimingCouplingTest.
         internal fun confirmationSeconds(meta: MerchantMeta): Int =
             if (meta.dense) DENSE_CONFIRMATION_SECONDS else maxOf(meta.dwellSeconds, MIN_CONFIRMATION_SECONDS)
-        private const val MERCHANT_COOLDOWN_MS = 6L * 60L * 60L * 1000L
 
         /// Ends an attempt the policy did not verify. A missing or stale fix, and motion at a
         /// sparse store (2026-12-21: a store next door rejected for motion stayed spent), say

@@ -421,6 +421,11 @@ Geography/place type does not guarantee how the merchant ultimately codes a tran
 ## Notifications
 
 There is a six-hour per-merchant cooldown; boundary exits do **not** clear all cooldowns.
+From 1.0.48 (`CooldownStore`) a store may alert again 30 min after its alert once the visit
+that named it ended (see **Visit identity**) or another store alerted since: a revisit 2 h
+later stayed silent on 2026-12-21. A visit ended within 3 min of its alert was a drive-by and
+clears its stores' cooldowns at once. Accepted cost: two stores in one building that keep
+trading alerts can each alert every 30 min.
 The retired per-category cooldown table is unwritten. Visit identity handles overlapping
 fences and continuing stays.
 
