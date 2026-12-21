@@ -160,6 +160,80 @@ class DiagnosticsControllerTest {
         assertEquals(listOf("s30_60", "absent", "none", "absent"), stays)
     }
 
+    // Policy 12: an alert withdrawn by a car-speed departure is a red light or a drive-by.
+    @Test fun `a posted alert is healed when withdrawn at car speed, false when it ended otherwise or aged out`() {
+        val clock = FakeClaimClock()
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        fun alert(token: Long, posted: Boolean = true) {
+            controller.beginAttempt(token, start())
+            controller.finishAttempt(token, DiagnosticsReport.Outcome.VERIFIED,
+                if (posted) DiagnosticsReport.Notification.SUBMITTED else DiagnosticsReport.Notification.NOT_ATTEMPTED)
+        }
+        alert(1); controller.observeHealed(1, true)
+        alert(2); controller.observeHealed(2, false); controller.observeHealed(2, true) // the first ending counts
+        alert(3, posted = false); controller.observeHealed(3, true)
+        alert(4)
+        drain()
+        clock.advance(DiagnosticsReport.CarSpeedGap.WINDOW_MS + 1_000L)
+        controller.observeHealed(4, true) // too late: its window is over
+        alert(5) // window still open at the freeze
+        drain()
+        val attempts = frozenContent(requireNotNull(freeze())).getJSONArray("attempts")
+        val healed = (0 until attempts.length()).map { attempts.getJSONObject(it).opt("healed")?.toString() ?: "absent" }
+        assertEquals(listOf("true", "false", "absent", "false", "absent"), healed)
+    }
+
+    // Policy 12: how long the phone stayed in a store area that did not alert (a miss or a pass-by).
+    @Test fun `an unalerted attempt's stay is the first reliable exit of its own store area`() {
+        val clock = FakeClaimClock()
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        fun attempt(token: Long, posted: Boolean = false, finish: Boolean = true) {
+            controller.beginAttempt(token, start().copy(fenceKey = "k$token"))
+            if (finish) controller.finishAttempt(token, if (posted) DiagnosticsReport.Outcome.VERIFIED
+                else DiagnosticsReport.Outcome.REJECTED_MOTION,
+                if (posted) DiagnosticsReport.Notification.SUBMITTED else DiagnosticsReport.Notification.NOT_ATTEMPTED)
+        }
+        attempt(1)
+        attempt(2)
+        attempt(3, posted = true)
+        attempt(6, finish = false)
+        drain()
+        clock.advance(45_000L)
+        controller.observeUnalertedStay(setOf("k1", "k3", "k6"), clock.now - 5_000L) // 40 s after they started
+        controller.observeUnalertedStay(setOf("k1"), clock.now) // only the first counts
+        controller.fencesRemoved(setOf("k2")) // its store area was replaced: never resolved
+        controller.finishAttempt(6, DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.SUBMITTED)
+        drain()
+        // An alerted attempt keeps neither its store-area hash nor a stay seen while it was checking.
+        database.readableDatabase.rawQuery("SELECT fence_key, unalerted_stay FROM attempts WHERE token IN (3, 6)", null).use {
+            while (it.moveToNext()) assertTrue(it.isNull(0) && it.isNull(1))
+        }
+        attempt(4)
+        drain()
+        clock.advance(DiagnosticsReport.CarSpeedGap.WINDOW_MS + 1_000L)
+        attempt(5) // window still open at the freeze
+        drain()
+        val attempts = frozenContent(requireNotNull(freeze())).getJSONArray("attempts")
+        val stays = (0 until attempts.length()).map { attempts.getJSONObject(it).optString("unalertedStayBucket", "absent") }
+        // Tokens in insert order: 1, 2, 3, 6, 4, 5.
+        assertEquals(listOf("s30_60", "absent", "absent", "absent", "none", "absent"), stays)
+    }
+
+    @Test fun `removing every store area stops every open unalerted stay`() {
+        val clock = FakeClaimClock()
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        controller.beginAttempt(1, start().copy(fenceKey = "k1"))
+        controller.finishAttempt(1, DiagnosticsReport.Outcome.REJECTED_MOTION, DiagnosticsReport.Notification.NOT_ATTEMPTED)
+        controller.allFencesRemoved()
+        drain()
+        clock.advance(DiagnosticsReport.CarSpeedGap.WINDOW_MS + 1_000L)
+        val attempts = frozenContent(requireNotNull(freeze())).getJSONArray("attempts")
+        assertEquals("absent", attempts.getJSONObject(0).optString("unalertedStayBucket", "absent"))
+    }
+
     @Test fun `policy 10 bucket boundaries`() {
         assertEquals(DiagnosticsReport.FixSpeed.MPS1_2, DiagnosticsReport.FixSpeed.of(2f))
         assertEquals(DiagnosticsReport.FixSpeed.MPS2_5, DiagnosticsReport.FixSpeed.of(2.01f))

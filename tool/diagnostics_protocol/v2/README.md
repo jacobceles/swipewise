@@ -338,6 +338,42 @@ which stores are offered and `fenceRadiusBucket`. No field is added; the same
 privacy holds: coarse ranges only, never a coordinate, a distance, a store or a
 timestamp. So `disclosureVersion` stays 2.
 
+## Arrival policy 12 details and privacy
+
+Reports with `arrivalPolicyVersion` 12 (1.0.47) come from a build whose
+ordinary (not dense, not next-door) store areas check 10 s after entry, alert
+on a slow in-reach fix, and recheck a moving one 10 s later (a big store once
+more, 15 s after that). A fast exit from the store just alerted withdraws that
+alert. One stop-proof value and two attempt fields are added:
+
+| Field | Where | Values |
+|---|---|---|
+| `stopProof` | decision event | adds `slow_recheck` |
+| `unalertedStayBucket` | attempt | `s0_30`, `s30_60`, `m1_3`, `m3_10`, `m10_30`, `none` |
+| `healed` | attempt | `true`, `false` |
+
+- `stopProof` `slow_recheck`: a recheck verified the stop on one slow fix
+  (up to 3 m/s) without a second stationary sample.
+- `unalertedStayBucket`, only on an attempt whose `notification` is not
+  `submitted`: how long after the attempt started the phone was first seen
+  reliably outside the store area whose ENTER started it (a fresh, sharp fix
+  beyond its edge). Upper bounds inclusive. `none` when that did not happen
+  within 30 minutes; absent when the report was sent before the 30 minutes
+  were over, or when the store area was replaced or removed first.
+- `healed`, only on an attempt whose `notification` is `submitted`: `true`
+  when the alert was withdrawn because a fresh, sharp fix at car speed showed
+  the phone leaving after it was posted; `false` when the visit instead ended
+  more than 250 m away, or 30 minutes passed. Absent before either.
+
+`post_drive_recheck` stays valid: older phones and their queued attempts still
+send it; policy 12 never does. The same privacy holds: coarse ranges and a
+yes/no only, never a coordinate, a distance, a raw speed, a store or a
+timestamp. Until an unalerted stay is seen, the phone keeps a one-way hash of
+the store area's local id next to the pending attempt so it can tell that
+area's exit from others; the hash never leaves the phone and is cleared when
+the stay is set, the area is replaced or removed, on sign-out, and when
+diagnostics are turned off. So `disclosureVersion` stays 2.
+
 ## Daily health check and privacy
 
 Once a day, on a fixed schedule, the app sends a health check: whether the

@@ -13,8 +13,8 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
     File(context.noBackupFilesDir, "diagnostics-v1.db").absolutePath,
     null,
     // v1 (1.0.25–1.0.27), v2 (1.0.28), v3 (1.0.29–1.0.30), v4 (1.0.31–1.0.32), v5 (1.0.33), v6
-    // (1.0.34–1.0.43) and v7 (1.0.44) shipped; onUpgrade migrates them.
-    8,
+    // (1.0.34–1.0.43), v7 (1.0.44) and v8 (1.0.45–1.0.46) shipped; onUpgrade migrates them.
+    9,
     { throw SQLiteException("Diagnostics database corrupt") },
 ) {
     internal val appContext = context.applicationContext
@@ -125,6 +125,7 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
                 notification TEXT NOT NULL, incomplete INTEGER NOT NULL DEFAULT 0,
                 dropped_events INTEGER NOT NULL DEFAULT 0, finished INTEGER NOT NULL DEFAULT 0,
                 boot INTEGER, deadline_elapsed INTEGER, posted_at INTEGER, departure TEXT, stay TEXT,
+                healed INTEGER, fence_key TEXT, unalerted_stay TEXT,
                 UNIQUE(token, generation)
             )""",
         )
@@ -157,6 +158,10 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
      * DiagnosticsReport.CarSpeedGap); existing rows have neither.
      *
      * v7 → v8: adds attempts.stay (a posted alert's DiagnosticsReport.Stay).
+     *
+     * v8 → v9: adds attempts.healed (a posted alert withdrawn at car speed: 1, or not: 0),
+     * fence_key (a one-way hash of an unalerted attempt's store-area id, kept only until its
+     * stay is seen and never sent) and unalerted_stay (that stay's DiagnosticsReport.Stay).
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
@@ -211,6 +216,11 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
             db.execSQL("ALTER TABLE attempts ADD COLUMN departure TEXT")
         }
         if (oldVersion < 8) db.execSQL("ALTER TABLE attempts ADD COLUMN stay TEXT")
+        if (oldVersion < 9) {
+            db.execSQL("ALTER TABLE attempts ADD COLUMN healed INTEGER")
+            db.execSQL("ALTER TABLE attempts ADD COLUMN fence_key TEXT")
+            db.execSQL("ALTER TABLE attempts ADD COLUMN unalerted_stay TEXT")
+        }
     }
 
     companion object {

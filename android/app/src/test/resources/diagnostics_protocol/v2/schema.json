@@ -406,7 +406,8 @@
             "still_only",
             "two_sample",
             "post_drive_recheck",
-            "live_dwell"
+            "live_dwell",
+            "slow_recheck"
           ]
         },
         "candidateCount": {
@@ -620,6 +621,19 @@
             "m10_30",
             "none"
           ]
+        },
+        "unalertedStayBucket": {
+          "enum": [
+            "s0_30",
+            "s30_60",
+            "m1_3",
+            "m3_10",
+            "m10_30",
+            "none"
+          ]
+        },
+        "healed": {
+          "type": "boolean"
         },
         "effectiveDwellSeconds": {
           "type": "integer",

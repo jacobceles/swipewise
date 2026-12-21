@@ -60,11 +60,11 @@ void main() {
       dense: dense,
     );
     final sparse = payload(false);
-    expect(sparse.map((m) => m['dwell_seconds']), [15, 10]);
+    expect(sparse.map((m) => m['dwell_seconds']), [10, 10]);
     expect(sparse.every((m) => m['dense'] == false), isTrue);
     final dense = payload(true);
     // Dart passes the user's wait; native GeofencePlugin applies the dense minimum.
-    expect(dense.map((m) => m['dwell_seconds']), [15, 10]);
+    expect(dense.map((m) => m['dwell_seconds']), [10, 10]);
     expect(dense.every((m) => m['dense'] == true), isTrue);
     expect(payload(null).every((m) => !m.containsKey('dense')), isTrue);
   });
@@ -154,18 +154,19 @@ void main() {
     },
   );
 
-  // Play build 45: 30 s indoor waits put alerts 30-38 s after ENTER. 15 s is the
-  // measured middle ground; gas stays 10 s (dense waits are applied natively).
-  test('indoor kinds wait 15 s and gas 10 s', () {
+  // Policy 12 (owner, 2026-12-21): suburban alerts must land before the person
+  // pays, so every kind waits 10 s; a moving check rechecks 10 s later, natively.
+  // Dense waits are applied natively.
+  test('every kind waits 10 s', () {
     expect(SettingsRepository.defaultDwellSeconds, const {
-      'Dining': 15,
-      'Coffee': 15,
-      'Shopping': 15,
-      'Big-box': 15,
-      'Grocery': 15,
+      'Dining': 10,
+      'Coffee': 10,
+      'Shopping': 10,
+      'Big-box': 10,
+      'Grocery': 10,
       'Gas': 10,
     });
-    expect(GeofenceManager.fallbackDwellSeconds, 15);
+    expect(GeofenceManager.fallbackDwellSeconds, 10);
   });
 
   test('Big-box stores take the Big-box wait; unknown kinds fall back', () {

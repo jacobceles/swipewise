@@ -120,109 +120,89 @@ class ArrivalScenarioTest {
         assertEquals(AttemptPhase.RECHECK_ARMED, it.phase)
     }
 
-    // --- Motion: one decision point and a post-drive recheck ---
+    // --- Motion at ordinary stores (policy 12): a slow fix in reach is the stop ---
 
-    @Test fun `drive-in without a vehicle EXIT posts after a stationary recheck`() {
+    @Test fun `drive-in without a vehicle EXIT posts at the first check once stopped`() {
         activity(DetectedActivity.IN_VEHICLE, agoMs = 60_000)
         val attempt = enter(fix(speed = 6f))
         fire(attempt, fix(speed = 0f))
-        assertTrue(notifications.postedMetas.isEmpty())
-        fire(recheckOf(), fix(accuracy = 15f, northM = 10.0))
         assertFalse(notifications.postedMetas.single().approximate)
         assertNull(DwellAlarms.getAttempt(context, sparse))
     }
 
-    @Test fun `drive-in after a vehicle EXIT posts after a stationary recheck`() {
+    @Test fun `drive-in after a vehicle EXIT posts at the first check once stopped`() {
         activity(DetectedActivity.IN_VEHICLE, agoMs = 60_000)
         activity(DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_EXIT, agoMs = 5_000)
         val attempt = enter(fix(speed = 6f))
         fire(attempt, fix(speed = 0f))
-        assertTrue(notifications.postedMetas.isEmpty())
-        fire(recheckOf(), fix(accuracy = 15f, northM = 10.0))
         assertFalse(notifications.postedMetas.single().approximate)
     }
 
-    @Test fun `red light inside a sparse fence never alerts`() {
+    // Accepted cost (owner, 2026-12-21): stopped 10 s within reach of a store at a red light or in
+    // creeping traffic alerts; driving off at car speed withdraws it.
+    @Test fun `red light inside a sparse fence alerts, and driving off withdraws it`() {
         activity(DetectedActivity.IN_VEHICLE, agoMs = 60_000)
         val attempt = enter(fix(speed = 8f, northM = -40.0))
         fire(attempt, fix(speed = 0f, northM = -20.0))
+        assertEquals(1, notifications.postedMetas.size)
+        SystemClock.sleep(5_000L)
+        MerchantGeofenceReceiver().handleTransition(context, Geofence.GEOFENCE_TRANSITION_EXIT, listOf(sparse),
+            fix(speed = 12f, northM = 110.0))
+        assertTrue(VisitLock.read(context)!!.departed)
+    }
+
+    @Test fun `creeping traffic alerts at the first check like a red light`() {
+        activity(DetectedActivity.IN_VEHICLE, agoMs = 60_000)
+        val attempt = enter(fix(speed = 1.2f, northM = -40.0))
+        fire(attempt, fix(speed = 1.2f, northM = -20.0))
+        assertEquals(1, notifications.postedMetas.size)
+    }
+
+    @Test fun `traffic still moving at the recheck never alerts`() {
+        activity(DetectedActivity.IN_VEHICLE, agoMs = 60_000)
+        val attempt = enter(fix(speed = 8f, northM = -40.0))
+        fire(attempt, fix(speed = 5f, northM = -20.0))
         fire(recheckOf(), fix(speed = 9f, northM = 60.0))
         assertTrue(notifications.postedMetas.isEmpty())
         assertNull(DwellAlarms.getAttempt(context, sparse))
     }
 
-    @Test fun `creeping traffic never alerts`() {
+    @Test fun `a first check rolling below 2 m per s posts`() {
         activity(DetectedActivity.IN_VEHICLE, agoMs = 60_000)
-        val attempt = enter(fix(speed = 1.2f, northM = -40.0))
-        fire(attempt, fix(speed = 1.2f, northM = -20.0))
-        // Stopped at the recheck: only the creep before it (speed, 30 m moved) can reject.
-        fire(recheckOf(), fix(speed = 0f, northM = 10.0))
-        assertTrue(notifications.postedMetas.isEmpty())
-        assertNull(DwellAlarms.getAttempt(context, sparse))
-    }
-
-    @Test fun `vehicle drive-in whose first check was still rolling is rejected at the recheck`() {
-        activity(DetectedActivity.IN_VEHICLE, agoMs = 60_000)
-        val attempt = enter(fix(northM = -10.0)) // only the first check reports its 1.5 m/s
+        val attempt = enter(fix(northM = -10.0))
         fire(attempt, fix(speed = 1.5f))
-        val recheck = recheckOf()
-        assertEquals(0L, recheck.motionBoundaryNanos) // no real speed > 2 m/s was seen
-        fire(recheck, fix(northM = 5.0))
-        assertTrue(notifications.postedMetas.isEmpty())
-        assertNull(DwellAlarms.getAttempt(context, sparse))
+        assertEquals(1, notifications.postedMetas.size)
     }
 
-    @Test fun `post-drive recheck accepts a 40 m fix`() {
+    @Test fun `a slow motion recheck accepts a 40 m fix as precise`() {
         val attempt = enter(fix(speed = 6f))
-        fire(attempt, fix(speed = 0f))
-        // Same spot as a stationary first check: only the accuracy is under test.
-        fire(recheckOf(), fix(accuracy = 40f))
+        fire(attempt, fix(speed = 4f))
+        fire(recheckOf(), fix(accuracy = 40f, speed = 0.5f))
         assertFalse(notifications.postedMetas.single().approximate)
     }
 
-    @Test fun `post-drive recheck accepts up to 25 m from the first check`() {
-        val attempt = enter(fix(speed = 6f))
-        fire(attempt, fix(speed = 0f))
-        fire(recheckOf(), fix(northM = 23.0))
+    @Test fun `a slow motion recheck posts anywhere in reach, however far from the first check`() {
+        val attempt = enter(fix(speed = 6f, northM = -60.0))
+        fire(attempt, fix(speed = 4f, northM = -40.0))
+        fire(recheckOf(), fix(speed = 0.5f, northM = 60.0))
         assertFalse(notifications.postedMetas.single().approximate)
     }
 
-    @Test fun `post-drive recheck more than 25 m from the first check is rejected`() {
+    @Test fun `a recheck fix older than newer motion is rejected`() {
         val attempt = enter(fix(speed = 6f))
-        fire(attempt, fix(speed = 0f))
-        fire(recheckOf(), fix(northM = 27.0))
-        assertTrue(notifications.postedMetas.isEmpty())
-        assertNull(DwellAlarms.getAttempt(context, sparse))
-    }
-
-    @Test fun `post-drive recheck after newer motion is rejected`() {
-        val attempt = enter(fix(speed = 6f))
-        fire(attempt, fix(speed = 0f))
+        fire(attempt, fix(speed = 4f))
         val recheck = recheckOf()
-        SystemClock.sleep(10_000L)
+        waitFor(recheck)
         RecentMotionStore.observe(context, fix(speed = 5f).observation())
-        fire(recheck, fix(northM = 5.0))
+        fire(recheck, fix(northM = 5.0, ageMs = 2_000))
         assertTrue(notifications.postedMetas.isEmpty())
     }
 
-    // Field case (2026-12): a recheck owed to displacement alone (no reported speed) posted
-    // as a live dwell 104 m from the fence centre, with no proof of a stop.
-    @Test fun `recheck owed to displacement still needs a stop`() {
+    // Field case (2026-12): a recheck owed to displacement alone posted 104 m from the centre.
+    // Policy 12 drops displacement at ordinary stores: a fix without a speed is judged on its own.
+    @Test fun `displacement alone no longer holds back an ordinary store`() {
         val attempt = enter(fix(northM = -60.0))
-        fire(attempt, fix(northM = 20.0)) // 80 m in 15 s: displacement motion, no speed
-        val recheck = recheckOf()
-        assertTrue(recheck.motionRecheck)
-        assertEquals(0L, recheck.motionBoundaryNanos) // displacement never marks speed motion
-        // Still moving, 40 m from the first check, yet within the shop's reach (60 m).
-        fire(recheck, fix(northM = 60.0))
-        assertTrue(notifications.postedMetas.isEmpty())
-        assertNull(DwellAlarms.getAttempt(context, sparse))
-    }
-
-    @Test fun `recheck owed to displacement posts once stopped near the first check`() {
-        val attempt = enter(fix(northM = -60.0))
-        fire(attempt, fix(northM = 20.0))
-        fire(recheckOf(), fix(northM = 30.0, speed = 0f))
+        fire(attempt, fix(northM = 20.0)) // 80 m in 10 s, no reported speed
         assertFalse(notifications.postedMetas.single().approximate)
     }
 
@@ -528,9 +508,14 @@ class ArrivalScenarioTest {
         assertFalse(notifications.postedMetas.single().approximate)
     }
 
-    @Test fun `driving first check without a fix never rechecks`() {
+    // Policy 12: losing the sky after driving in is missing support, not motion: one recheck,
+    // and without support it still ends as refused for driving.
+    @Test fun `driving first check without a fix rechecks once, then refuses without support`() {
         activity(DetectedActivity.IN_VEHICLE, agoMs = 60_000)
         fire(enter(null), null)
+        val recheck = recheckOf()
+        assertEquals(10L, (recheck.scheduledDueElapsedNanos - SystemClock.elapsedRealtimeNanos() + second / 2) / second)
+        fire(recheck, null)
         assertNull(DwellAlarms.getAttempt(context, sparse))
         assertTrue(notifications.postedMetas.isEmpty())
     }
@@ -563,14 +548,14 @@ class ArrivalScenarioTest {
         fire(recheck, cached, null, keepTimes = true)
         assertEquals(listOf(120_000L, 120_000L), location.requestedMaxAges)
         assertNotNull("the cached pre-ENTER fix is refused: new samples are requested", location.lastUpdatesRequest)
-        assertTrue(notifications.postedMetas.isEmpty())
+        // At most approximate: still young (policy 12's 10 s steps), it may only support uncertain advice.
+        assertTrue(notifications.postedMetas.none { !it.approximate })
     }
 
     @Test fun `motion and quarantined rechecks ask for 15 s fixes`() {
-        fire(enter(fix(northM = -60.0)), fix()) // 60 m in 15 s: displacement motion, no reported speed
+        fire(enter(fix(northM = -60.0)), fix(speed = 4f)) // a moving first check
         val motion = recheckOf()
         assertTrue(motion.motionRecheck)
-        assertEquals(0L, RecentMotionStore.boundary(context, motion))
         fire(motion, fix())
         assertEquals(listOf(120_000L, 15_000L), location.requestedMaxAges)
 
@@ -582,6 +567,14 @@ class ArrivalScenarioTest {
         fire(attempt, null)
         fire(recheckOf(), null)
         assertEquals(listOf(15_000L, 15_000L), location.requestedMaxAges)
+    }
+
+    // Policy 12: an IN_VEHICLE reading alone no longer asks a calm recheck for a 15 s fix.
+    @Test fun `driving alone keeps a calm recheck's 120 s fix age`() {
+        activity(DetectedActivity.IN_VEHICLE, agoMs = 60_000)
+        fire(enter(null), fix(accuracy = 80f), null)
+        fire(recheckOf(), fix(accuracy = 15f, speed = 0f))
+        assertEquals(listOf(120_000L, 120_000L), location.requestedMaxAges)
     }
 
     // --- Mall visit lock ---

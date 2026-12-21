@@ -173,6 +173,46 @@ internal object ArrivalObserver {
         recorder(context).observeStay(System.currentTimeMillis() - (now - fix.elapsedRealtimeNanos) / NANOS_PER_MS)
     }
 
+    /** The alert of attempt [token] was withdrawn at car speed ([healed]) or its visit ended far away. */
+    fun healed(context: Context, token: Long, healed: Boolean) = guard {
+        if (!recorder(context).mayRecord()) return@guard
+        recorder(context).observeHealed(token, healed)
+    }
+
+    /**
+     * Any fix the app received (a fence's triggering location, a check's fix): when it is fresh,
+     * sharp and reliably outside registered store areas, it ends the stay of unalerted attempts
+     * started on them. The clock is read here, by the caller, so the queue cannot age the fix.
+     */
+    fun observeUnalertedStay(context: Context, fix: FixObservation?) = guard {
+        if (fix == null || !recorder(context).mayRecord()) return@guard
+        val now = SystemClock.elapsedRealtimeNanos()
+        val wall = System.currentTimeMillis()
+        if (!ArrivalPolicy.isFresh(fix, now)) return@guard
+        val keys = GeofenceMetadataStore(context).readAll().filter { m ->
+            m.lat != null && m.lng != null && m.radiusM != null &&
+                ArrivalPolicy.reliableExit(fix, FenceGeometry(m.lat, m.lng, m.radiusM), now)
+        }.map { fenceKey(it.geofenceId) }.toSet()
+        if (keys.isEmpty()) return@guard
+        recorder(context).observeUnalertedStay(keys, wall - (now - fix.elapsedRealtimeNanos) / NANOS_PER_MS)
+    }
+
+    /** Store areas replaced or removed: their unalerted stays can no longer be seen. */
+    fun fencesRemoved(context: Context, geofenceIds: Collection<String>) = guard {
+        if (geofenceIds.isEmpty() || !recorder(context).mayRecord()) return@guard
+        recorder(context).fencesRemoved(geofenceIds.map(::fenceKey).toSet())
+    }
+
+    fun allFencesRemoved(context: Context) = guard {
+        if (!recorder(context).mayRecord()) return@guard
+        recorder(context).allFencesRemoved()
+    }
+
+    /** One-way key of a store area's local id, so its exit can be matched; never leaves the phone. */
+    internal fun fenceKey(geofenceId: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(geofenceId.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
     /** Same validity rule as [displacement]: both fixes valid and this one newer. */
     internal fun storeApproach(context: Context, prior: FixObservation?, current: FixObservation): DiagnosticsReport.StoreApproach? {
         if (displacement(prior, current) == null) return null
@@ -242,6 +282,7 @@ internal object ArrivalObserver {
             deadlineElapsedMillis = (attempt.deadlineElapsedNanos + NANOS_PER_MS - 1) / NANOS_PER_MS + DEADLINE_GRACE_MS,
             contextSource = meta?.contextSource,
             fenceRadius = meta?.radiusM?.let { DiagnosticsReport.FenceRadius.of(it) },
+            fenceKey = fenceKey(attempt.geofenceId),
         )
         val controller = recorder(context)
         controller.beginAttempt(attempt.token, start)
@@ -291,7 +332,7 @@ internal object ArrivalObserver {
     /** A dwell-check decision; terminal unless the same attempt was re-armed for a recheck. */
     fun decided(context: Context, attempt: DwellAttempt, outcome: DwellOutcome, detail: Detail = Detail()) = guard {
         val stored = DwellAlarms.getAttemptRaw(context, attempt.geofenceId)
-        val live = stored?.token == attempt.token && stored.phase == AttemptPhase.RECHECK_ARMED
+        val live = stored?.token == attempt.token && stored.phase.isRecheckWaiting
         val notification = when (outcome) {
             DwellOutcome.POSTED, DwellOutcome.POSTED_APPROXIMATE -> DiagnosticsReport.Notification.SUBMITTED
             DwellOutcome.NOTIFICATIONS_OFF -> notification(context, false)

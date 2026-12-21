@@ -16,7 +16,29 @@ enum class AttemptPhase {
     FETCHING_INITIAL,
     RECHECK_ARMED,
     FETCHING_RECHECK,
-    COMPLETED,
+    /// A big store's second recheck (policy 12); never followed by a third.
+    RECHECK2_ARMED,
+    FETCHING_RECHECK2,
+    COMPLETED;
+
+    /// Waiting for its alarm.
+    val isWaiting: Boolean get() = this == ARMED || this == RECHECK_ARMED || this == RECHECK2_ARMED
+    val isFetching: Boolean get() = this == FETCHING_INITIAL || this == FETCHING_RECHECK || this == FETCHING_RECHECK2
+    val isRecheckWaiting: Boolean get() = this == RECHECK_ARMED || this == RECHECK2_ARMED
+    /// 0 for the first check, 1 and 2 for the rechecks; -1 when completed. Carried by the alarm.
+    val recheckIndex: Int get() = when (this) {
+        ARMED, FETCHING_INITIAL -> 0
+        RECHECK_ARMED, FETCHING_RECHECK -> 1
+        RECHECK2_ARMED, FETCHING_RECHECK2 -> 2
+        COMPLETED -> -1
+    }
+    /// The phase a delivered alarm moves a waiting attempt to.
+    val fetching: AttemptPhase get() = when (this) {
+        ARMED -> FETCHING_INITIAL
+        RECHECK_ARMED -> FETCHING_RECHECK
+        RECHECK2_ARMED -> FETCHING_RECHECK2
+        else -> this
+    }
 }
 
 data class DwellAttempt(
@@ -50,7 +72,7 @@ data class DwellAttempt(
     /// pending candidate is no longer this ref.
     val confirmationOf: CandidateRef? = null,
 ) {
-    val isRecheck: Boolean get() = phase == AttemptPhase.RECHECK_ARMED || phase == AttemptPhase.FETCHING_RECHECK
+    val isRecheck: Boolean get() = phase.recheckIndex >= 1
 
     fun toJson(): String = JSONObject().apply {
         put("token", token)
@@ -140,9 +162,13 @@ data class DwellAttempt(
 /// Armed on geofence ENTER (or next-door check), cancelled on EXIT; firing wakes
 /// [DwellCheckReceiver], which verifies the user is still at the fence before posting.
 object DwellAlarms {
-    const val MIN_RECHECK_SECONDS = 30
+    /// The deadline's recheck budget is never below this (the recheck floor before 1.0.47).
+    const val MIN_RECHECK_BUDGET_SECONDS = 30
+    private const val LATE_ALARM_SLACK_SECONDS = 120
     private const val ACTION_PREFIX = "com.appsoflife.swipewise.DWELL_CHECK:"
     private const val EXTRA_TOKEN = "token"
+    private const val EXTRA_RECHECK_INDEX = "recheck_index"
+    /// Alarms armed before 1.0.47 carry only this flag.
     private const val EXTRA_RECHECK = "recheck"
     private const val EXTRA_NEXT_DOOR = "next_door"
     private const val LEGACY_ARMED_PREFS = "swipewise_dwell_armed" // no longer written; removed by clearAll
@@ -157,16 +183,11 @@ object DwellAlarms {
         nowElapsedNanos: Long = SystemClock.elapsedRealtimeNanos(),
     ): Boolean {
         val attempt = getAttempt(context, geofenceId, nowElapsedNanos) ?: return false
-        return attempt.phase in setOf(
-            AttemptPhase.ARMED,
-            AttemptPhase.FETCHING_INITIAL,
-            AttemptPhase.RECHECK_ARMED,
-            AttemptPhase.FETCHING_RECHECK,
-        )
+        return attempt.phase.isWaiting || attempt.phase.isFetching
     }
 
     fun isAbandonedFetching(attempt: DwellAttempt): Boolean {
-        if (attempt.phase != AttemptPhase.FETCHING_INITIAL && attempt.phase != AttemptPhase.FETCHING_RECHECK) return false
+        if (!attempt.phase.isFetching) return false
         return attempt.fetchingPid != null && attempt.fetchingPid != Process.myPid()
     }
 
@@ -235,7 +256,7 @@ object DwellAlarms {
         nowElapsedNanos: Long = SystemClock.elapsedRealtimeNanos(),
     ): DwellAttempt? {
         val attempt = validateAttempt(context, geofenceId, token, nowElapsedNanos) ?: return null
-        val pid = if (newPhase == AttemptPhase.FETCHING_INITIAL || newPhase == AttemptPhase.FETCHING_RECHECK) {
+        val pid = if (newPhase.isFetching) {
             Process.myPid()
         } else {
             null
@@ -269,9 +290,8 @@ object DwellAlarms {
 
         val token = generateToken()
         val createdAt = nowElapsedNanos
-        val recheckBudget = maxOf(dwellSeconds, MIN_RECHECK_SECONDS)
-        val totalSeconds = dwellSeconds + recheckBudget + 120
-        val deadline = createdAt + totalSeconds * 1_000_000_000L
+        val meta = GeofenceMetadataStore(context).read(geofenceId)
+        val deadline = createdAt + deadlineSeconds(dwellSeconds, meta, nextDoor) * 1_000_000_000L
         val scheduledDue = nowElapsedNanos + dwellSeconds * 1_000_000_000L
 
         var initLat: Double? = null
@@ -292,7 +312,6 @@ object DwellAlarms {
             }
         }
 
-        val meta = GeofenceMetadataStore(context).read(geofenceId)
         val support = if (meta != null) ArrivalEvidence.support(context, meta, entry, nowElapsedNanos) else null
         val attempt = DwellAttempt(
             token = token,
@@ -324,21 +343,34 @@ object DwellAlarms {
         return attempt
     }
 
+    /// Seconds from arming to an attempt's deadline: the wait, every recheck it may still arm,
+    /// and 120 s of slack for late alarms. The recheck budget is never below the one before
+    /// 1.0.47 (the wait again, at least 30 s), so late-alarm phones keep all of their slack.
+    internal fun deadlineSeconds(dwellSeconds: Int, meta: MerchantMeta?, nextDoor: Boolean): Int =
+        dwellSeconds + maxOf(dwellSeconds, MIN_RECHECK_BUDGET_SECONDS,
+            DwellCheckReceiver.recheckBudgetSeconds(meta, nextDoor)) + LATE_ALARM_SLACK_SECONDS
+
+    /// Arms the first recheck from the first check, or, with [allowSecond], a big store's
+    /// second recheck from the first recheck. Never a third.
     fun armRecheck(
         context: Context,
         geofenceId: String,
-        dwellSeconds: Int,
+        recheckSeconds: Int,
         attempt: DwellAttempt,
         priorObservation: FixObservation?,
         nowElapsedNanos: Long = SystemClock.elapsedRealtimeNanos(),
         motionRecheck: Boolean = false,
+        allowSecond: Boolean = false,
     ): DwellAttempt? {
         val validated = validateAttempt(context, geofenceId, attempt.token, nowElapsedNanos) ?: return null
-        if (validated.phase != AttemptPhase.FETCHING_INITIAL) return null
+        val nextPhase = when {
+            validated.phase == AttemptPhase.FETCHING_INITIAL -> AttemptPhase.RECHECK_ARMED
+            validated.phase == AttemptPhase.FETCHING_RECHECK && allowSecond -> AttemptPhase.RECHECK2_ARMED
+            else -> return null
+        }
 
-        val recheckSeconds = maxOf(dwellSeconds, MIN_RECHECK_SECONDS)
         val updated = validated.copy(
-            phase = AttemptPhase.RECHECK_ARMED,
+            phase = nextPhase,
             scheduledDueElapsedNanos = nowElapsedNanos + recheckSeconds * 1_000_000_000L,
             initialLat = priorObservation?.lat ?: validated.initialLat,
             initialLng = priorObservation?.lng ?: validated.initialLng,
@@ -359,7 +391,7 @@ object DwellAlarms {
 
     private fun scheduleAlarm(context: Context, geofenceId: String, dwellSeconds: Int, attempt: DwellAttempt) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val pi = pendingIntent(context, geofenceId, attempt.token, attempt.isRecheck, attempt.isNextDoor)
+        val pi = pendingIntent(context, geofenceId, attempt.token, attempt.phase.recheckIndex, attempt.isNextDoor)
         val at = SystemClock.elapsedRealtime() + dwellSeconds * 1000L
 
         val exact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -371,7 +403,7 @@ object DwellAlarms {
         } else {
             true
         }
-        WalkinLog.w("dwell arm $geofenceId: delay_s=$dwellSeconds exact=$exact recheck=${attempt.isRecheck} next_door=${attempt.isNextDoor} token=${attempt.token}",
+        WalkinLog.w("dwell arm $geofenceId: delay_s=$dwellSeconds exact=$exact recheck=${attempt.phase.recheckIndex} next_door=${attempt.isNextDoor} token=${attempt.token}",
         )
         try {
             if (exact) {
@@ -425,7 +457,9 @@ object DwellAlarms {
 
     fun tokenFromIntent(intent: Intent): Long = intent.getLongExtra(EXTRA_TOKEN, 0L)
 
-    fun isRecheck(intent: Intent): Boolean = intent.getBooleanExtra(EXTRA_RECHECK, false)
+    fun recheckIndex(intent: Intent): Int =
+        if (intent.hasExtra(EXTRA_RECHECK_INDEX)) intent.getIntExtra(EXTRA_RECHECK_INDEX, -1)
+        else if (intent.getBooleanExtra(EXTRA_RECHECK, false)) 1 else 0
 
     private fun saveAttempt(context: Context, attempt: DwellAttempt) {
         prefsAttempts(context).edit().putString(attempt.geofenceId, attempt.toJson()).commit()
@@ -450,13 +484,13 @@ object DwellAlarms {
         context: Context,
         geofenceId: String,
         token: Long,
-        recheck: Boolean = false,
+        recheckIndex: Int = 0,
         nextDoor: Boolean = false,
     ): PendingIntent {
         val intent = Intent(context, DwellCheckReceiver::class.java).apply {
             action = ACTION_PREFIX + geofenceId
             putExtra(EXTRA_TOKEN, token)
-            putExtra(EXTRA_RECHECK, recheck)
+            putExtra(EXTRA_RECHECK_INDEX, recheckIndex)
             putExtra(EXTRA_NEXT_DOOR, nextDoor)
         }
         return PendingIntent.getBroadcast(

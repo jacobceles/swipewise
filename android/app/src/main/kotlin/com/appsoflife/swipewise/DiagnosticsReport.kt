@@ -47,7 +47,7 @@ internal object DiagnosticsReport {
     /** The rule that held an alert back for motion. */
     enum class MotionRejectReason { SPEED, DISPLACEMENT, AR_DRIVING, AR_WALKING, RECENT_MOTION, STABILITY_FAILED, POST_DRIVE_UNCONFIRMED }
     /** What proved the stop when the arrival policy verified it. */
-    enum class StopProof { STILL_ONLY, TWO_SAMPLE, POST_DRIVE_RECHECK, LIVE_DWELL }
+    enum class StopProof { STILL_ONLY, TWO_SAMPLE, POST_DRIVE_RECHECK, LIVE_DWELL, SLOW_RECHECK }
     enum class CandidateCount {
         ONE, TWO_TO_FOUR, FIVE_TO_EIGHT;
         companion object {
@@ -158,7 +158,7 @@ internal object DiagnosticsReport {
         S0_60, M1_3, M3_10, M10_30, NONE;
         companion object {
             /** Faster than running or everyday cycling: the phone is in a vehicle. */
-            const val CAR_SPEED_MPS = 8f
+            const val CAR_SPEED_MPS = ArrivalPolicy.CAR_SPEED_MPS
             const val WINDOW_MS = 30 * 60_000L
             fun of(gapMs: Long): CarSpeedGap = when {
                 gapMs < 0L || gapMs > WINDOW_MS -> NONE
@@ -414,11 +414,15 @@ internal object DiagnosticsReport {
         val fenceRadius: FenceRadius? = null,
         /** Posted alerts only: see [Stay]. */
         val stay: Stay? = null,
+        val unalertedStay: Stay? = null,
+        val healed: Boolean? = null,
     ) {
         init {
             require(uuid.matches(attemptId))
             require(departure == null || notification == Notification.SUBMITTED)
             require(stay == null || notification == Notification.SUBMITTED)
+            require(healed == null || notification == Notification.SUBMITTED)
+            require(unalertedStay == null || notification != Notification.SUBMITTED)
             require(startedOffsetSeconds in 0..MAX_OFFSET_SECONDS && startedOffsetSeconds % 60 == 0)
             require(effectiveDwellSeconds in 1..3600 && events.size <= 20)
             require(events.zipWithNext().all { (a, b) -> a.elapsedMs <= b.elapsedMs })
@@ -429,6 +433,8 @@ internal object DiagnosticsReport {
             .apply { departure?.let { put("departureBucket", it.wire()) } }
             .apply { fenceRadius?.let { put("fenceRadiusBucket", it.wire()) } }
             .apply { stay?.let { put("stayBucket", it.wire()) } }
+            .apply { unalertedStay?.let { put("unalertedStayBucket", it.wire()) } }
+            .apply { healed?.let { put("healed", it) } }
             .put("effectiveDwellSeconds", effectiveDwellSeconds).put("verificationMode", verificationMode.wire())
             .put("entryQuality", entryQuality.wire()).put("capabilities", capabilities.json())
             .put("outcome", outcome.wire()).put("notification", notification.wire())
@@ -564,6 +570,8 @@ internal object DiagnosticsReport {
             if (json.has("departureBucket")) enumValue(json.getString("departureBucket")) else null,
             if (json.has("fenceRadiusBucket")) enumValue(json.getString("fenceRadiusBucket")) else null,
             if (json.has("stayBucket")) enumValue(json.getString("stayBucket")) else null,
+            if (json.has("unalertedStayBucket")) enumValue(json.getString("unalertedStayBucket")) else null,
+            if (json.has("healed")) json.getBoolean("healed") else null,
         )
     }
 

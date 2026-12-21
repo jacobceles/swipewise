@@ -85,8 +85,9 @@ collected under the old version is discarded.
 
 - **Collected:** alert timing, coarse location-quality buckets, motion-derived outcomes
   (including, as rough time ranges, how long before a check the phone last moved at vehicle
-  speed and how soon after an alert it did, how long after an alert it stayed, and whether it
-  moved toward a store between two checks; never a raw speed or distance),
+  speed and how soon after an alert it did, how long after an alert it stayed, whether an alert
+  was withdrawn because the phone drove off, how long it stayed in a store area that did not
+  alert, and whether it moved toward a store between two checks; never a raw speed or distance),
   Android capability states (notifications, permissions, battery/background restrictions),
   app build, manufacturer category, Android version and optional fixed-choice feedback. Each
   visit in a report also carries how many whole minutes before the report was packaged it
@@ -183,7 +184,8 @@ searches if needed, ranks merchants and calls native `registerSet`.
   place types alone are not big-box. Resolution measures to the
   estimated footprint edge rather than blindly comparing pins. The cluster uses the shortest
   wait among its stores. Waits are fixed per kind (`SettingsRepository.defaultDwellSeconds`:
-  15 s, Gas 10 s; Department Stores/Wholesale take the Big-box entry); there is no user setting.
+  10 s for every kind from 1.0.47; Department Stores/Wholesale take the Big-box entry); there
+  is no user setting.
   An app update forces a full re-add, as a boot does: Play services may drop the fences on
   update, so an unchanged payload must not be skipped. Fences also pick up the current waits.
 - A boundary tripwire is the searched coverage, clamped to 150 m–10 km, centred on the fix
@@ -233,7 +235,7 @@ register an empty merchant set **with a current boundary**, avoiding a stranded 
 [`DwellAlarms.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/DwellAlarms.kt)
 and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
 
-1. ENTER arms the fence's dwell (15 s; 10 s for gas; at least 60 s when dense). Android
+1. ENTER arms the fence's dwell (10 s; at least 60 s when dense). Android
    detection/delivery may be later than the physical arrival. A repeated ENTER preserves the
    token/deadline, including while a location request is in flight. A fresh ENTER location
    may seed a baseline observation.
@@ -242,13 +244,17 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    the pending episode; an uncertain EXIT only quarantines it, so the check needs fresh
    evidence before posting. Tokens, phase, account epoch, metadata
    revision, boot count and in-flight process ownership guard late callbacks and retries.
-   Replayed initial intents cannot trigger a recheck early. An overdue episode is discarded.
+   Each alarm carries the index of the check it was armed for (first, recheck, second recheck),
+   so a replayed earlier alarm never runs a later check. An overdue episode is discarded. The
+   deadline covers every recheck the fence may arm plus 120 s for late alarms, and is never
+   shorter than before 1.0.47.
 3. Every check makes one location acquisition with an eight-second budget
    (`FreshLocationAcquisition`): a high-accuracy current-location request (2.5 s) that may
    return a cached fix up to the check's maximum age, then live high-accuracy updates (1 s,
    no cached age) for the rest of the budget. On sparse fences the first check, next-door
-   checks and rechecks with no motion or driving allow 120 s; dense checks, motion or driving
-   rechecks and checks after an uncertain EXIT allow 15 s. The first fix
+   checks and rechecks with no motion allow 120 s (an activity reading alone no longer
+   shortens it); dense checks, motion rechecks and checks after an uncertain EXIT allow 15 s.
+   The first fix
    within that age, at most 50 m accuracy and newer than the attempt's floor (sparse
    non-next-door checks, rechecks included: its ENTER receipt and any uncertain EXIT) ends the acquisition; the policy still
    judges it by its own time (see **Fix age** below). There is no second acquisition: a fix
@@ -257,16 +263,23 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    request; cancelling one consumer cannot cancel another, and the shared fix never counts as
    two timed samples. A consumer joining within the request's first eight seconds keeps its
    own full eight-second deadline.
-4. [`ArrivalPolicy.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/ArrivalPolicy.kt)
-   restores the practical MVP policy: a live dwell and usable in-fence fix need not also
-   prove STILL or a perfect pair of GPS samples. Known driving, speed above 2 m/s (on a stale
-   fix too, when it was sampled after ENTER) or displacement motion still defers once; that
-   recheck posts only once stopped near the first check, with no newer motion. A fresh walking
-   transition matters only in dense areas: it defers the first check, and the recheck rejects
-   only a walk that began at or after the first check's fix; a stable pair of samples after an
-   older walk still posts.
+4. [`ArrivalPolicy.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/ArrivalPolicy.kt),
+   ordinary (not dense, not next-door) stores, policy 12 "suburb fast" (owner, 2026-12-21):
+   the alert must be on the phone before the person pays. A fix in reach at most 2 m/s is the
+   stop: activity readings (IN_VEHICLE, WALKING), displacement between samples and the old
+   post-drive rule no longer veto it. Faster than 2 m/s, or a fix older than motion seen after
+   it, earns one recheck 10 s later, which accepts up to 3 m/s (a slow walk, a cart, a
+   drive-through queue) anywhere in reach. A big store (a footprint) may recheck once more,
+   15 s after that; nothing rechecks a third time. So a park-and-walk alert lands about 20 s
+   after ENTER, a big store's by 35 s. The accepted cost: stopped 10 s within reach of a store
+   (a red light, creeping traffic) alerts; driving off withdraws it (see **Visit identity**).
+   Next-door candidates keep the earlier rules: known driving, speed or displacement defers
+   once, and that recheck posts only once stopped near the first check with no newer motion.
+   A fresh walking transition matters only in dense areas: it defers the first check, and the
+   recheck rejects only a walk that began at or after the first check's fix; a stable pair of
+   samples after an older walk still posts.
 5. Missing, timed-out, stale or repeatedly coarse fixes can produce **uncertain fence advice**
-   when not known to be driving. This deliberately restores the old fallback rather than
+   when not known to be driving, or when slow support was sampled after the last movement. This deliberately restores the old fallback rather than
    silently dropping the arrival. The advice uses current registered options and says
    "You may be near…" / "Nearby card advice"; it does not use stale coordinates or establish
    a confirmed merchant identity. Permission failure, invalid/future fixes, missing geometry,
@@ -297,10 +310,10 @@ coordinates excepted).
 
 | Check | Fix accepted for a **precise** alert | Older fix |
 |---|---|---|
-| Sparse first check (one 8 s acquisition: a cached fix ≤ 120 s old within 2.5 s, else live high-accuracy updates) | Newer than the ENTER receipt (and any uncertain EXIT) and ≤ 120 s, evaluated as if fresh | A fix not newer than ENTER is never used for a precise alert, whatever its age. A coarse (> 50 m) fix, or no usable fix and no valid support, gets one recheck; with no usable fix but valid support, uncertain advice at once (none while driving or after motion) |
+| Sparse first check (one 8 s acquisition: a cached fix ≤ 120 s old within 2.5 s, else live high-accuracy updates) | Newer than the ENTER receipt (and any uncertain EXIT) and ≤ 120 s, evaluated as if fresh | A fix not newer than ENTER is never used for a precise alert, whatever its age. A coarse (> 50 m) fix, or no usable fix and no valid support, gets one recheck; with no usable fix but valid support, uncertain advice at once (unless driving or motion came after the support) |
 | Sparse next-door check | ≤ 120 s | No alert (a confirmation rechecks once) |
-| Sparse recheck, no motion or driving | Newer than the ENTER receipt and ≤ 120 s | Uncertain advice if eligible |
-| Sparse recheck after motion or while driving | ≤ 15 s and newer than the ENTER receipt | No uncertain advice |
+| Sparse recheck, no motion | Newer than the ENTER receipt and ≤ 120 s | Uncertain advice if eligible |
+| Sparse recheck after motion | ≤ 15 s and newer than the ENTER receipt | Uncertain advice only with support newer than the motion |
 | Any check after an uncertain EXIT | ≤ 15 s and newer than that EXIT | One more recheck, never uncertain advice |
 | Dense first check | ≤ 15 s | One fresh recheck, never uncertain advice |
 | Dense recheck | ≤ 15 s | No alert |
@@ -313,14 +326,19 @@ stationary ENTER fix can pair with the first check's fix; otherwise the recheck 
 the second sample. `TimingCouplingTest` pins these numbers.
 
 **Uncertain** ("location uncertain") advice is used only without a usable fix (none, timed
-out, stale as above, or coarse on the recheck). It is never used on dense fences, on
-next-door checks or while known to be driving, and it needs support: a fix at most 60 s
+out, stale as above, or coarse on the recheck). It is never used on dense fences or on
+next-door checks. Known driving, a motion recheck or recent motion refuse it only when the
+support is not newer than the last movement (the newest fresh fix faster than 2 m/s, or the
+attempt's own): parking, walking in and losing the sky keeps the alert (policy 12). It needs
+support: a fix at most 60 s
 old when an ENTER delivered it, or when a check's own acquisition saw it (even one sampled
 before ENTER, so a late ENTER can still be supported), accuracy ≤ 75 m, at most 2 m/s,
-compatible with the fence, and at most 120 s old when the advice is posted, with no motion
-since. A check's fix replaces support only when it is newer, and a newer precise fix outside
-the fence or moving still rejects first. A sparse first check that only lacks support
-rechecks once; a recheck that cannot refresh the support ends the attempt without an alert.
+compatible with the fence, and at most 120 s old when the advice is posted. A check's fix
+replaces support only when it is newer, and a newer precise fix outside the fence or moving
+still rejects first. A sparse first check that only lacks support (also when driving or
+motion is the stated refusal) rechecks once; a recheck that cannot refresh the support ends
+the attempt without an alert. Support newer than every movement clears the attempt's motion
+state before posting, as a verified fix does.
 A refusal for driving reports `rejected_motion` / `ar_driving`; one for a motion recheck
 or recent motion reports `rejected_motion` / `recent_motion`, with or without support.
 
@@ -335,7 +353,11 @@ One verified stay should produce one alert. Only a verified same-store observati
 its identity; uncertain suppressions cannot slide/reassign it. Time alone does not turn a
 continuing known stay into a new arrival. A fresh fix well outside 250 m plus accuracy
 (at most 100 m accuracy, 120 s old and newer than the anchor sample) confirms departure; raw
-fence EXIT may just be drift.
+fence EXIT may just be drift. From 1.0.47 a fix at car speed (at least 8 m/s, at most 25 m
+accuracy and 15 s old) sampled after the anchor sample, or after the post when the alert had
+none, also ends the visit and withdraws its alert: the red light or quick stop it was is over,
+and the next store on the road is a new visit. Every fix the app receives is checked: fence
+ENTER and EXIT locations, and every check's fix, used or not.
 
 A store that is neither an anchor store nor the same brand (independent businesses count
 even with identical card advice) needs two independently timed, stable samples, not two
@@ -367,7 +389,7 @@ NextDoorPending ──independent 2nd sample──▶ alert posts ──▶ Visi
 NextDoorPending ──rejected──▶ Visiting (candidate spent) ──reliable EXIT + newer re-entry──▶ unspent
 NextDoorPending ──anchor seen again──▶ Visiting (window slides)
 Visiting(spentOnly) : own lock lapsed, spent candidates hold it to window + linger
-any ──fresh fix > 250 m + accuracy──▶ None (departed);  any ──expiry──▶ None
+any ──fresh fix > 250 m + accuracy, or at car speed after the anchor──▶ None (departed);  any ──expiry──▶ None
 boot / account change: candidate, spent and anchor-sample state are dropped on read
 ```
 

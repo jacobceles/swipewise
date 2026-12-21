@@ -454,6 +454,8 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         del mutant["event"]["properties"]["runnerUpGapBucket"]
         for field in ("fenceRadiusBucket", "stayBucket"):
             del mutant["attempt"]["properties"][field]
+        for field in ("unalertedStayBucket", "healed"):  # arrival policy 12
+            del mutant["attempt"]["properties"][field]
         for bucket in ("m0_10", "m10_25"):
             mutant["event"]["properties"]["fixAccuracyBucket"]["enum"].remove(bucket)
         mutant["reportRequest"]["properties"]["schemaVersion"] = {"const": 1}
@@ -543,6 +545,31 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         value["content"]["attempts"][0]["events"][0]["fixAccuracyBucket"] = "over999"
         with self.assertRaises(ValueError):
             self.body(value)
+
+    def test_arrival_policy_12_details(self):
+        # 1.0.47 adds a stop proof and two optional attempt fields; nothing else is accepted.
+        value = load("valid-report.json", PROTOCOL_V2)
+        value["content"]["arrivalPolicyVersion"] = 12
+        attempt = value["content"]["attempts"][0]
+        event = attempt["events"][-1]
+        defs = SCHEMA_V2["$defs"]
+        event["stopProof"] = "slow_recheck"
+        self.body(value)
+        for bucket in ("s0_30", "s30_60", "m1_3", "m3_10", "m10_30", "none"):
+            attempt["unalertedStayBucket"] = bucket
+            self.body(value)
+        for healed in (True, False):
+            attempt["healed"] = healed
+            self.body(value)
+        for field in ("unalertedStayBucket", "healed"):
+            self.assertNotIn(field, defs["attempt"]["required"])
+        for target, field, bad in ((attempt, "unalertedStayBucket", "over30m"), (attempt, "healed", "yes"),
+                                   (event, "stopProof", "slow")):
+            good = target[field]
+            target[field] = bad
+            with self.assertRaises(ValueError):
+                self.body(value)
+            target[field] = good
 
     def test_arrival_policy_11_candidate_count(self):
         # 1.0.46 lists up to eight stores; one and two_to_four stay valid, nothing past eight is.

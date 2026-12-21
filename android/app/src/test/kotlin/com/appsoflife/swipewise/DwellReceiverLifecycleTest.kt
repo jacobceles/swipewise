@@ -714,7 +714,8 @@ class DwellReceiverLifecycleTest {
         val attempt = DwellAlarms.arm(context, testGid, 60)!!
         DwellAlarms.updatePhase(context, testGid, attempt.token, AttemptPhase.RECHECK_ARMED)
         SystemClock.sleep(60_000L)
-        fakeLocationProvider.nextFix = mockLocation(speedMps = 2.5f)
+        // Faster than a recheck's 3 m/s (policy 12).
+        fakeLocationProvider.nextFix = mockLocation(speedMps = 3.5f)
 
         val receiver = DwellCheckReceiver()
         receiver.receive(context, dwellIntent(attempt.token, recheck = true), fakeLocationProvider)
@@ -1242,14 +1243,29 @@ class DwellReceiverLifecycleTest {
     }
 
     @Test
-    fun `known driving blocks uncertain advice even with ENTER support`() {
+    fun `known driving blocks uncertain advice when ENTER support predates the last movement`() {
+        ActivityState.set(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+            SystemClock.elapsedRealtimeNanos() - 10_000_000_000L, System.currentTimeMillis())
+        val attempt = DwellAlarms.arm(context, testGid, 60, triggeringLocation = mockLocation())!!
+        SystemClock.sleep(30_000L)
+        RecentMotionStore.observe(context, mockLocation(speedMps = 6f).observation()) // moved on after ENTER
+        SystemClock.sleep(30_000L)
+        fakeLocationProvider.nextFix = null
+        DwellCheckReceiver().receive(context, dwellIntent(attempt.token), fakeLocationProvider)
+        assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
+    }
+
+    // Policy 12: ENTER support newer than every movement outranks an IN_VEHICLE reading at an
+    // ordinary store (parked, walked in, lost the sky).
+    @Test
+    fun `ENTER support newer than the last movement allows uncertain advice while IN_VEHICLE`() {
         ActivityState.set(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
             SystemClock.elapsedRealtimeNanos() - 10_000_000_000L, System.currentTimeMillis())
         val attempt = DwellAlarms.arm(context, testGid, 60, triggeringLocation = mockLocation())!!
         SystemClock.sleep(60_000L)
         fakeLocationProvider.nextFix = null
         DwellCheckReceiver().receive(context, dwellIntent(attempt.token), fakeLocationProvider)
-        assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
+        assertTrue(fakeNotificationPoster.postedMetas.single().approximate)
     }
 
     @Test
@@ -1292,9 +1308,9 @@ class DwellReceiverLifecycleTest {
         assertEquals(AttemptPhase.RECHECK_ARMED, recheckAttempt!!.phase)
         val nowNanos = SystemClock.elapsedRealtimeNanos()
         val recheckDelaySeconds = TimeUnit.NANOSECONDS.toSeconds(recheckAttempt.scheduledDueElapsedNanos - nowNanos)
-        assertEquals(DwellAlarms.MIN_RECHECK_SECONDS.toLong(), recheckDelaySeconds)
+        assertEquals(DwellCheckReceiver.SPARSE_RECHECK_SECONDS.toLong(), recheckDelaySeconds)
 
-        SystemClock.sleep(DwellAlarms.MIN_RECHECK_SECONDS * 1000L)
+        SystemClock.sleep(DwellCheckReceiver.SPARSE_RECHECK_SECONDS * 1000L)
         fakeLocationProvider.nextFix = mockLocation()
         receiver.receive(context, dwellIntent(recheckAttempt.token, recheck = true), fakeLocationProvider)
 

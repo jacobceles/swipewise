@@ -62,6 +62,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
         val observation = triggeringLocation?.observation()
         RecentMotionStore.observe(context, observation, now)
         ArrivalObserver.sawFix(context, observation)
+        ArrivalObserver.observeUnalertedStay(context, observation)
         WalkinLog.w("fence ${if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) "ENTER" else "EXIT"} " +
                 triggeredGeofenceIds.joinToString(",") { id ->
                     id + if (store.read(id) == null) "(no_meta)" else ""
@@ -72,6 +73,9 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
 
         when (transition) {
             Geofence.GEOFENCE_TRANSITION_ENTER -> {
+                // Crossing into the next store area at car speed ends the last visit first, so
+                // this store is not held as the same visit.
+                VisitLock.observeDeparture(context, triggeringLocation)
                 VisitLock.clearLeft(context, triggeredGeofenceIds)
                 for (gid in triggeredGeofenceIds) {
                     val meta = store.read(gid)

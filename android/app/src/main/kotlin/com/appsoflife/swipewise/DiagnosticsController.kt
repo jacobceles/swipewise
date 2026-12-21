@@ -454,6 +454,8 @@ internal class DiagnosticsController internal constructor(
         val deadlineElapsedMillis: Long? = null,
         val contextSource: ContextSource? = null,
         val fenceRadius: DiagnosticsReport.FenceRadius? = null,
+        /// One-way hash of the store area's id; matches its exit to this attempt, never sent.
+        val fenceKey: String? = null,
     ) {
         init {
             require(effectiveDwellSeconds in 1..3600)
@@ -586,6 +588,7 @@ internal class DiagnosticsController internal constructor(
             db.insertWithOnConflict("attempts", null, ContentValues().apply {
                 put("token", token); put("generation", generation); put("captured_at", now)
                 put("summary", summary); put("outcome", "incomplete"); put("notification", "unknown")
+                start.fenceKey?.let { put("fence_key", it) }
                 put("boot", clock.boot())
                 // Four hours exceeds the current maximum operational dwell/recheck
                 // lifetime. Main can provide the exact operational deadline plus grace.
@@ -632,8 +635,12 @@ internal class DiagnosticsController internal constructor(
                 put("outcome", outcome.name.lowercase(java.util.Locale.ROOT))
                 put("notification", notification.name.lowercase(java.util.Locale.ROOT))
                 put("finished", 1)
-                // A posted alert's departure is watched for CarSpeedGap.WINDOW_MS.
-                if (notification == DiagnosticsReport.Notification.SUBMITTED) put("posted_at", clock.wall())
+                // A posted alert's departure is watched for CarSpeedGap.WINDOW_MS; its unalerted
+                // stay, even one seen while it was still checking, is not.
+                if (notification == DiagnosticsReport.Notification.SUBMITTED) {
+                    put("posted_at", clock.wall())
+                    putNull("fence_key"); putNull("unalerted_stay")
+                }
             }, "token=? AND generation=? AND finished=0", arrayOf(token.toString(), generation.toString()))
         }
     }
@@ -681,6 +688,54 @@ internal class DiagnosticsController internal constructor(
                 }
             }
         }
+    }
+
+    /**
+     * The alert posted by attempt [token] was withdrawn by a car-speed departure ([healed]), or
+     * its visit ended more than 250 m away (not). The first ending counts, within
+     * [DiagnosticsReport.CarSpeedGap.WINDOW_MS] of the post; queued after the attempt's finish.
+     */
+    fun observeHealed(token: Long, healed: Boolean) {
+        enqueueObservation(DropKind.EVENT) { db, generation ->
+            db.execSQL("UPDATE attempts SET healed=? WHERE token=? AND generation=? AND posted_at IS NOT NULL " +
+                "AND healed IS NULL AND posted_at>=?", arrayOf<Any>(if (healed) 1 else 0, token, generation,
+                clock.wall() - DiagnosticsReport.CarSpeedGap.WINDOW_MS))
+        }
+    }
+
+    /**
+     * A fresh, sharp fix sampled at [sampleWallMs] was reliably outside the store areas whose
+     * hashed ids are [fenceKeys]: sets the stay of unalerted attempts started on them before it,
+     * and forgets their keys. Only a bucket of the gap is kept.
+     */
+    fun observeUnalertedStay(fenceKeys: Set<String>, sampleWallMs: Long) {
+        if (fenceKeys.isEmpty()) return
+        enqueueObservation(DropKind.EVENT) { db, generation ->
+            db.rawQuery(
+                "SELECT id, captured_at FROM attempts WHERE generation=? AND posted_at IS NULL AND unalerted_stay IS NULL " +
+                    "AND fence_key IN (${fenceKeys.joinToString(",") { "?" }}) AND captured_at<=? AND captured_at>=?",
+                arrayOf(generation.toString(), *fenceKeys.toTypedArray(), sampleWallMs.toString(),
+                    (sampleWallMs - DiagnosticsReport.CarSpeedGap.WINDOW_MS).toString()),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    db.execSQL("UPDATE attempts SET unalerted_stay=?, fence_key=NULL WHERE id=?", arrayOf<Any>(
+                        DiagnosticsReport.Stay.of(sampleWallMs - c.getLong(1)).name.lowercase(java.util.Locale.ROOT), c.getLong(0)))
+                }
+            }
+        }
+    }
+
+    /** Store areas replaced or removed: their open unalerted stays can no longer be seen. */
+    fun fencesRemoved(fenceKeys: Set<String>) {
+        if (fenceKeys.isEmpty()) return
+        enqueueObservation(DropKind.EVENT) { db, _ ->
+            db.execSQL("UPDATE attempts SET fence_key=NULL WHERE fence_key IN (${fenceKeys.joinToString(",") { "?" }})",
+                fenceKeys.toTypedArray())
+        }
+    }
+
+    fun allFencesRemoved() {
+        enqueueObservation(DropKind.EVENT) { db, _ -> db.execSQL("UPDATE attempts SET fence_key=NULL") }
     }
 
     data class ReportHeader(
@@ -763,7 +818,8 @@ internal class DiagnosticsController internal constructor(
         // label's report, so the label can link to it.
         val labelled = AlertFeedback.labelledTokens(database.appContext)
         db.rawQuery(
-            "SELECT id, captured_at, summary, outcome, notification, incomplete, dropped_events, posted_at, departure, token, stay " +
+            "SELECT id, captured_at, summary, outcome, notification, incomplete, dropped_events, posted_at, departure, token, stay, " +
+                "healed, fence_key, unalerted_stay " +
                 "$SENDABLE_ATTEMPTS ORDER BY id LIMIT ${DiagnosticsReport.MAX_ATTEMPTS}",
             sendableArgs(auth.generation, now),
         ).use { c ->
@@ -779,6 +835,12 @@ internal class DiagnosticsController internal constructor(
                     val over = now - c.getLong(7) > DiagnosticsReport.CarSpeedGap.WINDOW_MS
                     (c.getString(8) ?: "none".takeIf { over })?.let { stored.put("departureBucket", it) }
                     (c.getString(10) ?: "none".takeIf { over })?.let { stored.put("stayBucket", it) }
+                    (if (c.isNull(11)) false.takeIf { over } else c.getInt(11) != 0)?.let { stored.put("healed", it) }
+                } else if (c.getString(4) != "submitted") {
+                    // An unalerted attempt's stay: as seen, "none" once its window is over with its
+                    // store area still watched, absent otherwise.
+                    val over = now - c.getLong(1) > DiagnosticsReport.CarSpeedGap.WINDOW_MS
+                    (c.getString(13) ?: "none".takeIf { over && !c.isNull(12) })?.let { stored.put("unalertedStayBucket", it) }
                 }
                 val attempt = DiagnosticsReport.attemptFromStored(
                     stored, UUID.randomUUID().toString(), DiagnosticsReport.startedOffsetSeconds(now, c.getLong(1)),

@@ -142,6 +142,33 @@ class VisitStateMachineTest {
         assertNull(VisitLock.departed(visit, outside.copy(elapsedRealtimeNanos = s0), s0 + 1)) // not newer than anchor
     }
 
+    @Test fun `a fresh sharp car-speed fix after the anchor departs, even near the store`() {
+        val visit = anchor()
+        val now = s0 + 20_000_000_000L
+        val fast = obs(now, dLat = 0.001).copy(speedMps = 12f) // ~110 m away
+        assertEquals(VisitLock.Departure.CAR_SPEED, VisitLock.departure(visit, fast, now))
+        assertTrue(VisitLock.departed(visit, fast, now)!!.departed)
+        assertEquals(VisitLock.Departure.CAR_SPEED, VisitLock.departure(visit, fast.copy(speedMps = ArrivalPolicy.CAR_SPEED_MPS), now))
+        assertNull(VisitLock.departure(visit, fast.copy(speedMps = 7.9f), now)) // below car speed
+        assertNull(VisitLock.departure(visit, fast.copy(accuracyM = 26f), now)) // blurry
+        assertNull(VisitLock.departure(visit, fast, now + ArrivalPolicy.MAX_FIX_AGE_NANOS + 1)) // old
+        assertNull(VisitLock.departure(visit, fast.copy(elapsedRealtimeNanos = s0), s0 + 1)) // not after the anchor
+        assertNull(VisitLock.departure(visit.copy(departed = true), fast, now)) // already over
+    }
+
+    @Test fun `far wins over car speed, and an approximate visit's floor is its post`() {
+        val now = s0 + 20_000_000_000L
+        val farAndFast = obs(now, dLat = 0.01).copy(speedMps = 12f)
+        assertEquals(VisitLock.Departure.FAR, VisitLock.departure(anchor(), farAndFast, now))
+        val approximate = VisitLock.anchored(lat, lng, t0, "m_a", listOf(store("a")), null,
+            postedElapsedNanos = now - 5_000_000_000L, attemptToken = 7L)
+        val fast = obs(now, dLat = 0.001).copy(speedMps = 12f)
+        assertEquals(VisitLock.Departure.CAR_SPEED, VisitLock.departure(approximate, fast, now))
+        assertNull(VisitLock.departure(approximate, fast.copy(elapsedRealtimeNanos = now - 6_000_000_000L), now))
+        // No floor at all (an alert posted before this rule existed): never a car-speed departure.
+        assertNull(VisitLock.departure(approximate.copy(postedElapsedNanos = 0L), fast, now))
+    }
+
     // --- decide: one test per rule ---
 
     @Test fun `no visit, or far away, is a new visit`() {

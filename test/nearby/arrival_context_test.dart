@@ -137,7 +137,7 @@ void main() {
       expect(search.calls, 0);
       expect(zones.single['dense'], isTrue);
       // The user's wait; the dense minimum is applied natively.
-      expect(zones.single['dwell_seconds'], 15);
+      expect(zones.single['dwell_seconds'], 10);
     },
   );
 
@@ -172,7 +172,7 @@ void main() {
       expect(calls, inInclusiveRange(2, 9));
       final outlier = zones.singleWhere((z) => z['geofence_id'] == 'm_outlier');
       expect(outlier.containsKey('dense'), isFalse);
-      expect(outlier['dwell_seconds'], 15);
+      expect(outlier['dwell_seconds'], 10);
       expect(
         zones.firstWhere((z) => z['geofence_id'] == 'm_near-0')['dense'],
         isTrue,
@@ -224,7 +224,7 @@ void main() {
     );
     await register(_Offline());
     expect(zones.single['dense'], isFalse);
-    expect(zones.single['dwell_seconds'], 15);
+    expect(zones.single['dwell_seconds'], 10);
   });
 
   test(
@@ -245,7 +245,7 @@ void main() {
       );
       await register(_Offline());
       expect(zones.single['dense'], isFalse);
-      expect(zones.single['dwell_seconds'], 15);
+      expect(zones.single['dwell_seconds'], 10);
     },
   );
 
@@ -290,7 +290,7 @@ void main() {
       );
       await register(_Offline());
       expect(zones.single.containsKey('dense'), isFalse);
-      expect(zones.single['dwell_seconds'], 15);
+      expect(zones.single['dwell_seconds'], 10);
     },
   );
 

@@ -480,6 +480,53 @@ class ArrivalObserverTest {
         assertEquals("s0_30", stay())
     }
 
+    private fun column(name: String): String? = DiagnosticsDatabase(context).use { db ->
+        db.readableDatabase.rawQuery("SELECT $name FROM attempts", null).use {
+            it.moveToFirst(); if (it.isNull(0)) null else it.getString(0)
+        }
+    }
+
+    // Policy 12: how long the phone stayed in a store area that did not alert.
+    @Test fun `an unalerted attempt's stay ends at a reliable exit of its own store area only`() {
+        MerchantGeofenceReceiver().handleTransition(context,
+            com.google.android.gms.location.Geofence.GEOFENCE_TRANSITION_ENTER, listOf("obs"), fix().apply { speed = 6f })
+        assertNotNull(column("fence_key"))
+        SystemClock.sleep(20_000L)
+        ArrivalObserver.observeUnalertedStay(context, fix().observation()) // still inside
+        ArrivalObserver.observeUnalertedStay(context, fix(ageMillis = 16_000).apply { latitude = 40.0015 }.observation()) // stale
+        ArrivalObserver.observeUnalertedStay(context, fix(accuracy = 80f).apply { latitude = 40.0015 }.observation()) // blurry
+        assertNull(column("unalerted_stay"))
+        MerchantGeofenceReceiver().handleTransition(context,
+            com.google.android.gms.location.Geofence.GEOFENCE_TRANSITION_EXIT, listOf("obs"), fix().apply { latitude = 40.0015 })
+        assertEquals("s0_30", column("unalerted_stay"))
+        assertNull("the key is forgotten once the stay is known", column("fence_key"))
+    }
+
+    @Test fun `removing or replacing an unalerted attempt's store area forgets its key`() {
+        MerchantGeofenceReceiver().handleTransition(context,
+            com.google.android.gms.location.Geofence.GEOFENCE_TRANSITION_ENTER, listOf("obs"), fix().apply { speed = 6f })
+        assertNotNull(column("fence_key"))
+        val store = GeofenceMetadataStore(context)
+        val meta = store.read("obs")!!
+        store.write(meta.copy(radiusM = meta.radiusM!! + 50f))
+        assertNull(column("fence_key"))
+    }
+
+    // Policy 12: an alert withdrawn by a car-speed departure is marked healed; one ended far away is not.
+    @Test fun `a car-speed departure marks the alert healed, a far one does not`() {
+        arriveAndCheck()
+        SystemClock.sleep(5_000L)
+        VisitLock.observeDeparture(context, fix().apply { latitude = 40.001; speed = 12f }) // ~110 m, car speed
+        assertEquals("1", column("healed"))
+        DwellAlarms.clearAll(context)
+        DiagnosticsDatabase(context).use { it.writableDatabase.execSQL("DELETE FROM attempts") }
+        resetArrivalPersistence(context)
+        arriveAndCheck()
+        SystemClock.sleep(5_000L)
+        VisitLock.observeDeparture(context, fix().apply { latitude = 40.004; speed = 12f }) // ~445 m: far wins
+        assertEquals("0", column("healed"))
+    }
+
     @Test fun `turning diagnostics off forgets the last car speed`() {
         ArrivalObserver.sawFix(context, fix().apply { speed = 12f }.observation())
         val now = SystemClock.elapsedRealtimeNanos()
@@ -545,12 +592,22 @@ class ArrivalObserverTest {
         location.settle()
     }
 
+    /** Policy 12: the first check lacking support takes its recheck; only then is motion the reason. */
+    private fun recheckWithoutFix() {
+        val attempt = DwellAlarms.getAttempt(context, "obs")!!
+        assertEquals("missing support earns the recheck", AttemptPhase.RECHECK_ARMED, attempt.phase)
+        SystemClock.sleep(DwellCheckReceiver.SPARSE_RECHECK_SECONDS * 1_000L)
+        location.nextFix = null
+        receive(attempt.token, recheck = true)
+    }
+
     @Test fun `recent motion refuses advice as motion even without support`() {
         RecentMotionStore.observe(context, fix().apply { speed = 5f }.observation())
         SystemClock.sleep(10_000L)
         arriveWithoutFix()
+        recheckWithoutFix()
         assertTrue(notifications.postedMetas.isEmpty())
-        assertNull("motion is not a missing measurement: no recheck", DwellAlarms.getAttempt(context, "obs"))
+        assertNull(DwellAlarms.getAttempt(context, "obs"))
         val decision = decisions().single()
         assertEquals("rejected_motion", decision.getString("outcome"))
         assertEquals("recent_motion", decision.getString("motionRejectReason"))
@@ -560,6 +617,7 @@ class ArrivalObserverTest {
         ActivityState.set(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
             SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
         arriveWithoutFix()
+        recheckWithoutFix()
         assertTrue(notifications.postedMetas.isEmpty())
         assertNull(DwellAlarms.getAttempt(context, "obs"))
         val decision = decisions().single()
@@ -638,6 +696,7 @@ class ArrivalObserverTest {
             RecentMotionStore.observe(context, fix().apply { speed = 5f }.observation())
             SystemClock.sleep(10_000L)
             arriveWithoutFix()
+            recheckWithoutFix()
             val lines = java.io.File(context.noBackupFilesDir, "walkin-debug.log").readText()
             assertTrue(lines, lines.contains("acq obs "))
             assertTrue(lines, lines.contains("fallback refused obs reason=RecentMotion"))

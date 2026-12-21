@@ -66,6 +66,12 @@ object ArrivalPolicy {
     const val FUTURE_SLACK_NANOS = 1_000L * 1_000_000L // 1 second
     const val SLACK_M = 50.0f
     const val MOVING_SPEED_MPS = 2.0f // Restore the working baseline's brisk-walk cutoff.
+    /// A recheck at an ordinary store accepts a slow shuffle, a cart or a drive-through
+    /// queue up to this speed (policy 12).
+    const val SLOW_RECHECK_MPS = 3.0f
+    /// Car speed: faster than running or everyday cycling. A sharp fresh fix this fast after
+    /// an alert ends its visit; diagnostics bucket gaps against the same line.
+    const val CAR_SPEED_MPS = 8f
     const val STATIONARY_SPEED_CEILING_MPS = 0.5f
     const val MAX_STABLE_DISPLACEMENT_M = 20.0
     const val MAX_STABLE_IMPLIED_SPEED_MPS = 0.67f // 20 m over the 30 s dense recheck
@@ -144,6 +150,8 @@ object ArrivalPolicy {
         motionRecheck: Boolean = false,
         /// Sample time of the ENTER fix (its receipt when there was none).
         entryFixNanos: Long = entryReceiptNanos,
+        /// This attempt may still arm another recheck (a big store's first recheck may).
+        mayRecheckAgain: Boolean = !isRecheck,
     ): ArrivalDecision {
         if (fence == null || isInvalidFence(fence)) {
             return decision(ArrivalVerdict.REJECT, DwellOutcome.NO_META, "missing_or_invalid_fence_geometry")
@@ -175,15 +183,20 @@ object ArrivalPolicy {
             activity.type == DetectedActivity.IN_VEHICLE &&
             activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
             nowElapsedNanos - activity.elapsedRealtimeNanos in 0 until AR_DRIVE_LONG_WINDOW_NANOS
-        if (currentFix.speedMps != null && currentFix.speedMps > MOVING_SPEED_MPS && ageNanos > MAX_FIX_AGE_NANOS) {
-            // Motion seen after ENTER earns the one recheck owed to motion; the recheck never another.
-            val recheck = !isRecheck && !predatesEntry && ageNanos <= MAX_IN_FENCE_FIX_AGE_NANOS
+        val ordinary = !dense && !isNextDoor
+        val movingLimit = if (ordinary && isRecheck) SLOW_RECHECK_MPS else MOVING_SPEED_MPS
+        if (currentFix.speedMps != null && currentFix.speedMps > movingLimit && ageNanos > MAX_FIX_AGE_NANOS) {
+            // Motion seen after ENTER earns the recheck owed to motion; only a big store's first
+            // recheck earns another.
+            val recheck = mayRecheckAgain && !predatesEntry && ageNanos <= MAX_IN_FENCE_FIX_AGE_NANOS
             return decision(if (recheck) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT, DwellOutcome.MOVING_RECHECK,
                 "stale_moving_fix", distance, maxReach, motionRecheck = recheck,
                 motionReject = DiagnosticsReport.MotionRejectReason.SPEED)
         }
         if (predatesEntry || ageNanos > MAX_FIX_AGE_NANOS && (dense || ageNanos > MAX_IN_FENCE_FIX_AGE_NANOS)) {
-            return if (isStaleDriving || isNextDoor || dense) {
+            // At an ordinary store a long IN_VEHICLE reading only refuses the fallback
+            // when no slower support newer than the last movement exists (the receiver's call).
+            return if (isNextDoor || dense) {
                 decision(
                     if (dense && !isRecheck && !isStaleDriving) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT,
                     if (isStaleDriving) DwellOutcome.MOVING_RECHECK else DwellOutcome.STALE_FIX,
@@ -201,6 +214,30 @@ object ArrivalPolicy {
                     maxReach,
                 )
             }
+        }
+
+        if (ordinary) {
+            // Policy 12, ordinary stores: a slow fix in reach is the stop. Activity readings,
+            // displacement and the post-drive sample no longer veto it; only this fix's own
+            // speed, or motion seen after it, earns a recheck.
+            val fast = currentFix.speedMps != null && currentFix.speedMps > movingLimit
+            if (fast || currentFix.elapsedRealtimeNanos < latestMotionNanos) {
+                return decision(if (mayRecheckAgain) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT,
+                    DwellOutcome.MOVING_RECHECK, if (mayRecheckAgain) "moving_recheck" else "moving_rejected",
+                    distance, allowed, motionRecheck = mayRecheckAgain,
+                    motionReject = if (fast) DiagnosticsReport.MotionRejectReason.SPEED
+                        else DiagnosticsReport.MotionRejectReason.RECENT_MOTION)
+            }
+            if (currentFix.accuracyM > MAX_ACCURACY_M) {
+                return if (!isRecheck) decision(ArrivalVerdict.RECHECK, DwellOutcome.COARSE_RECHECK, "coarse_fix_initial", distance, allowed)
+                else decision(ArrivalVerdict.FALLBACK, DwellOutcome.COARSE_RECHECK, "fence_advice_coarse_recheck", distance, allowed)
+            }
+            return decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED, "verified_stop", distance, allowed,
+                stopProof = when {
+                    independentlyStable(priorFix, currentFix) -> DiagnosticsReport.StopProof.TWO_SAMPLE
+                    isRecheck -> DiagnosticsReport.StopProof.SLOW_RECHECK
+                    else -> DiagnosticsReport.StopProof.LIVE_DWELL
+                })
         }
 
         val hasDefiniteHighSpeed = currentFix.speedMps != null && currentFix.speedMps > MOVING_SPEED_MPS

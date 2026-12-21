@@ -170,7 +170,9 @@ class WalkinReliabilityR2RegressionTest {
         assertEquals(1, notifications.postedMetas.size)
     }
 
-    @Test fun `motion learned by another fence after arm vetoes isolated stop`() {
+    // Policy 12: motion another fence saw before this check's fresh still fix no longer vetoes it;
+    // only a fix older than that motion would (SparseArrivalPolicyTest).
+    @Test fun `motion learned by another fence before a fresh still fix does not veto it`() {
         // Null entry ensures there cannot accidentally be two independent stop samples.
         val attempt = enter(null)
         val other = store.read(fence)!!.copy(geofenceId = otherFence, options = listOf(
@@ -184,8 +186,7 @@ class WalkinReliabilityR2RegressionTest {
         SystemClock.sleep(10_000L)
         fire(attempt, fix(speed = 0f))
         assertEquals(1, location.callCount)
-        assertTrue("Other-fence motion occurred during this live attempt", notifications.postedMetas.isEmpty())
-        assertEquals(AttemptPhase.RECHECK_ARMED, DwellAlarms.getAttempt(context, fence)!!.phase)
+        assertEquals("r2_shop", notifications.postedMetas.single().primary.merchantId)
     }
 
     @Test fun `next door repeated identity without independent stability cannot post`() {
@@ -659,17 +660,13 @@ class WalkinReliabilityR2RegressionTest {
         assertEquals("r2_shop", notifications.postedMetas.single().primary.merchantId)
     }
 
-    @Test fun `two independently stable postmotion samples recover on existing recheck`() {
+    // Policy 12: at an ordinary store a fresh still fix after the motion is the stop itself.
+    @Test fun `a fresh still fix after motion posts at the first check`() {
         val attempt = enter(null)
         SystemClock.sleep(10_000L)
         RecentMotionStore.observe(context, fix(speed = 4f).observation())
         SystemClock.sleep(20_000L)
         fire(attempt, fix(speed = 0f))
-        assertTrue(notifications.postedMetas.isEmpty())
-        val recheck = DwellAlarms.getAttempt(context, fence)!!
-        assertEquals(attempt.token, recheck.token)
-        SystemClock.sleep(60_000L)
-        fire(recheck, fix(speed = 0f))
         assertEquals("r2_shop", notifications.postedMetas.single().primary.merchantId)
     }
 

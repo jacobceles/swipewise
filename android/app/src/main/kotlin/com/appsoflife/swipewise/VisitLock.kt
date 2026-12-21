@@ -112,6 +112,11 @@ object VisitLock {
     /// A departure fix must be at least this sharp and this recent.
     const val DEPARTURE_MAX_ACCURACY_M = 100f
     const val DEPARTURE_MAX_FIX_AGE_NANOS = 120_000L * 1_000_000L
+    /// A car-speed departure fix must be at least this sharp (and as fresh as a check's fix).
+    const val CAR_SPEED_DEPARTURE_MAX_ACCURACY_M = 25f
+
+    /// How a visit ended: a fix well outside it, or a fix at car speed after its alert.
+    enum class Departure { FAR, CAR_SPEED }
 
     private val rng = Random()
 
@@ -147,6 +152,11 @@ object VisitLock {
         val candidateExitNanos: Map<String, Long> = emptyMap(),
         val anchorObservation: FixObservation? = null,
         val id: Long = newId(),
+        /// When the alert that anchored this visit was posted (elapsed realtime, this boot and
+        /// account episode only); the car-speed departure floor of a visit without an anchor fix.
+        val postedElapsedNanos: Long = 0L,
+        /// The attempt whose alert anchored this visit (diagnostics: was it withdrawn).
+        val attemptToken: Long? = null,
     ) {
         fun pendingCandidate(): CandidateRef? =
             nextDoorCandidateId?.let { CandidateRef(id, it, candidateSampleNanos) }
@@ -339,12 +349,14 @@ object VisitLock {
 
     /// An alert posted: a new visit anchored on the stores it named.
     fun anchored(lat: Double, lng: Double, nowMillis: Long, fenceId: String, options: List<MerchantOption>,
-        observation: FixObservation?): Visit = Visit(
+        observation: FixObservation?, postedElapsedNanos: Long = 0L, attemptToken: Long? = null): Visit = Visit(
         lat, lng, nowMillis, fenceId,
         options.map { it.merchantId },
         confirmed = true,
         brandIds = options.mapNotNull { it.brandId },
         anchorObservation = observation,
+        postedElapsedNanos = postedElapsedNanos,
+        attemptToken = attemptToken,
     )
 
     /// [ref] was decided against: spend it, and drop it as the pending candidate if it still is.
@@ -403,15 +415,29 @@ object VisitLock {
     fun fenceEntered(visit: Visit, fenceIds: List<String>): Visit? =
         if (visit.fenceId == null || visit.fenceId !in fenceIds || !visit.left) null else visit.copy(left = false)
 
-    /// A fresh, sharp fix newer than the anchor and well outside it ends the visit.
-    fun departed(visit: Visit, fix: FixObservation, nowNanos: Long): Visit? {
+    /// The visit ends on a fresh, sharp fix newer than the anchor and well outside it, or
+    /// (policy 12) on a fresh, sharp fix at car speed sampled after the anchor fix, or after the
+    /// post when there was none: drove off from a red light or a quick stop. Far is checked
+    /// first. No floor (an alert from before this rule) fails closed for car speed.
+    fun departure(visit: Visit, fix: FixObservation, nowNanos: Long): Departure? {
+        if (visit.departed) return null
         if (!fix.hasAccuracy || !fix.accuracyM.isFinite() || fix.accuracyM <= 0f ||
-            fix.accuracyM > DEPARTURE_MAX_ACCURACY_M || !fix.lat.isFinite() || !fix.lng.isFinite()) return null
-        if (nowNanos - fix.elapsedRealtimeNanos !in 0..DEPARTURE_MAX_FIX_AGE_NANOS) return null
-        if (fix.elapsedRealtimeNanos <= (visit.anchorObservation?.elapsedRealtimeNanos ?: 0L)) return null
-        if (distanceM(visit.lat, visit.lng, fix.lat, fix.lng) <= RADIUS_M + fix.accuracyM) return null
-        return visit.copy(departed = true, left = true, nextDoorCandidateId = null, candidateSampleNanos = 0L)
+            !fix.lat.isFinite() || !fix.lng.isFinite()) return null
+        val age = nowNanos - fix.elapsedRealtimeNanos
+        if (fix.accuracyM <= DEPARTURE_MAX_ACCURACY_M && age in 0..DEPARTURE_MAX_FIX_AGE_NANOS &&
+            fix.elapsedRealtimeNanos > (visit.anchorObservation?.elapsedRealtimeNanos ?: 0L) &&
+            distanceM(visit.lat, visit.lng, fix.lat, fix.lng) > RADIUS_M + fix.accuracyM) return Departure.FAR
+        val floor = visit.anchorObservation?.elapsedRealtimeNanos ?: visit.postedElapsedNanos
+        val speed = fix.speedMps
+        if (floor > 0L && fix.elapsedRealtimeNanos > floor && !ArrivalPolicy.isInvalidFix(fix) &&
+            age in 0..ArrivalPolicy.MAX_FIX_AGE_NANOS && fix.accuracyM <= CAR_SPEED_DEPARTURE_MAX_ACCURACY_M &&
+            speed != null && speed >= ArrivalPolicy.CAR_SPEED_MPS) return Departure.CAR_SPEED
+        return null
     }
+
+    fun departed(visit: Visit, fix: FixObservation, nowNanos: Long): Visit? =
+        if (departure(visit, fix, nowNanos) == null) null
+        else visit.copy(departed = true, left = true, nextDoorCandidateId = null, candidateSampleNanos = 0L)
 
     private inline fun update(context: Context, transition: (Visit) -> Visit?): Boolean {
         val visit = read(context) ?: return false
@@ -459,13 +485,17 @@ object VisitLock {
 
     /// Raw EXIT can be indoor drift. Only a fresh fix well outside the visit
     /// confirms departure; it is also used by the boundary receiver.
+    /// Any fix the app receives (fence ENTER/EXIT, every check): ends the visit when it shows
+    /// the phone leaving, withdrawing the alert.
     fun observeDeparture(context: Context, fix: android.location.Location?) {
         if (fix == null) return
-        val here = read(context)?.departed == false
-        if (update(context) { departed(it, fix.observation(), SystemClock.elapsedRealtimeNanos()) }) {
-            NotificationHelper.cancelDwell(context)
-            if (here) ArrivalObserver.leftAlert(context, fix.observation())
-        }
+        val visit = read(context) ?: return
+        val observation = fix.observation()
+        val kind = departure(visit, observation, SystemClock.elapsedRealtimeNanos()) ?: return
+        write(context, visit.copy(departed = true, left = true, nextDoorCandidateId = null, candidateSampleNanos = 0L))
+        NotificationHelper.cancelDwell(context)
+        ArrivalObserver.leftAlert(context, observation)
+        visit.attemptToken?.let { ArrivalObserver.healed(context, it, kind == Departure.CAR_SPEED) }
     }
 
     private const val PREFS = "swipewise_visit_lock"
@@ -503,6 +533,8 @@ object VisitLock {
             if (validEpisode) readLongMap(p.getString("candidate_exits", null)) else emptyMap(),
             if (validEpisode) try { observationFromJson(org.json.JSONObject(p.getString("anchor_observation", null) ?: "")) } catch (_: Exception) { null } else null,
             if (p.contains("id")) p.getLong("id", 0L) else legacyId(createdAt, merchantIds),
+            if (validEpisode) p.getLong("posted_nanos", 0L) else 0L,
+            if (p.contains("attempt_token")) p.getLong("attempt_token", 0L) else null,
         )
     }
 
@@ -536,6 +568,8 @@ object VisitLock {
             .putString("candidate_exits", org.json.JSONObject(visit.candidateExitNanos).toString())
             .putString("anchor_observation", visit.anchorObservation?.json()?.toString())
             .putLong("id", visit.id)
+            .putLong("posted_nanos", visit.postedElapsedNanos)
+            .apply { visit.attemptToken?.let { putLong("attempt_token", it) } ?: remove("attempt_token") }
             .commit()
     }
 }

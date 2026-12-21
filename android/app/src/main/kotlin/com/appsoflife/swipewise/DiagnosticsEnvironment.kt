@@ -37,7 +37,7 @@ internal object DiagnosticsEnvironment {
      * physically big stores get the big-box footprint (place type, or a big-format brand's
      * main floor; no longer a reward category).
      */
-    private const val ARRIVAL_POLICY_VERSION = 11
+    private const val ARRIVAL_POLICY_VERSION = 12
 
     private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
         if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED

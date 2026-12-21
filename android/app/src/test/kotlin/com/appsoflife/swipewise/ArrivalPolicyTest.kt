@@ -320,8 +320,9 @@ class ArrivalPolicyTest {
         assertEquals(ArrivalVerdict.RECHECK, initial.verdict)
         assertEquals(DwellOutcome.MOVING_RECHECK, initial.outcome)
 
+        // A recheck at an ordinary store accepts up to SLOW_RECHECK_MPS; faster is rejected.
         val recheck = ArrivalPolicy.evaluate(
-            currentFix = movingFix,
+            currentFix = fix(speedMps = 3.5f),
             priorFix = fix(elapsedNanos = baseNanos - 60_000_000_000L),
             fence = fence,
             activity = null,
@@ -378,7 +379,7 @@ class ArrivalPolicyTest {
         )
         assertEquals(ArrivalVerdict.VERIFIED, recheck.verdict)
         assertEquals(DwellOutcome.POSTED, recheck.outcome)
-        assertEquals("verified_fence_dwell", recheck.reason)
+        assertEquals("verified_stop", recheck.reason)
     }
 
     @Test
@@ -415,7 +416,7 @@ class ArrivalPolicyTest {
     }
 
     @Test
-    fun `stale driving AR is superseded by two independently timed stable fixes`() {
+    fun `stale driving AR is superseded by two independently timed stable fixes at a next-door candidate`() {
         val staleDriveAR = activity(
             type = DetectedActivity.IN_VEHICLE,
             elapsedNanos = baseNanos - 40L * 60L * 1_000_000_000L,
@@ -429,18 +430,21 @@ class ArrivalPolicyTest {
             fence = fence,
             activity = staleDriveAR,
             isRecheck = false,
+            isNextDoor = true,
             nowElapsedNanos = baseNanos,
         )
         assertEquals(ArrivalVerdict.VERIFIED, decision.verdict)
         assertEquals(DwellOutcome.POSTED, decision.outcome)
         assertEquals("verified_independently_stable", decision.reason)
+        // At an ordinary store (policy 12) one fresh slow fix is enough.
+        assertEquals(ArrivalVerdict.VERIFIED, ArrivalPolicy.evaluate(current, null, fence, staleDriveAR, false, false, baseNanos).verdict)
 
         // Without the stable pair the same stale driving AR owes a recheck...
-        val single = ArrivalPolicy.evaluate(current, null, fence, staleDriveAR, false, false, baseNanos)
+        val single = ArrivalPolicy.evaluate(current, null, fence, staleDriveAR, false, true, baseNanos)
         assertEquals(ArrivalVerdict.RECHECK, single.verdict)
         assertEquals("stale_driving_recheck", single.reason)
         // ...which posts only if the first check was stationary and the second stays near it.
-        fun recheck(prior: FixObservation) = ArrivalPolicy.evaluate(current, prior, fence, staleDriveAR, true, false, baseNanos)
+        fun recheck(prior: FixObservation) = ArrivalPolicy.evaluate(current, prior, fence, staleDriveAR, true, true, baseNanos)
         assertEquals(ArrivalVerdict.VERIFIED, recheck(prior.copy(speedMps = 0.8f)).verdict)
         assertEquals(ArrivalVerdict.REJECT, recheck(prior.copy(speedMps = 1.5f)).verdict)
         assertEquals(ArrivalVerdict.REJECT, recheck(prior.copy(lat = 40.50120, speedMps = 0f)).verdict)
@@ -481,7 +485,7 @@ class ArrivalPolicyTest {
         assertEquals(true, moving.motionRecheck)
         val drivingEarlier = ArrivalPolicy.evaluate(fix(), null, fence,
             activity(DetectedActivity.IN_VEHICLE, elapsedNanos = baseNanos - 40L * 60L * 1_000_000_000L),
-            false, false, baseNanos)
+            false, true, baseNanos)
         assertEquals(ArrivalVerdict.RECHECK, drivingEarlier.verdict)
         assertEquals(true, drivingEarlier.motionRecheck)
         val coarse = ArrivalPolicy.evaluate(fix(acc = 80f), null, fence, null, false, false, baseNanos)
@@ -536,12 +540,19 @@ class ArrivalPolicyTest {
             recheck: Boolean = false,
             dense: Boolean = false,
             motion: Long = 0L,
-        ) = ArrivalPolicy.evaluate(current, prior, fence, activity, recheck, false, now, dense = dense,
+            nextDoor: Boolean = false,
+        ) = ArrivalPolicy.evaluate(current, prior, fence, activity, recheck, nextDoor, now, dense = dense,
             latestMotionNanos = motion)
         val cases = listOf(
             Triple("stale_moving_fix", eval(current = fix(elapsedNanos = now - 20 * s, speedMps = 5f)), DiagnosticsReport.MotionRejectReason.SPEED),
+            // Ordinary stores (policy 12): only the fix's own speed or motion seen after it.
+            Triple("moving_recheck", eval(current = fix(speedMps = 3f)), DiagnosticsReport.MotionRejectReason.SPEED),
+            Triple("moving_recheck", eval(current = fix(elapsedNanos = now - 5 * s), motion = now - 2 * s),
+                DiagnosticsReport.MotionRejectReason.RECENT_MOTION),
+            Triple("moving_rejected", eval(current = fix(speedMps = 3.5f), recheck = true), DiagnosticsReport.MotionRejectReason.SPEED),
+            // Next-door candidates keep the motion, activity and post-drive rules.
             Triple("stale_fix_while_driving", eval(current = fix(elapsedNanos = now - 130 * s),
-                activity = act(DetectedActivity.IN_VEHICLE, 1)), DiagnosticsReport.MotionRejectReason.AR_DRIVING),
+                activity = act(DetectedActivity.IN_VEHICLE, 1), nextDoor = true), DiagnosticsReport.MotionRejectReason.AR_DRIVING),
             Triple("dense_stop_unconfirmed", eval(current = fix(speedMps = 3f), dense = true), DiagnosticsReport.MotionRejectReason.SPEED),
             Triple("dense_stop_unconfirmed", eval(prior = away, dense = true), DiagnosticsReport.MotionRejectReason.DISPLACEMENT),
             Triple("dense_stop_unconfirmed", eval(activity = act(DetectedActivity.IN_VEHICLE, 60), dense = true),
@@ -550,17 +561,17 @@ class ArrivalPolicyTest {
                 DiagnosticsReport.MotionRejectReason.AR_WALKING),
             Triple("dense_stop_unconfirmed", eval(dense = true, motion = now - 5 * s), DiagnosticsReport.MotionRejectReason.RECENT_MOTION),
             Triple("dense_stop_unconfirmed", eval(dense = true), DiagnosticsReport.MotionRejectReason.STABILITY_FAILED),
-            Triple("post_drive_recheck_rejected", eval(current = fix(speedMps = 1f), recheck = true, motion = 1L),
+            Triple("post_drive_recheck_rejected", eval(current = fix(speedMps = 1f), recheck = true, motion = 1L, nextDoor = true),
                 DiagnosticsReport.MotionRejectReason.POST_DRIVE_UNCONFIRMED),
-            Triple("motion_before_stop_initial", eval(motion = now - 5 * s), DiagnosticsReport.MotionRejectReason.RECENT_MOTION),
+            Triple("motion_before_stop_initial", eval(motion = now - 5 * s, nextDoor = true), DiagnosticsReport.MotionRejectReason.RECENT_MOTION),
             // The receiver stores this check's own fast fix as motion before it evaluates.
-            Triple("motion_before_stop_initial", eval(current = fix(speedMps = 3f), motion = now),
+            Triple("motion_before_stop_initial", eval(current = fix(speedMps = 3f), motion = now, nextDoor = true),
                 DiagnosticsReport.MotionRejectReason.SPEED),
-            Triple("definite_motion_initial", eval(current = fix(speedMps = 3f)), DiagnosticsReport.MotionRejectReason.SPEED),
-            Triple("definite_motion_initial", eval(activity = act(DetectedActivity.IN_VEHICLE, 60)),
+            Triple("definite_motion_initial", eval(current = fix(speedMps = 3f), nextDoor = true), DiagnosticsReport.MotionRejectReason.SPEED),
+            Triple("definite_motion_initial", eval(activity = act(DetectedActivity.IN_VEHICLE, 60), nextDoor = true),
                 DiagnosticsReport.MotionRejectReason.AR_DRIVING),
-            Triple("definite_motion_initial", eval(prior = away), DiagnosticsReport.MotionRejectReason.DISPLACEMENT),
-            Triple("stale_driving_recheck", eval(activity = act(DetectedActivity.IN_VEHICLE, 3600)),
+            Triple("definite_motion_initial", eval(prior = away, nextDoor = true), DiagnosticsReport.MotionRejectReason.DISPLACEMENT),
+            Triple("stale_driving_recheck", eval(activity = act(DetectedActivity.IN_VEHICLE, 3600), nextDoor = true),
                 DiagnosticsReport.MotionRejectReason.AR_DRIVING),
         )
         for ((reason, decision, rule) in cases) {
@@ -572,10 +583,13 @@ class ArrivalPolicyTest {
         val verified = listOf(
             Triple("verified_dense_stop", eval(activity = act(DetectedActivity.STILL, 5), dense = true), DiagnosticsReport.StopProof.STILL_ONLY),
             Triple("verified_dense_stop", eval(prior = still, dense = true), DiagnosticsReport.StopProof.TWO_SAMPLE),
-            Triple("verified_post_drive_recheck", eval(prior = still, recheck = true, motion = now - 60 * s),
+            Triple("verified_post_drive_recheck", eval(prior = still, recheck = true, motion = now - 60 * s, nextDoor = true),
                 DiagnosticsReport.StopProof.POST_DRIVE_RECHECK),
-            Triple("verified_independently_stable", eval(prior = still), DiagnosticsReport.StopProof.TWO_SAMPLE),
-            Triple("verified_fence_dwell", eval(), DiagnosticsReport.StopProof.LIVE_DWELL),
+            Triple("verified_independently_stable", eval(prior = still, nextDoor = true), DiagnosticsReport.StopProof.TWO_SAMPLE),
+            Triple("verified_fence_dwell", eval(nextDoor = true), DiagnosticsReport.StopProof.LIVE_DWELL),
+            Triple("verified_stop", eval(prior = still), DiagnosticsReport.StopProof.TWO_SAMPLE),
+            Triple("verified_stop", eval(current = fix(speedMps = 2.5f), recheck = true), DiagnosticsReport.StopProof.SLOW_RECHECK),
+            Triple("verified_stop", eval(), DiagnosticsReport.StopProof.LIVE_DWELL),
         )
         for ((reason, decision, proof) in verified) {
             assertEquals(reason, reason, decision.reason)

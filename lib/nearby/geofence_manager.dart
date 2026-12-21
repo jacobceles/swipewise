@@ -34,7 +34,7 @@ class GeofenceManager {
 
   static const int merchantCap = 50;
   static const int defaultMerchantRadiusM = 100;
-  static const int fallbackDwellSeconds = 15;
+  static const int fallbackDwellSeconds = 10;
   // The boundary is the searched area's real coverage (see _buildBoundary),
   // 42–71 m in Manhattan; below this a GPS wobble alone would trip it.
   static const int boundaryMinM = 150;

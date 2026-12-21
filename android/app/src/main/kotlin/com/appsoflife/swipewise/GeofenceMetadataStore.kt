@@ -90,9 +90,12 @@ data class MerchantMeta(
     val primary: MerchantOption get() = options.first()
     val isCluster: Boolean get() = options.size > 1
 
+    /// A store area grown for a big store's physical footprint (policy 12: one more recheck).
+    val isBigStore: Boolean get() = options.any { it.footprintM > 0.0 }
+
     companion object {
         /** Mirrors the indoor wait in `settings_repository.dart`. */
-        const val DEFAULT_DWELL_SECONDS = 15
+        const val DEFAULT_DWELL_SECONDS = 10
     }
 }
 
@@ -144,6 +147,8 @@ class GeofenceMetadataStore(private val context: Context) {
             // Only geometry/dwell replacement invalidates the countdown. Advice
             // is refreshed at posting without removing the unchanged OS fence.
             DwellAlarms.cancel(context, meta.geofenceId)
+            if (existing.lat != meta.lat || existing.lng != meta.lng || existing.radiusM != meta.radiusM)
+                ArrivalObserver.fencesRemoved(context, listOf(meta.geofenceId))
         }
 
         val arr = JSONArray()
@@ -163,6 +168,7 @@ class GeofenceMetadataStore(private val context: Context) {
 
     fun remove(geofenceId: String) {
         DwellAlarms.cancel(context, geofenceId)
+        ArrivalObserver.fencesRemoved(context, listOf(geofenceId))
         val next = prefs.getLong(genKey(geofenceId), 0L) + 1L
         prefs.edit()
             .remove(geofenceId)
@@ -177,6 +183,7 @@ class GeofenceMetadataStore(private val context: Context) {
 
     fun clear() {
         DwellAlarms.cancelAll(context)
+        ArrivalObserver.allFencesRemoved(context)
         val next = globalGeneration() + 1L
         val epoch = prefs.getLong(KEY_ACCOUNT_EPOCH, 0L)
         prefs.edit()

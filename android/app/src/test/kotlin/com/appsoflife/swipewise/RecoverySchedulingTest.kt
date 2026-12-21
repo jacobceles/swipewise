@@ -368,4 +368,20 @@ class RecoverySchedulingTest {
         BoundaryGeofenceReceiver().onReceive(context, exit)
         assertBackoffReset()
     }
+
+    // Policy 12: the indoor fallback must see movement the boundary EXIT reported.
+    @Test fun `a moving boundary EXIT is remembered as movement`() {
+        GeofencePlugin.accountEpoch = 1
+        context.getSharedPreferences("swipewise_recent_motion", Context.MODE_PRIVATE).edit().clear().commit()
+        val moving = android.location.Location("test").apply {
+            latitude = 40.0; longitude = -74.0; accuracy = 10f; speed = 9f
+            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+        }
+        val exit = Intent().putExtra("com.google.android.location.intent.extra.transition",
+            com.google.android.gms.location.Geofence.GEOFENCE_TRANSITION_EXIT)
+            .putExtra("com.google.android.location.intent.extra.geofence_list", ArrayList<ByteArray>())
+            .putExtra("com.google.android.location.intent.extra.triggering_location", moving)
+        BoundaryGeofenceReceiver().onReceive(context, exit)
+        assertEquals(moving.elapsedRealtimeNanos, RecentMotionStore.latest(context))
+    }
 }
