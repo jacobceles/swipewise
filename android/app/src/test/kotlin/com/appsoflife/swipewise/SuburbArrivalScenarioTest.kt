@@ -275,6 +275,43 @@ class SuburbArrivalScenarioTest {
         assertTrue(VisitLock.read(context)!!.departed)
     }
 
+    @Test fun `a sharp far fix a next-door check rejected ends the visit under a newer blurry one`() {
+        writeNextStore()
+        fire(enter(fix(speed = 0.5f))!!, fix(speed = 0f))
+        assertEquals(1, notifications.postedMetas.size)
+        SystemClock.sleep(3_000L)
+        val armed = DwellAlarms.arm(context, next, 10, nextDoor = true)!!
+        // Still and near no store, so the next-door check rejects it; the later blurry sample
+        // (too blurry to show a departure itself) becomes the acquisition's newest fix.
+        val farAway = fix(speed = 0f, northM = -400.0)
+        SystemClock.sleep(1_000L)
+        fire(armed, farAway, fix(accuracy = 150f, northM = -400.0))
+        assertTrue(VisitLock.read(context)!!.departed)
+    }
+
+    private fun approximateAlert() {
+        activity(DetectedActivity.IN_VEHICLE, agoMs = 20_000)
+        fire(enter(fix(speed = 3.8f, northM = -50.0))!!, null)
+        fire(attempt()!!, fix(accuracy = 65f, speed = 0.4f, northM = 10.0), null)
+        assertTrue(notifications.postedMetas.single().approximate)
+        assertNull("an approximate alert has no anchor sample", VisitLock.read(context)!!.anchorObservation)
+        SystemClock.sleep(3_000L)
+    }
+
+    @Test fun `an approximate alert heals on drive-off after its post`() {
+        approximateAlert()
+        exit(fix(speed = 12f, northM = 150.0))
+        assertTrue(VisitLock.read(context)!!.departed)
+    }
+
+    @Test fun `after a reboot an approximate alert's post time is gone, so car speed cannot end it`() {
+        approximateAlert()
+        BootIdentity.testBootCount = 2
+        assertEquals(0L, VisitLock.read(context)!!.postedElapsedNanos)
+        exit(fix(speed = 12f, northM = 150.0))
+        assertFalse(VisitLock.read(context)!!.departed)
+    }
+
     @Test fun `a slow or blurry exit does not withdraw the alert`() {
         fire(enter(fix(speed = 0.5f))!!, fix(speed = 0f))
         SystemClock.sleep(3_000L)

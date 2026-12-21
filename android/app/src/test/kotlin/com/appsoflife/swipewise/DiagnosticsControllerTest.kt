@@ -170,18 +170,21 @@ class DiagnosticsControllerTest {
             controller.finishAttempt(token, DiagnosticsReport.Outcome.VERIFIED,
                 if (posted) DiagnosticsReport.Notification.SUBMITTED else DiagnosticsReport.Notification.NOT_ATTEMPTED)
         }
-        alert(1); controller.observeHealed(1, true)
-        alert(2); controller.observeHealed(2, false); controller.observeHealed(2, true) // the first ending counts
-        alert(3, posted = false); controller.observeHealed(3, true)
-        alert(4)
+        alert(1); controller.observeHealed(1, true, clock.now)
+        alert(2); controller.observeHealed(2, false, clock.now); controller.observeHealed(2, true, clock.now) // the first ending counts
+        alert(3, posted = false); controller.observeHealed(3, true, clock.now)
+        alert(4); alert(5)
         drain()
-        clock.advance(DiagnosticsReport.CarSpeedGap.WINDOW_MS + 1_000L)
-        controller.observeHealed(4, true) // too late: its window is over
-        alert(5) // window still open at the freeze
+        controller.observeHealed(5, true, clock.now - 1_000L) // sampled before alert 5 was posted
+        clock.advance(DiagnosticsReport.CarSpeedGap.WINDOW_MS + 5_000L)
+        // The departure's sample time decides, not when the writer got to it.
+        controller.observeHealed(4, true, clock.now - 10_000L) // sampled inside alert 4's half hour
+        controller.observeHealed(5, true, clock.now) // too late: its window is over
+        alert(6) // window still open at the freeze
         drain()
         val attempts = frozenContent(requireNotNull(freeze())).getJSONArray("attempts")
         val healed = (0 until attempts.length()).map { attempts.getJSONObject(it).opt("healed")?.toString() ?: "absent" }
-        assertEquals(listOf("true", "false", "absent", "false", "absent"), healed)
+        assertEquals(listOf("true", "false", "absent", "true", "false", "absent"), healed)
     }
 
     // Policy 12: how long the phone stayed in a store area that did not alert (a miss or a pass-by).

@@ -495,7 +495,7 @@ object VisitLock {
         write(context, visit.copy(departed = true, left = true, nextDoorCandidateId = null, candidateSampleNanos = 0L))
         NotificationHelper.cancelDwell(context)
         ArrivalObserver.leftAlert(context, observation)
-        visit.attemptToken?.let { ArrivalObserver.healed(context, it, kind == Departure.CAR_SPEED) }
+        visit.attemptToken?.let { ArrivalObserver.healed(context, it, kind == Departure.CAR_SPEED, observation) }
     }
 
     private const val PREFS = "swipewise_visit_lock"

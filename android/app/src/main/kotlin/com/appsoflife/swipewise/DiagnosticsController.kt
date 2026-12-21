@@ -695,11 +695,11 @@ internal class DiagnosticsController internal constructor(
      * its visit ended more than 250 m away (not). The first ending counts, within
      * [DiagnosticsReport.CarSpeedGap.WINDOW_MS] of the post; queued after the attempt's finish.
      */
-    fun observeHealed(token: Long, healed: Boolean) {
+    fun observeHealed(token: Long, healed: Boolean, sampleWallMs: Long) {
         enqueueObservation(DropKind.EVENT) { db, generation ->
             db.execSQL("UPDATE attempts SET healed=? WHERE token=? AND generation=? AND posted_at IS NOT NULL " +
-                "AND healed IS NULL AND posted_at>=?", arrayOf<Any>(if (healed) 1 else 0, token, generation,
-                clock.wall() - DiagnosticsReport.CarSpeedGap.WINDOW_MS))
+                "AND healed IS NULL AND posted_at<=? AND posted_at>=?", arrayOf<Any>(if (healed) 1 else 0, token, generation,
+                sampleWallMs, sampleWallMs - DiagnosticsReport.CarSpeedGap.WINDOW_MS))
         }
     }
 

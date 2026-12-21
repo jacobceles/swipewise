@@ -147,14 +147,21 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 } else if (result.fix != null && result.accepted) {
                     verdictWithFix(context, meta, result.fix, current)
                 } else {
-                    RecentMotionStore.observe(context, result.fix?.observation())
-                    VisitLock.observeDeparture(context, result.fix)
+                    // A rejected next-door fix is sharp even when a newer, blurrier sample became the
+                    // newest; both are seen, the older first.
+                    val unaccepted = listOfNotNull(result.rejectedFix?.takeIf { it.elapsedRealtimeNanos != result.fix?.elapsedRealtimeNanos }, result.fix)
+                    unaccepted.forEach {
+                        RecentMotionStore.observe(context, it.observation())
+                        VisitLock.observeDeparture(context, it)
+                    }
                     // Diagnostics only: the ENTER observation never reaches ArrivalPolicy.evaluate.
                     val seen = ArrivalObserver.atCheck(context, result.rejectedFix ?: result.fix, SystemClock.elapsedRealtimeNanos(),
                         prior = initialObservation(current) ?: current.entryObservation)
                     // After atCheck: a check's own speed is its fixSpeed, not its last car speed.
-                    ArrivalObserver.sawFix(context, result.fix?.observation())
-                    ArrivalObserver.observeUnalertedStay(context, result.fix?.observation())
+                    unaccepted.forEach {
+                        ArrivalObserver.sawFix(context, it.observation())
+                        ArrivalObserver.observeUnalertedStay(context, it.observation())
+                    }
                     if (result.rejectedFix != null) {
                         // A usable next-door fix resolving to no registered store is a definite
                         // rejection, not a missing fix.
@@ -565,8 +572,8 @@ class DwellCheckReceiver : BroadcastReceiver() {
     /**
      * A check's own fix may stand as approximate support, like the ENTER fix: within 60 s and
      * 75 m, still, compatible, and newer than any support (a cleared quarantine leaves support
-     * newer than its uncertain EXIT; a motion recheck never falls back). Returns the attempt
-     * to use from here on.
+     * newer than its uncertain EXIT; a motion recheck falls back only on support newer than the
+     * motion, see [fallbackRefusal]). Returns the attempt to use from here on.
      */
     private fun promoteSupport(context: Context, meta: MerchantMeta, attempt: DwellAttempt, latest: Location?): DwellAttempt {
         val obs = latest?.observation()

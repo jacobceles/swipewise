@@ -176,8 +176,8 @@ object ArrivalPolicy {
         // fresh: the provider can return the 30-60 s old entry fix while the user is
         // stationary in the store. Dense fences, anything older, and (except next-door
         // checks) a fix from before the attempt's ENTER take the stale path: a precise
-        // alert needs a sample taken after the user was seen entering. With the 15 s sparse
-        // wait the ENTER fix can be at most 15 s old, so its age alone proves nothing.
+        // alert needs a sample taken after the user was seen entering. With the 10 s sparse
+        // wait the ENTER fix can be at most 10 s old, so its age alone proves nothing.
         val predatesEntry = !isNextDoor && currentFix.elapsedRealtimeNanos <= entryReceiptNanos
         val isStaleDriving = activity != null &&
             activity.type == DetectedActivity.IN_VEHICLE &&

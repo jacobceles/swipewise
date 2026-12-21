@@ -365,8 +365,9 @@ alert. One stop-proof value and two attempt fields are added:
   the phone leaving after it was posted; `false` when the visit instead ended
   more than 250 m away, or 30 minutes passed. Absent before either.
 
-`post_drive_recheck` stays valid: older phones and their queued attempts still
-send it; policy 12 never does. The same privacy holds: coarse ranges and a
+`post_drive_recheck` stays valid: policy 12 still sends it for a second store
+during a visit (a next-door check), never for an ordinary store area, and older
+phones and their queued attempts still send it. The same privacy holds: coarse ranges and a
 yes/no only, never a coordinate, a distance, a raw speed, a store or a
 timestamp. Until an unalerted stay is seen, the phone keeps a one-way hash of
 the store area's local id next to the pending attempt so it can tell that

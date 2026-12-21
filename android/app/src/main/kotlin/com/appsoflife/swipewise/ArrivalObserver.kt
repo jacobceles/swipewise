@@ -173,10 +173,15 @@ internal object ArrivalObserver {
         recorder(context).observeStay(System.currentTimeMillis() - (now - fix.elapsedRealtimeNanos) / NANOS_PER_MS)
     }
 
-    /** The alert of attempt [token] was withdrawn at car speed ([healed]) or its visit ended far away. */
-    fun healed(context: Context, token: Long, healed: Boolean) = guard {
+    /**
+     * The alert of attempt [token] was withdrawn at car speed ([healed]) or its visit ended far
+     * away, as [fix] showed. Its sample time decides the half hour, read here so the queue cannot age it.
+     */
+    fun healed(context: Context, token: Long, healed: Boolean, fix: FixObservation) = guard {
         if (!recorder(context).mayRecord()) return@guard
-        recorder(context).observeHealed(token, healed)
+        val now = SystemClock.elapsedRealtimeNanos()
+        if (fix.elapsedRealtimeNanos > now) return@guard
+        recorder(context).observeHealed(token, healed, System.currentTimeMillis() - (now - fix.elapsedRealtimeNanos) / NANOS_PER_MS)
     }
 
     /**
