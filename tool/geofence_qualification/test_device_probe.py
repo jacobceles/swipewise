@@ -191,6 +191,25 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual('public-key\n', (emulator_home / 'adbkey.pub').read_text())
         self.assertFalse((emulator_home / 'adbkey').exists(), 'the private key stays put')
 
+    def test_a_new_avd_gets_enough_ram_and_cores_once(self):
+        config = self.root / 'config.ini'
+        config.write_text('hw.ramSize=1536\nhw.cpu.ncore = 2\nimage.sysdir.1=x/\n')
+        owned.configure_avd(config)
+        lines = config.read_text().splitlines()
+        self.assertEqual(['image.sysdir.1=x/', 'hw.ramSize=4096'], lines[:2])
+        self.assertEqual(1, sum(line.startswith('hw.cpu.ncore') for line in lines))
+        self.assertFalse([line for line in lines if line.startswith('hw.ramSize=1536')])
+
+    def test_boot_markers_are_fixed_facts_never_log_text(self):
+        log = self.root / 'emulator.log'
+        log.write_text('INFO | Using KVM accel\nERROR | adbkey /home/someone/.android secret-ish\n'
+                       'INFO | Adb connected, start proxing data\n')
+        markers = owned.boot_markers(log)
+        self.assertEqual({'kvm': True, 'adb_connected': True, 'boot_completed': False, 'kernel_panic': False,
+                          'low_memory': False, 'error_lines': 1}, markers)
+        self.assertNotIn('someone', json.dumps(markers))
+        self.assertEqual(0, owned.boot_markers(self.root / 'missing.log')['error_lines'])
+
     def test_explicit_serial_escape_never_calls_adb(self):
         with mock.patch.object(owned, 'command') as command:
             with self.assertRaises(owned.InfrastructureError):

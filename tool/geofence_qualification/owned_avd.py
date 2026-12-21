@@ -33,6 +33,33 @@ class InfrastructureError(RuntimeError):
     pass
 
 
+# Hardware for a new AVD: avdmanager's defaults leave an API 36 image short of RAM, and a
+# cold boot on CI then never brings adbd online (TARGET_TRANSPORT_UNAVAILABLE_OFFLINE,
+# run 50906549688). GitHub's Linux runners have 4 vCPUs and 16 GB.
+AVD_HARDWARE = {'hw.ramSize': '4096', 'hw.cpu.ncore': str(min(4, os.cpu_count() or 2))}
+
+
+def configure_avd(config):
+    """Sets [AVD_HARDWARE] in a new AVD's config.ini, replacing any default line."""
+    lines = [line for line in config.read_text().splitlines()
+             if line.split('=', 1)[0].strip() not in AVD_HARDWARE]
+    config.write_text('\n'.join(lines + [f'{k}={v}' for k, v in AVD_HARDWARE.items()]) + '\n')
+
+
+# Fixed facts about a boot that may leave the runner: never a raw emulator log line (it
+# can hold host ADB key metadata and paths), only which known markers it contains.
+BOOT_MARKERS = {'kvm': r'\bKVM\b', 'adb_connected': r'Adb connected', 'boot_completed': r'Boot completed',
+                'kernel_panic': r'Kernel panic', 'low_memory': r'(?i)not enough (?:memory|ram)'}
+
+
+def boot_markers(log):
+    """Which [BOOT_MARKERS] an emulator log shows, and how many ERROR/FATAL lines it has."""
+    text = log.read_text(errors='replace') if log and log.is_file() else ''
+    markers = {name: bool(re.search(pattern, text)) for name, pattern in BOOT_MARKERS.items()}
+    markers['error_lines'] = len(re.findall(r'(?m)^.*\b(?:ERROR|FATAL)\b', text))
+    return markers
+
+
 def command(args, *, env=None, timeout=10, input=None):
     result = subprocess.run([str(a) for a in args], capture_output=True, text=True,
                             timeout=timeout, env=env, input=input)
@@ -172,6 +199,7 @@ class OwnedAvd:
             output = command([manager, 'create', 'avd', '-n', self.name, '-k', self.image, '-p', self.avd],
                              env=self.env, timeout=60, input='no\n')
             (self.evidence / 'avd-create.txt').write_text(output + '\n')
+            configure_avd(self.avd / 'config.ini')
             stat = self.avd.lstat()
             self.avd_identity = (stat.st_dev, stat.st_ino)
         self.files_owned()
@@ -185,7 +213,7 @@ class OwnedAvd:
         self.provide_adb_key()
         args = [str(self.sdk / 'emulator/emulator'), '-avd', self.name, '-port', str(self.port),
                 '-datadir', str(self.avd), '-no-window', '-no-audio', '-no-snapshot',
-                '-no-boot-anim', '-gpu', 'swiftshader', '-no-metrics',
+                '-no-boot-anim', '-gpu', 'swiftshader_indirect', '-no-metrics',
                 '-adb-path', str(shield)]
         self.closed = False
         self.qemu = None

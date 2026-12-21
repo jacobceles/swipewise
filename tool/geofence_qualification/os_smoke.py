@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import play_gpx_route as player  # noqa: E402
 from geofence_qualification.build_fixture import build_fixture  # noqa: E402
 from geofence_qualification.build_observer import ROOT, build, sha, source_identity  # noqa: E402
-from geofence_qualification.owned_avd import InfrastructureError, new_owned_avd  # noqa: E402
+from geofence_qualification.owned_avd import InfrastructureError, boot_markers, new_owned_avd  # noqa: E402
 from geofence_qualification import probe_device as probe  # noqa: E402
 
 PACKAGE = 'com.appsoflife.swipewise.dev'
@@ -386,6 +386,8 @@ def main(argv=None):
             result['cleanup'] = 'OWNED_PROCESS_STOPPED_AVD_RETAINED' if owner.process else 'NO_AVD_STARTED'
         except (InfrastructureError, OSError, subprocess.SubprocessError):
             result.update(status='INFRASTRUCTURE-BLOCKED', cleanup='REFUSED_OR_INCOMPLETE')
+        if owner.process:
+            result['boot_markers'] = boot_markers(owner.log_path)
         result['finished_at_unix_ms'] = time.time_ns() // 1_000_000
         result['evidence_sha256'] = {p.name: sha(p) for p in owner.evidence.iterdir() if p.is_file()}
         (owner.evidence / 'result.json').write_text(json.dumps(result, sort_keys=True, indent=2) + '\n')
