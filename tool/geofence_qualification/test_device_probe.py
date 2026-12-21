@@ -147,6 +147,50 @@ class OwnershipTests(unittest.TestCase):
             self.invoke()
         self.assertFalse(self.mutations)
 
+    def device_state(self, line):
+        def command(args, **kwargs):
+            args = [str(value) for value in args]
+            if args[0] == 'lsof':
+                return self.command(args)
+            if args[1:] == ['devices', '-l']:
+                return 'List of devices attached\n' + line
+            raise AssertionError(f'Unexpected command {args}')
+        with mock.patch.object(owned, 'process_info', side_effect=lambda _: self.current), \
+                mock.patch.object(owned, 'command', side_effect=command):
+            with self.assertRaises(owned.InfrastructureError) as raised:
+                self.owner.guard()
+        return str(raised.exception)
+
+    def test_an_unready_device_reports_its_state_as_a_fixed_code(self):
+        # CI run 49483616993 stopped at a bare TARGET_TRANSPORT_UNAVAILABLE: say which state.
+        self.assertEqual('TARGET_TRANSPORT_UNAVAILABLE_UNAUTHORIZED',
+                         self.device_state('emulator-5570 unauthorized transport_id:7'))
+        self.assertEqual('TARGET_TRANSPORT_UNAVAILABLE_OFFLINE',
+                         self.device_state('emulator-5570 offline transport_id:7'))
+        self.assertEqual('TARGET_TRANSPORT_UNAVAILABLE_MISSING', self.device_state(''))
+        self.assertEqual('TARGET_TRANSPORT_UNAVAILABLE_MISSING',
+                         self.device_state('emulator-5570 some raw text'))
+
+    def test_the_emulator_gets_the_host_adb_public_key_before_its_first_boot(self):
+        # With no key in its private home, a new AVD's emulator makes its own, which the
+        # host adb can never use: the device stays unauthorized (CI, 2026-12-15).
+        home = self.root / 'user-home'
+        calls = []
+        with mock.patch.object(owned.Path, 'home', return_value=home), \
+                mock.patch.object(owned, 'command', side_effect=lambda args, **_: calls.append(
+                    [str(a) for a in args]) or ''):
+            with self.assertRaises(owned.InfrastructureError) as raised:
+                self.owner.provide_adb_key()
+            self.assertEqual('HOST_ADB_KEY_UNAVAILABLE', str(raised.exception))
+            (home / '.android').mkdir(parents=True)
+            (home / '.android/adbkey.pub').write_text('public-key\n')
+            (home / '.android/adbkey').write_text('private-key\n')
+            self.owner.provide_adb_key()
+        self.assertEqual([[str(self.owner.adb), 'start-server']] * 2, calls)
+        emulator_home = Path(self.owner.env['ANDROID_EMULATOR_HOME'])
+        self.assertEqual('public-key\n', (emulator_home / 'adbkey.pub').read_text())
+        self.assertFalse((emulator_home / 'adbkey').exists(), 'the private key stays put')
+
     def test_explicit_serial_escape_never_calls_adb(self):
         with mock.patch.object(owned, 'command') as command:
             with self.assertRaises(owned.InfrastructureError):

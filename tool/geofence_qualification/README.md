@@ -52,6 +52,11 @@ geofence delivery. No ENTER remains blocked, never silently injected or passed.
   `opencode/` subdirectory first. The launcher creates its own nonce/path/inode,
   PID/birth, port-pair, serial and transport binding there. Retain the executable
   `emulator_adb_guard.py` (0755). No emulator-runner action may also own this AVD.
+- Before the first boot the launcher starts the host ADB server and copies its public
+  key (`~/.android/adbkey.pub`, never the private key) into the private emulator home:
+  otherwise a new AVD trusts a key the emulator made itself and stays `unauthorized`
+  (CI, 2026-12-15). Boot may take 300 s; an unready device fails as
+  `BOUNDED_BOOT_FAILURE_TARGET_TRANSPORT_UNAVAILABLE_<OFFLINE|UNAUTHORIZED|AUTHORIZING|CONNECTING|MISSING>`.
 - Budget: one AVD, two scenarios, bounded acquisition/ENTER and full post/no-post
   windows; allow 25 minutes including offline builds/boot. There are no behavioral
   retries that convert failure to pass.

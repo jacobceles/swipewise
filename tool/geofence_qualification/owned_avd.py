@@ -182,6 +182,7 @@ class OwnedAvd:
         shield = Path(__file__).with_name('emulator_adb_guard.py')
         if not shield.is_file() or not os.access(shield, os.X_OK):
             raise InfrastructureError('EMULATOR_ADB_SHIELD_UNAVAILABLE')
+        self.provide_adb_key()
         args = [str(self.sdk / 'emulator/emulator'), '-avd', self.name, '-port', str(self.port),
                 '-datadir', str(self.avd), '-no-window', '-no-audio', '-no-snapshot',
                 '-no-boot-anim', '-gpu', 'swiftshader', '-no-metrics',
@@ -219,6 +220,19 @@ class OwnedAvd:
         self.wait_ready()
         self.save_owner()
 
+    def provide_adb_key(self):
+        """A new AVD trusts the adb key found in its emulator home at first boot; with none
+        there the emulator makes its own, which the host adb never holds, and the device
+        stays unauthorized (CI, 2026-12-15). Start the host server (it creates its key on a
+        fresh runner) and give the emulator its public half; the private key stays put."""
+        command([self.adb, 'start-server'], timeout=30)
+        key = Path.home() / '.android/adbkey.pub'
+        if not key.is_file():
+            raise InfrastructureError('HOST_ADB_KEY_UNAVAILABLE')
+        target = Path(self.env['ANDROID_EMULATOR_HOME']) / 'adbkey.pub'
+        target.write_bytes(key.read_bytes())
+        target.chmod(0o600)
+
     def host_guard(self):
         self.files_owned()
         if self.closed or not self.process or self.process.poll() is not None or not self.qemu:
@@ -241,7 +255,10 @@ class OwnedAvd:
         devices = command([self.adb, 'devices', '-l'])
         lines = [line for line in devices.splitlines() if line.split() and line.split()[0] == self.serial]
         if len(lines) != 1 or not re.match(rf'{re.escape(self.serial)}\s+device\s+', lines[0]):
-            raise InfrastructureError('TARGET_TRANSPORT_UNAVAILABLE')
+            # A fixed code per adb state, never the raw line.
+            state = lines[0].split()[1] if len(lines) == 1 and len(lines[0].split()) > 1 else ''
+            known = state in ('offline', 'unauthorized', 'authorizing', 'connecting')
+            raise InfrastructureError('TARGET_TRANSPORT_UNAVAILABLE_' + (state.upper() if known else 'MISSING'))
         match = re.search(r'\btransport_id:(\d+)\b', lines[0])
         if not match or (self.transport_id is not None and self.transport_id != match[1]):
             raise InfrastructureError('TRANSPORT_ID_CHANGED')
@@ -255,7 +272,8 @@ class OwnedAvd:
                 'port': self.port, 'adb_port': self.port + 1}
 
     def wait_ready(self):
-        deadline = time.monotonic() + 180
+        # A cold API 36 boot on a software GPU takes 2-6 min on CI runners.
+        deadline = time.monotonic() + 300
         last_error = 'BOOT_NOT_COMPLETE'
         while time.monotonic() < deadline:
             try:
