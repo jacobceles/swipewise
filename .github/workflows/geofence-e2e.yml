@@ -106,6 +106,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          # Shares the app job's Gradle cache: a cold dependency download hit Maven
+          # Central's rate limit (HTTP 429) on run 50906549688.
+          cache: 'gradle'
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
