@@ -36,8 +36,13 @@ internal object DiagnosticsEnvironment {
      * 11 (1.0.46): a store list holds up to 8 stores (candidateCount five_to_eight), and only
      * physically big stores get the big-box footprint (place type, or a big-format brand's
      * main floor; no longer a reward category).
+     * 12 (1.0.47): ordinary sparse stores alert on one slow in-reach fix (stopProof
+     * slow_recheck, unalertedStayBucket, healed).
+     * 13 (1.0.48): next door follows policy 12 at walking pace on a 15 s fix, paired with the
+     * sample that named the store (no post_drive_recheck); sparse motion spends no candidate;
+     * home-improvement place type alone is not big-box. No new fields.
      */
-    private const val ARRIVAL_POLICY_VERSION = 12
+    private const val ARRIVAL_POLICY_VERSION = 13
 
     private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
         if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED

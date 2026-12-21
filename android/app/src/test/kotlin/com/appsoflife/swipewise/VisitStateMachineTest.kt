@@ -26,7 +26,8 @@ class VisitStateMachineTest {
         approximate: Boolean = false,
         observation: FixObservation? = obs(sample),
         motion: Long = 0L,
-    ) = VisitLock.Check(attempt, "m_a", lat, lng, resolved, approximate, observation, sample, motion)
+        dense: Boolean = false,
+    ) = VisitLock.Check(attempt, "m_a", lat, lng, resolved, approximate, observation, sample, motion, dense)
 
     // --- states and time transitions ---
 
@@ -95,6 +96,21 @@ class VisitStateMachineTest {
         val kept = VisitLock.spend(resampled, ref, s0 + 10)!!
         assertEquals(setOf("b"), kept.consumedCandidates)
         assertEquals("c", kept.nextDoorCandidateId)
+    }
+
+    @Test fun `release drops only its own pending candidate and spends nothing`() {
+        val visit = anchor().copy(nextDoorCandidateId = "b", candidateSampleNanos = s0 + 1,
+            candidateObservation = obs(s0 + 1))
+        val ref = visit.pendingCandidate()!!
+        val released = VisitLock.release(visit, ref)!!
+        assertNull(released.nextDoorCandidateId)
+        assertEquals(0L, released.candidateSampleNanos)
+        assertNull(released.candidateObservation)
+        assertTrue(released.consumedCandidates.isEmpty())
+        assertNull(VisitLock.release(released, ref)) // nothing pending
+        // A re-sampled or other visit's candidate is not this ref's.
+        assertNull(VisitLock.release(visit.copy(candidateSampleNanos = s0 + 9), ref))
+        assertNull(VisitLock.release(visit, ref.copy(visitId = visit.id + 1)))
     }
 
     @Test fun `spent candidate exit and newer re-entry unspend it`() {
@@ -234,18 +250,57 @@ class VisitStateMachineTest {
         assertEquals(HoldRule.OTHER_CANDIDATE_PENDING, d.rule)
     }
 
-    @Test fun `unstable second sample rechecks a first-look confirmation once, then is held`() {
+    @Test fun `unstable dense second sample rechecks a first-look confirmation once, then is held`() {
         val first = s0 + 1
         val visit = anchor().copy(nextDoorCandidateId = "b", candidateSampleNanos = first, candidateObservation = obs(first))
         val ref = visit.pendingCandidate()!!
         val coarse = obs(first + 30_000_000_000L, acc = 30f)
-        val c = check(listOf(store("b")), coarse.elapsedRealtimeNanos, attempt(ref), observation = coarse)
+        val c = check(listOf(store("b")), coarse.elapsedRealtimeNanos, attempt(ref), observation = coarse, dense = true)
         assertEquals(VisitDecision.RecheckCandidate, VisitLock.decide(visit, c, t0 + 1))
         val onRecheck = c.copy(attempt = attempt(ref, recheck = true))
         assertEquals(HoldRule.UNSTABLE_CANDIDATE, (VisitLock.decide(visit, onRecheck, t0 + 1) as VisitDecision.Held).rule)
-        // Motion after the first sample makes even a sharp second sample unstable.
-        val sharp = check(listOf(store("b")), first + 60_000_000_000L, attempt(ref, recheck = true), motion = first + 1)
+        // Motion after the first sample makes even a sharp dense second sample unstable.
+        val sharp = check(listOf(store("b")), first + 60_000_000_000L, attempt(ref, recheck = true), motion = first + 1,
+            dense = true)
         assertEquals(HoldRule.UNSTABLE_CANDIDATE, (VisitLock.decide(visit, sharp, t0 + 1) as VisitDecision.Held).rule)
+    }
+
+    /**
+     * 2026-12-21: the first sample named the store next door from the parking lot; the second,
+     * at its door, was 40 m on and came after the drive. Away from dense areas two slow samples
+     * that both name the candidate are the move; dense keeps the stable pair.
+     */
+    @Test fun `a sparse pair may walk in from the car after a drive`() {
+        val first = s0 + 1
+        val visit = anchor().copy(nextDoorCandidateId = "b", candidateSampleNanos = first,
+            candidateObservation = obs(first).copy(speedMps = 1.2f))
+        val ref = visit.pendingCandidate()!!
+        val door = obs(first + 15_000_000_000L, dLat = 0.00036, acc = 12f) // 40 m on, no speed
+        val walkedIn = check(listOf(store("b")), door.elapsedRealtimeNanos, attempt(ref), observation = door,
+            motion = first - 2_000_000_000L)
+        assertEquals(VisitDecision.NewVisit, VisitLock.decide(visit, walkedIn, t0 + 1))
+        // Motion between the samples does not veto a slow second sample either.
+        assertEquals(VisitDecision.NewVisit, VisitLock.decide(visit, walkedIn.copy(latestMotionNanos = first + 1), t0 + 1))
+        assertEquals(VisitDecision.RecheckCandidate, VisitLock.decide(visit, walkedIn.copy(dense = true), t0 + 1))
+    }
+
+    @Test fun `a sparse pair needs 10 to 150 s, two sharp samples and a slow second`() {
+        val first = s0 + 1
+        val visit = anchor().copy(nextDoorCandidateId = "b", candidateSampleNanos = first, candidateObservation = obs(first))
+        val ref = visit.pendingCandidate()!!
+        fun second(afterS: Long, acc: Float = 12f, speed: Float? = null) =
+            obs(first + afterS * 1_000_000_000L, acc = acc).copy(speedMps = speed)
+        fun decide(o: FixObservation, v: VisitLock.Visit = visit) = VisitLock.decide(v,
+            check(listOf(store("b")), o.elapsedRealtimeNanos, attempt(ref, recheck = true), observation = o), t0 + 1)
+        assertEquals(VisitDecision.NewVisit, decide(second(10)))
+        assertEquals(VisitDecision.NewVisit, decide(second(150)))
+        assertEquals(VisitDecision.NewVisit, decide(second(20, acc = 25f, speed = 2f)))
+        // Indoor drift at 26 m or more names neighbours: it cannot make a pair.
+        for (o in listOf(second(9), second(151), second(20, acc = 26f), second(20, speed = 2.1f))) {
+            assertEquals(HoldRule.UNSTABLE_CANDIDATE, (decide(o) as VisitDecision.Held).rule)
+        }
+        val blurryFirst = visit.copy(candidateObservation = obs(first, acc = 26f))
+        assertEquals(HoldRule.UNSTABLE_CANDIDATE, (decide(second(20), blurryFirst) as VisitDecision.Held).rule)
     }
 
     @Test fun `uncertain advice near a named anchor is held through window plus linger, without spending`() {

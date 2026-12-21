@@ -418,7 +418,8 @@ object DwellAlarms {
     }
 
     /// Ends the attempt without judging its next-door candidate: expiry, metadata
-    /// rewrites, missing fixes and permission loss are not evidence of absence.
+    /// rewrites, missing fixes, permission loss and motion at a sparse store are not
+    /// evidence of absence.
     fun cancel(context: Context, geofenceId: String, token: Long? = null) {
         val existing = getAttemptRaw(context, geofenceId)
         if (token != null && existing != null && existing.token != token) {

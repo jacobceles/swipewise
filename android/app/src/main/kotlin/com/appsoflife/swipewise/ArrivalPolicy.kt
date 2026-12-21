@@ -75,10 +75,6 @@ object ArrivalPolicy {
     const val STATIONARY_SPEED_CEILING_MPS = 0.5f
     const val MAX_STABLE_DISPLACEMENT_M = 20.0
     const val MAX_STABLE_IMPLIED_SPEED_MPS = 0.67f // 20 m over the 30 s dense recheck
-    /// Post-drive recheck: the second look may be this far from the first check.
-    const val MAX_POST_DRIVE_DISPLACEMENT_M = 25.0
-    /// Post-drive recheck while still IN_VEHICLE: the first check must have been this slow.
-    const val MAX_POST_DRIVE_PRIOR_SPEED_MPS = 1.0f
     /// A single-sample dense stop needs STILL no older than this before the entry fix.
     const val STILL_BEFORE_ENTRY_NANOS = 30_000L * 1_000_000L
     const val MIN_INDEPENDENT_INTERVAL_NANOS = 10_000L * 1_000_000L // 10 seconds
@@ -109,6 +105,18 @@ object ArrivalPolicy {
             displacement <= MAX_STABLE_DISPLACEMENT_M &&
             displacement / seconds <= MAX_STABLE_IMPLIED_SPEED_MPS &&
             (current.speedMps == null || current.speedMps <= STATIONARY_SPEED_CEILING_MPS)
+    }
+
+    /// Two samples naming the same store next door, away from dense areas: 10–150 s apart, both
+    /// as sharp as a stable pair's (indoor drift at 30 m names neighbours), the second no faster
+    /// than walking. How far apart they are, and motion before the second, do not matter: the
+    /// first is often from the parking lot (2026-12-21: 5 m, then 13 m and 40 m on, at the door).
+    fun nextDoorPair(first: FixObservation?, second: FixObservation): Boolean {
+        if (first == null || isInvalidFix(first) || isInvalidFix(second)) return false
+        val interval = second.elapsedRealtimeNanos - first.elapsedRealtimeNanos
+        return interval in MIN_INDEPENDENT_INTERVAL_NANOS..MAX_BASELINE_INTERVAL_NANOS &&
+            first.accuracyM <= MAX_STABLE_FIX_ACCURACY_M && second.accuracyM <= MAX_STABLE_FIX_ACCURACY_M &&
+            (second.speedMps == null || second.speedMps <= MOVING_SPEED_MPS)
     }
 
     fun reliableExit(fix: FixObservation?, fence: FenceGeometry, nowElapsedNanos: Long): Boolean =
@@ -143,11 +151,6 @@ object ArrivalPolicy {
         entryReceiptNanos: Long = 0L,
         /// Latest motion evidence for this attempt (RecentMotionStore.boundary); 0 when none.
         latestMotionNanos: Long = 0L,
-        /// A walking-then-STILL stop after [latestMotionNanos], with a compatible fresh fix.
-        orderedStop: Boolean = false,
-        /// This recheck is owed to motion the first check saw, including displacement,
-        /// which never sets [latestMotionNanos].
-        motionRecheck: Boolean = false,
         /// Sample time of the ENTER fix (its receipt when there was none).
         entryFixNanos: Long = entryReceiptNanos,
         /// This attempt may still arm another recheck (a big store's first recheck may).
@@ -174,7 +177,8 @@ object ArrivalPolicy {
         }
         // Sparse fences evaluate an in-reach fix up to MAX_IN_FENCE_FIX_AGE_NANOS old as if
         // fresh: the provider can return the 30-60 s old entry fix while the user is
-        // stationary in the store. Dense fences, anything older, and (except next-door
+        // stationary in the store. Dense fences, next-door checks (their fix must be a new
+        // sample, not the one that named the store), anything older, and (except next-door
         // checks) a fix from before the attempt's ENTER take the stale path: a precise
         // alert needs a sample taken after the user was seen entering. With the 10 s sparse
         // wait the ENTER fix can be at most 10 s old, so its age alone proves nothing.
@@ -193,7 +197,7 @@ object ArrivalPolicy {
                 "stale_moving_fix", distance, maxReach, motionRecheck = recheck,
                 motionReject = DiagnosticsReport.MotionRejectReason.SPEED)
         }
-        if (predatesEntry || ageNanos > MAX_FIX_AGE_NANOS && (dense || ageNanos > MAX_IN_FENCE_FIX_AGE_NANOS)) {
+        if (predatesEntry || ageNanos > MAX_FIX_AGE_NANOS && (dense || isNextDoor || ageNanos > MAX_IN_FENCE_FIX_AGE_NANOS)) {
             // At an ordinary store a long IN_VEHICLE reading only refuses the fallback
             // when no slower support newer than the last movement exists (the receiver's call).
             return if (isNextDoor || dense) {
@@ -216,10 +220,12 @@ object ArrivalPolicy {
             }
         }
 
-        if (ordinary) {
-            // Policy 12, ordinary stores: a slow fix in reach is the stop. Activity readings,
+        if (!dense) {
+            // Policy 12, every sparse store: a slow fix in reach is the stop. Activity readings,
             // displacement and the post-drive sample no longer veto it; only this fix's own
-            // speed, or motion seen after it, earns a recheck.
+            // speed, or motion seen after it, earns a recheck. Next door the limit stays 2 m/s
+            // and the fix must be fresh (above); VisitLock pairs it with the sample that named
+            // the store (2026-12-21: a walk in from the car next door was rejected).
             val fast = currentFix.speedMps != null && currentFix.speedMps > movingLimit
             if (fast || currentFix.elapsedRealtimeNanos < latestMotionNanos) {
                 return decision(if (mayRecheckAgain) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT,
@@ -266,103 +272,44 @@ object ArrivalPolicy {
             }
         }
 
-        val hasDefiniteMotion = hasDefiniteHighSpeed || isFreshDriving || hasDisplacementMotion
-        val definiteMotionRule = when {
-            hasDefiniteHighSpeed -> DiagnosticsReport.MotionRejectReason.SPEED
-            isFreshDriving -> DiagnosticsReport.MotionRejectReason.AR_DRIVING
-            hasDisplacementMotion -> DiagnosticsReport.MotionRejectReason.DISPLACEMENT
-            else -> null
-        }
         // A pair proves a stop only if its first sample came after the latest motion.
         val stableAfterMotion = isIndependentlyStable && priorFix!!.elapsedRealtimeNanos > latestMotionNanos
 
-        if (dense) {
-            // Dense streets take minutes to cross. Neither a surviving timer nor
-            // the same cached entry fix proves the user stopped at a business.
-            // Vehicle EXIT is deliberately not an exemption (trains do that too).
-            // STILL holds until a newer transition replaces it, unless motion was seen after it.
-            val still = activity != null && activity.type == DetectedActivity.STILL &&
-                activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
-                activity.elapsedRealtimeNanos <= nowElapsedNanos &&
-                activity.elapsedRealtimeNanos > latestMotionNanos &&
-                activity.elapsedRealtimeNanos >= entryFixNanos - STILL_BEFORE_ENTRY_NANOS
-            val freshStop = ageNanos <= MAX_FIX_AGE_NANOS &&
-                currentFix.accuracyM <= MAX_ACCURACY_M && still &&
-                (currentFix.speedMps == null || currentFix.speedMps <= STATIONARY_SPEED_CEILING_MPS)
-            // Independent samples can supersede an older walking transition,
-            // but not one that began during or after their stability interval.
-            val walkingAfterBaseline = isFreshWalking &&
-                (priorFix == null || activity!!.elapsedRealtimeNanos >= priorFix.elapsedRealtimeNanos)
-            val stopped = ageNanos <= MAX_FIX_AGE_NANOS &&
-                !walkingAfterBaseline && !hasDefiniteHighSpeed && !hasDisplacementMotion && !isFreshDriving &&
-                (stableAfterMotion || freshStop)
-            if (stopped) {
-                return decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED,
-                    "verified_dense_stop", distance, allowed, stopProof = if (stableAfterMotion)
-                        DiagnosticsReport.StopProof.TWO_SAMPLE else DiagnosticsReport.StopProof.STILL_ONLY)
-            }
-            return decision(
-                if (isRecheck) ArrivalVerdict.REJECT else ArrivalVerdict.RECHECK,
-                DwellOutcome.MOVING_RECHECK, "dense_stop_unconfirmed", distance, allowed,
-                motionReject = when {
-                    hasDefiniteHighSpeed -> DiagnosticsReport.MotionRejectReason.SPEED
-                    hasDisplacementMotion -> DiagnosticsReport.MotionRejectReason.DISPLACEMENT
-                    isFreshDriving -> DiagnosticsReport.MotionRejectReason.AR_DRIVING
-                    walkingAfterBaseline -> DiagnosticsReport.MotionRejectReason.AR_WALKING
-                    latestMotionNanos > 0L -> DiagnosticsReport.MotionRejectReason.RECENT_MOTION
-                    else -> DiagnosticsReport.MotionRejectReason.STABILITY_FAILED
-                },
-            )
+        // Dense streets take minutes to cross. Neither a surviving timer nor
+        // the same cached entry fix proves the user stopped at a business.
+        // Vehicle EXIT is deliberately not an exemption (trains do that too).
+        // STILL holds until a newer transition replaces it, unless motion was seen after it.
+        val still = activity != null && activity.type == DetectedActivity.STILL &&
+            activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
+            activity.elapsedRealtimeNanos <= nowElapsedNanos &&
+            activity.elapsedRealtimeNanos > latestMotionNanos &&
+            activity.elapsedRealtimeNanos >= entryFixNanos - STILL_BEFORE_ENTRY_NANOS
+        val freshStop = ageNanos <= MAX_FIX_AGE_NANOS &&
+            currentFix.accuracyM <= MAX_ACCURACY_M && still &&
+            (currentFix.speedMps == null || currentFix.speedMps <= STATIONARY_SPEED_CEILING_MPS)
+        // Independent samples can supersede an older walking transition,
+        // but not one that began during or after their stability interval.
+        val walkingAfterBaseline = isFreshWalking &&
+            (priorFix == null || activity!!.elapsedRealtimeNanos >= priorFix.elapsedRealtimeNanos)
+        val stopped = ageNanos <= MAX_FIX_AGE_NANOS &&
+            !walkingAfterBaseline && !hasDefiniteHighSpeed && !hasDisplacementMotion && !isFreshDriving &&
+            (stableAfterMotion || freshStop)
+        if (stopped) {
+            return decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED,
+                "verified_dense_stop", distance, allowed, stopProof = if (stableAfterMotion)
+                    DiagnosticsReport.StopProof.TWO_SAMPLE else DiagnosticsReport.StopProof.STILL_ONLY)
         }
-
-        if (isRecheck && (motionRecheck || hasDefiniteMotion || isStaleDriving || latestMotionNanos > 0L)) {
-            // The one recheck owed to motion: a stationary sample near the first check, with
-            // no newer motion. Still IN_VEHICLE, the first check itself must have been stationary.
-            val initialNanos = priorFix?.elapsedRealtimeNanos ?: 0L
-            val drivingOk = !isStaleDriving || priorFix != null &&
-                activity!!.elapsedRealtimeNanos <= initialNanos &&
-                (priorFix.speedMps == null || priorFix.speedMps <= MAX_POST_DRIVE_PRIOR_SPEED_MPS)
-            val arrived = ageNanos <= MAX_FIX_AGE_NANOS && currentFix.accuracyM <= MAX_ACCURACY_M &&
-                (isNextDoor || distance <= fence.radiusM + currentFix.accuracyM) &&
-                (currentFix.speedMps == null || currentFix.speedMps <= STATIONARY_SPEED_CEILING_MPS) &&
-                latestMotionNanos <= initialNanos && drivingOk &&
-                (priorFix == null || distanceM(priorFix.lat, priorFix.lng, currentFix.lat, currentFix.lng) <=
-                    MAX_POST_DRIVE_DISPLACEMENT_M)
-            return if (arrived) decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED, "verified_post_drive_recheck", distance, allowed,
-                stopProof = DiagnosticsReport.StopProof.POST_DRIVE_RECHECK)
-            else decision(ArrivalVerdict.REJECT, DwellOutcome.MOVING_RECHECK, "post_drive_recheck_rejected", distance, allowed,
-                motionReject = DiagnosticsReport.MotionRejectReason.POST_DRIVE_UNCONFIRMED)
-        }
-
-        if (latestMotionNanos > 0L && !stableAfterMotion && !orderedStop) {
-            // The receiver records this check's own fast fix as motion first: name the direct evidence.
-            return decision(ArrivalVerdict.RECHECK, DwellOutcome.MOVING_RECHECK, "motion_before_stop_initial",
-                distance, allowed, motionRecheck = true,
-                motionReject = definiteMotionRule ?: DiagnosticsReport.MotionRejectReason.RECENT_MOTION)
-        }
-
-        if (definiteMotionRule != null) {
-            return decision(ArrivalVerdict.RECHECK, DwellOutcome.MOVING_RECHECK, "definite_motion_initial",
-                distance, allowed, motionRecheck = true, motionReject = definiteMotionRule)
-        }
-
-        if (isIndependentlyStable) {
-            return decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED, "verified_independently_stable", distance, allowed,
-                stopProof = DiagnosticsReport.StopProof.TWO_SAMPLE)
-        }
-
-        if (isStaleDriving) {
-            return decision(ArrivalVerdict.RECHECK, DwellOutcome.MOVING_RECHECK, "stale_driving_recheck",
-                distance, allowed, motionRecheck = true, motionReject = DiagnosticsReport.MotionRejectReason.AR_DRIVING)
-        }
-
-        if (currentFix.accuracyM > MAX_ACCURACY_M) {
-            return if (!isRecheck) decision(ArrivalVerdict.RECHECK, DwellOutcome.COARSE_RECHECK, "coarse_fix_initial", distance, allowed)
-            else decision(ArrivalVerdict.FALLBACK, DwellOutcome.COARSE_RECHECK, "fence_advice_coarse_recheck", distance, allowed)
-        }
-        // A surviving live dwell plus a usable in-fence fix is the MVP baseline.
-        // Missing STILL or an imperfect second sample must not silently eat it.
-        return decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED, "verified_fence_dwell", distance, allowed,
-            stopProof = DiagnosticsReport.StopProof.LIVE_DWELL)
+        return decision(
+            if (isRecheck) ArrivalVerdict.REJECT else ArrivalVerdict.RECHECK,
+            DwellOutcome.MOVING_RECHECK, "dense_stop_unconfirmed", distance, allowed,
+            motionReject = when {
+                hasDefiniteHighSpeed -> DiagnosticsReport.MotionRejectReason.SPEED
+                hasDisplacementMotion -> DiagnosticsReport.MotionRejectReason.DISPLACEMENT
+                isFreshDriving -> DiagnosticsReport.MotionRejectReason.AR_DRIVING
+                walkingAfterBaseline -> DiagnosticsReport.MotionRejectReason.AR_WALKING
+                latestMotionNanos > 0L -> DiagnosticsReport.MotionRejectReason.RECENT_MOTION
+                else -> DiagnosticsReport.MotionRejectReason.STABILITY_FAILED
+            },
+        )
     }
 }

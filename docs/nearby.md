@@ -252,12 +252,14 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
 3. Every check makes one location acquisition with an eight-second budget
    (`FreshLocationAcquisition`): a high-accuracy current-location request (2.5 s) that may
    return a cached fix up to the check's maximum age, then live high-accuracy updates (1 s,
-   no cached age) for the rest of the budget. On sparse fences the first check, next-door
-   checks and rechecks with no motion allow 120 s (an activity reading alone no longer
-   shortens it); dense checks, motion rechecks and checks after an uncertain EXIT allow 15 s.
+   no cached age) for the rest of the budget. On sparse fences the first check and rechecks
+   with no motion allow 120 s (an activity reading alone no longer shortens it); dense
+   checks, next-door checks, motion rechecks and checks after an uncertain EXIT allow 15 s.
    The first fix
-   within that age, at most 50 m accuracy and newer than the attempt's floor (sparse
-   non-next-door checks, rechecks included: its ENTER receipt and any uncertain EXIT) ends the acquisition; the policy still
+   within that age, at most 50 m accuracy and newer than the attempt's floor (any uncertain
+   EXIT; sparse non-next-door checks, rechecks included: its ENTER receipt; a next-door
+   confirmation: 10 s after the sample that named its store, and on its recheck, after its own
+   first fix) ends the acquisition; the policy still
    judges it by its own time (see **Fix age** below). There is no second acquisition: a fix
    that predates ENTER only makes the live updates continue, so a precise alert arrives within
    the wait plus one budget. Acquisitions with the same maximum age share one in-flight SDK
@@ -265,7 +267,7 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    two timed samples. A consumer joining within the request's first eight seconds keeps its
    own full eight-second deadline.
 4. [`ArrivalPolicy.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/ArrivalPolicy.kt),
-   ordinary (not dense, not next-door) stores, policy 12 "suburb fast" (owner, 2026-12-21):
+   sparse (not dense) stores, policy 12 "suburb fast" (owner, 2026-12-21):
    the alert must be on the phone before the person pays. A fix in reach at most 2 m/s is the
    stop: activity readings (IN_VEHICLE, WALKING), displacement between samples and the old
    post-drive rule no longer veto it. Faster than 2 m/s, or a fix older than motion seen after
@@ -274,8 +276,11 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    15 s after that; nothing rechecks a third time. So a park-and-walk alert lands about 20 s
    after ENTER, a big store's by 35 s. The accepted cost: stopped 10 s within reach of a store
    (a red light, creeping traffic) alerts; driving off withdraws it (see **Visit identity**).
-   Next-door candidates keep the earlier rules: known driving, speed or displacement defers
-   once, and that recheck posts only once stopped near the first check with no newer motion.
+   Next door (from 1.0.48) the same, except the fix must be at most 15 s old and every check,
+   recheck included, needs at most 2 m/s; **Visit identity** pairs it with the sample that
+   named the store. A park-and-walk into the store next door was rejected on 2026-12-21 by the
+   old post-drive and displacement rules. Motion at a sparse store is not evidence of absence:
+   a rejection for it ends the attempt without spending its store (dense still spends).
    A fresh walking transition matters only in dense areas: it defers the first check, and the
    recheck rejects only a walk that began at or after the first check's fix; a stable pair of
    samples after an older walk still posts.
@@ -312,7 +317,7 @@ coordinates excepted).
 | Check | Fix accepted for a **precise** alert | Older fix |
 |---|---|---|
 | Sparse first check (one 8 s acquisition: a cached fix ≤ 120 s old within 2.5 s, else live high-accuracy updates) | Newer than the ENTER receipt (and any uncertain EXIT) and ≤ 120 s, evaluated as if fresh | A fix not newer than ENTER is never used for a precise alert, whatever its age. A coarse (> 50 m) fix, or no usable fix and no valid support, gets one recheck; with no usable fix but valid support, uncertain advice at once (unless driving or motion came after the support) |
-| Sparse next-door check | ≤ 120 s | No alert (a confirmation rechecks once) |
+| Sparse next-door check | ≤ 15 s, 10 s after the sample that named the store | No alert (a confirmation rechecks once) |
 | Sparse recheck, no motion | Newer than the ENTER receipt and ≤ 120 s | Uncertain advice if eligible |
 | Sparse recheck after motion | ≤ 15 s and newer than the ENTER receipt | Uncertain advice only with support newer than the motion |
 | Any check after an uncertain EXIT | ≤ 15 s and newer than that EXIT | One more recheck, never uncertain advice |
@@ -361,12 +366,16 @@ and the next store on the road is a new visit. Every fix the app receives is che
 ENTER and EXIT locations, and every check's fix, used or not.
 
 A store that is neither an anchor store nor the same brand (independent businesses count
-even with identical card advice) needs two independently timed, stable samples, not two
-overlapping callbacks returning one cached fix: 10–150 s apart, within 20 m, and no motion
-since the first. An unstable second sample clears the candidate without spending it. A fresh, accurate next-door sample that resolves to no
+even with identical card advice) needs two independently timed samples, not two
+overlapping callbacks returning one cached fix: 10–150 s apart, both at most 25 m accuracy.
+Dense: within 20 m of each other and no motion since the first. Elsewhere (from 1.0.48) the
+second must be at most 2 m/s; distance and earlier motion do not matter, since the first is
+often from the parking lot. Accepted cost: walking slowly past a strip neighbour can pass.
+An unstable second sample clears the candidate without spending it. A fresh, accurate next-door sample that resolves to no
 registered store is a definite rejection (the candidate is consumed), not a missing fix.
 Only such "not at this candidate" decisions spend a candidate; expiry, metadata rewrites,
-missing/timed-out fixes and permission loss end the confirmation without spending it.
+missing/timed-out fixes, permission loss and motion away from dense areas end the
+confirmation without spending it (motion also frees the candidate for a new first sample).
 Spent candidates hold the visit for at most its own window plus linger (2 h 20 min after
 the last verified anchor observation), never until reboot.
 Candidate checks do not move the original anchor or

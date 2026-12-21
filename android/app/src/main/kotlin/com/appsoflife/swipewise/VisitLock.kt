@@ -199,7 +199,8 @@ object VisitLock {
 
     /// One evaluated check, as [decide] needs it. [resolved]: the stores a sharp fix
     /// put the user in, or null when the fix couldn't tell. [lat]/[lng]: where the
-    /// check places the user (the fix, or the fence for uncertain advice).
+    /// check places the user (the fix, or the fence for uncertain advice). [dense]: the
+    /// check's store area is dense.
     data class Check(
         val attempt: DwellAttempt,
         val fenceId: String,
@@ -210,6 +211,7 @@ object VisitLock {
         val observation: FixObservation?,
         val sampleNanos: Long,
         val latestMotionNanos: Long,
+        val dense: Boolean,
     )
 
     /// The visit's verdict on [check]. Pure: the caller persists [VisitDecision.Held.update]
@@ -261,13 +263,16 @@ object VisitLock {
         return VisitDecision.NewVisit
     }
 
-    /// The second sample naming the pending candidate is independently timed and
-    /// stable, with no motion since the first.
+    /// The second sample naming the pending candidate is independent of the first. Dense:
+    /// stable (within 20 m) with no motion since the first. Elsewhere, two slow samples
+    /// ([ArrivalPolicy.nextDoorPair]): walking in from the car moves 40 m (2026-12-21).
     private fun independentSecondSample(visit: Visit, check: Check): Boolean {
         val first = visit.candidateObservation
+        val second = check.observation ?: return false
+        if (visit.nextDoorCandidateId in visit.consumedCandidates) return false
+        if (!check.dense) return ArrivalPolicy.nextDoorPair(first, second)
         val motion = check.latestMotionNanos
-        return visit.nextDoorCandidateId !in visit.consumedCandidates && check.observation != null &&
-            ArrivalPolicy.independentlyStable(first, check.observation) &&
+        return ArrivalPolicy.independentlyStable(first, second) &&
             (motion == 0L || first != null && motion < first.elapsedRealtimeNanos)
     }
 
@@ -358,6 +363,12 @@ object VisitLock {
         postedElapsedNanos = postedElapsedNanos,
         attemptToken = attemptToken,
     )
+
+    /// [ref]'s attempt ended on motion, not absence: drop it as the pending candidate, unspent,
+    /// so a later look takes a new first sample. Null when [ref] is not pending.
+    fun release(visit: Visit, ref: CandidateRef): Visit? =
+        if (visit.pendingCandidate() != ref) null
+        else visit.copy(nextDoorCandidateId = null, candidateSampleNanos = 0L, candidateObservation = null)
 
     /// [ref] was decided against: spend it, and drop it as the pending candidate if it still is.
     fun spend(visit: Visit, ref: CandidateRef, nowNanos: Long): Visit? {
@@ -451,6 +462,14 @@ object VisitLock {
             attempt.accountEpoch != GeofencePlugin.currentAccountEpoch(context)) return
         val ref = attempt.confirmationOf ?: return
         update(context) { spend(it, ref, SystemClock.elapsedRealtimeNanos()) }
+    }
+
+    /// The attempt's confirmation saw motion at a sparse store: its first sample predates it.
+    fun releaseCandidate(context: Context, attempt: DwellAttempt) {
+        if (!attempt.confirmation || attempt.bootCount != BootIdentity.getBootCount(context) ||
+            attempt.accountEpoch != GeofencePlugin.currentAccountEpoch(context)) return
+        val ref = attempt.confirmationOf ?: return
+        update(context) { release(it, ref) }
     }
 
     fun recordCandidateExit(context: Context, meta: MerchantMeta, sampleNanos: Long, receiptNanos: Long) {

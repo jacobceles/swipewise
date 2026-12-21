@@ -109,6 +109,40 @@ class TimingCouplingTest {
         assertTrue(oldest <= ArrivalPolicy.MAX_FALLBACK_SUPPORT_AGE_NANOS)
     }
 
+    /** Owner decision 2026-12-21: a sparse next-door confirmation looks 15 s after the first sample, rechecks 10 s later. */
+    @Test fun `sparse next door confirms 15 s after its first sample and rechecks 10 s later`() {
+        val m = meta(false, MerchantMeta.DEFAULT_DWELL_SECONDS)
+        assertEquals(15, DwellCheckReceiver.confirmationSeconds(m))
+        assertEquals(10, DwellCheckReceiver.recheckSeconds(m, nextDoor()))
+        assertEquals(10, DwellCheckReceiver.recheckBudgetSeconds(m, true))
+        // Unknown metadata gets the longest budget any fence may arm.
+        assertEquals(30, DwellCheckReceiver.recheckBudgetSeconds(null, true))
+    }
+
+    /**
+     * A confirmation's fix pairs with the sample that named its candidate only when at least
+     * [ArrivalPolicy.MIN_INDEPENDENT_INTERVAL_NANOS] newer, and its recheck's with a fix newer than
+     * the confirmation's own; the acquisition waits for such a fix instead of returning a cached one.
+     */
+    @Test fun `a next-door confirmation waits for a fix independent of its candidate sample`() {
+        val sample = 500 * nanosPerSecond
+        val confirmation = nextDoor().copy(confirmation = true, confirmationOf = CandidateRef(1L, "b", sample),
+            entryReceiptNanos = sample + 15 * nanosPerSecond, lastUncertainExitNanos = sample - 1)
+        for (sparse in listOf(true, false)) {
+            assertEquals(sample + ArrivalPolicy.MIN_INDEPENDENT_INTERVAL_NANOS - 1,
+                DwellCheckReceiver.minimumSampleNanos(confirmation, sparse))
+            val recheck = confirmation.copy(phase = AttemptPhase.FETCHING_RECHECK,
+                initialElapsedNanos = sample + 16 * nanosPerSecond)
+            assertEquals(sample + 16 * nanosPerSecond, DwellCheckReceiver.minimumSampleNanos(recheck, sparse))
+        }
+        // An uncertain EXIT after the candidate sample still raises the floor.
+        val exited = confirmation.copy(lastUncertainExitNanos = sample + 20 * nanosPerSecond)
+        assertEquals(sample + 20 * nanosPerSecond, DwellCheckReceiver.minimumSampleNanos(exited, true))
+        // Ordinary checks keep their ENTER floor.
+        assertEquals(sample + 15 * nanosPerSecond, DwellCheckReceiver.minimumSampleNanos(
+            ordinary().copy(entryReceiptNanos = sample + 15 * nanosPerSecond), true))
+    }
+
     /** A next-door confirmation and its recheck must land inside VisitLock's candidate sample window. */
     @Test fun `next door confirmation and its recheck fit the confirmation window`() {
         val budget = ArrivalPolicy.FIX_BUDGET_MS * 1_000_000L

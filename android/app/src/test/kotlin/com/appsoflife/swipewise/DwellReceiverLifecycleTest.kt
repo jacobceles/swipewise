@@ -1120,6 +1120,89 @@ class DwellReceiverLifecycleTest {
         assertEquals("store_b", fakeNotificationPoster.postedMetas.first().primary.merchantId)
     }
 
+    /**
+     * 2026-12-21: after an alert at one big store, the owner drove to the store next door,
+     * parked and walked in. The first sample named it from the lot; the confirmation, 15 s
+     * later at the door, was 40 m on and came after the drive. Both were held back and the
+     * store was spent. A sparse next door posts on the confirmation.
+     */
+    @Test
+    fun `park and walk into the store next door posts on its confirmation`() {
+        val storeA = MerchantOption("store_a", "Store A", "Retail", "Card 1", 3.0, lat = testLat, lng = testLng)
+        val storeB = MerchantOption("store_b", "Store B", "Retail", "Card 2", 2.0, lat = testLat + 0.0006, lng = testLng)
+        GeofenceMetadataStore(context).write(MerchantMeta(testGid, listOf(storeA, storeB), testLat, testLng, testRadius))
+        VisitLock.write(context, VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a")))
+
+        // Driving across the lot just before the first look.
+        val attempt1 = DwellAlarms.arm(context, testGid, 10)!!
+        SystemClock.sleep(8_000L)
+        RecentMotionStore.observe(context, mockLocation(lat = testLat + 0.0003, speedMps = 9f).observation())
+        SystemClock.sleep(2_000L)
+        // Parked 40 m west of the store's door, walking.
+        val lot = mockLocation(lat = testLat + 0.0006, lng = testLng - 0.00047, accuracy = 8f, speedMps = 1.2f)
+        fakeLocationProvider.nextFix = lot
+        DwellCheckReceiver().receive(context, dwellIntent(attempt1.token), fakeLocationProvider)
+        assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
+        val confirmation = DwellAlarms.getAttempt(context, testGid)!!
+        assertTrue(confirmation.confirmation)
+
+        // At the door, 15 s later: no speed reported (indoor-ish fix).
+        SystemClock.sleep(15_000L)
+        fakeLocationProvider.nextFix = mockLocation(lat = testLat + 0.0006, accuracy = 12f)
+        DwellCheckReceiver().receive(context, dwellIntent(confirmation.token, nextDoor = true), fakeLocationProvider)
+
+        assertEquals("store_b", fakeNotificationPoster.postedMetas.single().primary.merchantId)
+        assertEquals(ArrivalPolicy.MAX_FIX_AGE_MS, fakeLocationProvider.requestedMaxAges.last())
+    }
+
+    /** A next-door confirmation armed for store_b, its candidate sampled 15 s ago. */
+    private fun armMovingConfirmation(dense: Boolean): DwellAttempt {
+        val storeA = MerchantOption("store_a", "Store A", "Retail", "Card 1", 3.0, lat = testLat, lng = testLng)
+        val storeB = MerchantOption("store_b", "Store B", "Retail", "Card 2", 2.0, lat = testLat + 0.0006, lng = testLng)
+        GeofenceMetadataStore(context).write(MerchantMeta(testGid, listOf(storeA, storeB), testLat, testLng, testRadius,
+            dense = dense))
+        val first = mockLocation(lat = testLat + 0.0006, accuracy = 8f, speedMps = 0.5f).observation()
+        VisitLock.write(context, VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a"),
+            nextDoorCandidateId = "store_b", candidateSampleNanos = first.elapsedRealtimeNanos,
+            candidateObservation = first))
+        val attempt = DwellAlarms.arm(context, testGid, 15, nextDoor = true, confirmation = true)!!
+        assertEquals("store_b", attempt.confirmationOf?.candidateId)
+        return attempt
+    }
+
+    /** Fires [attempt] and its recheck with fixes at store_b still moving at 2.5 m/s. */
+    private fun keepMoving(attempt: DwellAttempt) {
+        SystemClock.sleep(15_000L)
+        fakeLocationProvider.nextFix = mockLocation(lat = testLat + 0.0006, accuracy = 8f, speedMps = 2.5f)
+        DwellCheckReceiver().receive(context, dwellIntent(attempt.token, nextDoor = true), fakeLocationProvider)
+        val recheck = DwellAlarms.getAttempt(context, testGid)!!
+        assertEquals(AttemptPhase.RECHECK_ARMED, recheck.phase)
+        SystemClock.sleep(TimeUnit.NANOSECONDS.toMillis(recheck.scheduledDueElapsedNanos - SystemClock.elapsedRealtimeNanos()))
+        fakeLocationProvider.nextFix = mockLocation(lat = testLat + 0.0006, accuracy = 8f, speedMps = 2.5f)
+        DwellCheckReceiver().receive(context, dwellIntent(recheck.token, recheck = true, nextDoor = true), fakeLocationProvider)
+        assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
+        assertNull(DwellAlarms.getAttempt(context, testGid))
+    }
+
+    /**
+     * 2026-12-21: a store next door rejected only for motion stayed spent for the visit, so
+     * the user's later stop there never alerted. Motion at a sparse store is not evidence of
+     * absence: the attempt ends, the candidate is freed for a new sample, and nothing is spent.
+     */
+    @Test
+    fun `a sparse next door confirmation still moving ends without spending the store`() {
+        keepMoving(armMovingConfirmation(dense = false))
+        val visit = VisitLock.read(context)!!
+        assertTrue(visit.consumedCandidates.isEmpty())
+        assertNull(visit.nextDoorCandidateId)
+    }
+
+    @Test
+    fun `a dense next door confirmation still moving spends the store`() {
+        keepMoving(armMovingConfirmation(dense = true))
+        assertEquals(setOf("store_b"), VisitLock.read(context)!!.consumedCandidates)
+    }
+
     @Test
     fun `activity transitions batch WALKING to STILL arms next door but STILL to IN_VEHICLE does not`() {
         val nowNanos = SystemClock.elapsedRealtimeNanos()
@@ -1338,25 +1421,23 @@ class DwellReceiverLifecycleTest {
         receiver.receive(context, nextDoorIntent, fakeLocationProvider)
         assertEquals(requests + 1, fakeLocationProvider.callCount)
         assertEquals(Priority.PRIORITY_HIGH_ACCURACY, fakeLocationProvider.lastPriority)
-        assertEquals(ArrivalPolicy.MAX_IN_FENCE_FIX_AGE_MS, fakeLocationProvider.lastMaxUpdateAge)
+        // A next-door sample must be newer than the one that named the store: never a cached 120 s fix.
+        assertEquals(ArrivalPolicy.MAX_FIX_AGE_MS, fakeLocationProvider.lastMaxUpdateAge)
     }
 
     @Test
-    fun `next door recheck after driving uses the next door delay not the fence dwell`() {
+    fun `next door recheck after a moving check uses the sparse recheck delay not the fence dwell`() {
         GeofenceMetadataStore(context).write(GeofenceMetadataStore(context).read(testGid)!!.copy(dwellSeconds = 300))
         val attempt = DwellAlarms.arm(context, testGid, 300, nextDoor = true)!!
         SystemClock.sleep(300_000L)
-        ActivityState.set(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
-            SystemClock.elapsedRealtimeNanos() - 10L * 60L * 1_000_000_000L, System.currentTimeMillis())
-        fakeLocationProvider.nextFix = mockLocation()
+        fakeLocationProvider.nextFix = mockLocation(speedMps = 2.5f)
         val sent = SystemClock.elapsedRealtimeNanos()
         DwellCheckReceiver().receive(context, dwellIntent(attempt.token, nextDoor = true), fakeLocationProvider)
 
         val recheck = DwellAlarms.getAttempt(context, testGid)!!
         assertEquals(AttemptPhase.RECHECK_ARMED, recheck.phase)
         // A next-door confirmation must fit VisitLock's 150 s sample window.
-        assertEquals(DwellCheckReceiver.recheckSeconds(GeofenceMetadataStore(context).read(testGid)!!, recheck).toLong(),
+        assertEquals(DwellCheckReceiver.SPARSE_RECHECK_SECONDS.toLong(),
             TimeUnit.NANOSECONDS.toSeconds(recheck.scheduledDueElapsedNanos - sent))
-        assertEquals(60L, TimeUnit.NANOSECONDS.toSeconds(recheck.scheduledDueElapsedNanos - sent))
     }
 }
