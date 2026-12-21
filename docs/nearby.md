@@ -228,6 +228,18 @@ earlier deadline from a newer request is kept. Leaving a vehicle (an `IN_VEHICLE
 own counts) re-registers without the foot cooldown, but at most once a minute. A first failed
 driving, post-drive or OS-recovery run keeps that reason, so the next settle retries it
 without the foot cooldown; a later failure waits for the backoff.
+
+A boundary EXIT is a drive when activity recognition says so, or (from 1.0.48) when its fix
+is fresh (≤ 15 s), sharp (≤ 25 m) and at car speed (≥ 8 m/s): on 2026-12-21 AR had been
+silent for days, an 18 m/s EXIT counted as on foot, and the search waited out the foot
+deferral. Without AR, [`SettleProbe`](../android/app/src/main/kotlin/com/appsoflife/swipewise/SettleProbe.kt)
+stands in for its settle: an exact alarm every 60 s, at most ten, each taking one fresh fix
+(≤ 15 s, newer than the last). Stopped is at most 2 m/s, or no speed and within 50 m of the
+last fix; no fix or one over 50 m says nothing. The first stop runs the owed search like AR's
+settle (no foot cooldown). The chain ends when nothing is owed, a search ran since it started,
+AR reports driving, or after ten probes; it is scoped to the boot and account and cleared on
+sign-out. Each probe's fix also feeds departure, motion and diagnostics like any other. The
+cost: a probe at a long red light runs the search there.
 Partial empty results retain old fences and schedule recovery; complete empty results can
 register an empty merchant set **with a current boundary**, avoiding a stranded tripwire.
 

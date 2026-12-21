@@ -86,6 +86,9 @@
             android:name=".ReregisterFallbackReceiver"
             android:exported="false"/>
         <receiver
+            android:name=".SettleProbeReceiver"
+            android:exported="false"/>
+        <receiver
             android:name=".AlertFeedbackReceiver"
             android:exported="false"/>
 

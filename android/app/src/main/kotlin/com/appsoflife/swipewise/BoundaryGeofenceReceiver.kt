@@ -33,14 +33,19 @@ class BoundaryGeofenceReceiver : BroadcastReceiver() {
         // again on a long trip. Instead defer: remember a re-registration is
         // owed, and let [ActivityTransitionReceiver] run it the moment the user
         // goes STILL/WALKING (i.e. parks / arrives). No churn during the drive,
-        // geofences land at the destination.
-        val driving = ActivityState.isLikelyDriving(context)
-        WalkinLog.w("boundary EXIT driving=$driving${if (driving) " -> defer" else ""}")
+        // geofences land at the destination. A car-speed EXIT fix is a drive even
+        // when AR is silent; then [SettleProbe] looks for the stop in AR's place.
+        val arDriving = ActivityState.isLikelyDriving(context)
+        val exitFix = event.triggeringLocation?.observation()
+        val carSpeed = !arDriving && SettleProbe.atCarSpeed(exitFix, android.os.SystemClock.elapsedRealtimeNanos())
+        val driving = arDriving || carSpeed
+        WalkinLog.w("boundary EXIT driving=$driving car_speed=$carSpeed${if (driving) " -> defer" else ""}")
         if (driving) {
             PendingReregister.request(context, FootReregister.COOLDOWN_MS, "driving")
             // Safety net: if activity recognition never delivers the settle
             // event, this alarm consumes the pending flag on its own.
             ReregisterFallbackReceiver.arm(context)
+            if (carSpeed && exitFix != null) SettleProbe.start(context, exitFix)
             return
         }
 

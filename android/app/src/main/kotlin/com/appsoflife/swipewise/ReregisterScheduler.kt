@@ -12,7 +12,7 @@ import androidx.work.WorkManager
 /// Enqueues the one-shot geofence re-registration [ReregisterWorker].
 /// Shared by [BoundaryGeofenceReceiver] (crossed into a new area),
 /// [ActivityTransitionReceiver] (settled after a drive), and
-/// [ReregisterFallbackReceiver] (safety-net alarm) so the WorkManager
+/// [ReregisterFallbackReceiver] (safety-net alarm and [SettleProbe]) so the WorkManager
 /// wiring lives in one place.
 ///
 /// Expedited: a plain OneTimeWorkRequest can be deferred for minutes under
@@ -91,6 +91,12 @@ object FootReregister {
         val p = prefs(context)
         if (p.getInt("foot_boot", -1) != BootIdentity.getBootCount(context)) return 0L
         return (p.getLong(KEY_AT, -COOLDOWN_MS) + COOLDOWN_MS - nowMillis).coerceIn(0L, COOLDOWN_MS)
+    }
+
+    /// When the last search on foot or after a settle was marked (elapsed realtime, this boot); 0 when none.
+    fun lastRun(context: Context): Long {
+        val p = prefs(context)
+        return if (p.getInt("foot_boot", -1) == BootIdentity.getBootCount(context)) p.getLong(KEY_AT, 0L) else 0L
     }
 
     fun mark(context: Context, nowMillis: Long) {
