@@ -46,6 +46,29 @@ class WalkinLogTest {
         WalkinLog.maxBytes = 512 * 1024
     }
 
+    /** 2026-12-21: a revisit stayed silent and the log could not say whether the visit ever ended. */
+    @Test
+    fun `a visit that ends logs how, how long after its alert, and the fix's speed and accuracy only`() {
+        BootIdentity.testBootCount = 1
+        GeofencePlugin.accountEpoch = 1
+        try {
+            ShadowLog.clear()
+            WalkinLog.enabled = true
+            val posted = android.os.SystemClock.elapsedRealtimeNanos()
+            VisitLock.write(context, VisitLock.anchored(10.0, 20.0, System.currentTimeMillis(), "fence",
+                listOf(MerchantOption("a", "Synthetic A", "Retail", "Card", 1.0)), null, postedElapsedNanos = posted))
+            android.os.SystemClock.sleep(65_000L)
+            VisitLock.observeDeparture(context, android.location.Location("fused").apply {
+                latitude = 10.0; longitude = 20.0; accuracy = 6f; speed = 15f
+                elapsedRealtimeNanos = android.os.SystemClock.elapsedRealtimeNanos()
+            })
+            val line = ShadowLog.getLogsForTag("SW.walkin").map { it.msg }.single { it.startsWith("visit ended") }
+            assertEquals("visit ended car_speed after_s=65 speed=15.0 acc=6.0", line)
+        } finally {
+            BootIdentity.testBootCount = null
+        }
+    }
+
     @Test
     fun `release builds write no walk-in lines, which name stores and place ids`() {
         ShadowLog.clear()

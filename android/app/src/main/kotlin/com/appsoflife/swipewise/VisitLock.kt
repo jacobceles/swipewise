@@ -510,8 +510,14 @@ object VisitLock {
         if (fix == null) return
         val visit = read(context) ?: return
         val observation = fix.observation()
-        val kind = departure(visit, observation, SystemClock.elapsedRealtimeNanos()) ?: return
+        val now = SystemClock.elapsedRealtimeNanos()
+        val kind = departure(visit, observation, now) ?: return
         write(context, visit.copy(departed = true, left = true, nextDoorCandidateId = null, candidateSampleNanos = 0L))
+        // Never coordinates: how it ended, when, and the fix's speed and accuracy.
+        val afterS = if (visit.postedElapsedNanos > 0L) (now - visit.postedElapsedNanos) / 1_000_000_000L
+            else (System.currentTimeMillis() - visit.createdAtMillis) / 1000L
+        WalkinLog.w("visit ended ${kind.name.lowercase(java.util.Locale.ROOT)} after_s=$afterS " +
+            "speed=${observation.speedMps} acc=${observation.accuracyM}")
         if (visit.confirmed) CooldownStore(context).departed(visit.merchantIds, System.currentTimeMillis())
         NotificationHelper.cancelDwell(context)
         ArrivalObserver.leftAlert(context, observation)
