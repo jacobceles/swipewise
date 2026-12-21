@@ -257,6 +257,11 @@ void main() {
       store('warehouse', 'Costco Wholesale', 'warehouse_store'): 80,
       store('fuel', 'Walmart Fuel Station', 'gas_station'): 0,
       store('rx', 'Walmart Pharmacy', 'pharmacy'): 0,
+      // 2026-12-21: Google types chimney sweeps and contractors as home improvement
+      // stores; one 33 m away led a main-street list ahead of the restaurant 8 m away.
+      store('trade', 'Synthetic Chimney Sweep', 'home_improvement_store'): 0,
+      store('depot', 'The Home Depot', 'home_improvement_store'): 80,
+      store('lowes', "Lowe's Home Improvement", 'home_improvement_store'): 80,
     };
     final payload = buildPayloadForTest(
       merchants: cases.keys.toList(),

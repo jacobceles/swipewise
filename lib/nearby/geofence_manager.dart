@@ -54,11 +54,15 @@ class GeofenceManager {
   /// In a dense cluster an 80 m footprint swallows the storefronts around the
   /// big-box store, so it is capped here.
   static const int denseBigBoxFootprintM = 25;
+
+  /// Place types that are big by themselves. Not `home_improvement_store`: Google
+  /// gives it to chimney sweeps and contractors too (one 33 m away led a list ahead
+  /// of the restaurant 8 m away, 2026-12-21); Home Depot, Lowe's and Menards get
+  /// their footprint from [bigBoxBrandIds].
   static const Set<String> bigBoxPlaceTypes = {
     'department_store',
     'warehouse_store',
     'hypermarket',
-    'home_improvement_store',
     'shopping_mall',
   };
 

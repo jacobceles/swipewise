@@ -177,11 +177,12 @@ searches if needed, ranks merchants and calls native `registerSet`.
 - Merchants within 50 m share a stable place-ID-anchored cluster. Up to 50 closest clusters
   are registered. Each option retains its own position and mute flag.
 - Merchant fences default to 100 m; big-box footprints add 80 m, or 25 m in a dense cluster.
-  Big-box is physical: a big-box place type (department, warehouse, hypermarket, home
-  improvement, mall), or the main floor of a big-format brand (`GeofenceManager.bigBoxBrandIds`:
-  Walmart, Target, Costco …; its fuel or pharmacy counter is not). A reward category is not:
-  "department stores" also holds dollar stores and small chains. Supermarket and discount-store
-  place types alone are not big-box. Resolution measures to the
+  Big-box is physical: a big-box place type (department, warehouse, hypermarket, mall), or
+  the main floor of a big-format brand (`GeofenceManager.bigBoxBrandIds`: Walmart, Target,
+  Costco, Home Depot, Lowe's …; its fuel or pharmacy counter is not). A reward category is
+  not: "department stores" also holds dollar stores and small chains. Supermarket,
+  discount-store and home-improvement place types alone are not big-box (Google types
+  chimney sweeps and contractors as home improvement, 2026-12-21). Resolution measures to the
   estimated footprint edge rather than blindly comparing pins. The cluster uses the shortest
   wait among its stores. Waits are fixed per kind (`SettingsRepository.defaultDwellSeconds`:
   10 s for every kind from 1.0.47; Department Stores/Wholesale take the Big-box entry); there
