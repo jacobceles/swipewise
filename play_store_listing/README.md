@@ -110,6 +110,9 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
   "rejected as moving"). Those are coarse alert outcomes, not activity history or fitness data, so
   nothing is declared as health data. Never write that activity information "never leaves the
   device" — only the raw reading does.
+- **1.0.47 (arrival policy 12) changes nothing here.** Its two new report fields, whether an alert
+  was withdrawn because the phone drove off and how long the phone stayed in a store area that did
+  not alert, are coarse alert outcomes inside the same Diagnostics row; no answer changes.
 
 ### Security
 
@@ -146,11 +149,14 @@ non-health use gets explained.
 > visit apart from driving past one.
 >
 > The app subscribes to activity transitions for IN_VEHICLE, STILL and WALKING. When a
-> transition fires, the app records only the most recent activity type and its timestamp. If
-> the latest reading is IN_VEHICLE and less than 30 minutes old, arrival notifications are
-> suppressed — this stops users being alerted at a red light beside a shop they are not
-> visiting. The same signal is used to defer re-registering geofences until the user has
-> stopped driving, which avoids doing location work mid-journey.
+> transition fires, the app records only the most recent activity type and its timestamp. A
+> recent IN_VEHICLE reading holds back an arrival notification that would rest only on an
+> approximate location, unless a slow location reading taken after the phone last moved
+> supports it; this stops alerts at a red light beside a shop the user is not visiting. In
+> busy shopping streets, and for a second shop during a visit, the reading is one of the
+> signals that must clear before a notification. At other stores a fresh, slow location
+> reading at the store decides on its own. The same signal is used to defer re-registering
+> geofences until the user has stopped driving, which avoids doing location work mid-journey.
 >
 > SwipeWise does not provide health or fitness features. No activity history is collected or
 > stored beyond the single most recent reading, and the raw reading is never transmitted — it is
@@ -160,8 +166,12 @@ non-health use gets explained.
 > readings or a history of them. The permission is optional; declining it only makes arrival
 > notifications less accurate.
 
-Accurate against `ActivityState.kt` and `ActivityTransitionReceiver.kt` — the 30-minute
-`isLikelyDriving` window and SharedPreferences-only storage. **If that logic changes, change this.**
+Accurate against `ActivityState.kt`, `ActivityTransitionReceiver.kt`, `ArrivalPolicy.kt` and
+`DwellCheckReceiver.kt` (arrival policy 12, 1.0.47): the two-hour `isLikelyDriving` window, the
+fallback refusal that slower support newer than the last movement overrides, the dense and
+next-door rules, and SharedPreferences-only storage. **If that logic changes, change this.** The
+1.0.47 wording replaces the earlier "less than 30 minutes old … suppressed" text; the owner pastes
+it into Play Console (App content → Health apps / Activity recognition declaration).
 
 ### FOREGROUND_SERVICE_DATA_SYNC
 
