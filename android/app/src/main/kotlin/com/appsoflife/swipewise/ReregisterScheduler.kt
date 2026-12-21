@@ -178,6 +178,7 @@ object PendingReregister {
         if (generation(context) != expectedGeneration) return false
         prefs(context).edit().putBoolean(KEY_PENDING, false).remove("due").remove("force").remove("reason").commit()
         ReregisterFallbackReceiver.cancel(context)
+        SettleProbe.stop(context)
         return true
     }
 

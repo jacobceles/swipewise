@@ -342,7 +342,7 @@ class CooldownStore(private val context: Context) {
                 in DRIVE_BY_MS until TTL_MS -> edit.putLong(ENDED + id, atMillis)
             }
         }
-        edit.apply()
+        edit.commit()
     }
 
     fun markNotified(option: MerchantOption, atMillis: Long) {
@@ -350,6 +350,8 @@ class CooldownStore(private val context: Context) {
         for ((key, value) in prefs.all) {
             if (value !is Long || atMillis - value >= TTL_MS) edit.remove(key)
         }
+        // An older departure is not this alert's, even if the clock was set back since.
+        edit.remove(ENDED + option.merchantId)
         if (!edit.putLong(option.merchantId, atMillis).commit()) {
             // The posted notification stands, but a missing cooldown is visible.
             WalkinLog.w("cooldown write failed")

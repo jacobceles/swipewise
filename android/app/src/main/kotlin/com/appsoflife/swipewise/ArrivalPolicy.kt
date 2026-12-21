@@ -75,6 +75,8 @@ object ArrivalPolicy {
     const val STATIONARY_SPEED_CEILING_MPS = 0.5f
     const val MAX_STABLE_DISPLACEMENT_M = 20.0
     const val MAX_STABLE_IMPLIED_SPEED_MPS = 0.67f // 20 m over the 30 s dense recheck
+    /// A sparse next-door pair's second sample: slower than walking past.
+    const val NEXT_DOOR_PAIR_SPEED_MPS = 1.0f
     /// A single-sample dense stop needs STILL no older than this before the entry fix.
     const val STILL_BEFORE_ENTRY_NANOS = 30_000L * 1_000_000L
     const val MIN_INDEPENDENT_INTERVAL_NANOS = 10_000L * 1_000_000L // 10 seconds
@@ -108,15 +110,17 @@ object ArrivalPolicy {
     }
 
     /// Two samples naming the same store next door, away from dense areas: 10–150 s apart, both
-    /// as sharp as a stable pair's (indoor drift at 30 m names neighbours), the second no faster
-    /// than walking. How far apart they are, and motion before the second, do not matter: the
-    /// first is often from the parking lot (2026-12-21: 5 m, then 13 m and 40 m on, at the door).
+    /// as sharp as a stable pair's (indoor drift at 30 m names neighbours), the second at most
+    /// [NEXT_DOOR_PAIR_SPEED_MPS]: a walk past a strip neighbour (1.2–1.6 m/s) fails, and a
+    /// walk-in still walking gets one more look 10 s later. How far apart they are, and motion
+    /// before the second, do not matter: the first is often from the parking lot
+    /// (2026-12-21: 5 m, then 13 m and 40 m on, at the door).
     fun nextDoorPair(first: FixObservation?, second: FixObservation): Boolean {
         if (first == null || isInvalidFix(first) || isInvalidFix(second)) return false
         val interval = second.elapsedRealtimeNanos - first.elapsedRealtimeNanos
         return interval in MIN_INDEPENDENT_INTERVAL_NANOS..MAX_BASELINE_INTERVAL_NANOS &&
             first.accuracyM <= MAX_STABLE_FIX_ACCURACY_M && second.accuracyM <= MAX_STABLE_FIX_ACCURACY_M &&
-            (second.speedMps == null || second.speedMps <= MOVING_SPEED_MPS)
+            (second.speedMps == null || second.speedMps <= NEXT_DOOR_PAIR_SPEED_MPS)
     }
 
     fun reliableExit(fix: FixObservation?, fence: FenceGeometry, nowElapsedNanos: Long): Boolean =

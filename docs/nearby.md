@@ -234,10 +234,11 @@ is fresh (≤ 15 s), sharp (≤ 25 m) and at car speed (≥ 8 m/s): on 2026-12-2
 silent for days, an 18 m/s EXIT counted as on foot, and the search waited out the foot
 deferral. Without AR, [`SettleProbe`](../android/app/src/main/kotlin/com/appsoflife/swipewise/SettleProbe.kt)
 stands in for its settle: an exact alarm every 60 s, at most ten, each taking one fresh fix
-(≤ 15 s, newer than the last). Stopped is at most 2 m/s, or no speed and within 50 m of the
-last fix; no fix or one over 50 m says nothing. The first stop runs the owed search like AR's
-settle (no foot cooldown). The chain ends when nothing is owed, a search ran since it started,
-AR reports driving, or after ten probes; it is scoped to the boot and account and cleared on
+(≤ 15 s, ≤ 50 m, newer than the last; a fix the acquisition did not accept says nothing).
+Stopped is at most 2 m/s, or no speed and within 50 m of the last fix. A probe whose chain
+changed while it waited for its fix does nothing; one without location permission ends it. The first stop runs the owed search like AR's
+settle (no foot cooldown). The chain ends when a search completes or ran since it started,
+AR reports driving (also checked after each fix), or after ten probes; it is scoped to the boot and account and cleared on
 sign-out. Each probe's fix also feeds departure, motion and diagnostics like any other. The
 cost: a probe at a long red light runs the search there.
 Partial empty results retain old fences and schedule recovery; complete empty results can
@@ -381,8 +382,10 @@ A store that is neither an anchor store nor the same brand (independent business
 even with identical card advice) needs two independently timed samples, not two
 overlapping callbacks returning one cached fix: 10–150 s apart, both at most 25 m accuracy.
 Dense: within 20 m of each other and no motion since the first. Elsewhere (from 1.0.48) the
-second must be at most 2 m/s; distance and earlier motion do not matter, since the first is
-often from the parking lot. Accepted cost: walking slowly past a strip neighbour can pass.
+second must be at most 1 m/s (a walk past is 1.2–1.6 m/s; a walk-in still walking gets its
+recheck 10 s later, paired again with the first); distance and earlier motion do not matter,
+since the first is often from the parking lot. Accepted cost: dawdling past a strip
+neighbour can pass.
 An unstable second sample clears the candidate without spending it. A fresh, accurate next-door sample that resolves to no
 registered store is a definite rejection (the candidate is consumed), not a missing fix.
 Only such "not at this candidate" decisions spend a candidate; expiry, metadata rewrites,

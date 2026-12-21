@@ -80,14 +80,29 @@ class SettleProbeTest {
             it.operation?.let { op -> shadowOf(op).savedIntent }?.component?.className == SettleProbeReceiver::class.java.name
         }
 
-    /** Waits for the probe alarm and fires it with [next] as the fused provider's answer. */
-    private fun probe(next: Location?) {
-        val alarm = probeAlarms().single()
-        SystemClock.sleep(maxOf(0L, alarm.triggerAtTime - SystemClock.elapsedRealtime()))
-        location.nextFix = next?.apply { elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos() }
-        (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(alarm.operation!!)
+    /** Waits for the probe alarm and fires it, the provider answering [next] (sampled now unless [asIs]). */
+    private fun probe(next: Location?, asIs: Boolean = false) {
+        fireProbe()
+        location.nextFix = if (asIs) next else next?.apply { elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos() }
         SettleProbeReceiver().onReceive(context, Intent(context, SettleProbeReceiver::class.java))
         location.settle()
+    }
+
+    /** Fires the probe alarm with the provider's answer held; returns the hand that releases it. */
+    private fun probeHeld(): (Location) -> Unit {
+        fireProbe()
+        location.holdCallback = true
+        SettleProbeReceiver().onReceive(context, Intent(context, SettleProbeReceiver::class.java))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val release = location.heldSuccessCallback!!
+        location.holdCallback = false
+        return { fix -> release(fix.apply { elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos() }) }
+    }
+
+    private fun fireProbe() {
+        val alarm = probeAlarms().single()
+        SystemClock.sleep(maxOf(0L, alarm.triggerAtTime - SystemClock.elapsedRealtime()))
+        (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(alarm.operation!!)
     }
 
     @Test fun `a fresh sharp fix at 8 mps or more is a drive`() {
@@ -166,6 +181,74 @@ class SettleProbeTest {
         assertEquals(1, triggers.size)
     }
 
+    /** Gemini review: a timed-out acquisition still reports its latest fix, maybe a stale copy. */
+    @Test fun `only a fix the acquisition accepted can settle the chain`() {
+        boundaryExit(fix(speed = 18f))
+        val far = fix(dLat = 0.01)
+        probe(far)
+        probe(Location(far), asIs = true) // the same sample again: 0 m from the last
+        probe(fix(speed = 0f, ageMs = 20_000L), asIs = true) // slow but 20 s old
+        assertTrue(triggers.isEmpty())
+        assertEquals(1, probeAlarms().size)
+    }
+
+    @Test fun `a probe without location permission ends the chain`() {
+        boundaryExit(fix(speed = 18f))
+        location.shouldFail = true
+        location.failureException = SecurityException("revoked")
+        probe(null)
+        assertTrue(probeAlarms().isEmpty())
+        assertTrue(triggers.isEmpty())
+    }
+
+    @Test fun `a probe whose chain was replaced while it waited for its fix changes nothing`() {
+        boundaryExit(fix(speed = 18f))
+        val release = probeHeld()
+        boundaryExit(fix(speed = 20f))
+        release(fix(speed = 0f))
+        assertTrue(triggers.isEmpty())
+        assertEquals(SystemClock.elapsedRealtime() + SettleProbe.INTERVAL_MS, probeAlarms().single().triggerAtTime)
+    }
+
+    @Test fun `a search or a drive reported while a probe waits for its fix ends the chain`() {
+        boundaryExit(fix(speed = 18f))
+        var release = probeHeld()
+        FootReregister.mark(context, SystemClock.elapsedRealtime())
+        release(fix(speed = 0f))
+        assertTrue(triggers.isEmpty())
+        assertTrue(probeAlarms().isEmpty())
+
+        SystemClock.sleep(1_000L)
+        boundaryExit(fix(speed = 18f))
+        release = probeHeld()
+        ActivityState.set(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+            SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
+        release(fix(speed = 0f))
+        assertTrue(triggers.isEmpty())
+        assertTrue(probeAlarms().isEmpty())
+    }
+
+    @Test fun `a probe that outlives sign-out writes nothing`() {
+        boundaryExit(fix(speed = 18f))
+        val release = probeHeld()
+        for (name in listOf("swipewise_reregister", "swipewise_recent_motion")) {
+            context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+        }
+        release(fix(speed = 15f))
+        assertEquals(0L, RecentMotionStore.latest(context))
+        assertTrue(probeAlarms().isEmpty())
+    }
+
+    @Test fun `a completed search ends the chain`() {
+        boundaryExit(fix(speed = 18f))
+        assertTrue(PendingReregister.complete(context, PendingReregister.generation(context)))
+        assertTrue(probeAlarms().isEmpty())
+        location.nextFix = fix(speed = 0f)
+        SettleProbeReceiver().onReceive(context, Intent(context, SettleProbeReceiver::class.java)) // a late alarm
+        location.settle()
+        assertTrue(triggers.isEmpty())
+    }
+
     @Test fun `probes stop after ten`() {
         boundaryExit(fix(speed = 18f))
         repeat(SettleProbe.MAX_PROBES) { probe(fix(speed = 15f)) }
@@ -183,16 +266,10 @@ class SettleProbeTest {
         assertTrue(probeAlarms().isEmpty())
     }
 
-    @Test fun `probes stop once a search ran or nothing is owed`() {
+    @Test fun `probes stop once a search ran`() {
         boundaryExit(fix(speed = 18f))
         SystemClock.sleep(1_000L)
         FootReregister.mark(context, SystemClock.elapsedRealtime())
-        probe(fix(speed = 0f))
-        assertTrue(triggers.isEmpty())
-        assertTrue(probeAlarms().isEmpty())
-
-        boundaryExit(fix(speed = 18f))
-        PendingReregister.complete(context, PendingReregister.generation(context))
         probe(fix(speed = 0f))
         assertTrue(triggers.isEmpty())
         assertTrue(probeAlarms().isEmpty())

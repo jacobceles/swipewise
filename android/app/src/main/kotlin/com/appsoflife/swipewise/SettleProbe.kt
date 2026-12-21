@@ -5,7 +5,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.location.Location
 import android.os.Build
 import android.os.SystemClock
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -29,11 +28,12 @@ internal object SettleProbe {
     private const val KEY_BOOT = "probe_boot"
     private const val KEY_EPOCH = "probe_epoch"
     private const val KEY_LAST = "probe_last"
+    private const val KEY_TOKEN = "probe_token"
     private const val REQ_PROBE = 3002
 
     enum class Verdict { SETTLED, MOVING, UNKNOWN }
 
-    private data class Chain(val startMs: Long, val count: Int, val last: FixObservation?)
+    private data class Chain(val token: Long, val startMs: Long, val count: Int, val last: FixObservation?)
 
     /// A fresh, sharp fix at car speed: the EXIT was a drive whatever AR says.
     fun atCarSpeed(fix: FixObservation?, nowNanos: Long): Boolean {
@@ -60,7 +60,8 @@ internal object SettleProbe {
             WalkinLog.w("settle probe: unknown boot count -> fallback alarm only")
             return
         }
-        prefs(context).edit().putLong(KEY_START, SystemClock.elapsedRealtime()).putInt(KEY_COUNT, 0)
+        prefs(context).edit().putLong(KEY_TOKEN, java.util.Random().nextLong())
+            .putLong(KEY_START, SystemClock.elapsedRealtime()).putInt(KEY_COUNT, 0)
             .putInt(KEY_BOOT, boot).putLong(KEY_EPOCH, GeofencePlugin.currentAccountEpoch(context))
             .putString(KEY_LAST, exitFix.json().toString()).commit()
         arm(context)
@@ -68,14 +69,8 @@ internal object SettleProbe {
 
     fun probe(context: Context, pending: BroadcastReceiver.PendingResult?) {
         val chain = chain(context)
-        val stop = when {
-            chain == null -> "no chain"
-            !PendingReregister.isPending(context) -> "nothing owed"
-            FootReregister.lastRun(context) > chain.startMs -> "searched"
-            ActivityState.isLikelyDriving(context) -> "activity driving"
-            chain.count >= MAX_PROBES -> "max probes"
-            else -> null
-        }
+        val stop = if (chain == null) "no chain" else stopReason(context, chain)
+            ?: if (chain.count >= MAX_PROBES) "max probes" else null
         if (chain == null || stop != null) {
             WalkinLog.w("settle probe: stop ($stop)")
             stop(context)
@@ -87,7 +82,7 @@ internal object SettleProbe {
         FreshLocationAcquisition.acquire(context, { chain.last?.elapsedRealtimeNanos ?: 0L },
             ArrivalPolicy.MAX_FIX_AGE_MS, cts.token) { result ->
             try {
-                observed(context, result.fix)
+                observed(context, chain.token, result)
             } finally {
                 cts.cancel()
                 pending?.finish()
@@ -95,22 +90,41 @@ internal object SettleProbe {
         }
     }
 
-    private fun observed(context: Context, fix: Location?) {
-        val observation = fix?.observation()
+    /// Why the chain is over, or null: a search or AR's settle has taken over. (A completed
+    /// search, the only end of "owed", stops the chain itself: PendingReregister.complete.)
+    private fun stopReason(context: Context, chain: Chain): String? = when {
+        FootReregister.lastRun(context) > chain.startMs -> "searched"
+        ActivityState.isLikelyDriving(context) -> "activity driving"
+        else -> null
+    }
+
+    private fun observed(context: Context, token: Long, result: AcquisitionResult) {
+        // The fix took up to 8 s: sign-out, a new EXIT, a search or AR may have ended this chain.
+        val chain = chain(context)?.takeIf { it.token == token } ?: return
+        val fix = result.fix
         if (fix != null) {
+            val seen = fix.observation()
             VisitLock.observeDeparture(context, fix)
-            RecentMotionStore.observe(context, observation)
-            ArrivalObserver.sawFix(context, observation)
-            ArrivalObserver.observeUnalertedStay(context, observation)
+            RecentMotionStore.observe(context, seen)
+            ArrivalObserver.sawFix(context, seen)
+            ArrivalObserver.observeUnalertedStay(context, seen)
         }
-        val chain = chain(context) ?: return
+        val stop = stopReason(context, chain) ?: if (result.end == AcquisitionEnd.SECURITY) "no permission" else null
+        if (stop != null) {
+            WalkinLog.w("settle probe: stop ($stop)")
+            stop(context)
+            return
+        }
+        // Only a fix the acquisition accepted (fresh, sharp, newer than the last) is evidence:
+        // on a timeout it reports its latest fix, which may be the last one again.
+        val observation = if (result.accepted) fix?.observation() else null
         val verdict = verdict(chain.last, observation)
         val now = SystemClock.elapsedRealtime()
         WalkinLog.w("settle probe ${chain.count}: $verdict speed=${observation?.speedMps} acc=${observation?.accuracyM}")
         // Like AR's settle after a drive it skips the foot cooldown. The 60 s since the last
         // search that AR's settle keeps holds by construction: probes start 60 s after the
         // chain, and a search since the chain started ends it.
-        if (verdict == Verdict.SETTLED && PendingReregister.isPending(context)) {
+        if (verdict == Verdict.SETTLED) {
             stop(context)
             FootReregister.mark(context, now)
             PendingReregister.defer(context, FootReregister.COOLDOWN_MS)
@@ -128,11 +142,12 @@ internal object SettleProbe {
         if (!p.contains(KEY_START) || p.getInt(KEY_BOOT, -1) != BootIdentity.getBootCount(context) ||
             p.getLong(KEY_EPOCH, Long.MIN_VALUE) != GeofencePlugin.currentAccountEpoch(context)) return null
         val last = try { observationFromJson(JSONObject(p.getString(KEY_LAST, null) ?: "")) } catch (_: Exception) { null }
-        return Chain(p.getLong(KEY_START, 0L), p.getInt(KEY_COUNT, 0), last)
+        return Chain(p.getLong(KEY_TOKEN, 0L), p.getLong(KEY_START, 0L), p.getInt(KEY_COUNT, 0), last)
     }
 
-    private fun stop(context: Context) {
-        prefs(context).edit().remove(KEY_START).remove(KEY_COUNT).remove(KEY_BOOT).remove(KEY_EPOCH)
+    /// Ends any chain: a settle, a stop condition, or a completed search (PendingReregister.complete).
+    fun stop(context: Context) {
+        prefs(context).edit().remove(KEY_TOKEN).remove(KEY_START).remove(KEY_COUNT).remove(KEY_BOOT).remove(KEY_EPOCH)
             .remove(KEY_LAST).commit()
         (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(pendingIntent(context))
     }

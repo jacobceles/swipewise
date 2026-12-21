@@ -1203,6 +1203,35 @@ class DwellReceiverLifecycleTest {
         assertEquals(setOf("store_b"), VisitLock.read(context)!!.consumedCandidates)
     }
 
+    /** Arms a confirmation for store_b named 15 s ago from the lot, then fires it and its recheck. */
+    private fun confirmWalking(atConfirmation: Float, atRecheck: Float?) {
+        val attempt = armMovingConfirmation(dense = false)
+        SystemClock.sleep(15_000L)
+        fakeLocationProvider.nextFix = mockLocation(lat = testLat + 0.0006, accuracy = 8f, speedMps = atConfirmation)
+        DwellCheckReceiver().receive(context, dwellIntent(attempt.token, nextDoor = true), fakeLocationProvider)
+        assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
+        val recheck = DwellAlarms.getAttempt(context, testGid)!!
+        assertEquals(AttemptPhase.RECHECK_ARMED, recheck.phase)
+        SystemClock.sleep(TimeUnit.NANOSECONDS.toMillis(recheck.scheduledDueElapsedNanos - SystemClock.elapsedRealtimeNanos()))
+        fakeLocationProvider.nextFix = mockLocation(lat = testLat + 0.0006, accuracy = 8f, speedMps = atRecheck)
+        DwellCheckReceiver().receive(context, dwellIntent(recheck.token, recheck = true, nextDoor = true), fakeLocationProvider)
+    }
+
+    @Test
+    fun `a walk-in still walking at its next door confirmation posts once it slows`() {
+        confirmWalking(atConfirmation = 1.5f, atRecheck = 0.3f)
+        assertEquals("store_b", fakeNotificationPoster.postedMetas.single().primary.merchantId)
+    }
+
+    @Test
+    fun `a walk past the store next door does not post or spend it`() {
+        confirmWalking(atConfirmation = 1.4f, atRecheck = 1.4f)
+        assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
+        val visit = VisitLock.read(context)!!
+        assertTrue(visit.consumedCandidates.isEmpty())
+        assertNull(visit.nextDoorCandidateId)
+    }
+
     @Test
     fun `activity transitions batch WALKING to STILL arms next door but STILL to IN_VEHICLE does not`() {
         val nowNanos = SystemClock.elapsedRealtimeNanos()

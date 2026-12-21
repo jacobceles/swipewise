@@ -284,7 +284,9 @@ class VisitStateMachineTest {
         assertEquals(VisitDecision.RecheckCandidate, VisitLock.decide(visit, walkedIn.copy(dense = true), t0 + 1))
     }
 
-    @Test fun `a sparse pair needs 10 to 150 s, two sharp samples and a slow second`() {
+    // Gemini review: a walk past a strip neighbour (1.2-1.6 m/s) must not pair; a walk-in still
+    // walking at its confirmation gets one more look 10 s later.
+    @Test fun `a sparse pair needs 10 to 150 s, two sharp samples and a second at most 1 mps`() {
         val first = s0 + 1
         val visit = anchor().copy(nextDoorCandidateId = "b", candidateSampleNanos = first, candidateObservation = obs(first))
         val ref = visit.pendingCandidate()!!
@@ -294,9 +296,9 @@ class VisitStateMachineTest {
             check(listOf(store("b")), o.elapsedRealtimeNanos, attempt(ref, recheck = true), observation = o), t0 + 1)
         assertEquals(VisitDecision.NewVisit, decide(second(10)))
         assertEquals(VisitDecision.NewVisit, decide(second(150)))
-        assertEquals(VisitDecision.NewVisit, decide(second(20, acc = 25f, speed = 2f)))
+        assertEquals(VisitDecision.NewVisit, decide(second(20, acc = 25f, speed = 1f)))
         // Indoor drift at 26 m or more names neighbours: it cannot make a pair.
-        for (o in listOf(second(9), second(151), second(20, acc = 26f), second(20, speed = 2.1f))) {
+        for (o in listOf(second(9), second(151), second(20, acc = 26f), second(20, speed = 1.1f))) {
             assertEquals(HoldRule.UNSTABLE_CANDIDATE, (decide(o) as VisitDecision.Held).rule)
         }
         val blurryFirst = visit.copy(candidateObservation = obs(first, acc = 26f))

@@ -79,6 +79,14 @@ class MerchantCooldownTest {
         assertFalse(store.mayAlert("a", t0 + 75 * min))
     }
 
+    // Gemini review: a departure marker from before a clock was set back is not this alert's.
+    @Test fun `a new alert forgets the store's earlier departure`() {
+        store.markNotified(option("a"), t0 + 60 * min)
+        store.departed(listOf("a"), t0 + 80 * min)
+        store.markNotified(option("a"), t0) // the clock was set back
+        assertFalse(store.mayAlert("a", t0 + 40 * min))
+    }
+
     @Test fun `a departure names only the visit's stores`() {
         store.markNotified(option("a"), t0)
         store.markNotified(option("c"), t0)
