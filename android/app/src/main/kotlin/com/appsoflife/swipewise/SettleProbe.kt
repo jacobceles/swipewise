@@ -29,10 +29,9 @@ internal object SettleProbe {
     private const val KEY_EPOCH = "probe_epoch"
     private const val KEY_LAST = "probe_last"
     private const val KEY_TOKEN = "probe_token"
-    /// Outlive a chain (elapsed realtime, with the boot they were written in).
+    /// Outlive a chain (elapsed realtime, each with the boot it was written in: `<key>_boot`).
     private const val KEY_SEARCHED_AT = "probe_searched_at"
     private const val KEY_MOVING_AT = "probe_moving_at"
-    private const val KEY_MARK_BOOT = "probe_mark_boot"
     /// A probe that saw the drive this recently holds the fallback alarm back.
     private const val MOVING_HOLD_MS = 2 * INTERVAL_MS
     private const val REQ_PROBE = 3002
@@ -69,7 +68,7 @@ internal object SettleProbe {
             return
         }
         val searched = marked(context, KEY_SEARCHED_AT)
-        if (searched > 0L && SystemClock.elapsedRealtime() - searched < FootReregister.COOLDOWN_MS) {
+        if (searched > 0L && SystemClock.elapsedRealtime() - searched in 0 until FootReregister.COOLDOWN_MS) {
             WalkinLog.w("settle probe: searched within 5 min -> fallback alarm only")
             return
         }
@@ -161,12 +160,14 @@ internal object SettleProbe {
     }
 
     private fun mark(context: Context, key: String, nowMs: Long) {
-        prefs(context).edit().putLong(key, nowMs).putInt(KEY_MARK_BOOT, BootIdentity.getBootCount(context)).commit()
+        prefs(context).edit().putLong(key, nowMs).putInt("${key}_boot", BootIdentity.getBootCount(context)).commit()
     }
 
     private fun marked(context: Context, key: String): Long {
         val p = prefs(context)
-        return if (p.getInt(KEY_MARK_BOOT, -1) == BootIdentity.getBootCount(context)) p.getLong(key, 0L) else 0L
+        val boot = BootIdentity.getBootCount(context)
+        return if (boot != BootIdentity.UNKNOWN_BOOT_COUNT && p.getInt("${key}_boot", BootIdentity.UNKNOWN_BOOT_COUNT) == boot)
+            p.getLong(key, 0L) else 0L
     }
 
     private fun chain(context: Context): Chain? {

@@ -264,6 +264,19 @@ class SettleProbeTest {
         assertEquals(1, probeAlarms().size)
     }
 
+    // Gemini review: a mark from the last boot must not come back with another key's newer one.
+    @Test fun `a probe search from before a reboot does not hold back new probes`() {
+        boundaryExit(fix(speed = 18f))
+        probe(fix(speed = 0f))
+        BootIdentity.testBootCount = 2
+        boundaryExit(fix(speed = 18f))
+        probe(fix(speed = 25f)) // marks the drive on the new boot
+        SystemClock.sleep(10_000L)
+        boundaryExit(fix(speed = 18f))
+        assertEquals("a new chain", SystemClock.elapsedRealtime() + SettleProbe.INTERVAL_MS,
+            probeAlarms().single().triggerAtTime)
+    }
+
     /** Fires the fallback alarm at its due time. */
     private fun fallback() {
         SystemClock.sleep(maxOf(0L, PendingReregister.due(context) - SystemClock.elapsedRealtime()))
