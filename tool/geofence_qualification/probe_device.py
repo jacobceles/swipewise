@@ -24,6 +24,16 @@ PACKAGE = 'com.appsoflife.swipewise.qualification.observer'
 LAT, LON = 39.237148, -123.176090
 
 
+def gms_version(owner):
+    """Play services' versionName, filtered on the device: the full package dump may hold a
+    line starting with "error", which the command guard treats as a failed command."""
+    line = owner.run_adb(['shell', 'dumpsys package com.google.android.gms | grep -m1 versionName='])
+    versions = re.findall(r'\bversionName=([^\s]+)', line)
+    if not versions:
+        raise InfrastructureError('GMS_VERSION_UNAVAILABLE')
+    return versions[0]
+
+
 def trace_events(text, run_id):
     if len(text) > 256 * 1024:
         raise InfrastructureError('OBSERVER_TRACE_TOO_LARGE')
@@ -115,11 +125,7 @@ def probe(owner, apk, result):
         'adb_client_sha256': sha(owner.adb),
         'adb_version': owner.run_adb(['version']),
     }
-    gms = owner.run_adb(['shell', 'dumpsys', 'package', 'com.google.android.gms'])
-    versions = re.findall(r'\bversionName=([^\s]+)', gms)
-    if not versions:
-        raise InfrastructureError('GMS_VERSION_UNAVAILABLE')
-    result['environment']['gms_version'] = versions[0]
+    result['environment']['gms_version'] = gms_version(owner)
     installed = owner.run_adb(['install', '--no-incremental', '-t', str(apk)], timeout=60)
     if 'Success' not in installed.splitlines():
         raise InfrastructureError('OBSERVER_INSTALL_NOT_CONFIRMED')

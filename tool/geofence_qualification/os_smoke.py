@@ -272,8 +272,7 @@ def run(owner, fixture_apk, instrumentation_apk, observer_apk, result):
                              'image_properties_sha256': sha(owner.sdk / f'system-images/android-36.1/google_apis/{owner.abi}/source.properties'),
                              'fingerprint': owner.run_adb(['shell', 'getprop', 'ro.build.fingerprint']),
                              'adb_sha256': sha(owner.adb)}
-    gms = owner.run_adb(['shell', 'dumpsys', 'package', 'com.google.android.gms'])
-    result['environment']['gms_version'] = re.findall(r'\bversionName=([^\s]+)', gms)[0]
+    result['environment']['gms_version'] = probe.gms_version(owner)
     result['installed_readback'] = {
         'observer': install(owner, observer_apk, probe.PACKAGE),
         'fixture': install(owner, fixture_apk, PACKAGE),

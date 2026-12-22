@@ -215,6 +215,19 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual('COMMAND_FAILED_OR_UNAVAILABLE:lsof:matched_permission_denied',
                          fails(['lsof', '-nP'], stderr='lsof: Permission denied'))
 
+    def test_the_gms_version_is_read_from_its_one_line_on_the_device(self):
+        # The full package dump runs to thousands of lines and may hold one starting with
+        # "error", which the command guard treats as a failure (CI run 50954003608).
+        owner = mock.Mock()
+        owner.run_adb.return_value = '    versionName=25.34.34 (190400-123456789)'
+        self.assertEqual('25.34.34', probe.gms_version(owner))
+        args = owner.run_adb.call_args.args[0]
+        self.assertEqual('shell', args[0])
+        self.assertIn('| grep -m1 versionName=', args[1])
+        owner.run_adb.return_value = ''
+        with self.assertRaises(owned.InfrastructureError):
+            probe.gms_version(owner)
+
     def test_a_new_avd_gets_enough_ram_and_cores_once(self):
         config = self.root / 'config.ini'
         config.write_text('hw.ramSize=1536\nhw.cpu.ncore = 2\nimage.sysdir.1=x/\n')
