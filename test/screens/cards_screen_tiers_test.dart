@@ -10,7 +10,7 @@ import 'package:swipewise/providers/entitlement_provider.dart';
 import 'package:swipewise/screens/cards/cards_screen.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
-/// The Cards tab has two versions (wireframe "Cards — Free tier", z8kQf):
+/// The Cards tab has two versions (wireframe "Cards, no limits entered"):
 /// free has no bank data, so it never shows Used or Available.
 void main() {
   setUpAll(() {

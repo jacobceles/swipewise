@@ -300,7 +300,7 @@ class _Body extends ConsumerWidget {
 
     // Free has no bank data: Used is always $0 and Available would repeat
     // the limit, so free shows only the limits the user typed (wireframe
-    // "Cards — Free tier", z8kQf).
+    // "Cards, no limits entered").
     final isPro = ref.watch(proEntitlementProvider);
 
     return ListView(

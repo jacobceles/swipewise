@@ -31,10 +31,11 @@ one, change all three.
 ⚠️ **Screenshots must match the build being listed.** `screenshots/free/` is exported from the
 `Play Store listing` section of `../wireframe.pen`: captioned frames around **real captures of the
 free build** (`screenshots/raw/`, a demo wallet, no personal data), not wireframes. Free shows three
-tabs (Cards, Advisor, Profile); the wireframe screen frames draw four.
+tabs (Cards, Advisor, Profile), as on the wireframe's `App` page; the four-tab screens are on its
+`Pro (built, switched off)` page.
 
 The Cards tab is not in the set: in the free tier it is a plain list of cards until the user types
-limits (`Cards — Free tier`, z8kQf, in `../wireframe.pen`).
+limits (`Cards, no limits entered` in `../wireframe.pen`).
 
 `screenshots/pro/` holds the four-tab set, kept for when those tabs ship. **Never upload it to the
 current listing** — two of them show screens the listed build does not have, which is a misleading
