@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/app_theme.dart';
+import '../../widgets/disclosure.dart';
 
 /// Confetti colours, in the `wireframe.pen` onboarding's order.
 const obConfetti = [
@@ -683,11 +684,13 @@ class DisclosureBox extends StatelessWidget {
     super.key,
     required this.color,
     required this.title,
-    required this.paragraphs,
+    required this.lead,
+    required this.points,
   });
   final Color color;
   final String title;
-  final List<String> paragraphs;
+  final String lead;
+  final List<DisclosurePoint> points;
 
   @override
   Widget build(BuildContext context) {
@@ -713,10 +716,9 @@ class DisclosureBox extends StatelessWidget {
               ),
             ],
           ),
-          for (final p in paragraphs) ...[
-            const SizedBox(height: 8),
-            Text(p, style: AppText.bodyMd(color: AppColors.foreground)),
-          ],
+          const SizedBox(height: 8),
+          Text(lead, style: AppText.bodyMd(color: AppColors.foreground)),
+          DisclosurePoints(points: points, color: color),
         ],
       ),
     );

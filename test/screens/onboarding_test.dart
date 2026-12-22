@@ -1,6 +1,3 @@
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -18,7 +15,9 @@ import 'package:swipewise/theme/app_theme.dart';
 
 import '../nearby/fake_permissions.dart';
 
-/// The first-run setup (design "Onboarding v4 — hybrid"): which step comes
+import '../real_font.dart';
+
+/// The first-run setup (wireframe section "Setup"): which step comes
 /// next, what the tracker shows, and that every screen lays out on a phone
 /// and at large text without overflowing.
 void main() {
@@ -263,23 +262,7 @@ void main() {
   group('Play disclosure', () {
     const granted = Perms(notifications: true, location: true);
 
-    // The test font is about twice as wide as a real one, so nothing would
-    // fit. The app downloads its fonts; this is what it shows without them.
-    setUpAll(() async {
-      final fonts =
-          '${Platform.environment['FLUTTER_ROOT']}/bin/cache/'
-          'artifacts/material_fonts';
-      for (final (weight, file) in const [
-        ('regular', 'Regular'),
-        ('600', 'Bold'),
-        ('700', 'Bold'),
-      ]) {
-        final bytes = File('$fonts/Roboto-$file.ttf').readAsBytesSync();
-        final loader = FontLoader('Inter_$weight')
-          ..addFont(Future.value(ByteData.sublistView(bytes)));
-        await loader.load();
-      }
-    });
+    setUpAll(loadRealFont);
 
     // Google's reviewer must see all of it, and both answers, without
     // scrolling, on every setup screen that leads to a location request.
@@ -310,7 +293,7 @@ void main() {
           for (final text in [
             NearbyPermissionGate.disclosureTitle,
             NearbyPermissionGate.disclosureCollect,
-            NearbyPermissionGate.disclosureUse,
+            for (final (_, text) in NearbyPermissionGate.disclosurePoints) text,
           ]) {
             expect(find.text(text), findsOneWidget);
           }

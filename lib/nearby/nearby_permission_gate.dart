@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../util/logger.dart';
+import '../widgets/disclosure.dart';
 import 'geofence_channel.dart';
 import 'location_service.dart';
 
@@ -211,10 +213,15 @@ class NearbyPermissionGate {
     final before = await Permission.activityRecognition.status;
     if (before.isGranted) return true;
     if (!context.mounted ||
-        !await _agrees(context, activityTitle, const [
-          activityCollect,
-          activityUse,
-        ])) {
+        !await _agrees(
+          context,
+          const DisclosureDialog(
+            icon: LucideIcons.footprints,
+            title: activityTitle,
+            lead: activityCollect,
+            points: activityPoints,
+          ),
+        )) {
       return false;
     }
     if (before.isPermanentlyDenied) {
@@ -261,19 +268,31 @@ class NearbyPermissionGate {
   static const disclosureCollect =
       'SwipeWise collects location data in the background to send you store '
       'alerts — even when the app is closed or not in use.';
-  static const disclosureUse =
-      "Your location is used to find stores near you and to tell when you're "
-      'in one. To look up stores, it is sent to Google Places, rounded to '
-      'about 11 metres. SwipeWise does not keep a location history.';
+  static const disclosurePoints = <DisclosurePoint>[
+    (
+      LucideIcons.store,
+      "Used to find stores near you and to tell when you're in one",
+    ),
+    (
+      LucideIcons.send,
+      'Sent to Google Places to look up stores, rounded to about 11 metres',
+    ),
+    (LucideIcons.eyeOff, 'SwipeWise does not keep a location history'),
+  ];
 
   static const activityTitle = 'SwipeWise uses your physical activity';
   static const activityCollect =
       'SwipeWise collects physical activity data — whether you are still, '
       'walking or in a vehicle — to skip stores you only drive past, even when '
       'the app is closed or not in use.';
-  static const activityUse =
-      'Your phone keeps only the latest reading. If you share alert reports, '
-      'they say which of the three it was at each alert check.';
+  static const activityPoints = <DisclosurePoint>[
+    (LucideIcons.smartphone, 'Your phone keeps only the latest reading'),
+    (
+      LucideIcons.fileText,
+      'If you share alert reports, they say which of the three it was at each '
+          'alert check',
+    ),
+  ];
 
   /// Requests the first missing background-reliability grant, one Settings
   /// page per tap:
@@ -300,41 +319,30 @@ class NearbyPermissionGate {
     }
   }
 
-  static Future<bool> _agreesToLocation(BuildContext context) =>
-      _agrees(context, disclosureTitle, const [
-        disclosureCollect,
-        disclosureUse,
-        "Without this the app still works; you'll just miss the alerts.",
-      ]);
+  static Future<bool> _agreesToLocation(BuildContext context) => _agrees(
+    context,
+    const DisclosureDialog(
+      icon: LucideIcons.mapPin,
+      title: disclosureTitle,
+      lead: disclosureCollect,
+      points: disclosurePoints,
+      note: "Without this the app still works; you'll just miss the alerts.",
+    ),
+  );
 
-  /// A prominent disclosure as a dialog. Only "Agree" is consent: a tap outside
-  /// does nothing and Back declines.
+  /// Only "Agree" is consent: a tap outside does nothing and Back declines.
   static Future<bool> _agrees(
     BuildContext context,
-    String title,
-    List<String> paragraphs,
+    DisclosureDialog dialog,
   ) async {
     final agreed = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: SingleChildScrollView(child: Text(paragraphs.join('\n\n'))),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Not now'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Agree'),
-          ),
-        ],
-      ),
+      builder: (_) => dialog,
     );
     Log.i(
       'permissions',
-      '"$title" → ${agreed == true ? 'agreed' : 'declined'}',
+      '"${dialog.title}" → ${agreed == true ? 'agreed' : 'declined'}',
     );
     return agreed ?? false;
   }

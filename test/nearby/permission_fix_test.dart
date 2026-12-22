@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler_platform_interface/permission_handler_platform_interface.dart';
 import 'package:swipewise/nearby/nearby_permission_gate.dart';
 
+import '../real_font.dart';
 import 'fake_permissions.dart';
 
 /// The rule every "Allow" / "Fix" tap follows on Android: a first
@@ -166,6 +167,9 @@ void main() {
         find.textContaining('still, walking or in a vehicle'),
         findsWidgets,
       );
+      for (final (_, text) in NearbyPermissionGate.activityPoints) {
+        expect(find.text(text), findsOneWidget);
+      }
     }
 
     testWidgets('explained first; Not now asks nothing', (tester) async {
@@ -195,6 +199,38 @@ void main() {
       expect(perms.settingsOpened, 1);
     });
   });
+
+  // Google's reviewer must see all of it, and both answers, on a short phone.
+  setUpAll(loadRealFont);
+  for (final (name, ask, last) in [
+    (
+      'location',
+      NearbyPermissionGate.askLocation,
+      "Without this the app still works; you'll just miss the alerts.",
+    ),
+    (
+      'physical activity',
+      NearbyPermissionGate.askActivity,
+      NearbyPermissionGate.activityPoints.last.$2,
+    ),
+  ]) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('$name dialog fits a short phone at ${scale}x text', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final done = await tester.tapping(ask);
+        if (scale == 1) expect(find.text(last).hitTestable(), findsOneWidget);
+        expect(find.text('Agree').hitTestable(), findsOneWidget);
+        await tester.tap(find.text('Not now').hitTestable());
+        await done();
+      });
+    }
+  }
 }
 
 void expectDisclosure() {
@@ -203,10 +239,9 @@ void expectDisclosure() {
     find.textContaining(NearbyPermissionGate.disclosureCollect),
     findsOneWidget,
   );
-  expect(
-    find.textContaining(NearbyPermissionGate.disclosureUse),
-    findsOneWidget,
-  );
+  for (final (_, text) in NearbyPermissionGate.disclosurePoints) {
+    expect(find.text(text), findsOneWidget);
+  }
 }
 
 extension on WidgetTester {

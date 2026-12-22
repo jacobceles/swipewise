@@ -13,8 +13,7 @@ import '../../theme/app_theme.dart';
 import '../add_cards_screen.dart';
 import 'onboarding_ui.dart';
 
-/// The screens after sign-in, drawn to the `wireframe.pen` section
-/// "Onboarding v4 — hybrid".
+/// The screens after sign-in, drawn to the `wireframe.pen` section "Setup".
 enum FlowStep {
   cards, // 2a
   cardsAdded, // 2b
@@ -746,10 +745,8 @@ class _LocationDisclosure extends StatelessWidget {
   Widget build(BuildContext context) => DisclosureBox(
     color: color,
     title: NearbyPermissionGate.disclosureTitle,
-    paragraphs: const [
-      NearbyPermissionGate.disclosureCollect,
-      NearbyPermissionGate.disclosureUse,
-    ],
+    lead: NearbyPermissionGate.disclosureCollect,
+    points: NearbyPermissionGate.disclosurePoints,
   );
 }
 
