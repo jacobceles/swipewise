@@ -7,6 +7,9 @@ import android.content.Context
 import android.location.Location
 import android.os.Bundle
 import android.os.SystemClock
+import com.google.android.gms.location.LocationAvailability
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationResult
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
@@ -27,6 +30,8 @@ class GeofenceSmokeInstrumentation : Instrumentation() {
     private var attempts = ""
     private val observations = ArrayBlockingQueue<Pair<Long, QualificationObserver.Event>>(128)
     private val dropped = AtomicBoolean(false)
+    // The app's callback -> the observing wrapper registered in its place, so removeUpdates removes the wrapper.
+    private val updateWrappers = HashMap<LocationCallback, LocationCallback>()
 
     override fun onCreate(arguments: Bundle) {
         run = arguments.getString("run_id") ?: error("run nonce required")
@@ -88,18 +93,46 @@ class GeofenceSmokeInstrumentation : Instrumentation() {
             if (!observations.offer(SystemClock.elapsedRealtimeNanos() to event)) dropped.set(true)
         }
         val sdkCurrent = FreshLocationAcquisition.requestCurrent
+        val sdkUpdates = FreshLocationAcquisition.requestUpdates
+        val sdkRemove = FreshLocationAcquisition.removeUpdates
         runOnMainSync {
-            // Observe the real fused SDK beneath the production verifier paths.
+            // Observe the real fused SDK beneath the production verifier paths. Observation only: the same
+            // locations reach the app's callbacks, on the same looper, in the same Task.
             FreshLocationAcquisition.requestCurrent = { context, request, token ->
                 emit("verification_request", JSONObject().put("priority", request.priority).put("duration_ms", request.durationMillis)
                     .put("max_age_ms", request.maxUpdateAgeMillis).put("attempts", attempt()).put("delegate", "DefaultLocationProvider"))
                 sdkCurrent(context, request, token)
                     .addOnSuccessListener { location ->
-                        emit("verification_sample", JSONObject().put("sample", fix(location)).put("attempts", attempt()))
+                        emit("verification_sample", JSONObject().put("sample", fix(location)).put("attempts", attempt())
+                            .put("source", "CURRENT"))
                     }
                     .addOnFailureListener { error ->
                         emit("verification_failure", JSONObject().put("class", error.javaClass.simpleName))
                     }
+            }
+            // The second source: the app's updates after a current-location result that is too old. Each
+            // location is emitted BEFORE the app's callback sees it, so the attempt is still in its fetch.
+            FreshLocationAcquisition.requestUpdates = { context, request, callback ->
+                emit("verification_updates_request", JSONObject().put("priority", request.priority)
+                    .put("interval_ms", request.intervalMillis).put("attempts", attempt()))
+                val wrapper = object : LocationCallback() {
+                    override fun onLocationResult(result: LocationResult) {
+                        for (location in result.locations) {
+                            emit("verification_sample", JSONObject().put("sample", fix(location)).put("attempts", attempt())
+                                .put("source", "ACTIVE_UPDATE"))
+                        }
+                        callback.onLocationResult(result)
+                    }
+
+                    override fun onLocationAvailability(availability: LocationAvailability) {
+                        callback.onLocationAvailability(availability)
+                    }
+                }
+                updateWrappers[callback] = wrapper
+                sdkUpdates(context, request, wrapper)
+            }
+            FreshLocationAcquisition.removeUpdates = { context, callback ->
+                sdkRemove(context, updateWrappers.remove(callback) ?: callback)
             }
             DwellCheckReceiver.notificationPoster = object : NotificationPoster {
                 override fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long): Boolean {
@@ -182,6 +215,9 @@ class GeofenceSmokeInstrumentation : Instrumentation() {
             QualificationObserver.listener = null
             runOnMainSync {
                 FreshLocationAcquisition.requestCurrent = sdkCurrent
+                FreshLocationAcquisition.requestUpdates = sdkUpdates
+                FreshLocationAcquisition.removeUpdates = sdkRemove
+                updateWrappers.clear()
                 DwellCheckReceiver.notificationPoster = DefaultNotificationPoster
                 engine.destroy()
             }

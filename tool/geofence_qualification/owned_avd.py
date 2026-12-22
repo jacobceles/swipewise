@@ -16,6 +16,10 @@ import uuid
 from pathlib import Path
 
 IMAGE = 'system-images;android-36.1;google_apis;arm64-v8a'
+# The Linux CI host runs Android 15. Google's API 36+ x86_64 emulator images abort in the vendor graphics
+# mapper whenever the CPU reads a graphics buffer (JMR-dev/LibreMediaConverter docs/api-37-emulator-crash.md;
+# hajisensai/Fushi docs/agent/integration-testing.md). Revisit when Google ships a fixed x86_64 image.
+LINUX_CI_IMAGE = 'system-images;android-35;google_apis;x86_64'
 QEMU_NAMES = {'qemu-system-aarch64', 'qemu-system-aarch64-headless',
               'qemu-system-x86_64', 'qemu-system-x86_64-headless'}
 
@@ -25,8 +29,13 @@ def image_spec():
     if host == ('Darwin', 'arm64'):
         return IMAGE, 'arm64-v8a', 'android-arm64'
     if host == ('Linux', 'x86_64'):
-        return 'system-images;android-36.1;google_apis;x86_64', 'x86_64', 'android-x64'
+        return LINUX_CI_IMAGE, 'x86_64', 'android-x64'
     raise InfrastructureError('UNSUPPORTED_QUALIFICATION_HOST')
+
+
+def image_directory(sdk, image):
+    """The installed image's directory, derived from its sdkmanager name (system-images;API;TAG;ABI)."""
+    return Path(sdk) / image.replace(';', '/')
 
 
 class InfrastructureError(RuntimeError):
@@ -40,6 +49,53 @@ class InfrastructureError(RuntimeError):
 # one failed an install with ParcelableException (run 50961460334).
 AVD_HARDWARE = {'hw.ramSize': '4096', 'hw.cpu.ncore': str(min(4, os.cpu_count() or 2)),
                 'disk.dataPartition.size': '8G'}
+
+# Readiness: the device counts as ready only after boot, package manager, unlock and the
+# system_server pid have all held for one continuous window. Boot may take 600 s and the
+# window adds 60 s; a restart during the window starts it again (900 s deadline, 60 min job).
+BOOT_DEADLINE_S = 900
+SETTLE_WINDOW_S = 60
+PARTNER_DEADLINE_S = 120
+PARTNER_QUERY = ['shell', 'su', '0', 'content', 'query', '--uri', 'content://com.google.settings/partner',
+                 '--projection', 'name']
+
+
+class Settle:
+    """A continuous window in which every check holds and system_server's pid is unchanged.
+    A pid change or a failed check starts the window again."""
+
+    def __init__(self, window):
+        self.window = window
+        self.since = None
+        self.pid = None
+        self.pid_changes = 0
+
+    def observe(self, now, ok, pid):
+        """True once the window has held for `window` seconds."""
+        if not ok:
+            self.since = None
+            return False
+        if self.pid is not None and pid != self.pid:
+            self.pid_changes += 1
+            self.since = None
+        self.pid = pid
+        if self.since is None:
+            self.since = now
+        return now - self.since >= self.window
+
+
+# The mode of runs 50990639374 and 50992874933, which settled. The Android docs deprecate it since emulator 36.4.9; swangle was
+# tried in run 50995859664 and restarted system_server 104 times before ready. Only the launch line uses this.
+GPU_MODE = 'swiftshader_indirect'
+
+
+def emulator_command(sdk, name, port, datadir, shield):
+    """The emulator launch line for the owned AVD. -accel on: refuse to start without KVM/HVF rather than
+    crawl in software."""
+    return [str(sdk / 'emulator/emulator'), '-avd', name, '-port', str(port),
+            '-datadir', str(datadir), '-no-window', '-no-audio', '-no-snapshot',
+            '-no-boot-anim', '-gpu', GPU_MODE, '-no-metrics', '-accel', 'on',
+            '-adb-path', str(shield)]
 
 
 def configure_avd(config):
@@ -218,6 +274,9 @@ class OwnedAvd:
         self.log_handle = None
         self.log_path = None
         self.actions = []
+        self.settle = None
+        self.settled_pid = None  # system_server's pid in the settled window; private, never in the summary
+        self.first_surfaceflinger_pid = None
 
     def files_owned(self):
         root = self.evidence.lstat()
@@ -240,7 +299,7 @@ class OwnedAvd:
 
     def start(self):
         self.files_owned()
-        image = self.sdk / f'system-images/android-36.1/google_apis/{self.abi}'
+        image = image_directory(self.sdk, self.image)
         if not (image / 'system.img').is_file():
             raise InfrastructureError('INSTALLED_IMAGE_REQUIRED')
         if self.process and self.process.poll() is None:
@@ -264,11 +323,7 @@ class OwnedAvd:
         if not shield.is_file() or not os.access(shield, os.X_OK):
             raise InfrastructureError('EMULATOR_ADB_SHIELD_UNAVAILABLE')
         self.provide_adb_key()
-        args = [str(self.sdk / 'emulator/emulator'), '-avd', self.name, '-port', str(self.port),
-                '-datadir', str(self.avd), '-no-window', '-no-audio', '-no-snapshot',
-                # -accel on: refuse to start without KVM/HVF rather than crawl in software.
-                '-no-boot-anim', '-gpu', 'swiftshader_indirect', '-no-metrics', '-accel', 'on',
-                '-adb-path', str(shield)]
+        args = emulator_command(self.sdk, self.name, self.port, self.avd, shield)
         self.closed = False
         self.qemu = None
         self.transport_id = None
@@ -355,23 +410,87 @@ class OwnedAvd:
 
     def wait_ready(self):
         # A cold API 36 boot on a software GPU takes 3-7 min on CI runners (one booted
-        # within 300 s, the next did not: runs 50911380690, 50951838459).
-        deadline = time.monotonic() + 600
+        # within 300 s, the next did not: runs 50911380690, 50951838459). Run 50978386925 had
+        # system_server_start_count 2 at ready and 5 at the end: system_server restarted during
+        # boot and again after ready. So "ready" now means a settled window, not one poll.
+        started = time.monotonic()
+        deadline = started + BOOT_DEADLINE_S
+        tracker = Settle(SETTLE_WINDOW_S)
+        self.settle = {'settled_seconds': 'not_settled', 'pid_changes': 0, 'partner_provider_seconds': 'not_checked',
+                       'system_server_start_count_settled': 'not_settled'}
         last_error = 'BOOT_NOT_COMPLETE'
+        settled = False
+        while time.monotonic() < deadline and not settled:
+            now = time.monotonic()
+            try:
+                self.guard()
+                # Boot completes before the package manager serves, and the user must be unlocked:
+                # package reads and installs failed right after boot (runs 50954003608, 50955677980).
+                booted = (self.raw_identity_read(['shell', 'getprop', 'sys.boot_completed']) == '1' and
+                          self.raw_identity_read(['shell', 'pm', 'path', 'android']).startswith('package:') and
+                          self.raw_identity_read(['shell', 'am', 'get-started-user-state', '0']) == 'RUNNING_UNLOCKED')
+                if booted and self.first_surfaceflinger_pid is None:
+                    self.first_surfaceflinger_pid = self.surfaceflinger_pid()
+                pid = self.raw_identity_read(['shell', 'pidof', 'system_server'])
+                if not booted:
+                    last_error = 'BOOT_NOT_COMPLETE'
+                    tracker.observe(now, False, None)
+                elif not pid.isdigit():
+                    last_error = 'DEVICE_NOT_SETTLED'
+                    tracker.observe(now, False, None)
+                elif tracker.observe(now, True, pid):
+                    self.settle.update(settled_seconds=round(now - started), pid_changes=tracker.pid_changes,
+                                       system_server_start_count_settled=self.start_count())
+                    self.settled_pid = pid
+                    settled = True
+                else:
+                    last_error = 'DEVICE_NOT_SETTLED'
+            except InfrastructureError as exc:
+                last_error = str(exc)  # a fixed code like TARGET_TRANSPORT_UNAVAILABLE, safe to report
+                tracker.observe(now, False, None)
+            except (OSError, subprocess.SubprocessError) as exc:
+                last_error = type(exc).__name__
+                tracker.observe(now, False, None)
+            self.settle['pid_changes'] = tracker.pid_changes
+            if not settled:
+                time.sleep(1)
+        if not settled:
+            raise InfrastructureError(f'BOUNDED_BOOT_FAILURE_{last_error}')
+        # Outside the boot loop: the partner provider has its own deadline and its own code.
+        self.wait_partner_provider()
+
+    def surfaceflinger_pid(self):
+        """surfaceflinger's pid, or None when the read fails or names no single pid. A
+        surfaceflinger restart also restarts zygote and system_server, so it is recorded too."""
+        try:
+            text = self.raw_identity_read(['shell', 'pidof', 'surfaceflinger'])
+        except (InfrastructureError, OSError, subprocess.SubprocessError):
+            return None
+        return text if text.isdigit() else None
+
+    def start_count(self):
+        """sys.system_server.start_count: a number, 'absent' when unset, or 'unavailable'."""
+        try:
+            text = self.raw_identity_read(['shell', 'getprop', 'sys.system_server.start_count'])
+        except (InfrastructureError, OSError, subprocess.SubprocessError):
+            return 'unavailable'
+        return int(text) if text.isdigit() else 'absent' if text == '' else 'unavailable'
+
+    def wait_partner_provider(self):
+        # Run 50978386925: the partner_query read failed while the GMS partner provider was not
+        # answering, and the partner-settings writes then failed. Wait for it with its own bounded
+        # check and its own fixed code.
+        started = time.monotonic()
+        deadline = started + PARTNER_DEADLINE_S
         while time.monotonic() < deadline:
             try:
                 self.guard()
-                # Boot completes before the package manager serves: package reads and installs
-                # failed right after it (runs 50954003608, 50955677980).
-                if (self.raw_identity_read(['shell', 'getprop', 'sys.boot_completed']) == '1' and
-                        self.raw_identity_read(['shell', 'pm', 'path', 'android']).startswith('package:')):
-                    return
-            except InfrastructureError as exc:
-                last_error = str(exc)  # a fixed code like TARGET_TRANSPORT_UNAVAILABLE, safe to report
-            except (OSError, subprocess.SubprocessError) as exc:
-                last_error = type(exc).__name__
-            time.sleep(1)
-        raise InfrastructureError(f'BOUNDED_BOOT_FAILURE_{last_error}')
+                self.raw_identity_read(PARTNER_QUERY)
+                self.settle['partner_provider_seconds'] = round(time.monotonic() - started)
+                return
+            except (InfrastructureError, OSError, subprocess.SubprocessError):
+                time.sleep(2)  # not answering yet; the deadline below makes this fail
+        raise InfrastructureError('PARTNER_PROVIDER_NEVER_AVAILABLE')
 
     def run_adb(self, args, *, timeout=15):
         proof = self.guard()

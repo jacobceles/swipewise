@@ -90,10 +90,9 @@ jobs:
             tool/geofence_qualification/observer/build/reports/lint-results-debug.xml
 
   # Live emulator smoke (tool/geofence_qualification/README.md, "CI executable contract").
-  # Manual only until it has proven stable on Linux KVM: the README notes Linux support is
-  # not yet evidence of a Linux execution. Exit 0 = both scenarios PASS, 1 = assertion
-  # failure, 2 = prerequisite/infrastructure block; there are no retries that turn a
-  # failure into a pass. The script owns its AVD, so no emulator-runner action is used.
+  # Manual only: about 20 min per run. First passes: runs 51005088501 and 51008704820.
+  # Exit 0 = both scenarios PASS, 1 = assertion failure, 2 = prerequisite/infrastructure
+  # block; there are no retries that turn a failure into a pass. The script owns its AVD, so no emulator-runner action is used.
   os-smoke:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -129,14 +128,15 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       # The contract's exact SDK: compile SDK 37.0, build-tools 36.0.0, Flutter's pinned
-      # NDK, and the x86_64 API 36.1 image. CI installs these; the owner's Mac never does.
+      # NDK, and the x86_64 API 35 image (Android 15). API 36+ x86_64 emulator images abort in the graphics
+      # mapper; see tool/geofence_qualification/README.md. CI installs these; the owner's Mac never does.
       - name: Provision the Android SDK
         run: |
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdk" --licenses > /dev/null
           "$sdk" --install "platform-tools" "emulator" "platforms;android-37.0" \
             "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1" \
-            "system-images;android-36.1;google_apis;x86_64" > /dev/null
+            "system-images;android-35;google_apis;x86_64" > /dev/null
           # The contract needs the SDK's adb on PATH (owned_avd.py finds it with which).
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 

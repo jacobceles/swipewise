@@ -15,7 +15,6 @@ from geofence_qualification import owned_avd as owned
 from geofence_qualification import probe_device as probe
 from geofence_qualification import emulator_adb_guard
 
-
 class OwnershipTests(unittest.TestCase):
     def setUp(self):
         # Offline fixtures own their temporary root and fake client; they must
@@ -261,23 +260,40 @@ class OwnershipTests(unittest.TestCase):
     def test_ready_means_the_package_manager_answers_not_only_boot_completed(self):
         # Runs 50954003608 and 50955677980: package reads failed right after
         # sys.boot_completed=1, before the package manager served.
-        answers = iter([owned.InfrastructureError('COMMAND_FAILED_OR_UNAVAILABLE:shell_pm_path:exit_1'),
-                        'package:/system/framework/framework-res.apk'])
+        answers = iter([owned.InfrastructureError('COMMAND_FAILED_OR_UNAVAILABLE:shell_pm_path:exit_1')])
         calls = []
+        clock = [0.0]
 
         def read(args):
             calls.append(args)
-            if args[1:] == ['getprop', 'sys.boot_completed']:
-                return '1'
-            answer = next(answers)
+            replies = {('shell', 'getprop', 'sys.boot_completed'): '1',
+                       ('shell', 'am', 'get-started-user-state', '0'): 'RUNNING_UNLOCKED',
+                       ('shell', 'pidof', 'system_server'): '10',
+                       ('shell', 'pidof', 'surfaceflinger'): '55',
+                       ('shell', 'getprop', 'sys.system_server.start_count'): '2'}
+            if tuple(args) in replies:
+                return replies[tuple(args)]
+            if args == owned.PARTNER_QUERY:
+                return 'No result found.'
+            answer = next(answers, 'package:/system/framework/framework-res.apk')
             if isinstance(answer, Exception):
                 raise answer
             return answer
         with mock.patch.object(self.owner, 'guard'), \
                 mock.patch.object(self.owner, 'raw_identity_read', side_effect=read), \
-                mock.patch.object(owned.time, 'sleep'):
+                mock.patch.object(owned.time, 'monotonic', lambda: clock[0]), \
+                mock.patch.object(owned.time, 'sleep', lambda s: clock.__setitem__(0, clock[0] + s)):
             self.owner.wait_ready()
-        self.assertEqual(2, calls.count(['shell', 'pm', 'path', 'android']))
+        # The first package read failed, so the device was not ready at that poll.
+        self.assertGreaterEqual(calls.count(['shell', 'pm', 'path', 'android']), 2)
+        self.assertGreaterEqual(clock[0], owned.SETTLE_WINDOW_S)
+
+    def test_the_emulator_runs_with_the_mode_that_has_settled_runs(self):
+        # Runs 50990639374 and 50992874933 settled with -gpu swiftshader_indirect. Run 50995859664 used swangle and restarted system_server
+        # 104 times before ready, so swangle is out. The launch line must carry the constant.
+        args = owned.emulator_command(Path('/sdk'), 'avd', 5554, Path('/data'), Path('/shield'))
+        self.assertEqual('swiftshader_indirect', args[args.index('-gpu') + 1])
+        self.assertEqual(owned.GPU_MODE, args[args.index('-gpu') + 1])
 
     def test_a_new_avd_gets_enough_ram_and_cores_once(self):
         config = self.root / 'config.ini'

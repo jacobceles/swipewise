@@ -10,7 +10,7 @@ python3 -B tool/geofence_qualification/os_smoke.py --output /new/os-smoke.json
 `/new` must exist; the output must not. There is no serial, old-AVD, saved-owner
 or injected-receiver option. This command builds and installs a **different
 entrypoint/config/test certificate** from the shipping app, on one newly owned
-disposable AVD. It reads the fixture dwell (30 s), seeds two synthetic
+disposable AVD. It reads the fixture dwell (10 s, the app's Dining default), seeds two synthetic
 cash-back products and one operational restaurant through repository/cache APIs,
 and delegates all manager registration, receiver, alarm, verifier and poster work
 to the real app. It never initializes Firebase or App Check; the opt-in fixture
@@ -19,10 +19,13 @@ bank, Places request, wallet, signing material or debug-provider token is used.
 
 The finite pair is **muted restaurant → precise no-post**, then public
 disable/unmute/enable → **precise post**. Both require actual GMS task completion,
-a new receiver ENTER/attempt, default balanced FLP verification, a precise
-decision, a terminal native outcome, cleared attempt, continuous notification
-listener with empty baseline before seed, and a complete 223 s observation after
-arm (180 s attempt life + 30 s grace + 8 s acquisition + 5 s margin). The positive
+a new receiver ENTER/attempt, default current-location verification (priority 100,
+2.5 s budget, fix at most 120 s old, sampled after the ENTER; the app's updates
+source counts when that result is too old), a precise decision, a terminal native
+outcome, cleared attempt, continuous notification listener with empty baseline
+before seed, and a complete 203 s observation after arm (160 s attempt life + 30 s
+grace + 8 s acquisition + 5 s margin). The contract constants are checked against the
+app source by `test_contract.py`. The positive
 requires exactly one real native poster call and one Android callback with exact
 content; intermediate VERIFIED/POSTED alone is insufficient. The negative must
 actually reach terminal MUTED, with zero poster calls and zero listener callbacks.
@@ -43,10 +46,19 @@ geofence delivery. No ENTER remains blocked, never silently injected or passed.
   this project's constraints, `adb` on PATH, `ANDROID_HOME`, `keytool`, `lsof`,
   cached pinned Gradle distribution and Maven/pub dependencies. Builds are offline
   and pass `android.builder.sdkDownload=false`; provision dependencies beforehand.
+- **CI runs Android 15 (API 35), and a PASS there is not evidence about Android 16.** Google's API 36+
+  x86_64 emulator images abort in the vendor graphics mapper (`GoldfishMapper::readFromHost`,
+  `hasReadColorBufferDma`) when the CPU reads a graphics buffer, which restarts Android. Run
+  50995859664 counted both the RegionSampling (gesture navigation) and `hasReadColorBufferDma` markers
+  above 0. The restart left after settle in runs 50990639374 to 50995859664 fits a second caller,
+  system_server's TaskSnapshotPersister; that is inferred, not proven. Reports:
+  `JMR-dev/LibreMediaConverter` `docs/api-37-emulator-crash.md` (no setting stops the second caller;
+  API 35 works) and `hajisensai/Fushi` `docs/agent/integration-testing.md` (API 36 and 36.1, every GPU
+  mode). On API 35, runs 51005088501 and 51008704820 passed on one commit with no restart. Revisit when
+  Google ships a fixed x86_64 image. The macOS arm64 image stays on 36.1.
 - Supported host/image allowlist: local macOS/arm64 uses the **already-installed**
   `system-images;android-36.1;google_apis;arm64-v8a`; Ubuntu 24.04/x86_64/KVM selects
-  `system-images;android-36.1;google_apis;x86_64`. Linux support is not evidence of a
-  Linux execution. CI provisioning can install its SDK; never install on the owner
+  `system-images;android-35;google_apis;x86_64`. CI provisioning can install its SDK; never install on the owner
   Mac. Require compile SDK 37.0, build-tools 36.0.0 and Flutter's pinned NDK.
 - Set `TMPDIR` to an existing private runner temp directory and create its
   `opencode/` subdirectory first. The launcher creates its own nonce/path/inode,
@@ -56,10 +68,16 @@ geofence delivery. No ENTER remains blocked, never silently injected or passed.
   key (`~/.android/adbkey.pub`, never the private key) into the private emulator home:
   otherwise a new AVD trusts a key the emulator made itself and stays `unauthorized`
   (CI, 2026-12-15). A new AVD gets 4 GB RAM, up to 4 cores and an 8 GB data partition, and boots with
-  `-gpu swiftshader_indirect -accel on` (no software-only fallback). The summary's `boot_markers` say which known emulator log
+  `-gpu swiftshader_indirect -accel on` (no software-only fallback). It is the mode of runs 50990639374 and 50992874933, which settled;
+  the Android docs deprecate it since emulator 36.4.9. The summary's `emulator_gpu_mode` holds the
+  mode as a fixed word. The summary's `boot_markers` say which known emulator log
   markers appeared (KVM, adb connected, boot completed, kernel panic, low memory) and
-  how many ERROR/FATAL lines it has, never log text. Boot may take 600 s; an unready device fails as
-  `BOUNDED_BOOT_FAILURE_TARGET_TRANSPORT_UNAVAILABLE_<OFFLINE|UNAUTHORIZED|AUTHORIZING|CONNECTING|MISSING>`.
+  how many ERROR/FATAL lines it has, never log text. Ready means boot completed, the package
+  manager answers, `am get-started-user-state 0` prints `RUNNING_UNLOCKED`, and system_server's pid is unchanged for a continuous
+  60 s window (a pid change or a failed read starts the window again), all within a 900 s
+  deadline. Then the GMS partner provider must answer within 120 s. An unready device fails as
+  `BOUNDED_BOOT_FAILURE_TARGET_TRANSPORT_UNAVAILABLE_<OFFLINE|UNAUTHORIZED|AUTHORIZING|CONNECTING|MISSING>`,
+  `BOUNDED_BOOT_FAILURE_DEVICE_NOT_SETTLED`, or `PARTNER_PROVIDER_NEVER_AVAILABLE`.
 - Budget: one AVD, two scenarios, bounded acquisition/ENTER and full post/no-post
   windows; allow 40 minutes including offline builds/boot (60 min job limit). There are no behavioral
   retries that convert failure to pass.
@@ -68,6 +86,49 @@ geofence delivery. No ENTER remains blocked, never silently injected or passed.
   bindings plus stage outcomes and cleanup. Private raw JSONL/logs/AVD/test keys
   stay in the run directory **outside checkout**. Upload only the summary, never
   raw emulator logs (host ADB metadata), coordinates, notification logs or keys.
+- `install_diagnostics` (always present) holds only numbers, booleans and fixed words:
+  APK sizes in MB; every install try's role, attempt, `ok`, fixed `reason` and seconds;
+  `ready` (boot-ready) and `final` (end of run) snapshots of `/data` free MB, 1-minute
+  load, `sys.system_server.start_count` and runner disk free GB; and whether
+  system_server's pid changed between them. A read that fails is `unavailable`, and
+  `not_started` means the device never started. The pids themselves stay private.
+  `settings_probe` is read just before the partner-settings writes: whether `su 0`
+  is root, the `user_setup_complete` and `device_provisioned` values (`0`, `1` or
+  `null`), and whether the GMS partner provider answers a query.
+  `settle` records how many seconds from the start of the wait to the settled
+  window (`settled_seconds`, or `not_settled`), how many system_server pid changes
+  were seen while settling, the start count when settling ended
+  (`system_server_start_count_settled`), and how long the partner provider took to answer.
+  `restart_causes` is collected at the end of every run, even when boot fails: the
+  counts of the dropbox entries `system_server_watchdog`, `system_server_crash`,
+  `system_server_native_crash`, `system_server_anr` and `SYSTEM_TOMBSTONE` (a true zero
+  reads 0; a failed read, or a `dumpsys dropbox` output without its "Drop box contents"
+  header, reads `unavailable`), and whether surfaceflinger's pid changed since the first
+  booted poll. That boolean does not cover a surfaceflinger crash before the first booted
+  poll: a `SYSTEM_TOMBSTONE` count above 0 is the hint for that case.
+  `tombstone_threads` counts, for `system_server`, `surfaceflinger`, `zygote64` and
+  `com.google.android.gms` only, the tombstone thread-header lines (`>>> /path/name <<<`)
+  of that process name; `other` is every other header line. These are thread lines, not
+  crash counts: one crashed process can print several. A failed read, or no dropbox
+  header, reads `unavailable`. No other process name leaves the device.
+  `tombstone_read` says how that read went: `ok`, `TOMBSTONE_NO_DUMP`, `TOMBSTONE_NO_HEADER`,
+  `TOMBSTONE_DUMP_TIMEOUT`, `NO_COUNTS`, or the exception's type name (for example `TimeoutExpired`);
+  never its text. The adb read waits up to 120 s; dumpsys gets `-t 90`.
+  The device scripts write the dump to a file under `OS_SMOKE_DEVICE_TMP` (default
+  `/data/local/tmp`) and count from that file. They never pass the dump through a shell variable or a
+  printf argument. The reason, from AOSP source: mksh runs printf as an external
+  program here, and one exec argument is capped at 128 KB, so a larger dump lost its header; run
+  50995859664 read an 849 KB dump from the file. The file is removed on every exit path.
+  `tombstone_markers` counts, from the same dump, the thread headers named `RegionSampling`
+  (`region_sampling`), the lines containing `hasReadColorBufferDma` (`has_read_color_buffer_dma`), and
+  the dump size in KB (`dump_kb`). A dump without its header reads `unavailable`; a dump with none of
+  the markers reads 0.
+- Restart guard: the settled `system_server` start count and pid (taken in the settled window) are
+  read again after the last scenario, before PASS is set. A change gives
+  `INFRASTRUCTURE-BLOCKED` with `SYSTEM_SERVER_RESTARTED_DURING_RUN`; an unreadable value gives
+  `SYSTEM_SERVER_CONTINUITY_UNKNOWN`. Neither can be PASS. When a scenario fails for another reason
+  and a restart is also seen, the original reason stays first and the restart code is added after it.
+  The pid is kept private and never appears in the summary.
 - Exit codes: 0 = both narrow debug scenarios PASS; 1 = assertion failure;
   2 = prerequisite/infrastructure/cancellation/cleanup block. A skipped, absent,
   cancelled, wrong-source or incomplete summary is not qualification. This local
@@ -136,7 +197,8 @@ The only implemented oracle is a one-store `precise_walkin` smoke. It requires:
   the native unchanged fast path; actual platform ENTER after replay begins; persisted attempt token,
   epoch, metadata generation, boot identity, original due/expiry times.
   Tokens are nonzero signed 64-bit Kotlin Long values, including negative values.
-- Default balanced-power location verification, precise policy decision **and
+- Default current-location verification (priority 100, 2.5 s, fix at most 120 s old,
+  sampled after ENTER; the app's updates source may supply it), precise policy decision **and
   terminal receiver POSTED**, correct synthetic merchant/card, exactly one Android
   listener post callback with the complete expected channel/tag/id/title/text/
   expanded text, no removal/update/duplicate or observer gap, and completed replay.
@@ -145,8 +207,8 @@ The only implemented oracle is a one-store `precise_walkin` smoke. It requires:
   narrow precise-positive smoke. Null speed remains unsupported, not zero. These
   checks do not reproduce the production accuracy/slack reach, activity, stability
   or fallback policy; those paths are not qualified here.
-- A full bounded observation through the larger of route completion or 223 s
-  after arm (30 s dwell: 180 s attempt life + 30 s overdue grace + 8 s acquisition
+- A full bounded observation through the larger of route completion or 203 s
+  after arm (10 s dwell: 160 s attempt life + 30 s overdue grace + 8 s acquisition
   + 5 s observer margin). This is a conservative first oracle budget, not a measured
   latency promise or a universal requirement for every future scenario.
 
