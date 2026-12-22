@@ -188,11 +188,21 @@ when the user opens it and pulls to refresh.
 
 ### ACCESS_BACKGROUND_LOCATION
 
-> Arrival alerts. SwipeWise registers geofences around nearby stores where one of the user's
-> cards earns extra rewards. When the user arrives and stays, Android wakes the app and it posts
-> a notification naming the best card — for example "You're at Whole Foods, use your Prime Visa
-> for 5%". That reminder is only useful at the moment of payment, with the phone in a pocket, so
-> it has to work when the app is closed or not in use.
+**App purpose:**
+
+> SwipeWise tells you which of your own credit cards to use at the store you are standing in, so you
+> earn the most cashback and points. You add your cards from a built-in catalog; no account, bank
+> connection or full card number is needed. SwipeWise compares the reward rates your cards pay at that
+> store or brand, shows you the best one, and can alert you when you arrive at a store. Your cards are
+> stored on your device unless you sign in and turn on backup.
+
+**Location access** (one feature only):
+
+> Store alerts. SwipeWise registers geofences around nearby stores. When the user arrives at one,
+> Android wakes the app and it posts a notification naming their best card, for example "You're near
+> Whole Foods Market. Use Prime Visa for 5%". The reminder only helps at the moment of payment, when
+> the phone is in a pocket, so it must work when the app is closed or not in use. With foreground-only
+> access, the user would have to open the app at every store, and the alert would have no purpose.
 
 **Why foreground-only is insufficient:**
 
