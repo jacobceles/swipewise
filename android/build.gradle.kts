@@ -2,7 +2,9 @@ allprojects {
     repositories {
         maven("https://maven-central.storage-download.googleapis.com/maven2/")
         google()
-        mavenCentral()
+        // Flutter publishes io.flutter only on its own server. Asking Maven Central first fails
+        // the build when Central rate-limits CI (HTTP 429).
+        mavenCentral { content { excludeGroup("io.flutter") } }
     }
 }
 
