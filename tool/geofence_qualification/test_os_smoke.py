@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -84,13 +85,27 @@ class InstallTests(unittest.TestCase):
         # Run 50964494533: one of three installs failed with exit 1; the label must say which.
         owner = mock.Mock()
         owner.run_adb.side_effect = owned_avd.InfrastructureError('COMMAND_FAILED_OR_UNAVAILABLE:install:exit_1')
-        with self.assertRaises(owned_avd.InfrastructureError) as raised:
+        with mock.patch.object(smoke.time, 'sleep'), self.assertRaises(owned_avd.InfrastructureError) as raised:
             smoke.install(owner, Path('/nowhere/x.apk'), smoke.PACKAGE, 'fixture')
         self.assertEqual('COMMAND_FAILED_OR_UNAVAILABLE:install_fixture:exit_1', str(raised.exception))
-        # Run 50966396986: streaming the large fixture APK broke its pipe; push it, then install.
+        # Streamed installs: --no-streaming hit a NullPointerException on API 36 (run 50967921616).
         args, kwargs = owner.run_adb.call_args
-        self.assertEqual(['install', '--no-streaming', '-t', '/nowhere/x.apk'], args[0])
+        self.assertEqual(['install', '--no-incremental', '-t', '/nowhere/x.apk'], args[0])
         self.assertEqual(180, kwargs['timeout'])
+        self.assertEqual(3, owner.run_adb.call_count)
+
+    def test_a_dropped_install_stream_is_retried(self):
+        # Run 50966396986: the large fixture APK's streamed install broke its pipe once.
+        with tempfile.TemporaryDirectory() as root:
+            apk = Path(root) / 'x.apk'
+            apk.write_bytes(b'apk')
+            owner = mock.Mock()
+            owner.run_adb.side_effect = [
+                owned_avd.InfrastructureError('COMMAND_FAILED_OR_UNAVAILABLE:install:broken_pipe'), 'Success',
+                'package:/data/app/~~a/x-b/base.apk', smoke.sha(apk) + '  /data/app/~~a/x-b/base.apk']
+            with mock.patch.object(smoke.time, 'sleep') as sleep:
+                self.assertEqual(smoke.sha(apk), smoke.install(owner, apk, smoke.PACKAGE, 'fixture'))
+            self.assertEqual(1, sleep.call_count)
 
 class EpisodeTests(unittest.TestCase):
     def check(self, native, listener, muted):

@@ -73,11 +73,18 @@ def command_fixture(owner, seq, action):
 
 
 def install(owner, apk, package, role):
-    try:
-        # Streaming the large fixture APK broke its pipe on CI (run 50966396986): push, then install.
-        result = owner.run_adb(['install', '--no-streaming', '-t', str(apk)], timeout=180)
-    except InfrastructureError as exc:  # a fixed code; name which of the three APKs failed
-        raise InfrastructureError(str(exc).replace(':install:', f':install_{role}:', 1)) from None
+    # Streamed: --no-streaming hit a NullPointerException on API 36 (run 50967921616). The large
+    # fixture's stream broke its pipe once (run 50966396986), so a failed install is retried.
+    for attempt in range(3):
+        if attempt:
+            time.sleep(20)
+        try:
+            result = owner.run_adb(['install', '--no-incremental', '-t', str(apk)], timeout=180)
+            break
+        except InfrastructureError as exc:  # a fixed code; name which of the three APKs failed
+            failure = InfrastructureError(str(exc).replace(':install:', f':install_{role}:', 1))
+    else:
+        raise failure
     require('Success' in result.splitlines(), 'APK_INSTALL_UNCONFIRMED')
     path = owner.run_adb(['shell', 'pm', 'path', package])
     require(re.fullmatch(r'package:/data/app/[^\s]+/base\.apk', path), 'INSTALLED_PATH_UNAVAILABLE')
