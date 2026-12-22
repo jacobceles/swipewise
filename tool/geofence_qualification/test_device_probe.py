@@ -235,8 +235,19 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual('shell', args[0])
         self.assertIn('| grep -m1 versionName=', args[1])
         owner.run_adb.return_value = ''
-        with self.assertRaises(owned.InfrastructureError):
+        with mock.patch.object(probe.time, 'sleep'), self.assertRaises(owned.InfrastructureError):
             probe.gms_version(owner)
+
+    def test_the_gms_version_read_is_retried_while_the_device_is_slow(self):
+        # Run 50959154347: the read found no version line once, though run 50957348758 read it.
+        owner = mock.Mock()
+        owner.run_adb.side_effect = [
+            owned.InfrastructureError('COMMAND_FAILED_OR_UNAVAILABLE:shell:exit_1'),
+            subprocess.TimeoutExpired('adb', 30), '    versionName=25.34.34 (190400-123456789)']
+        with mock.patch.object(probe.time, 'sleep') as sleep:
+            self.assertEqual('25.34.34', probe.gms_version(owner))
+        self.assertEqual(2, sleep.call_count)
+        self.assertEqual(30, owner.run_adb.call_args.kwargs['timeout'])
 
     def test_ready_means_the_package_manager_answers_not_only_boot_completed(self):
         # Runs 50954003608 and 50955677980: package reads failed right after

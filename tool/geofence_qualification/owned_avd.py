@@ -258,7 +258,8 @@ class OwnedAvd:
         self.provide_adb_key()
         args = [str(self.sdk / 'emulator/emulator'), '-avd', self.name, '-port', str(self.port),
                 '-datadir', str(self.avd), '-no-window', '-no-audio', '-no-snapshot',
-                '-no-boot-anim', '-gpu', 'swiftshader_indirect', '-no-metrics',
+                # -accel on: refuse to start without KVM/HVF rather than crawl in software.
+                '-no-boot-anim', '-gpu', 'swiftshader_indirect', '-no-metrics', '-accel', 'on',
                 '-adb-path', str(shield)]
         self.closed = False
         self.qemu = None

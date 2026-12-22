@@ -26,12 +26,20 @@ LAT, LON = 39.237148, -123.176090
 
 def gms_version(owner):
     """Play services' versionName, filtered on the device: the full package dump may hold a
-    line starting with "error", which the command guard treats as a failed command."""
-    line = owner.run_adb(['shell', 'dumpsys package com.google.android.gms | grep -m1 versionName='])
-    versions = re.findall(r'\bversionName=([^\s]+)', line)
-    if not versions:
-        raise InfrastructureError('GMS_VERSION_UNAVAILABLE')
-    return versions[0]
+    line starting with "error", which the command guard treats as a failed command. A slow
+    emulator may cut the dump short, so the read is tried a few times."""
+    for attempt in range(6):
+        if attempt:
+            time.sleep(10)
+        try:
+            line = owner.run_adb(['shell', 'dumpsys package com.google.android.gms | grep -m1 versionName='],
+                                 timeout=30)
+        except (InfrastructureError, subprocess.TimeoutExpired):
+            continue
+        versions = re.findall(r'\bversionName=([^\s]+)', line)
+        if versions:
+            return versions[0]
+    raise InfrastructureError('GMS_VERSION_UNAVAILABLE')
 
 
 def trace_events(text, run_id):
