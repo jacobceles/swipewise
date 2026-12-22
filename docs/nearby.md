@@ -151,6 +151,10 @@ Geolocator fix (medium accuracy, ten-second timeout). Its registration-only time
 fallback permits last-known positions up to 60 seconds old, otherwise retries with
 high accuracy for thirty seconds. This is **not** the arrival verifier's freshness policy.
 
+The Stores list doesn't leave the user waiting for that fix: it first shows the saved stores around the last-known position (`savedStoresMaxAge`, five minutes), then replaces
+them once the new fix arrives. That first answer only reads the cache; it never searches, so
+it costs no extra Places request. An area with no saved list still waits for the fix.
+
 The setup flow explains and asks notifications, foreground location and background
 location separately, then offers physical activity, exact alarms and unrestricted battery.
 The battery switch opens SwipeWise's page in Android Settings (the app no longer requests

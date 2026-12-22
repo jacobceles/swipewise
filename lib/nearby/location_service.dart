@@ -96,6 +96,22 @@ class LocationService {
     }
   }
 
+  /// Where the phone was up to [maxAge] ago, without waiting. Null when that
+  /// is unknown, or when location is off or not allowed ([getOneShot] says
+  /// which).
+  Future<({double lat, double lng})?> recent(Duration maxAge) async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) return null;
+      if (!isAtLeastWhileInUse(await currentPermission())) return null;
+      final last = await lastKnown();
+      return last == null || last.age > maxAge
+          ? null
+          : (lat: last.lat, lng: last.lng);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Raw OS last-known fix — no age bound, no fallback/retry logic. For
   /// diagnosis paths that need *some* position estimate even when
   /// [getOneShot] itself failed. Returns null when the OS has none.

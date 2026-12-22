@@ -104,6 +104,10 @@ final alertChecksProvider = FutureProvider<Map<AlertCheck, bool>>((ref) async {
   };
 });
 
+/// The Stores list shows the saved stores around a last-known position up to
+/// this old while Android looks for a new one.
+const savedStoresMaxAge = Duration(minutes: 5);
+
 /// Foreground discovery: one-shot location → tile cache → Google Places on miss
 /// → enrich with the user's best card per resolved category.
 /// No automatic retry while location is off or not allowed: it can't fix
@@ -116,39 +120,72 @@ Duration? _retryUnlessLocationOff(int count, Object error) =>
     ? null
     : ProviderContainer.defaultRetry(count, error);
 
-final nearbyMerchantsProvider = FutureProvider<List<NearbyMerchantWithReward>>((
+/// Two answers when it can: the saved stores around where the phone just was,
+/// at once, then the list for the new location. Android takes 6-10 s to find
+/// one indoors (Pixel, 2026-12-22), and the wait used to hide a saved list.
+final nearbyMerchantsProvider = StreamProvider<List<NearbyMerchantWithReward>>((
   ref,
-) async {
+) async* {
   // Watch the stable `sessionProvider` (identity-only) rather than the raw
   // `authProvider` — the latter emits a new `AuthState` on every transient
   // `isLoading`/`error` flip (audit §F4), which would re-run this whole
   // location+Places pipeline for no reason.
   final auth = ref.watch(sessionProvider);
-  if (auth.userId == null) return const [];
-  if (!ref.watch(nearbyEnabledProvider)) return const [];
+  if (auth.userId == null) {
+    yield const [];
+    return;
+  }
+  if (!ref.watch(nearbyEnabledProvider)) {
+    yield const [];
+    return;
+  }
   // Block until the up-front permission gate has finished. Without this,
   // the Stores tab's Geolocator request races permission_handler's bulk
   // request inside the gate and silently nullifies the other dialogs.
-  if (!ref.watch(permissionGateCompleteProvider)) return const [];
+  if (!ref.watch(permissionGateCompleteProvider)) {
+    yield const [];
+    return;
+  }
   // No cards, nothing to rank, and no location asked for on its behalf: the
   // first-run promise to someone who skipped adding cards is that nothing
   // has been asked yet. The Stores view says to add a card instead.
-  if ((await ref.watch(cardsProvider.future)).isEmpty) return const [];
+  if ((await ref.watch(cardsProvider.future)).isEmpty) {
+    yield const [];
+    return;
+  }
 
   final radiusMi = ref.watch(nearbyRadiusProvider);
   final categoryIds = ref.watch(nearbyPlaceTypesProvider);
+  final queryKey = nearbyQueryKey(categoryIds, radiusMi);
+  final location = ref.read(locationServiceProvider);
+  final cache = ref.read(tileCacheProvider);
+  final search = ref.read(merchantSearchProvider);
+
+  // Saved stores only: a search here would be a second paid one per open.
+  final recent = await location.recent(savedStoresMaxAge);
+  final saved = recent == null
+      ? null
+      : await cache.read(
+          lat: recent.lat,
+          lng: recent.lng,
+          queryKey: queryKey,
+          allowDegraded: true,
+        );
+  if (!ref.mounted) return;
+  if (saved != null) {
+    yield await _withBestCards(ref, auth.userId!, saved.merchants);
+    if (!ref.mounted) return;
+  }
+
   if (kDebugMode) {
     // ignore: avoid_print
     print('[nearby] requesting one-shot location…');
   }
-  final fix = await ref.read(locationServiceProvider).getOneShot();
+  final fix = await location.getOneShot();
   if (kDebugMode) {
     // ignore: avoid_print
     print('[nearby] got fix lat=${fix.lat}, lng=${fix.lng}');
   }
-  final cache = ref.read(tileCacheProvider);
-
-  final queryKey = nearbyQueryKey(categoryIds, radiusMi);
   final cached = await cache.read(
     lat: fix.lat,
     lng: fix.lng,
@@ -161,7 +198,6 @@ final nearbyMerchantsProvider = FutureProvider<List<NearbyMerchantWithReward>>((
       // ignore: avoid_print
       print('[nearby] cache miss, calling Google Places…');
     }
-    final search = ref.read(merchantSearchProvider);
     final result = await search.nearbyCovered(
       lat: fix.lat,
       lng: fix.lng,
@@ -183,25 +219,35 @@ final nearbyMerchantsProvider = FutureProvider<List<NearbyMerchantWithReward>>((
     // ignore: avoid_print
     print('[nearby] cache hit (${raw.length} merchants)');
   }
+  if (!ref.mounted) return;
+  yield await _withBestCards(ref, auth.userId!, raw);
+}, retry: _retryUnlessLocationOff);
 
+/// [stores] closest first, each with the user's best card there.
+Future<List<NearbyMerchantWithReward>> _withBestCards(
+  Ref ref,
+  String userId,
+  List<NearbyMerchant> stores,
+) async {
   final repo = ref.read(dataRepositoryProvider);
   final brandResolver = repo.loadBrandResolver();
   final prefOrder = await ref.watch(cardPreferenceOrderProvider.future);
   // Abroad, rank with FX fees, the same answer the Advisor gives.
   final isForeign = await ref.watch(travelIsForeignProvider.future);
   final lookup = await repo.queryBestCardByCategory(
-    auth.userId!,
+    userId,
     cardPreferenceOrder: prefOrder,
     isForeign: isForeign,
   );
   final catchAll = await repo.queryBestCatchAllCard(
-    auth.userId!,
+    userId,
     cardPreferenceOrder: prefOrder,
     isForeign: isForeign,
   );
 
-  raw.sort((a, b) => a.distanceMi.compareTo(b.distanceMi));
-  return raw.map((m) {
+  final closest = [...stores]
+    ..sort((a, b) => a.distanceMi.compareTo(b.distanceMi));
+  return closest.map((m) {
     final label = CategoryLabelResolver.labelFor(
       categoryId: m.placeType,
       categoryName: m.category,
@@ -260,4 +306,4 @@ final nearbyMerchantsProvider = FutureProvider<List<NearbyMerchantWithReward>>((
       matchedBrand: brandHit?.brand,
     );
   }).toList();
-}, retry: _retryUnlessLocationOff);
+}

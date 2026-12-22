@@ -97,7 +97,7 @@ void main() {
             ),
           ],
         ),
-        nearbyMerchantsProvider.overrideWith((ref) async => []),
+        nearbyMerchantsProvider.overrideWith((_) => Stream.value([])),
         nearbyEnabledProvider.overrideWith(_Off.new),
         cardsProvider.overrideWith((ref) async => const <CardSummary>[]),
         travelIsForeignProvider.overrideWith((ref) async => false),
