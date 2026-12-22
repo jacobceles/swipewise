@@ -210,6 +210,8 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual('COMMAND_FAILED_OR_UNAVAILABLE:shell_cmd_location:matched_error',
                          fails(['adb', '-s', 'emulator-5570', 'shell', 'cmd', 'location', 'is-location-enabled'],
                                stdout='Error: unknown\n'))
+        self.assertEqual('COMMAND_FAILED_OR_UNAVAILABLE:shell:exit_1',
+                         fails(['adb', '-s', 'emulator-5570', 'shell', '/data/local/tmp/someone', 'rm'], code=1))
         self.assertEqual('COMMAND_FAILED_OR_UNAVAILABLE:lsof:matched_permission_denied',
                          fails(['lsof', '-nP'], stderr='lsof: Permission denied'))
 
