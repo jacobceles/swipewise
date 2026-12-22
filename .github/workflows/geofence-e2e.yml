@@ -144,18 +144,21 @@ jobs:
       # Gradle distribution and every dependency once, online, with the fixture's flags.
       - name: Warm Gradle for the offline fixture and observer builds
         run: |
+          # Maven Central answers HTTP 429 to bursts of cold downloads (runs 50957348758,
+          # 50963205030); Gradle keeps what it fetched, so a paused retry finishes the rest.
+          retry() { for wait in 60 120 0; do "$@" && return 0; [ "$wait" = 0 ] && return 1; sleep "$wait"; done; }
           flutter pub get
           flutter build apk --debug --config-only --dart-define-from-file=keys.free.json
           keytool -genkeypair -keystore "$RUNNER_TEMP/warm.keystore" \
             -storepass android -keypass android -alias qualification \
             -keyalg RSA -keysize 2048 -validity 2 -dname "CN=Warm-up Only"
-          (cd android && ./gradlew --no-daemon --max-workers=2 \
+          retry bash -c 'cd android && ./gradlew --no-daemon --max-workers=2 \
             -Ptarget=integration_test/geofence_fixture.dart -Ptarget-platform=android-x64 \
             -PqualificationFixture=true -PqualificationKeystore="$RUNNER_TEMP/warm.keystore" \
-            :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug)
-          (cd android && ./gradlew --no-daemon --max-workers=2 \
+            :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug'
+          retry bash -c 'cd android && ./gradlew --no-daemon --max-workers=2 \
             -p ../tool/geofence_qualification/observer \
-            -PobserverKeystore="$RUNNER_TEMP/warm.keystore" assembleDebug lintDebug)
+            -PobserverKeystore="$RUNNER_TEMP/warm.keystore" assembleDebug lintDebug'
           rm -f "$RUNNER_TEMP/warm.keystore"
 
       - name: Run the emulator smoke (sanitized summary only)
