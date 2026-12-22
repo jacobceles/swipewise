@@ -333,7 +333,10 @@ class OwnedAvd:
         while time.monotonic() < deadline:
             try:
                 self.guard()
-                if self.raw_identity_read(['shell', 'getprop', 'sys.boot_completed']) == '1':
+                # Boot completes before the package manager serves: package reads and installs
+                # failed right after it (runs 50954003608, 50955677980).
+                if (self.raw_identity_read(['shell', 'getprop', 'sys.boot_completed']) == '1' and
+                        self.raw_identity_read(['shell', 'pm', 'path', 'android']).startswith('package:')):
                     return
             except InfrastructureError as exc:
                 last_error = str(exc)  # a fixed code like TARGET_TRANSPORT_UNAVAILABLE, safe to report

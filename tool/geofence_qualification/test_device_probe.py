@@ -228,6 +228,27 @@ class OwnershipTests(unittest.TestCase):
         with self.assertRaises(owned.InfrastructureError):
             probe.gms_version(owner)
 
+    def test_ready_means_the_package_manager_answers_not_only_boot_completed(self):
+        # Runs 50954003608 and 50955677980: package reads failed right after
+        # sys.boot_completed=1, before the package manager served.
+        answers = iter([owned.InfrastructureError('COMMAND_FAILED_OR_UNAVAILABLE:shell_pm_path:exit_1'),
+                        'package:/system/framework/framework-res.apk'])
+        calls = []
+
+        def read(args):
+            calls.append(args)
+            if args[1:] == ['getprop', 'sys.boot_completed']:
+                return '1'
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        with mock.patch.object(self.owner, 'guard'), \
+                mock.patch.object(self.owner, 'raw_identity_read', side_effect=read), \
+                mock.patch.object(owned.time, 'sleep'):
+            self.owner.wait_ready()
+        self.assertEqual(2, calls.count(['shell', 'pm', 'path', 'android']))
+
     def test_a_new_avd_gets_enough_ram_and_cores_once(self):
         config = self.root / 'config.ini'
         config.write_text('hw.ramSize=1536\nhw.cpu.ncore = 2\nimage.sysdir.1=x/\n')
