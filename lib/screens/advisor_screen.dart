@@ -314,7 +314,11 @@ class _StoresCaption extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final palette = AppPalette.of(context);
     final radiusMi = ref.watch(nearbyRadiusProvider);
-    final count = ref.watch(nearbyMerchantsProvider).value?.length;
+    final stores = ref.watch(nearbyMerchantsProvider);
+    // Counts the list on screen: the saved one while the new one loads.
+    final waiting = stores.isLoading && (stores.value?.isEmpty ?? true);
+    final count =
+        (waiting ? ref.watch(savedStoresProvider) : stores).value?.length;
     final caption = count == null
         ? 'within ${formatRadiusMi(radiusMi)}'
         : '$count within ${formatRadiusMi(radiusMi)}';

@@ -17,6 +17,7 @@ import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/nearby_providers.dart';
 import 'package:swipewise/providers/settings_provider.dart';
+import 'package:swipewise/screens/advisor_screen.dart';
 import 'package:swipewise/screens/widgets/nearby_stores_view.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
@@ -36,14 +37,23 @@ void main() {
     search = _Search();
   });
 
-  Future<ProviderContainer> open(WidgetTester tester) async {
+  Future<ProviderContainer> open(
+    WidgetTester tester, {
+    Widget home = const Scaffold(
+      body: SingleChildScrollView(child: NearbyStoresView()),
+    ),
+    bool gateDone = true,
+  }) async {
     final container = ProviderContainer(
       overrides: [
         sessionProvider.overrideWithValue(
           Session.from(AuthState(isLoggedIn: true, userId: 'u')),
         ),
         nearbyEnabledProvider.overrideWith(_On.new),
-        permissionGateCompleteProvider.overrideWith(_GateDone.new),
+        permissionGateCompleteProvider.overrideWith(() => _Gate(gateDone)),
+        advisorViewProvider.overrideWith(_StoresView.new),
+        categoryTilesProvider.overrideWith((_) async => []),
+        brandTilesProvider.overrideWith((_) async => []),
         cardsProvider.overrideWith((_) async => [_CardFake()]),
         nearbyRadiusProvider.overrideWith(_Radius.new),
         nearbyPlaceTypesProvider.overrideWith(_Types.new),
@@ -65,12 +75,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: darkTheme(),
-          home: const Scaffold(
-            body: SingleChildScrollView(child: NearbyStoresView()),
-          ),
-        ),
+        child: MaterialApp(theme: darkTheme(), home: home),
       ),
     );
     addTearDown(() async {
@@ -133,6 +138,24 @@ void main() {
     expect(find.text('No nearby stores found'), findsNothing);
     expect(spinner, findsOneWidget);
   });
+
+  for (final (at, name, caption) in [
+    (1.0, 'counts the saved stores', '1 within 5 mi'),
+    (3.0, 'never says 0 before the search', 'within 5 mi'),
+  ]) {
+    testWidgets('while waiting the caption $name', (tester) async {
+      android.last = _at(at, age: recently);
+      // As on a launch: the list is empty until the permission gate is done.
+      final container = await open(
+        tester,
+        home: const AdvisorScreen(),
+        gateDone: false,
+      );
+      container.read(permissionGateCompleteProvider.notifier).markComplete();
+      await settle(tester);
+      expect(find.text(caption), findsOneWidget);
+    });
+  }
 
   testWidgets('a failed search says so and stops retrying', (tester) async {
     android.last = _at(1, age: recently);
@@ -294,9 +317,17 @@ class _On extends NearbyEnabledNotifier {
   bool build() => true;
 }
 
-class _GateDone extends PermissionGateCompleteNotifier {
+class _Gate extends PermissionGateCompleteNotifier {
+  _Gate(this.done);
+  final bool done;
+
   @override
-  bool build() => true;
+  bool build() => done;
+}
+
+class _StoresView extends AdvisorViewNotifier {
+  @override
+  AdvisorView build() => AdvisorView.stores;
 }
 
 class _Radius extends NearbyRadiusNotifier {
