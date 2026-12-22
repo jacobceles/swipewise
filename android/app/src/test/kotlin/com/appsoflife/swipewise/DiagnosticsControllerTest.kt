@@ -31,7 +31,7 @@ class DiagnosticsControllerTest {
     @Before fun setup() {
         File(context.noBackupFilesDir, "diagnostics-v1.db").delete()
         database = DiagnosticsDatabase(context)
-        controller = DiagnosticsController(database, origin, writer)
+        controller = DiagnosticsController(database, origin, writer) { header() }
         assertTrue(origin.startsWith("https://"))
     }
 
@@ -99,6 +99,68 @@ class DiagnosticsControllerTest {
             .use { if (it.moveToFirst()) it.getBlob(0) else null }
     private fun frozenContent(id: String) =
         org.json.JSONObject(String(requireNotNull(payload(id)), Charsets.UTF_8)).getJSONObject("content")
+
+    /** Every report's content, oldest first. */
+    private fun allReports(): List<org.json.JSONObject> =
+        database.readableDatabase.rawQuery("SELECT payload FROM outbox ORDER BY rowid", null).use {
+            buildList { while (it.moveToNext()) add(org.json.JSONObject(String(it.getBlob(0), Charsets.UTF_8)).getJSONObject("content")) }
+        }
+
+    // The Dec 21 report said build 63, but build 62 had recorded 38 of its 45 checks.
+    @Test fun `after an update each check is reported under the version that recorded it`() {
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        completeAttempt(1)
+        completeAttempt(2)
+        drain()
+        val updated = header().copy(appBuild = 40, arrivalPolicyVersion = 2)
+        controller = DiagnosticsController(database, origin, writer) { updated }
+        completeAttempt(3)
+        observe()
+        drain()
+
+        assertEquals(2, controller.freezePendingReports(updated))
+
+        val (old, new) = allReports()
+        assertEquals(listOf(39, 1, 2), listOf(old.getInt("appBuild"), old.getInt("arrivalPolicyVersion"), old.getJSONArray("attempts").length()))
+        assertEquals(listOf(40, 2, 1), listOf(new.getInt("appBuild"), new.getInt("arrivalPolicyVersion"), new.getJSONArray("attempts").length()))
+        // The setup state is the sending build's, so it goes only with that build's checks.
+        assertEquals("unknown", old.getJSONObject("health").getString("registration"))
+        assertEquals("registered", new.getJSONObject("health").getString("registration"))
+        assertEquals(0, count("attempts"))
+    }
+
+    @Test fun `a new policy on the same build number is a different version`() {
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        completeAttempt(1)
+        drain()
+        assertEquals(1, controller.freezePendingReports(header().copy(arrivalPolicyVersion = 2)))
+        assertEquals(1, allReports().single().getInt("arrivalPolicyVersion"))
+    }
+
+    @Test fun `a problem report names the version of the check it links to, or else the app's own`() {
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        completeAttempt(1)
+        drain()
+        val updated = header().copy(appBuild = 40)
+        controller = DiagnosticsController(database, origin, writer) { updated }
+        completeAttempt(2)
+        drain()
+        val oldRow = database.readableDatabase.rawQuery("SELECT id FROM attempts WHERE token=1", null)
+            .use { it.moveToFirst(); it.getLong(0) }
+
+        controller.reportIssue(DiagnosticsReport.FeedbackLabel.MISSED, null, false)
+        controller.reportIssue(DiagnosticsReport.FeedbackLabel.LATE, null, false, oldRow)
+
+        val (unlinked, linked) = allReports()
+        assertEquals(40, unlinked.getInt("appBuild"))
+        assertEquals(1, unlinked.getJSONArray("attempts").length())
+        assertEquals(39, linked.getInt("appBuild"))
+        assertEquals(linked.getJSONArray("attempts").getJSONObject(0).getString("attemptId"),
+            linked.getJSONObject("feedback").getString("attemptId"))
+    }
 
     // Policy 9: whether an alert was followed by car speed, and how soon, labels red lights
     // and drive-bys without asking the user. Only the bucket of the gap is kept.
@@ -315,7 +377,7 @@ class DiagnosticsControllerTest {
         assertEquals("off", configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH, true).blockedReason)
         database.close()
         database = DiagnosticsDatabase(context)
-        controller = DiagnosticsController(database, origin, writer)
+        controller = DiagnosticsController(database, origin, writer) { header() }
         assertFalse(controller.getState().sharingPreference)
         assertEquals("off", configure(DiagnosticsController.DisclosureAction.NONE, true).blockedReason)
         assertTrue(controller.setSharing(true).effectiveCollection)
@@ -354,7 +416,7 @@ class DiagnosticsControllerTest {
         assertEquals(1, count("receipts"))
         database.close()
         database = DiagnosticsDatabase(context)
-        controller = DiagnosticsController(database, origin, writer)
+        controller = DiagnosticsController(database, origin, writer) { header() }
         assertEquals(1, controller.getState().deletionReceipts)
         assertFalse(controller.getState().sharingPreference)
         controller.setSharing(true)
@@ -398,7 +460,7 @@ class DiagnosticsControllerTest {
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         database.close()
         database = DiagnosticsDatabase(context)
-        controller = DiagnosticsController(database, origin, writer)
+        controller = DiagnosticsController(database, origin, writer) { header() }
         controller.bootstrap()
         observe()
         assertEquals(2, queued.size)
@@ -435,7 +497,7 @@ class DiagnosticsControllerTest {
 
     @Test fun `observations racing non revoking mutations are never silently dropped`() {
         val submitted = mutableListOf<Runnable>()
-        controller = DiagnosticsController(database, origin, Executor { synchronized(submitted) { submitted.add(it) } })
+        controller = DiagnosticsController(database, origin, Executor { synchronized(submitted) { submitted.add(it) } }) { header() }
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
         val running = java.util.concurrent.CountDownLatch(1)
@@ -612,11 +674,11 @@ class DiagnosticsControllerTest {
 
     @Test fun `live unfinished attempt waits for deadline then freezes incomplete after restart`() {
         val clock = FakeClaimClock()
-        controller = DiagnosticsController(database, origin, writer, clock)
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         controller.beginAttempt(123, start().copy(deadlineElapsedMillis = clock.uptime + 5000))
         drain()
-        controller = DiagnosticsController(database, origin, writer, clock)
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
         controller.getState()
         assertNull(freeze())
         clock.uptime += 5001
@@ -629,7 +691,7 @@ class DiagnosticsControllerTest {
 
     @Test fun `expired unfinished attempts become counted incomplete drops`() {
         val clock = FakeClaimClock()
-        controller = DiagnosticsController(database, origin, writer, clock)
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         controller.beginAttempt(123, start())
         drain()
@@ -653,7 +715,7 @@ class DiagnosticsControllerTest {
 
     @Test fun `boot change invalidates unfinished attempt without waiting old deadline`() {
         val clock = FakeClaimClock()
-        controller = DiagnosticsController(database, origin, writer, clock)
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         controller.beginAttempt(42, start().copy(deadlineElapsedMillis = clock.uptime + 600_000))
         drain()
@@ -774,7 +836,7 @@ class DiagnosticsControllerTest {
 
     @Test fun `drop counters are stamped with the injected clock`() {
         val clock = FakeClaimClock().apply { now -= 5_000 }
-        controller = DiagnosticsController(database, origin, writer, clock)
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         rejectEvent(1)
         observe()
@@ -847,7 +909,7 @@ class DiagnosticsControllerTest {
 
     @Test fun `registration counters ride the next alert report, reset when packaged and expire after 48 h`() {
         val clock = FakeClaimClock()
-        controller = DiagnosticsController(database, origin, writer, clock)
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
         configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
         val start = clock.now
         repeat(3) { controller.countRegistration(DiagnosticsController.RegistrationCount.BOUNDARY_EXIT) }
@@ -1128,12 +1190,12 @@ class DiagnosticsControllerTest {
 
     @Test fun `upload outcome is persisted with the injected clock and sending is live only`() {
         val clock = FakeClaimClock()
-        controller = DiagnosticsController(database, origin, writer, clock)
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
         controller.setSending(true)
         assertEquals("sending", controller.getState().lastUpload.state)
         controller.setSending(false)
         controller.recordUpload(DiagnosticsController.FailureReason.OFFLINE)
-        controller = DiagnosticsController(database, origin, writer, clock)
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
         assertEquals(DiagnosticsController.LastUpload("failed", clock.now, DiagnosticsController.FailureReason.OFFLINE),
             controller.getState().lastUpload)
         clock.advance(5)

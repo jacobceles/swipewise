@@ -44,7 +44,7 @@ class AlertFeedbackTest {
 
     @Before fun setUp() {
         File(context.noBackupFilesDir, "diagnostics-v1.db").delete()
-        diagnostics = AuthorizedDiagnosticsFixture(context)
+        diagnostics = AuthorizedDiagnosticsFixture(context) { header }
         SystemClock.sleep(1_000_000L)
         BootIdentity.testBootCount = 1
         GeofencePlugin.accountEpoch = 1

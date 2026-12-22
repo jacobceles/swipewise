@@ -33,11 +33,19 @@ dangling feedback reference. A health check has no cross-field rules.
 ## One report per send
 
 The app puts everything pending into one report, and starts another report only
-when one would be over 128 KiB. All of them go out in the same upload run, so it
-is still one tap. The app keeps at most 128 attempts on the phone. A typical
+when one would be over 128 KiB, or after an app update (below). All of them go
+out in the same upload run, so it is still one tap. The app keeps at most 128 attempts on the phone. A typical
 attempt is 1–2 KB, so a full phone is usually one or two reports. The worst case
 is about 11 KB per attempt (20 events, each with a capability snapshot), which
 makes up to 12 reports.
+
+A report's `appBuild` and `arrivalPolicyVersion` are the ones that recorded its
+attempts, not the ones that sent it (from 1.0.50, build 64). Attempts still
+waiting when the app updates go in a report of their own under the old version,
+with `unknown` health and no counters: those describe the running app and go
+with its own attempts. Attempts already waiting when build 64 is installed don't
+say what recorded them, so they are sent as build 63: a report from build 63 or
+earlier means "that build or an older one".
 
 `unsupported_version` is retryable for v2, unlike v1: the app keeps the report
 and retries until it expires locally, in case the app ships before the server.
@@ -432,7 +440,8 @@ Method names and arguments are as in v1, with these changes:
 - `diagnostics.reportIssue` takes an optional `attemptRef: int`, a local
   attempt reference. Native maps it to that report's random `attemptId` and
   never sends it. When automatic sharing is on, the feedback report holds every
-  finished pending attempt. When it is off, the one-shot report holds no
+  finished pending attempt of one version: the linked attempt's, or the running
+  app's when none is linked. When it is off, the one-shot report holds no
   attempts and no history.
 - `diagnostics.sendNow` changes nothing in the database. It only queues the
   serialized upload work.

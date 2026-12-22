@@ -35,6 +35,9 @@ internal class DiagnosticsController internal constructor(
     },
     private val headerSource: () -> ReportHeader = { DiagnosticsEnvironment.capture(database.appContext) },
 ) {
+    /** The version recording attempts now. An update restarts the process, so it is read once. */
+    private val recorder: Version by lazy { headerSource().version }
+
     /** Wall clock for every retention and outcome time; boot/elapsed only end dead attempts. */
     internal interface ClaimClock {
         fun wall(): Long
@@ -589,6 +592,7 @@ internal class DiagnosticsController internal constructor(
                 put("token", token); put("generation", generation); put("captured_at", now)
                 put("summary", summary); put("outcome", "incomplete"); put("notification", "unknown")
                 start.fenceKey?.let { put("fence_key", it) }
+                put("app_build", recorder.appBuild); put("policy_version", recorder.arrivalPolicy)
                 put("boot", clock.boot())
                 // Four hours exceeds the current maximum operational dwell/recheck
                 // lifetime. Main can provide the exact operational deadline plus grace.
@@ -738,13 +742,17 @@ internal class DiagnosticsController internal constructor(
         enqueueObservation(DropKind.EVENT) { db, _ -> db.execSQL("UPDATE attempts SET fence_key=NULL") }
     }
 
+    data class Version(val appBuild: Int, val arrivalPolicy: Int)
+
     data class ReportHeader(
         val appBuild: Int,
         val arrivalPolicyVersion: Int,
         val manufacturer: DiagnosticsReport.Manufacturer,
         val androidApi: Int,
         val capabilities: DiagnosticsReport.Capabilities,
-    )
+    ) {
+        val version get() = Version(appBuild, arrivalPolicyVersion)
+    }
 
     private fun receiptCount(db: SQLiteDatabase): Int =
         db.rawQuery("SELECT COUNT(*) FROM receipts", null).use { it.moveToFirst(); it.getInt(0) }
@@ -777,11 +785,15 @@ internal class DiagnosticsController internal constructor(
         return reportId
     }
 
-    private class Selected(val id: Long, val capturedAt: Long, val attempt: DiagnosticsReport.Attempt, val droppedEvents: Int)
+    private class Selected(
+        val id: Long, val capturedAt: Long, val attempt: DiagnosticsReport.Attempt, val droppedEvents: Int, val version: Version,
+    )
 
     /**
-     * Packages every finished pending attempt, the latest health and the drop counters
-     * into one report; the next report holds what did not fit in 128 KiB. Each call gets
+     * Packages every finished pending attempt of one version, the latest health and the drop
+     * counters into one report; the next report holds what did not fit in 128 KiB. A report
+     * names one version, so attempts an older one recorded before an update go first, in a
+     * report of their own without this version's health and counters. Each call gets
      * new report-scoped IDs. Returns null when there is nothing to report or no
      * receipt capacity. Caller holds the lock and a transaction.
      */
@@ -811,15 +823,13 @@ internal class DiagnosticsController internal constructor(
         pruneReceipts(db, now)
         if (receiptCount(db) >= DiagnosticsDatabase.MAX_RECEIPTS) return null
 
-        val generation = auth.generation.toString()
-        val window = arrayOf(generation, (now - RETENTION_MS).toString(), now.toString())
         val rows = mutableListOf<Selected>()
         // An attempt with a feedback label, due or still in its Undo window, goes only in that
         // label's report, so the label can link to it.
         val labelled = AlertFeedback.labelledTokens(database.appContext)
         db.rawQuery(
             "SELECT id, captured_at, summary, outcome, notification, incomplete, dropped_events, posted_at, departure, token, stay, " +
-                "healed, fence_key, unalerted_stay " +
+                "healed, fence_key, unalerted_stay, app_build, policy_version " +
                 "$SENDABLE_ATTEMPTS ORDER BY id LIMIT ${DiagnosticsReport.MAX_ATTEMPTS}",
             sendableArgs(auth.generation, now),
         ).use { c ->
@@ -846,12 +856,19 @@ internal class DiagnosticsController internal constructor(
                     stored, UUID.randomUUID().toString(), DiagnosticsReport.startedOffsetSeconds(now, c.getLong(1)),
                 )
                 if (c.getLong(0) == attemptRef || c.getLong(9) !in labelled) {
-                    rows.add(Selected(c.getLong(0), c.getLong(1), attempt, c.getInt(6)))
+                    rows.add(Selected(c.getLong(0), c.getLong(1), attempt, c.getInt(6), Version(c.getInt(14), c.getInt(15))))
                 }
             }
         }
         // The labelled attempt goes first, so a split report cannot leave it behind.
         rows.sortBy { it.id != attemptRef }
+        // Feedback takes its own attempt's version; without one it is about the app as it is now.
+        val version = rows.firstOrNull()?.takeIf { feedback == null || it.id == attemptRef }?.version ?: header.version
+        rows.retainAll { it.version == version }
+        // Health and counters belong to the current version's report; for an older one, no
+        // generation matches (they start at 1), so they are neither read nor deleted.
+        val generation = if (version == header.version) auth.generation.toString() else "0"
+        val window = arrayOf(generation, (now - RETENTION_MS).toString(), now.toString())
         var earliest = rows.minOfOrNull { it.capturedAt } ?: now
         var countedDrops = 0
         var countedDroppedEvents = 0
@@ -919,7 +936,7 @@ internal class DiagnosticsController internal constructor(
             val droppedEvents = (countedDroppedEvents + selected.sumOf { it.droppedEvents }).coerceAtMost(65535)
             val linked = attemptRef?.let { ref -> selected.firstOrNull { it.id == ref }?.attempt?.attemptId }
             content = DiagnosticsReport.Content(
-                auth.disclosure, header.appBuild, header.arrivalPolicyVersion, header.manufacturer,
+                auth.disclosure, version.appBuild, version.arrivalPolicy, header.manufacturer,
                 header.androidApi, header.capabilities,
                 DiagnosticsReport.Health(
                     health?.let { Discovery.entries.first { d -> d.wire == it.first[0] } } ?: Discovery.UNKNOWN,
