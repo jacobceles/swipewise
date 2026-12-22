@@ -72,6 +72,10 @@ The script automatically:
 6. **Approval:** show the owner the exact APK checksum, source tag/commit, release
    notes, test results and limitations. Publish only after explicit approval.
 
+Checked for 1.0.50 (2026-12-22, Pixel): a fresh install of the universal APK with no installer
+recorded got a new App Check token from Play Integrity and loaded nearby stores with an empty
+store cache. Play -> APK replacement kept the wallet.
+
 An emulator without a licensed Play Store cannot prove the Play-install/update or
 all attestation paths. Report those checks as blocked, not passed. Official
 unprotected split APKs can help diagnose a protection failure, but passing tests

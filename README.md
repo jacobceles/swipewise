@@ -32,9 +32,9 @@ SwipeWise is free on Google Play:
 No account needed, and your wallet lives on your phone. Prefer to build it yourself?
 See [Get started](#get-started).
 
-Official GitHub APK downloads are being prepared, but are not available yet.
-Google Play remains the recommended installation and update channel. See
-[GitHub release preparation](docs/github-releases.md) for the verification gates.
+Prefer an APK? Each [GitHub release](https://github.com/jacobceles/swipewise/releases/latest)
+from 1.0.50 has the same file Google Play signs, with its checksum. It doesn't update itself, so
+Google Play is still the recommended way to install.
 
 ## What you get
 
@@ -141,7 +141,7 @@ lives in a Cloudflare Worker, and the app talks to that rather than to Google di
 APK, and runs as an automated gate on app/workflow pull requests.
 
 > **Local builds:** Live `/places/nearby` calls require Firebase App Check. Local debug builds
-> need a registered Firebase debug token; arbitrary sideloaded release builds may fail Play
+> need a registered Firebase debug token; release builds you sign yourself fail Play
 > Integrity attestation. See [docs/setup.md](docs/setup.md). Contributed brands in `brands.json`
 > reach installed apps after publication to R2.
 
