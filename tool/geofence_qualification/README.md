@@ -58,10 +58,10 @@ geofence delivery. No ENTER remains blocked, never silently injected or passed.
   (CI, 2026-12-15). A new AVD gets 4 GB RAM and up to 4 cores, and boots with
   `-gpu swiftshader_indirect`. The summary's `boot_markers` say which known emulator log
   markers appeared (KVM, adb connected, boot completed, kernel panic, low memory) and
-  how many ERROR/FATAL lines it has, never log text. Boot may take 300 s; an unready device fails as
+  how many ERROR/FATAL lines it has, never log text. Boot may take 600 s; an unready device fails as
   `BOUNDED_BOOT_FAILURE_TARGET_TRANSPORT_UNAVAILABLE_<OFFLINE|UNAUTHORIZED|AUTHORIZING|CONNECTING|MISSING>`.
 - Budget: one AVD, two scenarios, bounded acquisition/ENTER and full post/no-post
-  windows; allow 25 minutes including offline builds/boot. There are no behavioral
+  windows; allow 40 minutes including offline builds/boot (60 min job limit). There are no behavioral
   retries that convert failure to pass.
 - Output: sanitized `--output` JSON with candidate/dirty-source, config, seed,
   classifier, image/GMS, installed-APK readback, route and artifact/certificate

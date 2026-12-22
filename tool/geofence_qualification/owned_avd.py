@@ -48,7 +48,7 @@ def configure_avd(config):
 
 # Fixed facts about a boot that may leave the runner: never a raw emulator log line (it
 # can hold host ADB key metadata and paths), only which known markers it contains.
-BOOT_MARKERS = {'kvm': r'\bKVM\b', 'adb_connected': r'Adb connected', 'boot_completed': r'Boot completed',
+BOOT_MARKERS = {'kvm': r'(?i)\bkvm\b', 'adb_connected': r'Adb connected', 'boot_completed': r'Boot completed',
                 'kernel_panic': r'Kernel panic', 'low_memory': r'(?i)not enough (?:memory|ram)'}
 
 
@@ -326,8 +326,9 @@ class OwnedAvd:
                 'port': self.port, 'adb_port': self.port + 1}
 
     def wait_ready(self):
-        # A cold API 36 boot on a software GPU takes 2-6 min on CI runners.
-        deadline = time.monotonic() + 300
+        # A cold API 36 boot on a software GPU takes 3-7 min on CI runners (one booted
+        # within 300 s, the next did not: runs 50911380690, 50951838459).
+        deadline = time.monotonic() + 600
         last_error = 'BOOT_NOT_COMPLETE'
         while time.monotonic() < deadline:
             try:
