@@ -68,6 +68,26 @@ FAILURE_PATTERNS = (
     ('unable_to_resolve', r'(?i)unable to resolve'), ('permission_denied', r'(?i)permission denied'))
 
 
+# adb's own reasons, each with a fixed name, for a failure without an Android install code.
+ADB_HINTS = (('no_service', r"Can't find service"), ('no_file', r'No such file|failed to stat'),
+             ('device_gone', r'device offline|no devices/emulators found|device \S+ not found'))
+
+
+def failure_hint(output):
+    """A fixed word for why a command failed, from its output, or None."""
+    install = re.search(r'\b(INSTALL_(?:FAILED|PARSE_FAILED)_[A-Z_]+)\b', output)
+    if install:
+        return install[1]
+    hint = next((name for name, pattern in ADB_HINTS if re.search(pattern, output)), None)
+    if hint:
+        return hint
+    code = re.search(r'Failure \[-?(\d+)\]', output)
+    if code:
+        return f'failure_code_{code[1]}'
+    exception = re.search(r'\b([A-Z][A-Za-z]*(?:Exception|Error))\b', output)
+    return exception[1] if exception else None
+
+
 def command_step(args):
     """A command's leading plain words (`install`, `shell_pm_grant`), never a path, serial,
     package or value: safe to report from CI."""
@@ -90,9 +110,8 @@ def command(args, *, env=None, timeout=10, input=None):
     output = result.stdout + '\n' + result.stderr
     matched = next((name for name, pattern in FAILURE_PATTERNS if re.search(pattern, output)), None)
     if result.returncode or matched:
-        # Fixed words only: the step, then Android's install code or how it failed.
-        install = re.search(r'\b(INSTALL_(?:FAILED|PARSE_FAILED)_[A-Z_]+)\b', output)
-        why = install[1] if install else f'exit_{result.returncode}' if result.returncode else f'matched_{matched}'
+        # Fixed words only: the step, then Android's install code, adb's reason or how it failed.
+        why = failure_hint(output) or (f'exit_{result.returncode}' if result.returncode else f'matched_{matched}')
         raise InfrastructureError(f'COMMAND_FAILED_OR_UNAVAILABLE:{command_step(args)}:{why}')
     return result.stdout.strip()
 

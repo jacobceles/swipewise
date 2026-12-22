@@ -210,6 +210,16 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual('COMMAND_FAILED_OR_UNAVAILABLE:shell_cmd_location:matched_error',
                          fails(['adb', '-s', 'emulator-5570', 'shell', 'cmd', 'location', 'is-location-enabled'],
                                stdout='Error: unknown\n'))
+        # Run 50957348758: install exit 1 with no INSTALL_FAILED code. Name adb's reason.
+        install = ['adb', '-s', 'emulator-5570', 'install', '--no-incremental', '-t', '/home/someone/x.apk']
+        for message, why in (
+                ("adb: failed to install /home/someone/x.apk: cmd: Can't find service: package", 'no_service'),
+                ('adb: failed to stat /home/someone/x.apk: No such file or directory', 'no_file'),
+                ('adb: failed to install /home/someone/x.apk: Failure [-99]', 'failure_code_99'),
+                ('adb: device offline', 'device_gone'),
+                ("Exception occurred while executing 'install-write':\njava.lang.IllegalStateException: at "
+                 "/data/app/someone", 'IllegalStateException')):
+            self.assertEqual(f'COMMAND_FAILED_OR_UNAVAILABLE:install:{why}', fails(install, stderr=message, code=1))
         self.assertEqual('COMMAND_FAILED_OR_UNAVAILABLE:shell:exit_1',
                          fails(['adb', '-s', 'emulator-5570', 'shell', '/data/local/tmp/someone', 'rm'], code=1))
         self.assertEqual('COMMAND_FAILED_OR_UNAVAILABLE:lsof:matched_permission_denied',

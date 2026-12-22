@@ -24,6 +24,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          # Maven Central rate-limits cold dependency downloads (HTTP 429, run 50957348758).
+          cache: 'gradle'
           cache: 'gradle'
 
       - name: Set up Flutter
