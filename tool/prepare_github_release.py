@@ -127,7 +127,7 @@ def main() -> int:
             raise ValueError("Output directory already exists; choose a new directory")
         output.mkdir(parents=True)
     else:
-        output = Path(tempfile.mkdtemp(prefix=f"swipewise-release-{version}-"))
+        output = Path(tempfile.mkdtemp(prefix=f"swipewise-release-{version}-")).resolve()
 
     if args.no_apk:
         if args.publish:

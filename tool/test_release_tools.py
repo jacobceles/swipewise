@@ -220,6 +220,46 @@ class PlayApkScanUsesSourceRefTest(unittest.TestCase):
         self.assertNotIn("keys.free.json", seen["args"])
 
 
+class DefaultOutputTest(unittest.TestCase):
+    def test_download_is_accepted_when_the_temp_folder_is_a_symlink(self):
+        # macOS: /var/folders/... is really /private/var/folders/...
+        class Accepted(Exception):
+            pass
+
+        def run_command(*args):
+            if args[:2] == ("git", "rev-parse"):
+                return "b" * 40
+            if args[:2] == ("git", "show"):
+                return ("version: 1.0.22+32\n" if args[2].endswith("pubspec.yaml")
+                        else json.dumps([{"language": "en-US", "text": "x"}]))
+            if args[:3] == ("gplay", "generated-apks", "download"):
+                apk = Path(args[args.index("--output") + 1]) / "dl.apk"
+                apk.write_bytes(b"x")
+                return json.dumps({"path": str(apk), "downloaded": True})
+            if args[0] == "gplay":
+                return "{}"
+            raise Accepted(args[0])
+
+        with tempfile.TemporaryDirectory() as directory:
+            tools, real, link = (Path(directory) / n for n in ("bt", "real", "link"))
+            tools.mkdir()
+            real.mkdir()
+            link.symlink_to(real)
+            for name in ("aapt", "apksigner"):
+                (tools / name).write_text("")
+            argv = ["prepare_github_release.py", "--build-tools", str(tools)]
+            with patch.object(sys, "argv", argv), \
+                    patch.object(prepare, "run", side_effect=run_command), \
+                    patch.object(prepare.tempfile, "mkdtemp", return_value=str(link)), \
+                    patch.object(prepare, "require_production"), \
+                    patch.object(prepare, "select_universal",
+                                 return_value={"generatedUniversalApk": {"downloadId": "d"}}), \
+                    contextlib.redirect_stdout(io.StringIO()), \
+                    self.assertRaises(Accepted) as reached:
+                prepare.main()
+        self.assertIn("apksigner", str(reached.exception))
+
+
 class ReleaseGateTest(unittest.TestCase):
     def run_gate(self, directory, overrides=None, blobs=None, input_only=False, declared=()):
         keys = Path(directory) / "keys.json"
