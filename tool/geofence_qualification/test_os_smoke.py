@@ -87,6 +87,10 @@ class InstallTests(unittest.TestCase):
         with self.assertRaises(owned_avd.InfrastructureError) as raised:
             smoke.install(owner, Path('/nowhere/x.apk'), smoke.PACKAGE, 'fixture')
         self.assertEqual('COMMAND_FAILED_OR_UNAVAILABLE:install_fixture:exit_1', str(raised.exception))
+        # Run 50966396986: streaming the large fixture APK broke its pipe; push it, then install.
+        args, kwargs = owner.run_adb.call_args
+        self.assertEqual(['install', '--no-streaming', '-t', '/nowhere/x.apk'], args[0])
+        self.assertEqual(180, kwargs['timeout'])
 
 class EpisodeTests(unittest.TestCase):
     def check(self, native, listener, muted):

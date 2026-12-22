@@ -74,7 +74,8 @@ def command_fixture(owner, seq, action):
 
 def install(owner, apk, package, role):
     try:
-        result = owner.run_adb(['install', '--no-incremental', '-t', str(apk)], timeout=90)
+        # Streaming the large fixture APK broke its pipe on CI (run 50966396986): push, then install.
+        result = owner.run_adb(['install', '--no-streaming', '-t', str(apk)], timeout=180)
     except InfrastructureError as exc:  # a fixed code; name which of the three APKs failed
         raise InfrastructureError(str(exc).replace(':install:', f':install_{role}:', 1)) from None
     require('Success' in result.splitlines(), 'APK_INSTALL_UNCONFIRMED')
