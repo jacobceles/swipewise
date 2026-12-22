@@ -60,14 +60,40 @@ def boot_markers(log):
     return markers
 
 
+# Output that means a command failed even with exit status 0, each with a fixed name.
+FAILURE_PATTERNS = (
+    ('ko', r'(?im)^\s*KO\b'), ('error', r'(?im)^\s*error\b'), ('failure', r'(?im)^\s*failure\b'),
+    ('exception', r'(?im)^\s*exception\b'), ('unknown_command', r'(?im)^\s*unknown command\b'),
+    ('no_activities', r'(?i)no (?:matching|running) activities'),
+    ('unable_to_resolve', r'(?i)unable to resolve'), ('permission_denied', r'(?i)permission denied'))
+
+
+def command_step(args):
+    """A command's leading plain words (`install`, `shell_pm_grant`), never a path, serial,
+    package or value: safe to report from CI."""
+    words = [str(a) for a in args]
+    name = Path(words[0]).name
+    words = words[1:]
+    if name == 'adb' and words[:1] == ['-s']:
+        words = words[2:]
+    step = [] if name == 'adb' else [name]
+    for word in words:
+        if len(step) == 3 or not re.fullmatch(r'[a-z][a-z0-9-]*', word):
+            break
+        step.append(word)
+    return '_'.join(w for w in step if re.fullmatch(r'[a-z][a-z0-9-]*', w)) or 'command'
+
+
 def command(args, *, env=None, timeout=10, input=None):
     result = subprocess.run([str(a) for a in args], capture_output=True, text=True,
                             timeout=timeout, env=env, input=input)
-    if result.returncode or re.search(
-            r'(?im)^\s*(KO\b|error\b|failure\b|exception\b|unknown command\b)|'
-            r'(?i:no (?:matching|running) activities|unable to resolve|permission denied)',
-            result.stdout + '\n' + result.stderr):
-        raise InfrastructureError('COMMAND_FAILED_OR_UNAVAILABLE')
+    output = result.stdout + '\n' + result.stderr
+    matched = next((name for name, pattern in FAILURE_PATTERNS if re.search(pattern, output)), None)
+    if result.returncode or matched:
+        # Fixed words only: the step, then Android's install code or how it failed.
+        install = re.search(r'\b(INSTALL_(?:FAILED|PARSE_FAILED)_[A-Z_]+)\b', output)
+        why = install[1] if install else f'exit_{result.returncode}' if result.returncode else f'matched_{matched}'
+        raise InfrastructureError(f'COMMAND_FAILED_OR_UNAVAILABLE:{command_step(args)}:{why}')
     return result.stdout.strip()
 
 

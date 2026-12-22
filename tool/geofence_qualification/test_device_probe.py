@@ -191,6 +191,28 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual('public-key\n', (emulator_home / 'adbkey.pub').read_text())
         self.assertFalse((emulator_home / 'adbkey').exists(), 'the private key stays put')
 
+    def test_a_failed_command_names_its_step_and_failure_in_fixed_words(self):
+        # CI run 50911380690 stopped at a bare COMMAND_FAILED_OR_UNAVAILABLE after boot.
+        def fails(args, stdout='', stderr='', code=0):
+            done = subprocess.CompletedProcess(args, code, stdout, stderr)
+            with mock.patch.object(owned.subprocess, 'run', return_value=done):
+                with self.assertRaises(owned.InfrastructureError) as raised:
+                    owned.command(args)
+            return str(raised.exception)
+        self.assertEqual('COMMAND_FAILED_OR_UNAVAILABLE:install:INSTALL_FAILED_NO_MATCHING_ABIS',
+                         fails(['/sdk/adb', '-s', 'emulator-5570', 'install', '--no-incremental', '-t',
+                                '/home/someone/fixture.apk'],
+                               stdout='Performing Streamed Install\nadb: failed to install /home/someone/fixture.apk: '
+                                      'Failure [INSTALL_FAILED_NO_MATCHING_ABIS: -113]\n', code=1))
+        self.assertEqual('COMMAND_FAILED_OR_UNAVAILABLE:shell_pm_grant:exit_255',
+                         fails(['adb', '-s', 'emulator-5570', 'shell', 'pm', 'grant', 'com.example.app',
+                                'android.permission.X'], code=255))
+        self.assertEqual('COMMAND_FAILED_OR_UNAVAILABLE:shell_cmd_location:matched_error',
+                         fails(['adb', '-s', 'emulator-5570', 'shell', 'cmd', 'location', 'is-location-enabled'],
+                               stdout='Error: unknown\n'))
+        self.assertEqual('COMMAND_FAILED_OR_UNAVAILABLE:lsof:matched_permission_denied',
+                         fails(['lsof', '-nP'], stderr='lsof: Permission denied'))
+
     def test_a_new_avd_gets_enough_ram_and_cores_once(self):
         config = self.root / 'config.ini'
         config.write_text('hw.ramSize=1536\nhw.cpu.ncore = 2\nimage.sysdir.1=x/\n')
