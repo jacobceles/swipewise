@@ -53,6 +53,7 @@ What leaves the device, and under what conditions.
 | Personal info → User IDs | Yes | No | Optional | App functionality | **Yes** |
 | Financial info → User payment info | Yes | No | Optional | App functionality | **Yes** |
 | Financial info → Other financial info | Yes | No | Optional | App functionality | **Yes** |
+| Health and fitness → Fitness info | Yes | No | Optional | **Analytics** | No |
 | App info and performance → Crash logs | Yes | No | **Required** | **Analytics** | No |
 | App info and performance → Diagnostics | Yes | No | **Required** | **App functionality**, **Analytics** | No |
 | Device or other IDs | Yes | No | **Required** | **Analytics** | No |
@@ -106,9 +107,11 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
   4. *Why is this user data collected?* — **add App functionality**; keep **Analytics**.
   5. Encrypted in transit and the deletion answer stay as they are (deletion covers
      account data and *Delete sent reports*; health checks expire on their own).
-- **Health and fitness is not declared.** The app holds `ACTIVITY_RECOGNITION`, and each check in a
+- **Fitness info is declared (from 1.0.50)**, although the app has no fitness features: Google's
+  Fitness info covers physical activity. The app holds `ACTIVITY_RECOGNITION`, and each check in a
   shared alert report carries the latest reading (still, walking or in a vehicle) with a rough age,
-  plus motion-derived outcomes (for example "rejected as moving"). Never write that activity
+  plus motion-derived outcomes (for example "rejected as moving"). Optional: both the permission
+  and *Share alert reports* can be declined. Never write that activity
   information "never leaves the device".
 - **1.0.47 (arrival policy 12) changes nothing here.** Its two new report fields, whether an alert
   was withdrawn because the phone drove off and how long the phone stayed in a store area that did
