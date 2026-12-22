@@ -36,7 +36,10 @@ class InfrastructureError(RuntimeError):
 # Hardware for a new AVD: avdmanager's defaults leave an API 36 image short of RAM, and a
 # cold boot on CI then never brings adbd online (TARGET_TRANSPORT_UNAVAILABLE_OFFLINE,
 # run 50906549688). GitHub's Linux runners have 4 vCPUs and 16 GB.
-AVD_HARDWARE = {'hw.ramSize': '4096', 'hw.cpu.ncore': str(min(4, os.cpu_count() or 2))}
+# The data partition holds the three test APKs and Play services' post-boot updates; a small
+# one failed an install with ParcelableException (run 50961460334).
+AVD_HARDWARE = {'hw.ramSize': '4096', 'hw.cpu.ncore': str(min(4, os.cpu_count() or 2)),
+                'disk.dataPartition.size': '8G'}
 
 
 def configure_avd(config):
@@ -70,6 +73,7 @@ FAILURE_PATTERNS = (
 
 # adb's own reasons, each with a fixed name, for a failure without an Android install code.
 ADB_HINTS = (('no_service', r"Can't find service"), ('no_file', r'No such file|failed to stat'),
+             ('no_space', r'(?i)not enough space|no space left'),
              ('device_gone', r'device offline|no devices/emulators found|device \S+ not found'))
 
 

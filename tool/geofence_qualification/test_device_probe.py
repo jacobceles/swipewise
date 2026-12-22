@@ -217,6 +217,8 @@ class OwnershipTests(unittest.TestCase):
                 ('adb: failed to stat /home/someone/x.apk: No such file or directory', 'no_file'),
                 ('adb: failed to install /home/someone/x.apk: Failure [-99]', 'failure_code_99'),
                 ('adb: device offline', 'device_gone'),
+                ('adb: failed to install /home/someone/x.apk: android.os.ParcelableException: '
+                 'java.io.IOException: Requested internal only, but not enough space', 'no_space'),
                 ("Exception occurred while executing 'install-write':\njava.lang.IllegalStateException: at "
                  "/data/app/someone", 'IllegalStateException')):
             self.assertEqual(f'COMMAND_FAILED_OR_UNAVAILABLE:install:{why}', fails(install, stderr=message, code=1))
@@ -278,6 +280,8 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual(['image.sysdir.1=x/', 'hw.ramSize=4096'], lines[:2])
         self.assertEqual(1, sum(line.startswith('hw.cpu.ncore') for line in lines))
         self.assertFalse([line for line in lines if line.startswith('hw.ramSize=1536')])
+        # Run 50961460334: an install failed with ParcelableException on a small data partition.
+        self.assertIn('disk.dataPartition.size=8G', lines)
 
     def test_boot_markers_are_fixed_facts_never_log_text(self):
         log = self.root / 'emulator.log'

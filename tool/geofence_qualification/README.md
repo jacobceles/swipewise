@@ -55,7 +55,7 @@ geofence delivery. No ENTER remains blocked, never silently injected or passed.
 - Before the first boot the launcher starts the host ADB server and copies its public
   key (`~/.android/adbkey.pub`, never the private key) into the private emulator home:
   otherwise a new AVD trusts a key the emulator made itself and stays `unauthorized`
-  (CI, 2026-12-15). A new AVD gets 4 GB RAM and up to 4 cores, and boots with
+  (CI, 2026-12-15). A new AVD gets 4 GB RAM, up to 4 cores and an 8 GB data partition, and boots with
   `-gpu swiftshader_indirect -accel on` (no software-only fallback). The summary's `boot_markers` say which known emulator log
   markers appeared (KVM, adb connected, boot completed, kernel panic, low memory) and
   how many ERROR/FATAL lines it has, never log text. Boot may take 600 s; an unready device fails as
