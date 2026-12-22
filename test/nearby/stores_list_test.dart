@@ -3,12 +3,13 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:swipewise/api/data_repository.dart';
 import 'package:swipewise/api/brand_resolver.dart';
 import 'package:swipewise/api/types.dart';
 import 'package:swipewise/models/card.dart';
 import 'package:swipewise/models/insights.dart';
-import 'package:swipewise/nearby/location_service.dart';
 import 'package:swipewise/nearby/merchant.dart';
 import 'package:swipewise/nearby/merchant_search_provider.dart';
 import 'package:swipewise/nearby/tile_cache.dart';
@@ -16,21 +17,27 @@ import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/nearby_providers.dart';
 import 'package:swipewise/providers/settings_provider.dart';
+import 'package:swipewise/screens/widgets/nearby_stores_view.dart';
+import 'package:swipewise/theme/app_theme.dart';
 
 /// Measured on a Pixel (2026-12-22): the saved list was on the phone, but every
 /// open waited 6-10 s for a new location before showing it.
 void main() {
+  setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
+
   late _Android android;
-  late _Cache cache;
   late _Search search;
-  late ProviderContainer container;
-  late List<String> shown;
 
-  Future<void> settle() =>
-      Future<void>.delayed(const Duration(milliseconds: 20));
+  setUp(() {
+    android = _Android();
+    final original = GeolocatorPlatform.instance;
+    GeolocatorPlatform.instance = android;
+    addTearDown(() => GeolocatorPlatform.instance = original);
+    search = _Search();
+  });
 
-  void open() {
-    container = ProviderContainer(
+  Future<ProviderContainer> open(WidgetTester tester) async {
+    final container = ProviderContainer(
       overrides: [
         sessionProvider.overrideWithValue(
           Session.from(AuthState(isLoggedIn: true, userId: 'u')),
@@ -42,79 +49,135 @@ void main() {
         nearbyPlaceTypesProvider.overrideWith(_Types.new),
         cardPreferenceOrderProvider.overrideWith(_Order.new),
         travelIsForeignProvider.overrideWith((_) async => false),
+        reliabilityGrantsProvider.overrideWith((_) async => true),
+        mutedMerchantIdsProvider.overrideWith((_) async => <String>{}),
         dataRepositoryProvider.overrideWithValue(_Repo()),
-        tileCacheProvider.overrideWithValue(cache),
+        tileCacheProvider.overrideWithValue(
+          _Cache({
+            1.0: ['Saved Store'],
+            2.0: ['Other Store'],
+            4.0: [],
+          }),
+        ),
         merchantSearchProvider.overrideWithValue(search),
       ],
     );
-    addTearDown(container.dispose);
-    container.listen(nearbyMerchantsProvider, (_, next) {
-      final names = next.value?.map((m) => m.name).join(',');
-      if (!next.isLoading && names != null) shown.add(names);
-    }, fireImmediately: true);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: darkTheme(),
+          home: const Scaffold(
+            body: SingleChildScrollView(child: NearbyStoresView()),
+          ),
+        ),
+      ),
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      container.dispose();
+    });
+    await settle(tester);
+    return container;
   }
 
-  setUp(() {
-    android = _Android();
-    final original = GeolocatorPlatform.instance;
-    GeolocatorPlatform.instance = android;
-    addTearDown(() => GeolocatorPlatform.instance = original);
-    cache = _Cache({1.0: 'Saved Store', 2.0: 'Other Store'});
-    search = _Search();
-    shown = [];
+  final spinner = find.byType(CircularProgressIndicator);
+  const recently = Duration(seconds: 30);
+
+  testWidgets('saved stores show while Android looks for a location', (
+    tester,
+  ) async {
+    android.last = _at(1, age: recently);
+    await open(tester);
+    expect(find.text('Saved Store'), findsOneWidget);
+    expect(spinner, findsNothing);
+    expect(search.calls, 0, reason: 'a second paid search on every open');
   });
 
-  test(
-    'the saved list shows while Android still looks for a location',
-    () async {
-      android.last = _at(1, age: const Duration(seconds: 30));
-      open();
-      await settle();
-      expect(shown, ['Saved Store']);
-      expect(search.calls, 0);
-    },
-  );
-
-  test('the new location then corrects the list', () async {
-    android.last = _at(1, age: const Duration(seconds: 30));
-    open();
-    await settle();
+  testWidgets('the new location then corrects the list', (tester) async {
+    android.last = _at(1, age: recently);
+    await open(tester);
     android.live.complete(_at(2));
-    await settle();
-    expect(shown.last, 'Other Store');
+    await settle(tester);
+    expect(find.text('Other Store'), findsOneWidget);
+    expect(find.text('Saved Store'), findsNothing);
   });
 
-  test('an old position is not used: the phone may be miles away', () async {
+  testWidgets('an old position is not used: the phone may be miles away', (
+    tester,
+  ) async {
     android.last = _at(1, age: savedStoresMaxAge + const Duration(seconds: 1));
-    open();
-    await settle();
-    expect(shown, isEmpty);
+    await open(tester);
+    expect(find.text('Saved Store'), findsNothing);
+    expect(spinner, findsOneWidget);
   });
 
-  test('an area with no saved list waits, and is searched only once', () async {
-    android.last = _at(3, age: const Duration(seconds: 30));
-    open();
-    await settle();
-    expect(shown, isEmpty);
+  testWidgets('an area with no saved list waits, and is searched once', (
+    tester,
+  ) async {
+    android.last = _at(3, age: recently);
+    await open(tester);
+    expect(spinner, findsOneWidget);
     expect(search.calls, 0);
     android.live.complete(_at(3));
-    await settle();
-    expect(shown, ['Found Store']);
+    await settle(tester);
+    expect(find.text('Found Store'), findsOneWidget);
+    expect(search.calls, 1);
+  });
+
+  testWidgets('a saved area without stores is not "No stores found" yet', (
+    tester,
+  ) async {
+    android.last = _at(4, age: recently);
+    await open(tester);
+    expect(find.text('No nearby stores found'), findsNothing);
+    expect(spinner, findsOneWidget);
+  });
+
+  testWidgets('a failed search says so and stops retrying', (tester) async {
+    android.last = _at(1, age: recently);
+    android.live.complete(_at(3));
+    search.fails = true;
+    await open(tester);
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(search.calls, 3, reason: 'one try and two retries');
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('Saved Store'), findsNothing);
+  });
+
+  testWidgets('a refresh during the wait still searches once', (tester) async {
+    android.last = _at(1, age: recently);
+    final container = await open(tester);
+    container.invalidate(nearbyMerchantsProvider);
+    await settle(tester);
+    android.live.complete(_at(3));
+    await settle(tester);
+    expect(find.text('Found Store'), findsOneWidget);
     expect(search.calls, 1);
   });
 
   for (final (name, off) in [('switched off', true), ('not allowed', false)]) {
-    test('location $name shows its card, never a saved list', () async {
+    testWidgets('location $name shows its card, never a saved list', (
+      tester,
+    ) async {
       android.last = _at(1);
       off ? android.on = false : android.permission = LocationPermission.denied;
-      open();
-      await settle();
-      expect(shown, isEmpty);
+      await open(tester);
+      expect(find.text('Saved Store'), findsNothing);
       expect(
-        container.read(nearbyMerchantsProvider).error,
-        off ? isA<LocationServiceDisabled>() : isA<LocationDenied>(),
+        find.text(off ? 'Location services off' : 'Allow location'),
+        findsAtLeast(1),
       );
     });
+  }
+}
+
+/// Providers settle over several microtask turns; the live fix stays pending.
+Future<void> settle(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 1));
   }
 }
 
@@ -123,7 +186,8 @@ class _Android extends GeolocatorPlatform {
   bool on = true;
   LocationPermission permission = LocationPermission.whileInUse;
   Position? last;
-  final live = Completer<Position>();
+  // Lazy: made inside the test's fake clock, or its answer never arrives.
+  late final live = Completer<Position>();
 
   @override
   Future<bool> isLocationServiceEnabled() async => on;
@@ -157,7 +221,7 @@ Position _at(double lat, {Duration age = Duration.zero}) => Position(
 /// One saved store per latitude.
 class _Cache extends TileCache {
   _Cache(this.saved);
-  final Map<double, String> saved;
+  final Map<double, List<String>> saved;
 
   @override
   Future<NearbySearchResult?> read({
@@ -178,6 +242,7 @@ class _Cache extends TileCache {
 
 class _Search extends Fake implements MerchantSearchProvider {
   int calls = 0;
+  bool fails = false;
 
   @override
   Future<NearbySearchResult> nearbyCovered({
@@ -187,18 +252,21 @@ class _Search extends Fake implements MerchantSearchProvider {
     Set<String>? categoryIds,
   }) async {
     calls++;
-    return _result('Found Store', lat);
+    if (fails) throw Exception('offline');
+    return _result(['Found Store'], lat);
   }
 }
 
-NearbySearchResult _result(String name, double lat) => NearbySearchResult(
-  merchants: [
-    NearbyMerchant(id: name, name: name, lat: lat, lng: 0, distanceMi: 0),
-  ],
-  centerLat: lat,
-  centerLng: 0,
-  coveredM: 1000,
-);
+NearbySearchResult _result(List<String> names, double lat) =>
+    NearbySearchResult(
+      merchants: [
+        for (final n in names)
+          NearbyMerchant(id: n, name: n, lat: lat, lng: 0, distanceMi: 0),
+      ],
+      centerLat: lat,
+      centerLng: 0,
+      coveredM: 1000,
+    );
 
 class _Repo extends Fake implements DataRepository {
   @override

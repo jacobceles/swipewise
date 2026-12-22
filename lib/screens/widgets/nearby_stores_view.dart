@@ -138,6 +138,8 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
         !gateDone ||
         (async.isLoading && (merchants == null || merchants.isEmpty));
     if (showLoader) {
+      final saved = gateDone ? ref.watch(savedStoresProvider).value : null;
+      if (saved != null) return _storeList(saved);
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 32),
         child: Center(child: CircularProgressIndicator()),
@@ -162,9 +164,7 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
           subtitle: "We couldn't find stores near you. Check back later.",
         );
       }
-      return Column(
-        children: [for (final m in merchants) _StoreRow(merchant: m)],
-      );
+      return _storeList(merchants);
     }
     if (async.hasError) {
       final e = async.error!;
@@ -198,6 +198,9 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
       child: Center(child: CircularProgressIndicator()),
     );
   }
+
+  Widget _storeList(List<NearbyMerchantWithReward> stores) =>
+      Column(children: [for (final m in stores) _StoreRow(merchant: m)]);
 
   Future<void> _allowLocation() async {
     await NearbyPermissionGate.allowForegroundLocation(context);
