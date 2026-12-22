@@ -72,8 +72,11 @@ def command_fixture(owner, seq, action):
     owner.run_adb(['shell', f"run-as {PACKAGE} sh -c '{script}'"])
 
 
-def install(owner, apk, package):
-    result = owner.run_adb(['install', '--no-incremental', '-t', str(apk)], timeout=90)
+def install(owner, apk, package, role):
+    try:
+        result = owner.run_adb(['install', '--no-incremental', '-t', str(apk)], timeout=90)
+    except InfrastructureError as exc:  # a fixed code; name which of the three APKs failed
+        raise InfrastructureError(str(exc).replace(':install:', f':install_{role}:', 1)) from None
     require('Success' in result.splitlines(), 'APK_INSTALL_UNCONFIRMED')
     path = owner.run_adb(['shell', 'pm', 'path', package])
     require(re.fullmatch(r'package:/data/app/[^\s]+/base\.apk', path), 'INSTALLED_PATH_UNAVAILABLE')
@@ -274,9 +277,9 @@ def run(owner, fixture_apk, instrumentation_apk, observer_apk, result):
                              'adb_sha256': sha(owner.adb)}
     result['environment']['gms_version'] = probe.gms_version(owner)
     result['installed_readback'] = {
-        'observer': install(owner, observer_apk, probe.PACKAGE),
-        'fixture': install(owner, fixture_apk, PACKAGE),
-        'instrumentation': install(owner, instrumentation_apk, PACKAGE + '.test')}
+        'observer': install(owner, observer_apk, probe.PACKAGE, 'observer'),
+        'fixture': install(owner, fixture_apk, PACKAGE, 'fixture'),
+        'instrumentation': install(owner, instrumentation_apk, PACKAGE + '.test', 'instrumentation')}
     for package in (probe.PACKAGE, PACKAGE):
         for permission in ('ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION', 'ACCESS_BACKGROUND_LOCATION'):
             owner.run_adb(['shell', 'pm', 'grant', package, 'android.permission.' + permission])

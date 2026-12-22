@@ -78,6 +78,16 @@ def example(muted):
     return native, listener
 
 
+
+class InstallTests(unittest.TestCase):
+    def test_a_failed_install_names_which_apk(self):
+        # Run 50964494533: one of three installs failed with exit 1; the label must say which.
+        owner = mock.Mock()
+        owner.run_adb.side_effect = owned_avd.InfrastructureError('COMMAND_FAILED_OR_UNAVAILABLE:install:exit_1')
+        with self.assertRaises(owned_avd.InfrastructureError) as raised:
+            smoke.install(owner, Path('/nowhere/x.apk'), smoke.PACKAGE, 'fixture')
+        self.assertEqual('COMMAND_FAILED_OR_UNAVAILABLE:install_fixture:exit_1', str(raised.exception))
+
 class EpisodeTests(unittest.TestCase):
     def check(self, native, listener, muted):
         return smoke.episode(native, listener, 0, 1, len(listener) - 1, muted)

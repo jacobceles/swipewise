@@ -219,6 +219,13 @@ class OwnershipTests(unittest.TestCase):
                 ('adb: device offline', 'device_gone'),
                 ('adb: failed to install /home/someone/x.apk: android.os.ParcelableException: '
                  'java.io.IOException: Requested internal only, but not enough space', 'no_space'),
+                ('cmd: Failure calling service package: Broken pipe (32)', 'broken_pipe'),
+                ('adb: connect error for write: closed', 'transport_closed'),
+                ('adb: failed to install /home/someone/x.apk: Failure [INSTALL_FAILED_VERIFICATION_TIMEOUT]',
+                 'INSTALL_FAILED_VERIFICATION_TIMEOUT'),
+                ('adb: failed to install /home/someone/x.apk: Failure [Package verification timed out]',
+                 'timed_out'),
+                ('Performing Streamed Install\nadb: failed to install /home/someone/x.apk: ', 'exit_1_unrecognized'),
                 ("Exception occurred while executing 'install-write':\njava.lang.IllegalStateException: at "
                  "/data/app/someone", 'IllegalStateException')):
             self.assertEqual(f'COMMAND_FAILED_OR_UNAVAILABLE:install:{why}', fails(install, stderr=message, code=1))

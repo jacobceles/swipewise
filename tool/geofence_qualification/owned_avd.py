@@ -73,7 +73,8 @@ FAILURE_PATTERNS = (
 
 # adb's own reasons, each with a fixed name, for a failure without an Android install code.
 ADB_HINTS = (('no_service', r"Can't find service"), ('no_file', r'No such file|failed to stat'),
-             ('no_space', r'(?i)not enough space|no space left'),
+             ('no_space', r'(?i)not enough space|no space left'), ('broken_pipe', r'(?i)broken pipe'),
+             ('transport_closed', r'(?im)connect error|:\s*closed\s*$'), ('timed_out', r'(?i)timed out'),
              ('device_gone', r'device offline|no devices/emulators found|device \S+ not found'))
 
 
@@ -115,7 +116,10 @@ def command(args, *, env=None, timeout=10, input=None):
     matched = next((name for name, pattern in FAILURE_PATTERNS if re.search(pattern, output)), None)
     if result.returncode or matched:
         # Fixed words only: the step, then Android's install code, adb's reason or how it failed.
-        why = failure_hint(output) or (f'exit_{result.returncode}' if result.returncode else f'matched_{matched}')
+        # "_unrecognized": it printed something no hint names (adb's progress lines included).
+        why = failure_hint(output) or (
+            f'exit_{result.returncode}{"_unrecognized" if output.strip() else ""}' if result.returncode
+            else f'matched_{matched}')
         raise InfrastructureError(f'COMMAND_FAILED_OR_UNAVAILABLE:{command_step(args)}:{why}')
     return result.stdout.strip()
 
