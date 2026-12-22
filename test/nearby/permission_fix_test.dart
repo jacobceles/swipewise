@@ -5,27 +5,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler_platform_interface/permission_handler_platform_interface.dart';
 import 'package:swipewise/nearby/nearby_permission_gate.dart';
 
+import 'fake_permissions.dart';
+
 /// The rule every "Allow" / "Fix" tap follows on Android: a first
 /// "Don't allow" is asked again; only a permanent denial, where Android
-/// won't show its dialog, goes to Settings.
+/// won't show its dialog, goes to Settings. For location and physical activity
+/// our own explanation and an "Agree" come before either.
 void main() {
-  late _Perms perms;
-  late _Location location;
-  late PermissionHandlerPlatform originalPerms;
-  late GeolocatorPlatform originalLocation;
+  late FakePermissions perms;
+  late FakeLocation location;
 
   setUp(() {
-    originalPerms = PermissionHandlerPlatform.instance;
-    originalLocation = GeolocatorPlatform.instance;
-    perms = _Perms();
-    location = _Location();
-    PermissionHandlerPlatform.instance = perms;
-    GeolocatorPlatform.instance = location;
-  });
-
-  tearDown(() {
-    PermissionHandlerPlatform.instance = originalPerms;
-    GeolocatorPlatform.instance = originalLocation;
+    final fakes = fakePermissions();
+    perms = fakes.perms;
+    location = fakes.location;
   });
 
   group('notifications', () {
@@ -54,82 +47,185 @@ void main() {
   });
 
   group('location', () {
-    Future<BuildContext> contextOf(WidgetTester tester) async {
-      await tester.pumpWidget(const MaterialApp(home: SizedBox()));
-      return tester.element(find.byType(SizedBox));
-    }
+    testWidgets('the disclosure comes first; Not now asks nothing', (
+      tester,
+    ) async {
+      final done = await tester.tapping(NearbyPermissionGate.allowLocation);
+      expectDisclosure();
+      expect(location.requests, 0);
+      await tester.answer('Not now');
+      await done();
+      expect(location.requests, 0);
+      expect(perms.requests, 0);
+      expect(perms.settingsOpened, 0);
+    });
+
+    testWidgets('back or a tap outside is not consent', (tester) async {
+      await tester.tapping(NearbyPermissionGate.allowLocation);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expectDisclosure();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(location.requests, 0);
+      expect(perms.settingsOpened, 0);
+    });
+
+    testWidgets('it comes again before "all the time"', (tester) async {
+      final done = await tester.tapping(NearbyPermissionGate.allowLocation);
+      await tester.answer('Agree');
+      expect(location.requests, 1);
+      expect(perms.requests, 0);
+      expectDisclosure();
+      await tester.answer('Agree');
+      await done();
+      expect(perms.requests, 1);
+    });
 
     testWidgets('first denial: asks again, no Settings', (tester) async {
-      final context = await contextOf(tester);
-      location.permission = LocationPermission.denied;
       location.afterRequest = LocationPermission.denied;
-      await NearbyPermissionGate.allowLocation(context);
+      final done = await tester.tapping(NearbyPermissionGate.allowLocation);
+      await tester.answer('Agree');
+      await done();
       expect(location.requests, 1);
       expect(perms.settingsOpened, 0);
     });
 
-    testWidgets('denied forever: Settings, no dialog', (tester) async {
-      final context = await contextOf(tester);
-      location.permission = LocationPermission.deniedForever;
-      await NearbyPermissionGate.allowLocation(context);
-      expect(location.requests, 0);
-      expect(perms.settingsOpened, 1);
-    });
-
-    testWidgets('approximate only: Settings, where precise is switched on', (
+    testWidgets('a "Don\'t allow" that just made it permanent: no Settings', (
       tester,
     ) async {
-      final context = await contextOf(tester);
-      location.permission = LocationPermission.whileInUse;
-      location.accuracy = LocationAccuracyStatus.reduced;
-      await NearbyPermissionGate.allowLocation(context);
-      expect(location.requests, 0);
+      location.afterRequest = LocationPermission.deniedForever;
+      final done = await tester.tapping(NearbyPermissionGate.allowLocation);
+      await tester.answer('Agree');
+      await done();
+      expect(location.requests, 1);
+      expect(perms.settingsOpened, 0);
+    });
+
+    for (final (name, permission, accuracy) in [
+      (
+        'denied forever',
+        LocationPermission.deniedForever,
+        LocationAccuracyStatus.precise,
+      ),
+      (
+        'approximate only',
+        LocationPermission.whileInUse,
+        LocationAccuracyStatus.reduced,
+      ),
+    ]) {
+      testWidgets('$name: Settings, after the disclosure', (tester) async {
+        location.permission = permission;
+        location.accuracy = accuracy;
+        final done = await tester.tapping(NearbyPermissionGate.allowLocation);
+        expectDisclosure();
+        expect(perms.settingsOpened, 0);
+        await tester.answer('Agree');
+        await done();
+        expect(location.requests, 0);
+        expect(perms.settingsOpened, 1);
+      });
+
+      testWidgets('$name: Not now opens nothing', (tester) async {
+        location.permission = permission;
+        location.accuracy = accuracy;
+        final done = await tester.tapping(NearbyPermissionGate.allowLocation);
+        await tester.answer('Not now');
+        await done();
+        expect(perms.settingsOpened, 0);
+      });
+    }
+
+    testWidgets('the Stores list asks for "while using" only', (tester) async {
+      final done = await tester.tapping(
+        NearbyPermissionGate.allowForegroundLocation,
+      );
+      expectDisclosure();
+      await tester.answer('Agree');
+      await done();
+      expect(location.requests, 1);
+      expect(perms.requests, 0);
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+
+    testWidgets('already granted: nothing is shown or asked', (tester) async {
+      location.permission = LocationPermission.always;
+      perms.status = PermissionStatus.granted;
+      final done = await tester.tapping(NearbyPermissionGate.allowLocation);
+      await done();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(location.requests + perms.requests, 0);
+    });
+  });
+
+  group('physical activity', () {
+    void expectExplanation() {
+      expect(find.text(NearbyPermissionGate.activityTitle), findsOneWidget);
+      expect(
+        find.textContaining('still, walking or in a vehicle'),
+        findsWidgets,
+      );
+    }
+
+    testWidgets('explained first; Not now asks nothing', (tester) async {
+      final done = await tester.tapping(NearbyPermissionGate.askActivity);
+      expectExplanation();
+      expect(perms.requests, 0);
+      await tester.answer('Not now');
+      await done();
+      expect(perms.requests + perms.settingsOpened, 0);
+    });
+
+    testWidgets('Agree asks Android', (tester) async {
+      final done = await tester.tapping(NearbyPermissionGate.askActivity);
+      await tester.answer('Agree');
+      await done();
+      expect(perms.requests, 1);
+    });
+
+    testWidgets('permanently denied: explained, then Settings', (tester) async {
+      perms.status = PermissionStatus.permanentlyDenied;
+      final done = await tester.tapping(NearbyPermissionGate.askActivity);
+      expectExplanation();
+      expect(perms.settingsOpened, 0);
+      await tester.answer('Agree');
+      await done();
+      expect(perms.requests, 0);
       expect(perms.settingsOpened, 1);
     });
   });
 }
 
-class _Perms extends PermissionHandlerPlatform {
-  PermissionStatus status = PermissionStatus.denied;
-  PermissionStatus afterRequest = PermissionStatus.granted;
-  int requests = 0;
-  int settingsOpened = 0;
-
-  @override
-  Future<PermissionStatus> checkPermissionStatus(Permission permission) async =>
-      status;
-
-  @override
-  Future<Map<Permission, PermissionStatus>> requestPermissions(
-    List<Permission> permissions,
-  ) async {
-    requests++;
-    status = afterRequest;
-    return {for (final p in permissions) p: afterRequest};
-  }
-
-  @override
-  Future<bool> openAppSettings() async {
-    settingsOpened++;
-    return true;
-  }
+void expectDisclosure() {
+  expect(find.text(NearbyPermissionGate.disclosureTitle), findsOneWidget);
+  expect(
+    find.textContaining(NearbyPermissionGate.disclosureCollect),
+    findsOneWidget,
+  );
+  expect(
+    find.textContaining(NearbyPermissionGate.disclosureUse),
+    findsOneWidget,
+  );
 }
 
-class _Location extends GeolocatorPlatform {
-  LocationPermission permission = LocationPermission.denied;
-  LocationPermission afterRequest = LocationPermission.whileInUse;
-  LocationAccuracyStatus accuracy = LocationAccuracyStatus.precise;
-  int requests = 0;
-
-  @override
-  Future<LocationPermission> checkPermission() async => permission;
-
-  @override
-  Future<LocationPermission> requestPermission() async {
-    requests++;
-    return permission = afterRequest;
+extension on WidgetTester {
+  /// Starts [ask] from a screen, as a button would, up to its first dialog.
+  /// The result waits for it to end.
+  Future<Future<void> Function()> tapping(
+    Future<Object?> Function(BuildContext) ask,
+  ) async {
+    await pumpWidget(const MaterialApp(home: Scaffold()));
+    final running = ask(element(find.byType(Scaffold)));
+    await pumpAndSettle();
+    return () async {
+      await pumpAndSettle();
+      await running;
+    };
   }
 
-  @override
-  Future<LocationAccuracyStatus> getLocationAccuracy() async => accuracy;
+  Future<void> answer(String button) async {
+    await tap(find.text(button));
+    await pumpAndSettle();
+  }
 }

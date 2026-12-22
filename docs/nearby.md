@@ -101,7 +101,8 @@ collected under the old version is discarded.
   not linked to the account. **Delete sent reports** works while sharing is off or signed
   out; bytes already transmitted cannot be unsent, and deletion is processed by the server.
 - **Uploads:** one background run at a time. Each run packages everything waiting into as
-  few reports as fit 128 KiB each (usually one) and sends them all in that run. There is
+  few reports as fit 128 KiB each (usually one) and sends them all in that run. After an
+  update, checks the old version recorded go in a report of their own under that version. There is
   no daily limit on the phone; the server rate-limits per IP. Offline, server, attestation and "server too old" failures keep the report and retry with
   backoff until it expires; the 6-hour periodic run picks up anything left.
 - **Send reports now** (shown while sharing is on) starts the upload at once instead of
@@ -155,6 +156,15 @@ location separately, then offers physical activity, exact alarms and unrestricte
 The battery switch opens SwipeWise's page in Android Settings (the app no longer requests
 the battery-optimization exemption directly); its state is read from `PowerManager`.
 Location permission is requested through Geolocator rather than competing plugins.
+
+Google Play requires a prominent disclosure immediately before every location request, so
+[`nearby_permission_gate.dart`](../lib/nearby/nearby_permission_gate.dart) is the only file that
+asks Android for a permission, and it shows the disclosure first, every time: before "While
+using the app", before "Allow all the time", and before Settings when Android won't ask again.
+On setup's location screens the disclosure is the screen and **Agree** is the consent; everywhere
+else (Stores tab, Profile) it is a dialog. **Not now** and Back ask nothing. Physical activity
+is explained the same way. `test/nearby/permission_requests_test.dart` fails if another file
+asks or skips it. The wording must match the hosted privacy policy and the Data safety form.
 Denied/blocked grants lead to explicit UI/Settings paths. Empty wallets neither request
 location nor register recommendation fences. Background paths never show permission dialogs.
 

@@ -10,7 +10,6 @@ import '../../models/reward_category.dart';
 import '../../nearby/nearby_permission_gate.dart';
 import '../../providers/data_providers.dart';
 import '../../theme/app_theme.dart';
-import '../../util/units.dart';
 import '../add_cards_screen.dart';
 import 'onboarding_ui.dart';
 
@@ -21,9 +20,9 @@ enum FlowStep {
   cardsAdded, // 2b
   notifications, // 3
   notificationsBlocked, // 3, Android won't ask again
-  location, // 4
+  location, // 4, Play's location disclosure
   locationBlocked, // 4-blocked
-  always, // 5, Play's background-location disclosure
+  always, // 5, the same disclosure, for "all the time"
   diagnostics, // new users only: share store-alert diagnostics?
   done, // 6
   alertsOff, // 6b
@@ -257,7 +256,10 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
   });
 
   Future<void> _askLocation() => _run(() async {
-    final r = await NearbyPermissionGate.askLocation();
+    final r = await NearbyPermissionGate.askLocation(
+      context,
+      disclosedOnScreen: true,
+    );
     await _refresh();
     if (!mounted) return;
     _go(switch (r) {
@@ -268,7 +270,10 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
   });
 
   Future<void> _askAlways() => _run(() async {
-    final granted = await NearbyPermissionGate.askLocationAlways();
+    final granted = await NearbyPermissionGate.askLocationAlways(
+      context,
+      disclosedOnScreen: true,
+    );
     await _refresh();
     if (!mounted) return;
     _go(granted && _perms.alertsOn ? FlowStep.done : FlowStep.alertsOff);
@@ -333,6 +338,9 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
 
   Widget _screen(Widget tracker, List<CardSummary> cards, _Picks picks) {
     final drug = picks.drug;
+    // The location screens must show Play's whole disclosure without
+    // scrolling, so on a short phone their picture goes.
+    final roomy = MediaQuery.sizeOf(context).height >= 840;
     switch (_step) {
       case FlowStep.cards:
         return ObScreen(
@@ -495,47 +503,18 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
         );
 
       case FlowStep.location:
-        final dining = picks.dining;
         return ObScreen(
           tracker: tracker,
           busy: _busy,
-          hero: _MapHero(card: drug?.card, rate: drug?.rate),
-          content: [
-            const ObHeading(
+          hero: roomy ? _MapHero(rate: drug?.rate) : null,
+          content: const [
+            ObHeading(
               title: 'Allow location',
-              body:
-                  "So SwipeWise knows which store you're in and picks the "
-                  'right card.',
+              body: 'Next, choose “While using the app”.',
             ),
-            ObSection(
-              label: "NEAR YOU, ONCE IT'S ON",
-              rows: [
-                ObRow(
-                  icon: LucideIcons.pill,
-                  iconColor: AppColors.obGold,
-                  tileColor: AppColors.obInkSun,
-                  title: 'Walgreens',
-                  subtitle: 'Drugstore · ${formatDistanceMi(0.1)}',
-                  trailing: drug == null
-                      ? null
-                      : BestCardTrailing(card: drug.card, rate: drug.rate),
-                ),
-                ObRow(
-                  icon: LucideIcons.utensils,
-                  iconColor: AppColors.obPink,
-                  tileColor: AppColors.obInkViolet,
-                  title: "Joe's Diner",
-                  subtitle: 'Dining · ${formatDistanceMi(0.3)}',
-                  trailing: dining == null
-                      ? null
-                      : BestCardTrailing(card: dining.card, rate: dining.rate),
-                ),
-              ],
-            ),
-            const ObHint('Android asks next — choose “While using the app”.'),
+            _LocationDisclosure(AppColors.obTeal),
           ],
-          primary: 'Allow location',
-          primaryIcon: LucideIcons.mapPin,
+          primary: 'Agree',
           onPrimary: _askLocation,
           secondary: 'Not now',
           onSecondary: () => _go(FlowStep.alertsOff),
@@ -545,27 +524,17 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
         return ObScreen(
           tracker: tracker,
           busy: _busy,
-          hero: const _BlockedMapHero(),
+          hero: roomy ? const _MapHero(blocked: true) : null,
           content: [
             ObHeading(
               title: _perms.preciseLocation
                   ? 'Turn on location in Settings'
                   : 'Precise location needed',
               body: _perms.preciseLocation
-                  ? "You chose “Don't allow” before, so Android won't ask "
-                        'again.'
-                  : 'Approximate location only sees your neighbourhood, not '
-                        'which store you walked into. Turn on “Use precise '
-                        'location” in Settings.',
+                  ? 'You chose “Don\'t allow” before.'
+                  : 'Next, turn on “Use precise location”.',
             ),
-            const DisclosureBox(
-              color: AppColors.obTeal,
-              title: NearbyPermissionGate.disclosureTitle,
-              paragraphs: [
-                NearbyPermissionGate.disclosureCollect,
-                NearbyPermissionGate.disclosureUse,
-              ],
-            ),
+            const _LocationDisclosure(AppColors.obTeal),
             const _SettingsPath(
               color: AppColors.obTeal,
               ink: AppColors.obInkTeal,
@@ -573,7 +542,7 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
               last: 'Allow all the time',
             ),
           ],
-          primary: 'Open settings',
+          primary: 'Agree and open settings',
           primaryIcon: LucideIcons.externalLink,
           onPrimary: _openSettings,
           secondary: 'Not now',
@@ -584,24 +553,15 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
         return ObScreen(
           tracker: tracker,
           busy: _busy,
-          hero: _NightHero(card: drug?.card, rate: drug?.rate),
+          hero: roomy ? _NightHero(card: drug?.card, rate: drug?.rate) : null,
           content: const [
             ObHeading(
               title: 'Allow location all the time',
-              body:
-                  'Store alerts need this while SwipeWise is closed. On the '
-                  'next screen, choose “Allow all the time”.',
+              body: 'Next, choose “Allow all the time”.',
             ),
-            DisclosureBox(
-              color: AppColors.obViolet,
-              title: NearbyPermissionGate.disclosureTitle,
-              paragraphs: [
-                NearbyPermissionGate.disclosureCollect,
-                NearbyPermissionGate.disclosureUse,
-              ],
-            ),
+            _LocationDisclosure(AppColors.obViolet),
           ],
-          primary: 'Continue to settings',
+          primary: 'Agree',
           onPrimary: _askAlways,
           secondary: 'Not now',
           onSecondary: () => _go(FlowStep.alertsOff),
@@ -674,8 +634,10 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
                   subtitle: 'Skips stores you drive past',
                   trailing: ObSwitch(
                     value: _perms.activity,
-                    onChanged: (on) =>
-                        _toggleExtra(NearbyPermissionGate.askActivity, on),
+                    onChanged: (on) => _toggleExtra(
+                      () => NearbyPermissionGate.askActivity(context),
+                      on,
+                    ),
                   ),
                 ),
                 ObRow(
@@ -774,6 +736,23 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
   }
 }
 
+/// Play's location disclosure, on every screen here that leads to a location
+/// request. The screen's "Agree" button is the consent to it.
+class _LocationDisclosure extends StatelessWidget {
+  const _LocationDisclosure(this.color);
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => DisclosureBox(
+    color: color,
+    title: NearbyPermissionGate.disclosureTitle,
+    paragraphs: const [
+      NearbyPermissionGate.disclosureCollect,
+      NearbyPermissionGate.disclosureUse,
+    ],
+  );
+}
+
 /// Icon tile colours for the "where each card wins" rows, in turn.
 const _tileTints = [
   (AppColors.obInkSun, AppColors.obGold),
@@ -789,9 +768,8 @@ typedef _Win = ({RewardCategory category, String card, String rate});
 /// What the screens show of the user's own wallet, from the Categories tab's
 /// data.
 class _Picks {
-  const _Picks(this.drug, this.dining, this.wins);
+  const _Picks(this.drug, this.wins);
   final _Pick? drug;
-  final _Pick? dining;
 
   /// One category per card where it's the best pick, best rate first, two
   /// rows at most.
@@ -824,11 +802,7 @@ class _Picks {
       ));
       if (wins.length == 2) break;
     }
-    return _Picks(
-      pick(RewardCategory.drugStores),
-      pick(RewardCategory.dining),
-      wins,
-    );
+    return _Picks(pick(RewardCategory.drugStores), wins);
   }
 }
 
@@ -1279,189 +1253,6 @@ class _Ring extends StatelessWidget {
   }
 }
 
-const _streets = [
-  (0.0, 63.0, 350.0, 12.0),
-  (0.0, 151.0, 350.0, 10.0),
-  (95.0, 0.0, 12.0, 210.0),
-  (245.0, 0.0, 14.0, 210.0),
-];
-
-const _blocks = [
-  (14.0, 85.0, 70.0, 67.0),
-  (118.0, 85.0, 116.0, 67.0),
-  (272.0, 85.0, 64.0, 67.0),
-  (14.0, 8.0, 70.0, 47.0),
-  (272.0, 8.0, 64.0, 47.0),
-];
-
-Widget _map({
-  required List<(double, double, double, double)> streets,
-  required List<(double, double, double, double)> blocks,
-  double opacity = 1,
-}) {
-  return Opacity(
-    opacity: opacity,
-    child: Stack(
-      children: [
-        for (final (l, t, w, h) in streets)
-          Positioned(
-            left: l,
-            top: t,
-            width: w,
-            height: h,
-            child: const ColoredBox(color: AppColors.obGlassStrong),
-          ),
-        for (final (l, t, w, h) in blocks)
-          Positioned(
-            left: l,
-            top: t,
-            width: w,
-            height: h,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: AppColors.obGlass,
-                borderRadius: BorderRadius.circular(8),
-              ),
-            ),
-          ),
-      ],
-    ),
-  );
-}
-
-/// The user's dot matched to Walgreens, tagged with their card.
-class _MapHero extends StatefulWidget {
-  const _MapHero({this.card, this.rate});
-  final String? card;
-  final String? rate;
-
-  @override
-  State<_MapHero> createState() => _MapHeroState();
-}
-
-class _MapHeroState extends State<_MapHero>
-    with SingleTickerProviderStateMixin {
-  late final _pulse = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1600),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ObHero(
-      height: 210,
-      top: AppColors.obInkTeal,
-      glows: const [Glow(AppColors.obTeal, 40, 20, 280, 200, 0.25)],
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fill(
-            child: _map(streets: _streets, blocks: _blocks),
-          ),
-          Positioned.fill(
-            child: AnimatedBuilder(
-              animation: _pulse,
-              builder: (_, _) {
-                final t = _pulse.value;
-                return Stack(
-                  children: [
-                    for (final (size, base) in const [
-                      (112.0, 0.213),
-                      (82.0, 0.28),
-                      (52.0, 0.48),
-                    ])
-                      Positioned(
-                        left: 176 - size / 2,
-                        top: 119 - size / 2,
-                        child: Transform.scale(
-                          scale: 0.9 + 0.1 * t,
-                          child: _Ring(
-                            size,
-                            AppColors.obTeal,
-                            base * (1.2 - 0.4 * t),
-                          ),
-                        ),
-                      ),
-                  ],
-                );
-              },
-            ),
-          ),
-          Positioned(
-            left: 166,
-            top: 109,
-            child: Container(
-              width: 20,
-              height: 20,
-              decoration: BoxDecoration(
-                color: AppColors.obTeal,
-                shape: BoxShape.circle,
-                border: Border.all(color: AppColors.foreground, width: 3),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 96,
-            top: 61,
-            child: _Tag(
-              outline: AppColors.obTeal,
-              icon: LucideIcons.store,
-              iconColor: AppColors.obTeal,
-              label: 'Walgreens',
-              rate: widget.rate,
-            ),
-          ),
-          if (widget.card != null)
-            Positioned(
-              left: 200,
-              top: 150,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.card,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 20,
-                      height: 13,
-                      decoration: BoxDecoration(
-                        color: AppColors.obCardFlexA,
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 110),
-                      child: Text(
-                        widget.card!,
-                        style: AppText.labelSm(color: AppColors.foreground),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 /// A floating pill on a hero: "Walgreens 3%", "Location blocked".
 class _Tag extends StatelessWidget {
   const _Tag({
@@ -1508,44 +1299,78 @@ class _Tag extends StatelessWidget {
   }
 }
 
-/// The map dimmed, with "Location blocked".
-class _BlockedMapHero extends StatelessWidget {
-  const _BlockedMapHero();
+/// A street map with Walgreens tagged, or dimmed with "Location blocked".
+class _MapHero extends StatelessWidget {
+  const _MapHero({this.rate, this.blocked = false});
+  final String? rate;
+  final bool blocked;
+
+  static const _streets = [
+    (0.0, 36.0, 350.0, 12.0),
+    (0.0, 86.0, 350.0, 10.0),
+    (95.0, 0.0, 12.0, 120.0),
+    (245.0, 0.0, 14.0, 120.0),
+  ];
+  static const _blocks = [
+    (14.0, 58.0, 70.0, 38.0),
+    (118.0, 58.0, 116.0, 38.0),
+    (272.0, 58.0, 64.0, 38.0),
+    (14.0, 8.0, 70.0, 20.0),
+    (272.0, 8.0, 64.0, 20.0),
+  ];
 
   @override
   Widget build(BuildContext context) {
     return ObHero(
-      height: 120,
+      height: 96,
       top: AppColors.obInkTeal,
       child: Stack(
         children: [
-          Positioned.fill(
-            child: _map(
-              opacity: 0.5,
-              streets: const [
-                (0, 36, 350, 12),
-                (0, 86, 350, 10),
-                (95, 0, 12, 120),
-                (245, 0, 14, 120),
-              ],
-              blocks: const [
-                (14, 58, 70, 38),
-                (118, 58, 116, 38),
-                (272, 58, 64, 38),
-                (14, 8, 70, 20),
-                (272, 8, 64, 20),
+          Opacity(
+            opacity: blocked ? 0.5 : 1,
+            child: Stack(
+              children: [
+                for (final (l, t, w, h) in _streets)
+                  Positioned(
+                    left: l,
+                    top: t,
+                    width: w,
+                    height: h,
+                    child: const ColoredBox(color: AppColors.obGlassStrong),
+                  ),
+                for (final (l, t, w, h) in _blocks)
+                  Positioned(
+                    left: l,
+                    top: t,
+                    width: w,
+                    height: h,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: AppColors.obGlass,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
-          const Positioned(
+          Positioned(
             left: 96,
             top: 19,
-            child: _Tag(
-              outline: AppColors.red,
-              icon: LucideIcons.mapPinOff,
-              iconColor: AppColors.red,
-              label: 'Location blocked',
-            ),
+            child: blocked
+                ? const _Tag(
+                    outline: AppColors.red,
+                    icon: LucideIcons.mapPinOff,
+                    iconColor: AppColors.red,
+                    label: 'Location blocked',
+                  )
+                : _Tag(
+                    outline: AppColors.obTeal,
+                    icon: LucideIcons.store,
+                    iconColor: AppColors.obTeal,
+                    label: 'Walgreens',
+                    rate: rate,
+                  ),
           ),
         ],
       ),

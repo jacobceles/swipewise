@@ -10,8 +10,6 @@ bool isAlwaysAllowed(LocationPermission p) => p == LocationPermission.always;
 bool isAtLeastWhileInUse(LocationPermission p) =>
     p == LocationPermission.whileInUse || p == LocationPermission.always;
 
-Future<bool> openAppLocationSettings() => Geolocator.openAppSettings();
-
 class LocationDenied implements Exception {
   final bool permanent;
   LocationDenied({required this.permanent});
@@ -44,19 +42,14 @@ class LocationService {
   Future<LocationPermission> currentPermission() =>
       Geolocator.checkPermission();
 
-  /// [ask] false never shows Android's dialog: a missing grant throws
-  /// [LocationDenied]. Background registration and the Stores list pass
-  /// false; the first-run setup flow is where location is asked for, with
-  /// an explanation, and the Stores list's "Allow location" button after it.
-  Future<({double lat, double lng})> getOneShot({bool ask = true}) async {
+  /// Never shows Android's dialog: a missing grant throws [LocationDenied].
+  /// Only `NearbyPermissionGate` asks, after its disclosure.
+  Future<({double lat, double lng})> getOneShot() async {
     lastFix = null;
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw LocationServiceDisabled();
     }
-    var perm = await Geolocator.checkPermission();
-    if (perm == LocationPermission.denied && ask) {
-      perm = await Geolocator.requestPermission();
-    }
+    final perm = await Geolocator.checkPermission();
     if (perm == LocationPermission.deniedForever) {
       throw LocationDenied(permanent: true);
     }

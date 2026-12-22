@@ -225,7 +225,7 @@ class GeofenceManager {
     String? source;
     var located = false;
     try {
-      final fix = await location.getOneShot(ask: false);
+      final fix = await location.getOneShot();
       located = true;
       final queryKey = nearbyQueryKey(categoryIds, radiusMi);
       var area = await cache.read(

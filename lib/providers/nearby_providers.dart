@@ -141,7 +141,7 @@ final nearbyMerchantsProvider = FutureProvider<List<NearbyMerchantWithReward>>((
     // ignore: avoid_print
     print('[nearby] requesting one-shot location…');
   }
-  final fix = await ref.read(locationServiceProvider).getOneShot(ask: false);
+  final fix = await ref.read(locationServiceProvider).getOneShot();
   if (kDebugMode) {
     // ignore: avoid_print
     print('[nearby] got fix lat=${fix.lat}, lng=${fix.lng}');

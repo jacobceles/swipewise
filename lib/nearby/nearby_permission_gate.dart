@@ -6,12 +6,16 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../util/logger.dart';
 import 'geofence_channel.dart';
+import 'location_service.dart';
 
 /// Every OS permission store alerts need, asked one at a time.
 ///
 /// The first-run setup flow (`lib/screens/onboarding/setup_flow.dart`) calls
 /// these from its own screens, each of which explains the ask right before
-/// Android's dialog. They replaced `ensureAll`, which fired four OS dialogs
+/// Android's dialog; the Stores tab and Profile call the same functions. This
+/// is the only file that may ask Android for a permission, and it shows Play's
+/// disclosure before every location or physical activity request
+/// (`test/nearby/permission_requests_test.dart`). They replaced `ensureAll`, which fired four OS dialogs
 /// back to back on the first Home paint with no explanation but one.
 ///
 /// **Location is asked through Geolocator, never `permission_handler`.** The
@@ -105,38 +109,63 @@ class NearbyPermissionGate {
   }
 
   /// The same for location, then precise, then "Allow all the time".
-  /// Background location goes through [requestBackgroundLocation] on purpose:
-  /// Play requires its prominent disclosure before every request, so there
-  /// must be exactly one path that asks.
   static Future<void> allowLocation(BuildContext context) async {
-    final before = await Geolocator.checkPermission();
-    if (before == LocationPermission.deniedForever) {
-      await openAppSettings();
-      return;
-    }
-    if (await askLocation() != AskResult.granted) return;
+    if (!await allowForegroundLocation(context) || !context.mounted) return;
+    var precise = true;
     try {
-      // Approximate is a grant, but only Settings switches it to precise.
-      if (await Geolocator.getLocationAccuracy() ==
-          LocationAccuracyStatus.reduced) {
-        await openAppSettings();
-        return;
-      }
+      precise =
+          await Geolocator.getLocationAccuracy() !=
+          LocationAccuracyStatus.reduced;
     } catch (_) {}
-    if (context.mounted) await requestBackgroundLocation(context);
+    if (!context.mounted) return;
+    if (precise) {
+      await askLocationAlways(context);
+    } else {
+      // Approximate is a grant, but only Settings switches it to precise.
+      await _openLocationSettings(context);
+    }
   }
 
-  /// Foreground location ("While using the app").
-  static Future<AskResult> askLocation() async {
+  /// An "Allow" tap for "While using the app" only, all the Stores list needs.
+  /// True once it is granted.
+  static Future<bool> allowForegroundLocation(BuildContext context) async {
+    if (await Geolocator.checkPermission() ==
+        LocationPermission.deniedForever) {
+      if (context.mounted) await _openLocationSettings(context);
+      return false;
+    }
+    if (!context.mounted) return false;
+    return await askLocation(context) == AskResult.granted;
+  }
+
+  /// Settings is where a blocked location request is granted, so it needs the
+  /// disclosure like any other request.
+  static Future<void> _openLocationSettings(BuildContext context) async {
+    if (await _agreesToLocation(context)) await openAppSettings();
+  }
+
+  /// Foreground location ("While using the app"), after the disclosure.
+  ///
+  /// [disclosedOnScreen]: the setup flow only, whose location screens are the
+  /// disclosure and whose "Agree" button is the consent. Every other caller
+  /// gets the dialog, so a new one can't skip it.
+  static Future<AskResult> askLocation(
+    BuildContext context, {
+    bool disclosedOnScreen = false,
+  }) async {
     final before = await Geolocator.checkPermission();
-    if (_foreground(before)) return AskResult.granted;
+    if (isAtLeastWhileInUse(before)) return AskResult.granted;
     if (before == LocationPermission.deniedForever) return AskResult.blocked;
+    if (!disclosedOnScreen &&
+        !(context.mounted && await _agreesToLocation(context))) {
+      return AskResult.denied;
+    }
     final after = await Geolocator.requestPermission();
     Log.i(
       'permissions',
       'Location (Geolocator): before=$before → after=$after',
     );
-    if (_foreground(after)) {
+    if (isAtLeastWhileInUse(after)) {
       if (await Geolocator.getLocationAccuracy() ==
           LocationAccuracyStatus.reduced) {
         Log.w(
@@ -152,24 +181,42 @@ class NearbyPermissionGate {
         : AskResult.denied;
   }
 
-  /// Background location ("Allow all the time"). On Android 11+ this opens
-  /// the app's location page in Settings. The caller must have shown the
-  /// prominent disclosure ([disclosureTitle] and the two paragraphs) on screen
-  /// first, with an affirmative tap on it; the setup flow's screen is that
-  /// disclosure, and [requestBackgroundLocation] shows it as a dialog.
-  static Future<bool> askLocationAlways() async {
+  /// Background location ("Allow all the time"), after the disclosure:
+  /// Android 10 shows its dialog, Android 11+ opens the app's location page in
+  /// Settings. False without foreground location, which Android needs first.
+  /// [disclosedOnScreen] as for [askLocation].
+  static Future<bool> askLocationAlways(
+    BuildContext context, {
+    bool disclosedOnScreen = false,
+  }) async {
     final before = await Permission.locationAlways.status;
     if (before.isGranted) return true;
+    if (!isAtLeastWhileInUse(await Geolocator.checkPermission())) {
+      Log.w('permissions', 'background location needs foreground first');
+      return false;
+    }
+    if (!disclosedOnScreen &&
+        !(context.mounted && await _agreesToLocation(context))) {
+      return false;
+    }
     final after = await Permission.locationAlways.request();
     Log.i('permissions', 'Background location: before=$before → after=$after');
     return after.isGranted;
   }
 
   /// Physical activity: tells driving from walking, so a store passed in the
-  /// car doesn't alert.
-  static Future<bool> askActivity() async {
+  /// car doesn't alert. Google lists it as health data, which needs its own
+  /// prominent disclosure, so it is explained before every request.
+  static Future<bool> askActivity(BuildContext context) async {
     final before = await Permission.activityRecognition.status;
     if (before.isGranted) return true;
+    if (!context.mounted ||
+        !await _agrees(context, activityTitle, const [
+          activityCollect,
+          activityUse,
+        ])) {
+      return false;
+    }
     if (before.isPermanentlyDenied) {
       await openAppSettings();
       final granted = (await Permission.activityRecognition.status).isGranted;
@@ -196,30 +243,37 @@ class NearbyPermissionGate {
     return GeofenceChannel.isIgnoringBatteryOptimizations();
   }
 
-  static bool _foreground(LocationPermission p) =>
-      p == LocationPermission.always || p == LocationPermission.whileInUse;
-
-  /// Play's prominent disclosure for background location, worded once and
-  /// shown on every path that asks for it: the setup flow's "All the time"
-  /// screen and its blocked variant, and [requestBackgroundLocation]'s dialog.
+  /// Play's prominent disclosure for location, worded once and shown before
+  /// every request: on the setup flow's location screens, and as a dialog
+  /// everywhere else.
   ///
-  /// Google's Location Permissions policy sets the shape: it has to name the
-  /// data ("location"), say it is collected in the background ("even when the
-  /// app is closed or not in use"), say what the feature is, sit outside the
-  /// privacy policy, and require an affirmative tap. Rejections on this policy
-  /// are common and cost a review cycle each, so keep it close to Google's own
-  /// phrasing. The Google Places clause is not padding: location does leave the
-  /// device, and the disclosure has to match the hosted privacy policy; change
-  /// both together.
+  /// Google's User Data and Location Permissions policies set the shape: it has
+  /// to name the data ("location"), say it is collected in the background ("even
+  /// when the app is closed or not in use"), say what the feature is, sit
+  /// outside the privacy policy, come immediately before the request, and need
+  /// an affirmative tap. Rejections are common and cost a review cycle each
+  /// (2026-12-21: Android's first location prompt came before it), so keep it
+  /// close to Google's own phrasing. It must match the hosted privacy policy
+  /// and Play's Data safety form (Precise, shared with Google Places); change
+  /// them together.
   static const disclosureTitle =
       'SwipeWise uses your location in the background';
   static const disclosureCollect =
       'SwipeWise collects location data in the background to send you store '
       'alerts — even when the app is closed or not in use.';
   static const disclosureUse =
-      "Your location is used only to find the store you're in: an "
-      'approximate location is sent to Google Places to look up stores near '
-      'you. SwipeWise does not keep a location history.';
+      "Your location is used to find stores near you and to tell when you're "
+      'in one. To look up stores, it is sent to Google Places, rounded to '
+      'about 11 metres. SwipeWise does not keep a location history.';
+
+  static const activityTitle = 'SwipeWise uses your physical activity';
+  static const activityCollect =
+      'SwipeWise collects physical activity data — whether you are still, '
+      'walking or in a vehicle — to skip stores you only drive past, even when '
+      'the app is closed or not in use.';
+  static const activityUse =
+      'Your phone keeps only the latest reading. If you share alert reports, '
+      'they say which of the three it was at each alert check.';
 
   /// Requests the first missing background-reliability grant, one Settings
   /// page per tap:
@@ -232,9 +286,8 @@ class NearbyPermissionGate {
   ///      receivers, the top real-world cause of silently missed store alerts.
   ///
   /// Triggered by the Stores-view reliability banner, which detects the
-  /// missing grants and re-checks after this returns — same
-  /// detect-and-nudge pattern as [requestBackgroundLocation]. The banner
-  /// press is the opt-in, so no extra explainer modal here.
+  /// missing grants and re-checks after this returns. The banner press is
+  /// the opt-in, so no extra explainer modal here.
   static Future<void> requestReliability() async {
     final alarmBefore = await Permission.scheduleExactAlarm.status;
     if (!alarmBefore.isGranted) {
@@ -247,83 +300,26 @@ class NearbyPermissionGate {
     }
   }
 
-  /// Single-step entry point for "request background location from the
-  /// user *right now*", used by the Advisor → Stores nudge banner.
-  ///
-  /// Shows [_showAlwaysAllowExplainer] first. This used to skip it, on the
-  /// reasoning that the banner already says why and a second modal is
-  /// redundant friction — true as UX, wrong as compliance. Play requires the
-  /// prominent disclosure before *any* background-location request, and a
-  /// banner does not qualify: it isn't a standalone disclosure and tapping
-  /// "Open" isn't affirmative consent to the specific wording. Having exactly
-  /// one disclosure implementation on every path is also the only way this
-  /// stays true as paths get added.
-  ///
-  /// Routing:
-  ///   - Android 10 (API 29): `Permission.locationAlways.request()`
-  ///     shows the system "Allow all the time" dialog inline.
-  ///   - Android 11+ (API 30+): the same call deep-links straight to
-  ///     **the per-app Location permission page** — that's the route
-  ///     the Advisor nudge should be using (not
-  ///     `Geolocator.openAppSettings()`, which lands on the generic
-  ///     App Info page and was the source of the "Open" button going
-  ///     to the wrong place).
-  ///
-  /// Returns true when background location ends up granted; false on
-  /// denied or if the user backed out of Settings without flipping
-  /// the toggle.
-  static Future<bool> requestBackgroundLocation(BuildContext context) async {
-    // Foreground is a hard prerequisite. The OS won't surface the
-    // background prompt at all without it, and the nudge wouldn't be
-    // visible anyway if foreground hadn't been granted upstream — but
-    // guard explicitly so a future caller landing here from a different
-    // entry point still gets the right error path.
-    final fg = await Geolocator.checkPermission();
-    final fgGranted =
-        fg == LocationPermission.always || fg == LocationPermission.whileInUse;
-    if (!fgGranted) {
-      Log.w(
-        'permissions',
-        'requestBackgroundLocation called without foreground granted; '
-            'skipping (caller should prompt for foreground first)',
-      );
-      return false;
-    }
-    if (!context.mounted) return false;
-    if (!await _showAlwaysAllowExplainer(context)) {
-      Log.i('permissions', 'user declined the disclosure on the advisor nudge');
-      return false;
-    }
-    final before = await Permission.locationAlways.status;
-    final after = await Permission.locationAlways.request();
-    Log.i(
-      'permissions',
-      'Background location (advisor nudge): before=$before → after=$after',
-    );
-    return after.isGranted;
-  }
+  static Future<bool> _agreesToLocation(BuildContext context) =>
+      _agrees(context, disclosureTitle, const [
+        disclosureCollect,
+        disclosureUse,
+        "Without this the app still works; you'll just miss the alerts.",
+      ]);
 
-  /// [disclosureTitle]'s wording as a dialog, for the paths that ask from
-  /// outside the setup flow (the Stores banner, Profile's Fix). The policy
-  /// requires an affirmative tap, hence `barrierDismissible: false` and two
-  /// explicit buttons: a dialog the user can swipe away doesn't count as
-  /// consent.
-  ///
-  /// `true` = user opted in (we then trigger the OS flow, which on this
-  /// minSdk deep-links to the per-app Location settings page); `false` = user
-  /// declined, and the Stores in-app banner can nudge them later.
-  static Future<bool> _showAlwaysAllowExplainer(BuildContext context) async {
-    final result = await showDialog<bool>(
+  /// A prominent disclosure as a dialog. Only "Agree" is consent: a tap outside
+  /// does nothing and Back declines.
+  static Future<bool> _agrees(
+    BuildContext context,
+    String title,
+    List<String> paragraphs,
+  ) async {
+    final agreed = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
-        title: const Text('Allow location all the time?'),
-        content: const SingleChildScrollView(
-          child: Text(
-            '$disclosureCollect\n\n$disclosureUse\n\n'
-            "Without this the app still works; you'll just miss the alerts.",
-          ),
-        ),
+        title: Text(title),
+        content: SingleChildScrollView(child: Text(paragraphs.join('\n\n'))),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -331,11 +327,15 @@ class NearbyPermissionGate {
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Continue'),
+            child: const Text('Agree'),
           ),
         ],
       ),
     );
-    return result ?? false;
+    Log.i(
+      'permissions',
+      '"$title" → ${agreed == true ? 'agreed' : 'declined'}',
+    );
+    return agreed ?? false;
   }
 }

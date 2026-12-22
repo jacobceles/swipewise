@@ -17,12 +17,10 @@ class _FakeGeolocator extends GeolocatorPlatform {
     this.lastKnown,
     this.permission = LocationPermission.always,
     this.servicesEnabled = true,
-    this.requestedPermission = LocationPermission.always,
   });
 
   final LocationPermission permission;
   final bool servicesEnabled;
-  final LocationPermission requestedPermission;
   int requestCalls = 0;
 
   /// Called for every getCurrentPosition; branch on `accuracy` to distinguish
@@ -43,7 +41,7 @@ class _FakeGeolocator extends GeolocatorPlatform {
   @override
   Future<LocationPermission> requestPermission() async {
     requestCalls++;
-    return requestedPermission;
+    return LocationPermission.always;
   }
 
   @override
@@ -110,7 +108,6 @@ void main() {
           permission: permanent
               ? LocationPermission.deniedForever
               : LocationPermission.denied,
-          requestedPermission: LocationPermission.denied,
           onGetCurrent: (_) async => _pos(timestamp: DateTime.now()),
         );
         GeolocatorPlatform.instance = fake;
@@ -124,7 +121,7 @@ void main() {
             ),
           ),
         );
-        expect(fake.requestCalls, permanent ? 0 : 1);
+        expect(fake.requestCalls, 0);
         expect(fake.currentCalls, 0);
       },
     );
@@ -209,11 +206,10 @@ void main() {
     expect(fake.requestedAccuracies.last, LocationAccuracy.high);
   });
 
-  // Background registration and the Stores list pass ask: false — location is
-  // asked for in the setup flow, with an explanation, never by a side effect
-  // (2026-10-20: adding the first card popped Android's dialog over
-  // Add-a-Card).
-  test('ask: false never shows the dialog, it throws instead', () async {
+  // Location is asked for by NearbyPermissionGate, after its disclosure, never
+  // by a side effect (2026-10-20: adding the first card popped Android's
+  // dialog over Add-a-Card).
+  test('a missing grant throws, and never shows the dialog', () async {
     final fake = _FakeGeolocator(
       permission: LocationPermission.denied,
       onGetCurrent: (_) async => _pos(timestamp: DateTime.now()),
@@ -221,13 +217,10 @@ void main() {
     GeolocatorPlatform.instance = fake;
 
     await expectLater(
-      LocationService().getOneShot(ask: false),
+      LocationService().getOneShot(),
       throwsA(isA<LocationDenied>()),
     );
     expect(fake.requestCalls, 0);
-
-    await LocationService().getOneShot();
-    expect(fake.requestCalls, 1);
   });
 
   test('timeout + STALE last-known + retry also fails → throws', () async {
@@ -271,7 +264,7 @@ void main() {
     GeolocatorPlatform.instance = fake;
 
     await expectLater(
-      LocationService().getOneShot(ask: false),
+      LocationService().getOneShot(),
       throwsA(isA<TimeoutException>()),
     );
     expect(fake.currentCalls, 2);

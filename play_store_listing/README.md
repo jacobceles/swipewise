@@ -105,11 +105,10 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
   4. *Why is this user data collected?* — **add App functionality**; keep **Analytics**.
   5. Encrypted in transit and the deletion answer stay as they are (deletion covers
      account data and *Delete sent reports*; health checks expire on their own).
-- **Health and fitness is not declared.** The app holds `ACTIVITY_RECOGNITION`; the raw reading
-  stays on the device, but the diagnostics above can carry motion-derived *outcomes* (for example
-  "rejected as moving"). Those are coarse alert outcomes, not activity history or fitness data, so
-  nothing is declared as health data. Never write that activity information "never leaves the
-  device" — only the raw reading does.
+- **Health and fitness is not declared.** The app holds `ACTIVITY_RECOGNITION`, and each check in a
+  shared alert report carries the latest reading (still, walking or in a vehicle) with a rough age,
+  plus motion-derived outcomes (for example "rejected as moving"). Never write that activity
+  information "never leaves the device".
 - **1.0.47 (arrival policy 12) changes nothing here.** Its two new report fields, whether an alert
   was withdrawn because the phone drove off and how long the phone stayed in a store area that did
   not alert, are coarse alert outcomes inside the same Diagnostics row; no answer changes.
@@ -158,20 +157,22 @@ non-health use gets explained.
 > reading at the store decides on its own. The same signal is used to defer re-registering
 > geofences until the user has stopped driving, which avoids doing location work mid-journey.
 >
-> SwipeWise does not provide health or fitness features. No activity history is collected or
-> stored beyond the single most recent reading, and the raw reading is never transmitted — it is
-> written to local app storage and read back by the notification logic. If the user opts in to
-> store-alert diagnostics, reports may include coarse motion-derived alert outcomes (for example
-> that an alert was deferred because the user appeared to be driving), never the activity
-> readings or a history of them. The permission is optional; declining it only makes arrival
-> notifications less accurate.
+> SwipeWise does not provide health or fitness features. The app explains this use and asks the
+> user to agree before requesting the permission. Only the single most recent reading is kept, in
+> local app storage, where the notification logic reads it back; there is no activity history. If
+> the user shares store-alert reports, which is optional, each alert check in a report says
+> whether the latest reading was still, walking or in a vehicle and roughly how old it was, along
+> with coarse outcomes (for example that an alert was deferred because the user appeared to be
+> driving). Reports are not linked to the user. The permission is optional; declining it only
+> makes arrival notifications less accurate.
 
 Accurate against `ActivityState.kt`, `ActivityTransitionReceiver.kt`, `ArrivalPolicy.kt` and
 `DwellCheckReceiver.kt` (arrival policy 12, 1.0.47): the two-hour `isLikelyDriving` window, the
 fallback refusal that slower support newer than the last movement overrides, the dense and
 next-door rules, and SharedPreferences-only storage. **If that logic changes, change this.** The
-1.0.47 wording replaces the earlier "less than 30 minutes old … suppressed" text; the owner pastes
-it into Play Console (App content → Health apps / Activity recognition declaration).
+1.0.50 wording replaces a claim that the reading is never transmitted, which was wrong: reports carry
+it (`activityState`, `activityAgeBucket`). The owner pastes it into Play Console (App content →
+Health apps / Activity recognition declaration).
 
 ### FOREGROUND_SERVICE_DATA_SYNC
 
@@ -210,7 +211,9 @@ when the user opens it and pulls to refresh.
 > uninstall.
 
 These use Google's own phrase — *"when the app is closed or not in use"* — and match the in-app
-disclosure in `NearbyPermissionGate`, which is what reviewers cross-check.
+disclosure in `NearbyPermissionGate`, which is what reviewers cross-check. From 1.0.50 the app shows
+that disclosure before **every** location request, the first ("While using the app") included; Google
+rejected the release on 2026-12-21 because Android's prompt came first.
 
 ## Regenerating assets
 

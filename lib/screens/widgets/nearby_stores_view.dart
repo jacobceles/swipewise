@@ -181,7 +181,7 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
           _ => 'Retry',
         },
         onAction: switch (e) {
-          final LocationDenied d => () => _allowLocation(d),
+          LocationDenied() => _allowLocation,
           LocationServiceDisabled() => () async {
             await Geolocator.openLocationSettings();
             if (mounted) {
@@ -199,12 +199,9 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
     );
   }
 
-  Future<void> _allowLocation(LocationDenied e) async {
-    if (e.permanent) {
-      await openAppLocationSettings();
-    } else {
-      await NearbyPermissionGate.askLocation();
-    }
+  Future<void> _allowLocation() async {
+    await NearbyPermissionGate.allowForegroundLocation(context);
+    if (!mounted) return;
     ref.invalidate(locationPermissionProvider);
     ref.invalidate(nearbyMerchantsProvider);
   }
@@ -273,14 +270,7 @@ class _BackgroundPermissionBanner extends ConsumerWidget {
           const SizedBox(width: 8),
           TextButton(
             onPressed: () async {
-              // Routes through the same explainer + `Permission
-              // .locationAlways.request()` the onboarding gate uses.
-              // On Android 10 this is the in-app system dialog;
-              // on Android 11+ it deep-links straight to the
-              // per-app Location permission page (NOT the App Info
-              // page, which was the previous failure mode when this
-              // button called `Geolocator.openAppSettings()`).
-              await NearbyPermissionGate.requestBackgroundLocation(context);
+              await NearbyPermissionGate.askLocationAlways(context);
               // Refresh status so the banner hides immediately on
               // Android 10's in-app grant path. The Android 11+
               // path goes through Settings, and the parent view's

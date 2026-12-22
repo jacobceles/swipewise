@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -12,6 +15,8 @@ import 'package:swipewise/screens/onboarding/onboarding_ui.dart';
 import 'package:swipewise/screens/onboarding/setup_flow.dart';
 import 'package:swipewise/screens/welcome_screen.dart';
 import 'package:swipewise/theme/app_theme.dart';
+
+import '../nearby/fake_permissions.dart';
 
 /// The first-run setup (design "Onboarding v4 — hybrid"): which step comes
 /// next, what the tracker shows, and that every screen lays out on a phone
@@ -255,18 +260,106 @@ void main() {
     expect(find.text('3%'), findsOneWidget);
   });
 
-  testWidgets('all the time shows the full Play disclosure', (tester) async {
-    await pump(
+  group('Play disclosure', () {
+    const granted = Perms(notifications: true, location: true);
+
+    // The test font is about twice as wide as a real one, so nothing would
+    // fit. The app downloads its fonts; this is what it shows without them.
+    setUpAll(() async {
+      final fonts =
+          '${Platform.environment['FLUTTER_ROOT']}/bin/cache/'
+          'artifacts/material_fonts';
+      for (final (weight, file) in const [
+        ('regular', 'Regular'),
+        ('600', 'Bold'),
+        ('700', 'Bold'),
+      ]) {
+        final bytes = File('$fonts/Roboto-$file.ttf').readAsBytesSync();
+        final loader = FontLoader('Inter_$weight')
+          ..addFont(Future.value(ByteData.sublistView(bytes)));
+        await loader.load();
+      }
+    });
+
+    // Google's reviewer must see all of it, and both answers, without
+    // scrolling, on every setup screen that leads to a location request.
+    for (final (name, step, perms, agree) in const [
+      ('location', FlowStep.location, Perms(notifications: true), 'Agree'),
+      ('all the time', FlowStep.always, granted, 'Agree'),
+      (
+        'blocked',
+        FlowStep.locationBlocked,
+        Perms(notifications: true, locationBlocked: true),
+        'Agree and open settings',
+      ),
+      (
+        'approximate only',
+        FlowStep.locationBlocked,
+        Perms(
+          notifications: true,
+          locationBlocked: true,
+          preciseLocation: false,
+        ),
+        'Agree and open settings',
+      ),
+    ]) {
+      for (final height in [740.0, 839.0, 840.0]) {
+        testWidgets('$name shows all of it at $height', (tester) async {
+          tester.view.padding = const FakeViewPadding(top: 24, bottom: 24);
+          await pump(tester, step, perms: perms, size: Size(360, height));
+          for (final text in [
+            NearbyPermissionGate.disclosureTitle,
+            NearbyPermissionGate.disclosureCollect,
+            NearbyPermissionGate.disclosureUse,
+          ]) {
+            expect(find.text(text), findsOneWidget);
+          }
+          final scroll = find.byType(SingleChildScrollView);
+          // Two lines spare: the app's own font runs wider.
+          expect(
+            tester.getRect(find.byType(DisclosureBox)).bottom,
+            lessThan(tester.getRect(scroll).bottom - 40),
+          );
+          expect(find.text(agree).hitTestable(), findsOneWidget);
+          expect(find.text('Not now').hitTestable(), findsOneWidget);
+        });
+      }
+    }
+
+    testWidgets('location: Not now asks Android nothing', (tester) async {
+      final fakes = fakePermissions();
+      await pump(
+        tester,
+        FlowStep.location,
+        perms: const Perms(notifications: true),
+      );
+      await tester.tap(find.text('Not now'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Store alerts are off'), findsOneWidget);
+      expect(fakes.location.requests + fakes.perms.requests, 0);
+    });
+
+    testWidgets('Agree goes straight to Android, with no second dialog', (
       tester,
-      FlowStep.always,
-      perms: const Perms(notifications: true, location: true),
-    );
-    expect(
-      find.text('SwipeWise uses your location in the background'),
-      findsOneWidget,
-    );
-    expect(find.textContaining('even when the app is closed'), findsOneWidget);
-    expect(find.textContaining('Google Places'), findsOneWidget);
+    ) async {
+      final fakes = fakePermissions();
+      await pump(
+        tester,
+        FlowStep.location,
+        perms: const Perms(notifications: true),
+      );
+      await tester.tap(find.text('Agree'));
+      await tester.pump();
+      expect(fakes.location.requests, 1);
+      expect(find.byType(AlertDialog), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, FlowStep.always, perms: granted);
+      await tester.tap(find.text('Agree'));
+      await tester.pump();
+      expect(fakes.perms.requests, 1);
+      expect(find.byType(AlertDialog), findsNothing);
+    });
   });
 
   testWidgets('at 2x text the picture goes and nothing overflows', (
@@ -277,6 +370,7 @@ void main() {
       FlowStep.always,
       perms: const Perms(notifications: true, location: true),
       textScale: 2,
+      size: const Size(412, 915),
     );
     expect(find.text('CLOSED'), findsNothing);
     expect(find.text('Allow location all the time'), findsOneWidget);
