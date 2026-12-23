@@ -257,12 +257,14 @@ class NearbyPermissionGate {
         points: [
           (
             LucideIcons.pointer,
-            'Tap the words “Allow background usage”, not the switch next to '
-                'them',
+            'Turn on “Allow background usage” if it is off, then tap those '
+                'words, not the switch',
           ),
           (LucideIcons.circleCheck, 'Choose “Unrestricted”, then come back'),
         ],
-        note: 'Some phones show “Unrestricted” straight away.',
+        note:
+            'Looks different? Open “Battery” if you see it, then choose '
+            '“Unrestricted” or “No restrictions”.',
         accept: 'Open Settings',
       ),
     );

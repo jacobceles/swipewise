@@ -107,6 +107,9 @@ void main() {
     await tapAsk(tester, NearbyPermissionGate.askBattery);
     expect(find.textContaining('“Allow background usage”'), findsOneWidget);
     expect(find.textContaining('Choose “Unrestricted”'), findsOneWidget);
+    // Other phones open another page, or name it differently.
+    expect(find.textContaining('Open “Battery”'), findsOneWidget);
+    expect(find.textContaining('“No restrictions”'), findsOneWidget);
     expect(native, isNot(contains('openBatterySettings')));
 
     await tester.tap(find.text('Open Settings'));
