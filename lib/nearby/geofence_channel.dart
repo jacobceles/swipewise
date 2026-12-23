@@ -176,8 +176,8 @@ class GeofenceChannel {
     }
   }
 
-  /// SwipeWise's own page in Android Settings (battery -> Unrestricted), or
-  /// the battery optimization list where that page is missing.
+  /// SwipeWise's battery page in Android Settings, or the nearest page the
+  /// phone has.
   static Future<void> openBatterySettings() =>
       _channel.invokeMethod('openBatterySettings');
 

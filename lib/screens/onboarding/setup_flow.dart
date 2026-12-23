@@ -659,8 +659,10 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
                   subtitle: 'Never paused · uses a little more',
                   trailing: ObSwitch(
                     value: _perms.battery,
-                    onChanged: (on) =>
-                        _toggleExtra(NearbyPermissionGate.askBattery, on),
+                    onChanged: (on) => _toggleExtra(
+                      () => NearbyPermissionGate.askBattery(context),
+                      on,
+                    ),
                   ),
                 ),
               ],

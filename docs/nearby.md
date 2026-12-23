@@ -158,8 +158,10 @@ replaces the list, or its error card does. An area with no saved list still show
 
 The setup flow explains and asks notifications, foreground location and background
 location separately, then offers physical activity, exact alarms and unrestricted battery.
-The battery switch opens SwipeWise's page in Android Settings (the app no longer requests
-the battery-optimization exemption directly); its state is read from `PowerManager`.
+The battery switch says what to tap, then opens SwipeWise's battery page in Android Settings (the
+app no longer requests the battery-optimization exemption directly); its state is read from
+`PowerManager`. That page is an undocumented Settings action, so the app page and then the battery
+optimization list are the fallbacks. The page with "Unrestricted" itself is private to Android.
 Location permission is requested through Geolocator rather than competing plugins.
 
 Google Play requires a prominent disclosure immediately before every location request, so

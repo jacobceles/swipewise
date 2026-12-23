@@ -348,7 +348,7 @@ class _ReliabilityBanner extends ConsumerWidget {
           const SizedBox(width: 8),
           TextButton(
             onPressed: () async {
-              await NearbyPermissionGate.requestReliability();
+              await NearbyPermissionGate.requestReliability(context);
               // Both paths bounce through Settings, so the parent view's
               // resume hook re-invalidates; this explicit invalidate covers
               // a tap that opened nothing (the grant was already in place).

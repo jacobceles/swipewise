@@ -4,9 +4,11 @@ import android.app.Application
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
+import android.net.Uri
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
@@ -220,33 +222,51 @@ class StorageBoundaryTest {
         assertEquals(true, call("isIgnoringBatteryOptimizations", null).value)
     }
 
-    @Test fun `battery settings open the app page in a new task`() {
+    @Test fun `battery settings open the app's own battery page in a new task`() {
         val app = shadowOf(context as Application)
         val result = call("openBatterySettings", null)
         assertEquals(1, result.calls)
         val started = app.nextStartedActivity
-        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, started.action)
+        assertEquals("android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL", started.action)
         assertEquals("package:${context.packageName}", started.dataString)
         assertTrue(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
         assertNull("One Settings page per tap", app.nextStartedActivity)
     }
 
-    @Test fun `battery settings fall back to the optimization list`() {
+    @Test fun `without a battery page the app page opens`() =
+        assertBatteryFallback(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+
+    @Test fun `without either page the optimization list opens`() =
+        assertBatteryFallback(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+
+    @Test fun `a battery page the phone keeps private falls back to the app page`() {
+        val started = mutableListOf<Intent>()
+        val refusing = object : ContextWrapper(context) {
+            override fun startActivity(intent: Intent) {
+                if (intent.action == "android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL") throw SecurityException("private")
+                started += intent
+            }
+        }
+        openBatterySettings(refusing)
+        assertEquals(listOf(Settings.ACTION_APPLICATION_DETAILS_SETTINGS), started.map { it.action })
+    }
+
+    /// Only [available] exists on this phone.
+    private fun assertBatteryFallback(available: Intent) {
         val app = shadowOf(context as Application)
         app.checkActivities(true)
-        val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        shadowOf(context.packageManager).addResolveInfoForIntent(fallback, ResolveInfo().apply {
+        shadowOf(context.packageManager).addResolveInfoForIntent(available, ResolveInfo().apply {
             activityInfo = ActivityInfo().apply {
                 packageName = "com.android.settings"
-                name = "BatteryOptimization"
+                name = "BatteryPage"
             }
         })
-        shadowOf(context.packageManager).addActivityIfNotPresent(ComponentName("com.android.settings", "BatteryOptimization"))
+        shadowOf(context.packageManager).addActivityIfNotPresent(ComponentName("com.android.settings", "BatteryPage"))
         try {
             val result = call("openBatterySettings", null)
             assertEquals(1, result.calls)
             val started = app.nextStartedActivity
-            assertEquals(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, started.action)
+            assertEquals(available.action, started.action)
             assertTrue(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
             assertNull(app.nextStartedActivity)
         } finally {

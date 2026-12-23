@@ -242,11 +242,31 @@ class NearbyPermissionGate {
     return after.isGranted;
   }
 
-  /// Opens SwipeWise's page in Settings (battery -> Unrestricted): the app
-  /// holds no REQUEST_IGNORE_BATTERY_OPTIMIZATIONS. The result is read again
-  /// when the user comes back (the screens refresh on resume).
-  static Future<bool> askBattery() async {
-    await GeofenceChannel.openBatterySettings();
+  /// Opens SwipeWise's battery page in Settings: the app holds no
+  /// REQUEST_IGNORE_BATTERY_OPTIMIZATIONS. Android keeps the page with
+  /// "Unrestricted" on it private, one tap further, behind a row whose switch
+  /// is already on — so say what to tap first. The result is read again when
+  /// the user comes back (the screens refresh on resume).
+  static Future<bool> askBattery(BuildContext context) async {
+    final go = await _agrees(
+      context,
+      const DisclosureDialog(
+        icon: LucideIcons.batteryCharging,
+        title: 'Set battery to Unrestricted',
+        lead: 'Android only lets you change this in Settings. There:',
+        points: [
+          (
+            LucideIcons.pointer,
+            'Tap the words “Allow background usage”, not the switch next to '
+                'them',
+          ),
+          (LucideIcons.circleCheck, 'Choose “Unrestricted”, then come back'),
+        ],
+        note: 'Some phones show “Unrestricted” straight away.',
+        accept: 'Open Settings',
+      ),
+    );
+    if (go) await GeofenceChannel.openBatterySettings();
     return GeofenceChannel.isIgnoringBatteryOptimizations();
   }
 
@@ -300,22 +320,23 @@ class NearbyPermissionGate {
   ///   1. Exact alarms (SCHEDULE_EXACT_ALARM) — denied by default on
   ///      Android 14+; powers the deterministic app-side dwell timers.
   ///      Routes through the system "Alarms & reminders" settings page.
-  ///   2. Unrestricted battery — opens SwipeWise's page in Settings
+  ///   2. Unrestricted battery — opens SwipeWise's battery page in Settings
   ///      ([askBattery]). Keeps OEM battery managers from killing the geofence
   ///      receivers, the top real-world cause of silently missed store alerts.
   ///
   /// Triggered by the Stores-view reliability banner, which detects the
   /// missing grants and re-checks after this returns. The banner press is
-  /// the opt-in, so no extra explainer modal here.
-  static Future<void> requestReliability() async {
+  /// the opt-in; only battery adds a dialog, to say what to tap.
+  static Future<void> requestReliability(BuildContext context) async {
     final alarmBefore = await Permission.scheduleExactAlarm.status;
     if (!alarmBefore.isGranted) {
       final after = await Permission.scheduleExactAlarm.request();
       Log.i('permissions', 'Exact alarms: before=$alarmBefore → after=$after');
       return;
     }
-    if (!await GeofenceChannel.isIgnoringBatteryOptimizations()) {
-      await GeofenceChannel.openBatterySettings();
+    if (!await GeofenceChannel.isIgnoringBatteryOptimizations() &&
+        context.mounted) {
+      await askBattery(context);
     }
   }
 

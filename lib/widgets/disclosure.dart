@@ -53,12 +53,14 @@ class DisclosureDialog extends StatelessWidget {
     required this.lead,
     required this.points,
     this.note,
+    this.accept = 'Agree',
   });
   final IconData icon;
   final String title;
   final String lead;
   final List<DisclosurePoint> points;
   final String? note;
+  final String accept;
 
   @override
   Widget build(BuildContext context) => Dialog(
@@ -116,7 +118,7 @@ class DisclosureDialog extends StatelessWidget {
             ),
             onPressed: () => Navigator.pop(context, true),
             child: Text(
-              'Agree',
+              accept,
               style: AppText.bodyMd(
                 color: AppColors.onPrimary,
               ).copyWith(fontWeight: FontWeight.w600),

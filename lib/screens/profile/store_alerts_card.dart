@@ -225,6 +225,6 @@ Future<void> fixAlertCheck(BuildContext context, AlertCheck check) =>
       AlertCheck.notifications => NearbyPermissionGate.allowNotifications(),
       AlertCheck.location => NearbyPermissionGate.allowLocation(context),
       AlertCheck.activity => NearbyPermissionGate.askActivity(context),
-      AlertCheck.battery => NearbyPermissionGate.askBattery(),
+      AlertCheck.battery => NearbyPermissionGate.askBattery(context),
       AlertCheck.alarms => NearbyPermissionGate.askExactAlarms(),
     };

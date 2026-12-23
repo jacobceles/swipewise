@@ -131,7 +131,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
                     .isIgnoringBatteryOptimizations(context.packageName))
             "openBatterySettings" -> {
-                openBatterySettings()
+                openBatterySettings(context)
                 result.success(null)
             }
             "getRegisteredCount" -> result.success(store.count())
@@ -504,20 +504,6 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
         }
     }
 
-    /// SwipeWise's own app page (battery -> Unrestricted), else the battery optimization
-    /// list. One Settings page per tap; from the application context, so a new task.
-    private fun openBatterySettings() {
-        val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-        for (intent in listOf(details, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) {
-            try {
-                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                return
-            } catch (_: ActivityNotFoundException) {
-                // Next page.
-            }
-        }
-    }
-
     private fun fireTestNotification(call: MethodCall, result: MethodChannel.Result) {
         @Suppress("UNCHECKED_CAST")
         val args = (call.arguments as? Map<String, Any?>) ?: emptyMap()
@@ -676,6 +662,27 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             val digest = java.security.MessageDigest.getInstance("SHA-256")
                 .digest("$responsivenessMs#$zoneSig#$boundarySig".toByteArray(Charsets.UTF_8))
             return digest.joinToString("") { "%02x".format(it) }
+        }
+    }
+}
+
+/// SwipeWise's "App battery usage" page, else its app page, else the battery optimization list.
+/// The first is an undocumented Settings action (present on Pixel, Android 17), so a phone may lack
+/// it or refuse it. One Settings page per tap; from the application context, so a new task.
+internal fun openBatterySettings(context: Context) {
+    val app = Uri.parse("package:${context.packageName}")
+    for (intent in listOf(
+        Intent("android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL", app),
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app),
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+    )) {
+        try {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        } catch (_: ActivityNotFoundException) {
+            // Next page.
+        } catch (_: SecurityException) {
+            // Next page.
         }
     }
 }
