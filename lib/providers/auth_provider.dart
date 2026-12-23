@@ -175,9 +175,9 @@ class AuthNotifier extends Notifier<AuthState> {
   AuthState build() {
     // Firebase drops the session by itself when Google rejects it: the account
     // was deleted on another phone, disabled, or its access was revoked.
-    // Sign-in, sign-out and deletion set `isLoading` and settle it themselves.
+    // Never skipped while something else runs: Firebase says it only once.
     final sub = _firebase?.authStateChanges().listen((_) {
-      if (state.isLoading || state.email == null) return;
+      if (state.email == null) return;
       final missing = _sessionMissing(state.userId);
       if (missing != state.needsSignIn) {
         state = state.copyWith(needsSignIn: missing);

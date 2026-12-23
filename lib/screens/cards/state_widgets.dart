@@ -57,7 +57,7 @@ class _EmptyBody extends ConsumerWidget {
         onPressed: () {
           if (!isPro) {
             context.push('/add-cards');
-          } else if (_canLinkBank(context, ref)) {
+          } else if (_canLinkBank(context)) {
             context.push('/add-bank');
           }
         },

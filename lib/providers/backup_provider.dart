@@ -41,14 +41,17 @@ final walletBackupRepositoryProvider = Provider<WalletBackupRepository>(
 class BackupEnabledNotifier extends Notifier<bool> {
   @override
   bool build() {
-    final auth = ref.watch(authProvider);
-    final userId = auth.userId;
+    final (userId, hasSession) = ref.watch(
+      authProvider.select((s) => (s.userId, s.hasSession)),
+    );
     if (userId != null) {
       Future.microtask(() async {
         if (!ref.mounted || ref.read(authProvider).userId != userId) return;
         await ref.read(walletBackupControllerProvider)._track(() async {
           var loaded = await _settings.getBackupEnabledOrNull(userId);
-          if (loaded == null && auth.hasSession && AccountApi.isConfigured) {
+          if (loaded == null &&
+              hasSession &&
+              ref.read(backupSupportedProvider)) {
             // A failed lookup leaves the switch unset, so the next launch asks
             // again.
             final RemoteBackupInfo remote;
@@ -60,7 +63,9 @@ class BackupEnabledNotifier extends Notifier<bool> {
               return;
             }
             if (!ref.mounted || ref.read(authProvider).userId != userId) return;
-            if (remote.exists) {
+            // Read again: the user may have set the switch meanwhile.
+            loaded = await _settings.getBackupEnabledOrNull(userId);
+            if (loaded == null && remote.exists) {
               await _settings.setBackupEnabled(userId, true);
               loaded = true;
             }
@@ -204,7 +209,14 @@ class WalletBackupController {
 
   bool _isCurrent(String userId) => _ref.mounted && _userId == userId;
 
-  String? get _userId => _ref.read(authProvider).userId;
+  /// The wallet's owner, or null while they have no session. Every call goes
+  /// out as whoever Firebase has signed in, and while someone picks the wrong
+  /// account that is briefly not the owner: without this, the owner's cards
+  /// could land in that account's backup, or its backup on this phone.
+  String? get _userId {
+    final auth = _ref.read(authProvider);
+    return auth.hasSession ? auth.userId : null;
+  }
 
   /// What the service currently holds for this user, if anything.
   ///
@@ -217,16 +229,17 @@ class WalletBackupController {
 
   Future<RemoteBackupInfo> _remoteInfo() async {
     final userId = _userId;
-    if (userId == null) return const RemoteBackupInfo(exists: false);
+    if (userId == null) throw const BackupUnreadable(BackupStatus.unavailable);
     final result = await _ref.read(walletBackupClientProvider).pull();
     if (result.status == BackupStatus.failed ||
         result.status == BackupStatus.unavailable) {
       throw BackupUnreadable(result.status);
     }
-    final snapshot = result.snapshot;
-    if (snapshot == null || !_isCurrent(userId)) {
-      return const RemoteBackupInfo(exists: false);
+    if (!_isCurrent(userId)) {
+      throw const BackupUnreadable(BackupStatus.unavailable);
     }
+    final snapshot = result.snapshot;
+    if (snapshot == null) return const RemoteBackupInfo(exists: false);
     final here = await _ref
         .read(walletBackupRepositoryProvider)
         .localCardIds(userId);

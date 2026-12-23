@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import '../api/account_api.dart';
@@ -37,21 +38,23 @@ class BackupResult {
 /// [BackupStatus.unavailable] rather than throwing, so a build without a sync
 /// service configured simply has no backup feature instead of a broken one.
 class WalletBackupClient {
-  WalletBackupClient({http.Client? client}) : _client = client ?? http.Client();
+  WalletBackupClient({
+    http.Client? client,
+    @visibleForTesting Future<Map<String, String>?> Function()? authHeaders,
+  }) : _client = client ?? http.Client(),
+       _authHeaders = authHeaders ?? _accountHeaders;
 
   final http.Client _client;
 
   static const _timeout = Duration(seconds: 20);
 
-  Future<Map<String, String>?> _authHeaders() async {
+  /// Null without a session. A failure to get the token (offline, say) is
+  /// thrown, so it reads as "try again" and not as "sign in".
+  final Future<Map<String, String>?> Function() _authHeaders;
+
+  static Future<Map<String, String>?> _accountHeaders() async {
     if (!AccountApi.isConfigured) return null;
-    final Map<String, String>? headers;
-    try {
-      headers = await AccountApi.authHeaders();
-    } catch (e, st) {
-      AccountApi.reportFailure('wallet_backup_auth_failed', e, st);
-      return null;
-    }
+    final headers = await AccountApi.authHeaders();
     return headers == null
         ? null
         : {...headers, 'Content-Type': 'application/json'};
@@ -59,9 +62,9 @@ class WalletBackupClient {
 
   /// Uploads [snapshot], replacing whatever the service holds for this user.
   Future<BackupStatus> push(WalletSnapshot snapshot) async {
-    final headers = await _authHeaders();
-    if (headers == null) return BackupStatus.unavailable;
     try {
+      final headers = await _authHeaders();
+      if (headers == null) return BackupStatus.unavailable;
       final resp = await _client
           .put(
             Uri.parse('${AccountApi.baseUrl}/wallet'),
@@ -80,9 +83,9 @@ class WalletBackupClient {
 
   /// Fetches this user's backup, if the service holds one.
   Future<BackupResult> pull() async {
-    final headers = await _authHeaders();
-    if (headers == null) return const BackupResult(BackupStatus.unavailable);
     try {
+      final headers = await _authHeaders();
+      if (headers == null) return const BackupResult(BackupStatus.unavailable);
       final resp = await _client
           .get(Uri.parse('${AccountApi.baseUrl}/wallet'), headers: headers)
           .timeout(_timeout);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -214,7 +215,8 @@ void main() {
     () async {
       await settings.setBackupEnabled(userId, true);
       await addCard('a');
-      expect(await run(container(signedIn: false)), AutoBackupOutcome.failed);
+      expect(await run(container(signedIn: false)), AutoBackupOutcome.off);
+      expect(client.pulls + client.pushes, 0);
       expect(client.pushes, 0);
       expect(await settings.getBackupFingerprint(userId), isNull);
     },
@@ -313,6 +315,25 @@ void main() {
       );
     });
   }
+
+  test('switching backup off during the lookup is not undone by it', () async {
+    await addCard('a');
+    final seeded = container();
+    await seeded.read(walletBackupControllerProvider).backUpNow();
+    seeded.dispose();
+    client.hold = Completer<void>();
+    final c = container();
+    final sub = c.listen(backupEnabledProvider, (_, _) {});
+    addTearDown(sub.close);
+    await pumpEventQueue(times: 50);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(client.waiting, isTrue);
+    await c.read(backupEnabledProvider.notifier).setEnabled(false);
+    client.hold!.complete();
+    await c.read(walletBackupControllerProvider).waitUntilIdle();
+    expect(await settings.getBackupEnabledOrNull(userId), isFalse);
+    expect(c.read(backupEnabledProvider), isFalse);
+  });
 
   test('turning backup on reports the real upload status', () async {
     await addCard('a');
@@ -566,6 +587,10 @@ class _FakeClient extends WalletBackupClient {
   int pulls = 0;
   int pushes = 0;
 
+  /// Holds every read until completed.
+  Completer<void>? hold;
+  bool waiting = false;
+
   @override
   Future<BackupStatus> push(WalletSnapshot snapshot) async {
     pushes++;
@@ -581,6 +606,10 @@ class _FakeClient extends WalletBackupClient {
   @override
   Future<BackupResult> pull() async {
     pulls++;
+    if (hold != null) {
+      waiting = true;
+      await hold!.future;
+    }
     if (!signedIn) return const BackupResult(BackupStatus.unavailable);
     if (pullStatus != null) return BackupResult(pullStatus!);
     final s = stored;

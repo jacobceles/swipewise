@@ -15,6 +15,7 @@ import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/backup_provider.dart';
 import 'package:swipewise/providers/bank_sync_provider.dart';
 import 'package:swipewise/sync/wallet_backup_client.dart';
+import '../support/auth_fakes.dart';
 
 /// Pins [DatabaseHelper.reassignUserId] — the free → Pro upgrade path.
 ///
@@ -27,12 +28,13 @@ import 'package:swipewise/sync/wallet_backup_client.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
+  final firebase = FakeFirebase();
   setUpAll(() async {
     AndroidFlutterLocalNotificationsPlugin.registerWith();
     setupFirebaseCoreMocks();
     await Firebase.initializeApp();
     final original = FirebaseAuthPlatform.instance;
-    FirebaseAuthPlatform.instance = _SignOutAuth();
+    FirebaseAuthPlatform.instance = firebase;
     addTearDown(() => FirebaseAuthPlatform.instance = original);
   });
 
@@ -461,7 +463,12 @@ END
     'logout waits for a pending restore and discards its old response',
     () async {
       final db = await DatabaseHelper().database;
-      await db.insert('users', {'id': 'uid-bbbb', 'identifier': 'Account'});
+      await db.insert('users', {
+        'id': 'uid-bbbb',
+        'identifier': 'Account',
+        'email': 'b@example.com',
+      });
+      firebase.user = fakeUser('uid-bbbb', 'b@example.com');
       final client = _PendingBackup();
       final container = ProviderContainer(
         overrides: [walletBackupClientProvider.overrideWithValue(client)],
@@ -539,26 +546,6 @@ class _PendingBackup extends WalletBackupClient {
     started.complete();
     return response.future;
   }
-}
-
-class _SignOutAuth extends FirebaseAuthPlatform {
-  @override
-  FirebaseAuthPlatform delegateFor({required FirebaseApp app}) => this;
-
-  @override
-  FirebaseAuthPlatform setInitialValues({
-    dynamic currentUser,
-    String? languageCode,
-  }) => this;
-
-  @override
-  UserPlatform? get currentUser => null;
-
-  @override
-  Stream<UserPlatform?> authStateChanges() => const Stream.empty();
-
-  @override
-  Future<void> signOut() async {}
 }
 
 Future<int> _countFor(Database db, String table, String userId) async {

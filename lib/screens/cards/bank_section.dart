@@ -174,7 +174,7 @@ class _BankSectionState extends ConsumerState<_BankSection> {
             width: double.infinity,
             child: ElevatedButton(
               onPressed: () {
-                if (_canLinkBank(context, ref)) context.push('/add-bank');
+                if (_canLinkBank(context)) context.push('/add-bank');
               },
               child: const Text('Reconnect bank'),
             ),
@@ -460,8 +460,9 @@ String _relativeDate(String iso) {
 /// `runSync` bails without a signed-in email. Say it up front instead.
 ///
 /// Returns true when linking may proceed, and otherwise explains why not.
-bool _canLinkBank(BuildContext context, WidgetRef ref) {
-  if (ref.read(authProvider).hasSession) return true;
+bool _canLinkBank(BuildContext context) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  if (container.read(authProvider).hasSession) return true;
   ScaffoldMessenger.of(context).showSnackBar(
     const SnackBar(
       content: Text(
@@ -492,6 +493,7 @@ void _navigateToReconnect({
   required String? logoUrl,
   required bool wasBroken,
 }) {
+  if (!_canLinkBank(context)) return;
   final uri = Uri(
     path: '/add-bank',
     queryParameters: {
@@ -777,6 +779,7 @@ Future<void> _runDisconnect({
   required VoidCallback onStart,
   required VoidCallback onSettled,
 }) async {
+  if (!_canLinkBank(context)) return;
   final palette = AppPalette.of(context);
   final messenger = ScaffoldMessenger.of(context);
   final container = ProviderScope.containerOf(context, listen: false);
@@ -808,7 +811,7 @@ Future<void> _runDisconnect({
 
   final auth = ref.read(authProvider);
   final userId = auth.userId;
-  if (userId == null || auth.email == null) return;
+  if (userId == null || !auth.hasSession) return;
 
   onStart();
   try {

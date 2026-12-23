@@ -1,5 +1,3 @@
-import 'dart:async';
-
 // ignore: depend_on_referenced_packages
 import 'package:firebase_auth_platform_interface/firebase_auth_platform_interface.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -13,6 +11,11 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:swipewise/api/database_helper.dart';
 import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/backup_provider.dart';
+import 'package:swipewise/api/data_repository.dart';
+import 'package:swipewise/api/settings_repository.dart';
+import 'package:swipewise/sync/wallet_backup_client.dart';
+import 'package:swipewise/sync/wallet_snapshot.dart';
+import '../support/auth_fakes.dart';
 
 /// The `users` row says whose wallet this is; only Firebase knows whether that
 /// account is still signed in here. The two part ways when Android puts the
@@ -22,9 +25,10 @@ import 'package:swipewise/providers/backup_provider.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
-  final firebase = _Firebase();
-  final google = _Google();
+  final firebase = FakeFirebase();
+  final google = FakeGoogle();
   late Database db;
+  late _Backups backups;
 
   setUpAll(() async {
     setupFirebaseCoreMocks();
@@ -34,7 +38,11 @@ void main() {
   });
 
   setUp(() async {
+    backups = _Backups();
     firebase.user = null;
+    firebase.onSignedIn = null;
+    google.pick = null;
+    google.whileOpen = null;
     db = await databaseFactoryFfi.openDatabase(
       inMemoryDatabasePath,
       options: OpenDatabaseOptions(
@@ -67,7 +75,10 @@ void main() {
 
   Future<ProviderContainer> launch() async {
     final container = ProviderContainer(
-      overrides: [backupSupportedProvider.overrideWithValue(true)],
+      overrides: [
+        backupSupportedProvider.overrideWithValue(true),
+        walletBackupClientProvider.overrideWithValue(backups),
+      ],
     );
     addTearDown(container.dispose);
     await container.read(authProvider.notifier).checkStatus();
@@ -81,7 +92,7 @@ void main() {
 
   test('a saved account with its session is signed in', () async {
     await savedAccount();
-    firebase.user = _user('uid-ada', 'ada@example.com');
+    firebase.user = fakeUser('uid-ada', 'ada@example.com');
     final c = await launch();
     expect(c.read(authProvider).needsSignIn, isFalse);
     expect(c.read(backupAvailableProvider), isTrue);
@@ -99,7 +110,7 @@ void main() {
 
   test("another account's session does not count", () async {
     await savedAccount();
-    firebase.user = _user('uid-bob', 'bob@example.com');
+    firebase.user = fakeUser('uid-bob', 'bob@example.com');
     expect((await launch()).read(authProvider).needsSignIn, isTrue);
   });
 
@@ -110,7 +121,7 @@ void main() {
 
   test('a session Google ends while the app is open is noticed', () async {
     await savedAccount();
-    firebase.user = _user('uid-ada', 'ada@example.com');
+    firebase.user = fakeUser('uid-ada', 'ada@example.com');
     final c = await launch();
     firebase.set(null);
     await pumpEventQueue();
@@ -120,7 +131,7 @@ void main() {
   test('signing in again keeps the wallet', () async {
     await savedAccount();
     final c = await launch();
-    google.pick = _user('uid-ada', 'ada@example.com');
+    google.pick = fakeUser('uid-ada', 'ada@example.com');
     await c.read(authProvider.notifier).signInWithGoogle();
     await pumpEventQueue();
     expect(c.read(authProvider).needsSignIn, isFalse);
@@ -131,7 +142,7 @@ void main() {
   test('a different account is refused, and gets none of the wallet', () async {
     await savedAccount();
     final c = await launch();
-    google.pick = _user('uid-bob', 'bob@example.com');
+    google.pick = fakeUser('uid-bob', 'bob@example.com');
     await c.read(authProvider.notifier).signInWithGoogle();
     await pumpEventQueue();
     final auth = c.read(authProvider);
@@ -148,7 +159,7 @@ void main() {
     () async {
       await savedAccount();
       final c = await launch();
-      google.pick = _user('uid-ada-2', 'Ada@example.com');
+      google.pick = fakeUser('uid-ada-2', 'Ada@example.com');
       await c.read(authProvider.notifier).signInWithGoogle();
       await pumpEventQueue();
       expect(c.read(authProvider).userId, 'uid-ada-2');
@@ -167,107 +178,57 @@ void main() {
       'source': 'manual',
       'name': 'Card',
     });
-    google.pick = _user('uid-ada', 'ada@example.com');
+    google.pick = fakeUser('uid-ada', 'ada@example.com');
     await c.read(authProvider.notifier).signInWithGoogle();
     await pumpEventQueue();
     expect(c.read(authProvider).hasSession, isTrue);
     expect(await cardOwners(), ['uid-ada']);
   });
+
+  test("leaving the app mid-way through the wrong account's sign-in sends "
+      'that account nothing', () async {
+    await savedAccount();
+    await SettingsRepository(
+      DataRepository(),
+    ).setBackupEnabled('uid-ada', true);
+    final c = await launch();
+    final backup = c.read(walletBackupControllerProvider);
+    google.pick = fakeUser('uid-bob', 'bob@example.com');
+    firebase.onSignedIn = () async {
+      await backup.maybeAutoBackup();
+      await backup.backUpNow();
+      await backup.restoreNow();
+      await expectLater(backup.remoteInfo(), throwsA(isA<BackupUnreadable>()));
+    };
+    await c.read(authProvider.notifier).signInWithGoogle();
+    expect(backups.calls, 0);
+    expect(await cardOwners(), ['uid-ada']);
+  });
+
+  test('a session that ends while the picker is open is noticed', () async {
+    await savedAccount();
+    firebase.user = fakeUser('uid-ada', 'ada@example.com');
+    final c = await launch();
+    google.whileOpen = () => firebase.set(null);
+    await c.read(authProvider.notifier).signInWithGoogle();
+    await pumpEventQueue();
+    expect(c.read(authProvider).isLoading, isFalse);
+    expect(c.read(authProvider).needsSignIn, isTrue);
+  });
 }
 
-_FakeUser _user(String uid, String email) => _FakeUser(uid, email);
+class _Backups extends WalletBackupClient {
+  int calls = 0;
 
-/// Firebase with a session the test sets. Signing in takes the account
-/// [_Google.pick] chose.
-class _Firebase extends FirebaseAuthPlatform {
-  _FakeUser? user;
-  final _changes = StreamController<UserPlatform?>.broadcast();
-
-  void set(_FakeUser? next) {
-    user = next;
-    _changes.add(next);
+  @override
+  Future<BackupResult> pull() async {
+    calls++;
+    return const BackupResult(BackupStatus.empty);
   }
 
   @override
-  FirebaseAuthPlatform delegateFor({
-    required FirebaseApp app,
-    Persistence? persistence,
-  }) => this;
-
-  @override
-  FirebaseAuthPlatform setInitialValues({
-    InternalUserDetails? currentUser,
-    String? languageCode,
-  }) => this;
-
-  @override
-  UserPlatform? get currentUser => user;
-
-  @override
-  Stream<UserPlatform?> authStateChanges() async* {
-    yield user;
-    yield* _changes.stream;
+  Future<BackupStatus> push(WalletSnapshot snapshot) async {
+    calls++;
+    return BackupStatus.ok;
   }
-
-  @override
-  Future<UserCredentialPlatform> signInWithCredential(
-    AuthCredential credential,
-  ) async {
-    set((GoogleSignInPlatform.instance as _Google).pick);
-    return _Credential(this, user);
-  }
-
-  @override
-  Future<void> signOut() async => set(null);
-}
-
-class _Credential extends UserCredentialPlatform {
-  _Credential(FirebaseAuthPlatform auth, UserPlatform? user)
-    : super(auth: auth, user: user);
-}
-
-class _FakeUser extends UserPlatform {
-  _FakeUser(String uid, String email)
-    : super(
-        FirebaseAuthPlatform.instance,
-        _NoMultiFactor(FirebaseAuthPlatform.instance),
-        InternalUserDetails(
-          userInfo: InternalUserInfo(
-            uid: uid,
-            email: email,
-            displayName: email,
-            isAnonymous: false,
-            isEmailVerified: true,
-          ),
-          providerData: [],
-        ),
-      );
-}
-
-class _NoMultiFactor extends MultiFactorPlatform {
-  _NoMultiFactor(super.auth);
-}
-
-class _Google extends GoogleSignInPlatform {
-  _FakeUser? pick;
-
-  @override
-  Future<void> init(InitParameters params) async {}
-
-  @override
-  bool supportsAuthenticate() => true;
-
-  @override
-  Future<AuthenticationResults> authenticate(
-    AuthenticateParameters params,
-  ) async => AuthenticationResults(
-    user: GoogleSignInUserData(email: pick!.email!, id: pick!.uid),
-    authenticationTokens: const AuthenticationTokenData(idToken: 'token'),
-  );
-
-  @override
-  Future<void> signOut(SignOutParams params) async {}
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

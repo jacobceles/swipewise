@@ -62,6 +62,49 @@ void main() {
     DatabaseHelper.setTestDatabaseFactory(null);
   });
 
+  testWidgets(
+    'without a Google session Disconnect says to sign in, and removes nothing',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 3000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final client = _Client();
+      final repo = _Repo();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authProvider.overrideWith(_SessionEnded.new),
+            proEntitlementProvider.overrideWith(ProUser.new),
+            bankClientProvider.overrideWithValue(client),
+            dataRepositoryProvider.overrideWithValue(repo),
+            cardsProvider.overrideWith(
+              (ref) async => [_bank('a', 'm1'), _bank('b', 'm2')],
+            ),
+            bankConnectionsByInstitutionIdProvider.overrideWith(
+              (ref) async => {
+                'chase': [_conn('m1', '2026-01-01'), _conn('m2', '2026-03-01')],
+              },
+            ),
+          ],
+          child: MaterialApp(
+            theme: darkTheme(),
+            home: const Scaffold(body: CardsScreen()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Automatic 2 · 1 card'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Disconnect'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Sign in from Profile first'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(client.deleted, isEmpty);
+      expect(repo.deleted, isEmpty);
+    },
+  );
+
   testWidgets('Disconnect on the second login removes only that login', (
     tester,
   ) async {
@@ -144,4 +187,14 @@ class _SignedIn extends AuthNotifier {
   @override
   AuthState build() =>
       AuthState(isLoggedIn: true, userId: 'u1', email: 'u1@example.com');
+}
+
+class _SessionEnded extends AuthNotifier {
+  @override
+  AuthState build() => AuthState(
+    isLoggedIn: true,
+    userId: 'u1',
+    email: 'u1@example.com',
+    needsSignIn: true,
+  );
 }

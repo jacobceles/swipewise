@@ -33,7 +33,7 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
     // `isLoggedIn` is already true here — the device-local identity set it —
     // so the signal that Google actually completed is the email landing.
     // A cancelled picker leaves it null and keeps the user on this screen.
-    if (ref.read(authProvider).email != null) {
+    if (ref.read(authProvider).hasSession) {
       ref.read(setupPendingProvider.notifier).set(true);
       await ref.read(onboardingSeenProvider.notifier).markSeen();
     }

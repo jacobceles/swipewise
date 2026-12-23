@@ -43,6 +43,11 @@ class ProEntitlementNotifier extends Notifier<bool> {
     final userId = ref.watch(authProvider.select((s) => s.userId));
     if (userId != null) {
       Future.microtask(() => _load(userId));
+      // Signing in again keeps the user id. Listened to, not watched: a
+      // rebuild would show a Pro user the free app for a moment.
+      ref.listen(authProvider.select((s) => s.hasSession), (_, hasSession) {
+        if (hasSession && _stillCurrent(userId)) _load(userId);
+      });
     }
     // `proSeed` is the local-development escape hatch: a `keys.pro.json` build
     // is Pro without a server. Released builds ship false, so the server is the
@@ -59,6 +64,8 @@ class ProEntitlementNotifier extends Notifier<bool> {
     final cached = await _settings.getProCached(userId);
     if (!_stillCurrent(userId)) return;
     if (cached && !state) state = true;
+    // The answer is for whoever Firebase has signed in: only ask as the owner.
+    if (!ref.read(authProvider).hasSession) return;
 
     final answer = await ref.read(entitlementClientProvider).isPro();
     if (!_stillCurrent(userId) || answer == null) {
