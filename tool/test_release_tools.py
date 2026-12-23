@@ -9,6 +9,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 from unittest.mock import patch
 
 import os
@@ -319,6 +320,30 @@ class ReleaseGateTest(unittest.TestCase):
             text = "\n".join(gate.MUST_BE_PRESENT.values())
             self.assertEqual(self.run_gate(directory, blobs=[text.encode('utf-16-le')]), 0)
             self.assertEqual(self.run_gate(directory, blobs=[(text + 'FIApiAUTH').encode('utf-16-le')]), 1)
+
+
+class AndroidBackup(unittest.TestCase):
+    """The privacy policy says the wallet stays on the phone unless backed up."""
+
+    NS = "{http://schemas.android.com/apk/res/android}"
+    MAIN = Path(__file__).resolve().parents[1] / "android/app/src/main"
+
+    def test_android_copies_none_of_the_app_data(self):
+        app = ElementTree.parse(self.MAIN / "AndroidManifest.xml").find("application")
+        self.assertEqual(app.get(self.NS + "allowBackup"), "false")
+        self.assertEqual(
+            app.get(self.NS + "dataExtractionRules"), "@xml/data_extraction_rules"
+        )
+        rules = ElementTree.parse(self.MAIN / "res/xml/data_extraction_rules.xml")
+        areas = {"root", "file", "database", "sharedpref", "external"}
+        areas |= {f"device_{a}" for a in areas - {"external"}}
+        for mode in ("cloud-backup", "device-transfer"):
+            with self.subTest(mode):
+                section = rules.find(mode)
+                self.assertEqual({e.tag for e in section}, {"exclude"})
+                self.assertEqual(
+                    {e.get("domain") for e in section if e.get("path") == "."}, areas
+                )
 
 
 if __name__ == "__main__":

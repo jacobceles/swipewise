@@ -24,7 +24,14 @@
          on Android 14+; the reliability prompt asks the user to grant it, and
          DwellAlarms degrades to inexact alarms when it isn't. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+    <!-- Android would otherwise copy the whole database (cards, transactions,
+         places looked up) to the user's Google account every night, while the
+         privacy policy says it stays on the phone and goes with the app. What
+         came back was also half a sign-in: Firebase can't read its session on
+         another install. Moving phones is the opt-in backup's job. -->
     <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="@string/app_name"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
