@@ -14,6 +14,7 @@ import '../providers/settings_provider.dart';
 import '../theme/app_theme.dart';
 import 'profile/about_page.dart';
 import 'profile/account_page.dart';
+import 'profile/google_sign_in_button.dart';
 import 'profile/card_preference_page.dart';
 import 'profile/default_tabs_page.dart';
 import 'profile/diagnostics_page.dart';
@@ -150,53 +151,8 @@ class _Header extends ConsumerWidget {
               ),
             ),
           ],
-          if (auth.error != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              auth.error!,
-              textAlign: TextAlign.center,
-              style: AppText.bodySm(color: palette.red),
-            ),
-          ],
           const SizedBox(height: 18),
-          SizedBox(
-            height: 44,
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: AppColors.foreground,
-                foregroundColor: AppColors.onPrimary,
-                padding: const EdgeInsets.symmetric(horizontal: 22),
-                shape: const StadiumBorder(),
-              ),
-              onPressed: auth.isLoading
-                  ? null
-                  : () => ref.read(authProvider.notifier).signInWithGoogle(),
-              child: auth.isLoading
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2.5),
-                    )
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'G',
-                          style: AppText.titleMd(
-                            color: AppColors.onPrimary,
-                          ).copyWith(fontWeight: FontWeight.w800),
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          'Sign in with Google',
-                          style: AppText.bodyMd(
-                            color: AppColors.onPrimary,
-                          ).copyWith(fontWeight: FontWeight.w600),
-                        ),
-                      ],
-                    ),
-            ),
-          ),
+          const GoogleSignInButton(),
           const SizedBox(height: 14),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -237,9 +193,9 @@ class _Header extends ConsumerWidget {
               cards.isEmpty ? 'No cards yet' : countOf(cards.length, 'card'),
               style: meta,
             ),
-            if (supported) ...[
+            if (supported || auth.needsSignIn) ...[
               Text('  ·  ', style: meta),
-              const Flexible(child: _BackupLine()),
+              const Flexible(child: BackupLine()),
             ],
           ],
         ),
@@ -277,8 +233,9 @@ class _Header extends ConsumerWidget {
 /// Backup state as a fact, not a promise: the time of the last upload from
 /// this phone, since automatic backup can be held back. Only "not backed up
 /// yet" and "paused" are coloured — they are the ones that need the user.
-class _BackupLine extends ConsumerWidget {
-  const _BackupLine();
+@visibleForTesting
+class BackupLine extends ConsumerWidget {
+  const BackupLine();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -287,7 +244,10 @@ class _BackupLine extends ConsumerWidget {
     final last = ref.watch(lastBackupAtProvider).value;
     final held = ref.watch(backupHeldCardsProvider).value ?? 0;
     final needsUpdate = ref.watch(backupNeedsAppUpdateProvider).value ?? false;
-    final (icon, color, text) = !enabled
+    final needsSignIn = ref.watch(authProvider.select((s) => s.needsSignIn));
+    final (icon, color, text) = needsSignIn
+        ? (LucideIcons.cloudAlert, palette.amber, 'Sign in again')
+        : !enabled
         ? (LucideIcons.cloudOff, palette.muted, 'Backup is off')
         : held > 0 || needsUpdate
         ? (LucideIcons.cloudAlert, palette.amber, 'Backup paused')

@@ -193,7 +193,7 @@ class _AddBankV2ScreenState extends ConsumerState<AddBankV2Screen> {
       // The account service resolves the Customer from the signed-in
       // account's token, so linking needs a Google sign-in. The entry points
       // check this first (`_canLinkBank`); this is the backstop.
-      if (ref.read(authProvider).email == null) {
+      if (!ref.read(authProvider).hasSession) {
         throw StateError('Not signed in. Sign in from Profile first.');
       }
       final cid = await flow.ensureCustomer();

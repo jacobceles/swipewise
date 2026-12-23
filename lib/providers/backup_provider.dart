@@ -48,12 +48,17 @@ class BackupEnabledNotifier extends Notifier<bool> {
         if (!ref.mounted || ref.read(authProvider).userId != userId) return;
         await ref.read(walletBackupControllerProvider)._track(() async {
           var loaded = await _settings.getBackupEnabledOrNull(userId);
-          if (loaded == null && auth.email != null && AccountApi.isConfigured) {
-            // A failed lookup reads as "no backup" and leaves the switch unset,
-            // so the next launch asks again.
-            final remote = await ref
-                .read(walletBackupControllerProvider)
-                .remoteInfo();
+          if (loaded == null && auth.hasSession && AccountApi.isConfigured) {
+            // A failed lookup leaves the switch unset, so the next launch asks
+            // again.
+            final RemoteBackupInfo remote;
+            try {
+              remote = await ref
+                  .read(walletBackupControllerProvider)
+                  .remoteInfo();
+            } on BackupUnreadable {
+              return;
+            }
             if (!ref.mounted || ref.read(authProvider).userId != userId) return;
             if (remote.exists) {
               await _settings.setBackupEnabled(userId, true);
@@ -117,7 +122,7 @@ final backupSupportedProvider = Provider<bool>(
 /// true, Profile shows the row disabled with the reason rather than hiding
 /// it, so the feature is discoverable before it is usable.
 final backupAvailableProvider = Provider<bool>((ref) {
-  final signedIn = ref.watch(authProvider.select((s) => s.email != null));
+  final signedIn = ref.watch(authProvider.select((s) => s.hasSession));
   return signedIn && ref.watch(backupSupportedProvider);
 });
 
@@ -166,6 +171,17 @@ class RemoteBackupInfo {
   bool get uploadWouldLoseCards => cardsNotOnThisPhone > 0;
 }
 
+/// The stored backup couldn't be read, so whether there is one, and what is in
+/// it, is unknown. Never treat it as "no backup": the next upload would replace
+/// cards nobody was asked about.
+class BackupUnreadable implements Exception {
+  const BackupUnreadable(this.status);
+  final BackupStatus status;
+
+  @override
+  String toString() => 'stored backup unreadable: ${status.name}';
+}
+
 class WalletBackupController {
   WalletBackupController(this._ref);
   final Ref _ref;
@@ -195,16 +211,20 @@ class WalletBackupController {
   /// Exists so the UI can say *what* it is about to overwrite. "Replace your
   /// backup?" is a question nobody can answer; "replace the backup from
   /// 9 Aug with 5 cards?" is.
+  ///
+  /// Throws [BackupUnreadable] when the service couldn't be asked.
   Future<RemoteBackupInfo> remoteInfo() => _track(_remoteInfo);
 
   Future<RemoteBackupInfo> _remoteInfo() async {
     final userId = _userId;
     if (userId == null) return const RemoteBackupInfo(exists: false);
     final result = await _ref.read(walletBackupClientProvider).pull();
+    if (result.status == BackupStatus.failed ||
+        result.status == BackupStatus.unavailable) {
+      throw BackupUnreadable(result.status);
+    }
     final snapshot = result.snapshot;
-    if (result.status != BackupStatus.ok ||
-        snapshot == null ||
-        !_isCurrent(userId)) {
+    if (snapshot == null || !_isCurrent(userId)) {
       return const RemoteBackupInfo(exists: false);
     }
     final here = await _ref
@@ -232,8 +252,13 @@ class WalletBackupController {
     final client = _ref.read(walletBackupClientProvider);
     // The user may choose this phone's copy over the stored one, but never
     // over a format this build can't read — same rule as automatic backup.
-    final stored = (await client.pull()).snapshot;
+    final remote = await client.pull();
     if (!_isCurrent(userId)) return BackupStatus.unavailable;
+    if (remote.status == BackupStatus.failed ||
+        remote.status == BackupStatus.unavailable) {
+      return remote.status;
+    }
+    final stored = remote.snapshot;
     if (stored != null &&
         stored.schemaVersion > WalletSnapshot.currentSchemaVersion) {
       await _settings.setBackupNeedsAppUpdate(userId, true);

@@ -130,7 +130,7 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
     }
     // Bank sync is tied to a Google account: the account service resolves
     // the aggregator Customer from its token. A local identity has none.
-    if (auth.email == null) {
+    if (!auth.hasSession) {
       Log.w(
         'bank-sync',
         'runSync called without a signed-in account; skipping',

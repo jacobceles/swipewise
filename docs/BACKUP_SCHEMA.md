@@ -5,6 +5,11 @@ Wallet backup is **off by default** and does nothing until you sign in and switc
 leaves your device when you do — written here, in the public app repository, so it can be
 checked against the code that produces it.
 
+Android's own app backup is switched off for SwipeWise (`allowBackup` and
+[`data_extraction_rules.xml`](../android/app/src/main/res/xml/data_extraction_rules.xml)), including
+the copy made when setting up a new phone from an old one. This backup is the only way a wallet leaves
+the phone.
+
 The code is [`lib/sync/wallet_snapshot.dart`](../lib/sync/wallet_snapshot.dart), and the
 guarantees below are enforced by tests in
 [`test/sync/wallet_snapshot_test.dart`](../test/sync/wallet_snapshot_test.dart).
@@ -94,6 +99,14 @@ Deliberately stays on the device:
 If both your phone and your backup hold cards, **nothing happens automatically**. Silently
 replacing cards you can see would destroy edits you never agreed to lose, so that collision is
 always yours to resolve with the two manual buttons.
+
+Signing in from Profile on a phone with no cards counts as a new phone and restores at once.
+*Restore…* and *Back up now* both read the stored backup first: *Restore…* names its date and card
+count, *Back up now* asks before removing cards, and neither goes ahead when it can't be read.
+
+If the Google sign-in on a phone ends (the account was removed or its access revoked, or an older
+version was reinstalled from Android's backup), Profile says *Sign in again*. The cards stay, and
+only the account they belong to is accepted; to use another one, sign out first.
 
 The same rule holds going up. Automatic backup stops, rather than upload, when the stored backup
 was written by another phone (or before this phone ever synced) **and** has cards this phone

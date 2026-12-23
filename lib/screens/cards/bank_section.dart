@@ -461,7 +461,7 @@ String _relativeDate(String iso) {
 ///
 /// Returns true when linking may proceed, and otherwise explains why not.
 bool _canLinkBank(BuildContext context, WidgetRef ref) {
-  if (ref.read(authProvider).email != null) return true;
+  if (ref.read(authProvider).hasSession) return true;
   ScaffoldMessenger.of(context).showSnackBar(
     const SnackBar(
       content: Text(

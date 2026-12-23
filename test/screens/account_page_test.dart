@@ -9,6 +9,7 @@ import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/backup_provider.dart';
 import 'package:swipewise/providers/entitlement_provider.dart';
 import 'package:swipewise/screens/profile/account_page.dart';
+import 'package:swipewise/screens/profile_screen.dart';
 import 'package:swipewise/sync/wallet_backup_client.dart';
 import 'package:swipewise/theme/app_theme.dart';
 import '../support/entitlement_fakes.dart';
@@ -23,8 +24,9 @@ void main() {
     BackupStatus? seedStatus,
     _Enabled? enabled,
     bool nested = false,
+    bool needsSignIn = false,
   }) async {
-    final auth = _Auth(email);
+    final auth = _Auth(email, needsSignIn: needsSignIn);
     await tester.binding.setSurfaceSize(const Size(400, 1200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
@@ -244,6 +246,112 @@ void main() {
     expect(find.text("Backup didn't complete."), findsOneWidget);
   });
 
+  testWidgets('Back up now asks before it would lose cards', (tester) async {
+    final controller = _Controller(
+      info: const RemoteBackupInfo(exists: true, cardsNotOnThisPhone: 2),
+    );
+    await pump(
+      tester,
+      controller: controller,
+      enabled: _Enabled(null, initial: true),
+    );
+    await tester.tap(find.text('Back up now'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('has 2 cards that this phone'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(controller.backUps, 0);
+    await tapAndConfirm(tester, 'Back up now', 'Replace');
+    expect(controller.backUps, 1);
+  });
+
+  testWidgets('Restore names the backup it would bring, not the last upload '
+      'from this phone', (tester) async {
+    await pump(
+      tester,
+      controller: _Controller(
+        info: RemoteBackupInfo(
+          exists: true,
+          capturedAt: DateTime(2020, 3, 4),
+          cards: 8,
+        ),
+      ),
+    );
+    await tester.tap(find.text('Restore…'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('from 4 Mar (8 cards)'), findsOneWidget);
+  });
+
+  testWidgets('Restore with no backup says so without asking', (tester) async {
+    final controller = _Controller(info: const RemoteBackupInfo(exists: false));
+    await pump(tester, controller: controller);
+    await tester.tap(find.text('Restore…'));
+    await tester.pumpAndSettle();
+    expect(find.text('No backup found for your account.'), findsOneWidget);
+    expect(find.text('Restore from backup?'), findsNothing);
+    expect(controller.restores, 0);
+  });
+
+  testWidgets('a lost session offers a new sign-in instead of backup buttons '
+      'that cannot work', (tester) async {
+    final auth = await pump(tester, needsSignIn: true);
+    expect(find.text('Back up now'), findsNothing);
+    expect(find.text('Restore…'), findsNothing);
+    expect(find.textContaining('Your cards are still here'), findsOneWidget);
+    await tester.tap(find.text('Sign in with Google'));
+    await tester.pumpAndSettle();
+    expect(auth.signIns, 1);
+    expect(find.text('Sign in with Google'), findsNothing);
+    expect(find.text('Back up now'), findsOneWidget);
+  });
+
+  testWidgets('Profile says when a new sign-in is needed', (tester) async {
+    for (final (needsSignIn, line) in [
+      (true, 'Sign in again'),
+      (false, 'Backup is off'),
+    ]) {
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey(needsSignIn),
+          overrides: [
+            authProvider.overrideWith(
+              () => _Auth('a@b.c', needsSignIn: needsSignIn),
+            ),
+            backupEnabledProvider.overrideWith(() => _Enabled(null)),
+            lastBackupAtProvider.overrideWith((_) async => null),
+            backupHeldCardsProvider.overrideWith((_) async => 0),
+            backupNeedsAppUpdateProvider.overrideWith((_) async => false),
+          ],
+          child: MaterialApp(
+            theme: darkTheme(),
+            home: const Scaffold(body: BackupLine()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(line), findsOneWidget);
+    }
+  });
+
+  testWidgets('a refused sign-in says why on the page', (tester) async {
+    final auth = await pump(tester, needsSignIn: true);
+    auth.signInError = 'The cards on this phone belong to a@b.c.';
+    await tester.tap(find.text('Sign in with Google'));
+    await tester.pumpAndSettle();
+    expect(find.text(auth.signInError!), findsOneWidget);
+    expect(find.text('Sign in with Google'), findsOneWidget);
+  });
+
+  testWidgets('signing in on an empty phone brings the wallet back at once', (
+    tester,
+  ) async {
+    final controller = _Controller(autoRestore: RestoreOutcome.restored);
+    await pump(tester, needsSignIn: true, controller: controller);
+    await tester.tap(find.text('Sign in with Google'));
+    await tester.pumpAndSettle();
+    expect(find.text('Wallet restored from your backup.'), findsOneWidget);
+  });
+
   testWidgets('Restore asks first; cancel restores nothing', (tester) async {
     final controller = _Controller();
     await pump(tester, controller: controller);
@@ -345,15 +453,32 @@ void main() {
 }
 
 class _Auth extends AuthNotifier {
-  _Auth(this.email);
+  _Auth(this.email, {this.needsSignIn = false});
   final String? email;
+  final bool needsSignIn;
+  String? signInError;
+  int signIns = 0;
   int deletes = 0;
   int logouts = 0;
   final finish = Completer<DeleteFailure?>();
 
   @override
-  AuthState build() =>
-      AuthState(isLoggedIn: true, userId: 'u1', email: email, identifier: 'U');
+  AuthState build() => AuthState(
+    isLoggedIn: true,
+    userId: 'u1',
+    email: email,
+    identifier: 'U',
+    needsSignIn: needsSignIn,
+  );
+
+  @override
+  Future<void> signInWithGoogle() async {
+    signIns++;
+    state = state.copyWith(
+      needsSignIn: signInError != null,
+      error: signInError,
+    );
+  }
 
   @override
   Future<void> logout() async => logouts++;
@@ -390,12 +515,14 @@ class _Enabled extends BackupEnabledNotifier {
 class _Controller implements WalletBackupController {
   _Controller({
     this.remoteThrows = false,
-    this.info = const RemoteBackupInfo(exists: false),
+    this.info = const RemoteBackupInfo(exists: true),
+    this.autoRestore = RestoreOutcome.nothingToRestore,
     this.backUp = BackupStatus.ok,
     this.restore = RestoreOutcome.restored,
   });
   final bool remoteThrows;
   final RemoteBackupInfo info;
+  final RestoreOutcome autoRestore;
   final BackupStatus backUp;
   final RestoreOutcome restore;
   int backUps = 0;
@@ -412,6 +539,9 @@ class _Controller implements WalletBackupController {
     backUps++;
     return backUp;
   }
+
+  @override
+  Future<RestoreOutcome> maybeAutoRestore() async => autoRestore;
 
   @override
   Future<RestoreOutcome> restoreNow() async {

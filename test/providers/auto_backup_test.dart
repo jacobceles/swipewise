@@ -297,6 +297,23 @@ void main() {
     expect(client.stored, same(newer));
   });
 
+  for (final status in [BackupStatus.failed, BackupStatus.unavailable]) {
+    test('Back up now uploads nothing when the stored backup could not be '
+        'read ($status)', () async {
+      await addCard('a');
+      client.pullStatus = status;
+      final c = container();
+      final backup = c.read(walletBackupControllerProvider);
+      expect(await backup.backUpNow(), status);
+      expect(client.pushes, 0);
+      await expectLater(
+        backup.remoteInfo(),
+        throwsA(isA<BackupUnreadable>()),
+        reason: '"could not read it" is not "there is none"',
+      );
+    });
+  }
+
   test('turning backup on reports the real upload status', () async {
     await addCard('a');
     final c = container();

@@ -552,6 +552,12 @@ class _SignOutAuth extends FirebaseAuthPlatform {
   }) => this;
 
   @override
+  UserPlatform? get currentUser => null;
+
+  @override
+  Stream<UserPlatform?> authStateChanges() => const Stream.empty();
+
+  @override
   Future<void> signOut() async {}
 }
 

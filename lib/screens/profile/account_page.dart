@@ -10,6 +10,7 @@ import '../../providers/entitlement_provider.dart';
 import '../../sync/wallet_backup_client.dart';
 import '../../theme/app_theme.dart';
 import '../../util/logger.dart';
+import 'google_sign_in_button.dart';
 import 'profile_ui.dart';
 
 /// Wireframe `VncYe` — backup, sign out and delete, for a signed-in user.
@@ -31,40 +32,47 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _run(Future<String> Function() action) async {
+  /// Reads the stored backup, then runs [action] with it. Busy until the end,
+  /// so nothing can be tapped again behind a prompt or an upload. Every button
+  /// starts here: what the phone remembers about the backup goes stale when
+  /// another phone (or a reinstall) writes a newer one.
+  Future<void> _withBackup(
+    Future<void> Function(RemoteBackupInfo backup) action,
+  ) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      _say(await action());
+      final RemoteBackupInfo backup;
+      try {
+        backup = await ref.read(walletBackupControllerProvider).remoteInfo();
+      } catch (e, st) {
+        Log.e('backup', 'could not read the existing backup', e, st);
+        _say("Couldn't check your existing backup. Try again.");
+        return;
+      }
+      if (mounted) await action(backup);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _backUpNow() async {
-    // Automatic backup stopped because this would remove cards; the tap is
-    // the user choosing this phone's copy, so say what it costs once more.
-    final held = ref.read(backupHeldCardsProvider).value ?? 0;
-    if (held > 0) {
+  Future<void> _backUpNow() => _withBackup((backup) async {
+    if (backup.uploadWouldLoseCards) {
+      final n = backup.cardsNotOnThisPhone;
       final replace = await confirmAction(
         context,
         title: 'Replace your backup?',
         body:
-            'Your backup has $held ${held == 1 ? 'card' : 'cards'} that this '
+            'Your backup has ${countOf(n, 'card')} that this '
             'phone does not. Backing up replaces it with what is here, and '
             'those cards would be gone.',
         action: 'Replace',
       );
-      if (!replace) return;
+      if (!replace || !mounted) return;
     }
-    await _backUpNowConfirmed();
-  }
-
-  Future<void> _backUpNowConfirmed() => _run(
-    () async => backupStatusMessage(
-      await ref.read(walletBackupControllerProvider).backUpNow(),
-    ),
-  );
+    final status = await ref.read(walletBackupControllerProvider).backUpNow();
+    _say(backupStatusMessage(status));
+  });
 
   /// Turning backup on uploads this phone's wallet, replacing whatever the
   /// service holds.
@@ -83,21 +91,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       return;
     }
 
-    // Busy through the lookup, the prompt and the upload, so the switch can't
-    // be flipped again and the result below is the upload's, not a guess.
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final RemoteBackupInfo remote;
-      try {
-        remote = await ref.read(walletBackupControllerProvider).remoteInfo();
-      } catch (e, st) {
-        Log.e('backup', 'could not read the existing backup', e, st);
-        _say("Couldn't check your existing backup. Try again.");
-        return;
-      }
-      if (!mounted) return;
-
+    await _withBackup((remote) async {
       if (remote.uploadWouldLoseCards) {
         final n = remote.cardsNotOnThisPhone;
         final when = remote.capturedAt == null
@@ -120,39 +114,36 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       // explicitly above or implicitly because there was nothing to lose.
       final status = await notifier.setEnabled(true);
       _say(backupStatusMessage(status ?? BackupStatus.unavailable));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    });
   }
 
-  Future<void> _restore() async {
-    final last = ref.read(lastBackupAtProvider).value;
-    final isPro = ref.read(proEntitlementProvider);
+  Future<void> _restore() => _withBackup((backup) async {
+    if (!backup.exists) {
+      _say('No backup found for your account.');
+      return;
+    }
+    final (at, cards) = (backup.capturedAt, backup.cards);
     final confirmed = await confirmAction(
       context,
       title: 'Restore from backup?',
       body:
           'Replaces the cards, nicknames and settings on this phone with your '
-          'backup${last == null ? '' : ' from ${backupWhen(last)}'}. Anything '
+          'backup${at == null ? '' : ' from ${backupWhen(at)}'}'
+          '${cards == null ? '' : ' (${countOf(cards, 'card')})'}. Anything '
           'added here since then is lost.'
-          '${isPro ? ' Your transactions are not affected.' : ''}',
+          '${ref.read(proEntitlementProvider) ? ' Your transactions are not affected.' : ''}',
       action: 'Restore',
     );
-    if (!confirmed) return;
-    await _run(() async {
-      final outcome = await ref
-          .read(walletBackupControllerProvider)
-          .restoreNow();
-      return switch (outcome) {
-        RestoreOutcome.restored => 'Wallet restored from backup.',
-        RestoreOutcome.nothingToRestore => 'No backup found for your account.',
-        RestoreOutcome.unavailable => 'Sign in to restore your wallet.',
-        RestoreOutcome.failed => "Restore didn't complete.",
-        RestoreOutcome.needsAppUpdate =>
-          'Update the app to restore this backup.',
-      };
+    if (!confirmed || !mounted) return;
+    final outcome = await ref.read(walletBackupControllerProvider).restoreNow();
+    _say(switch (outcome) {
+      RestoreOutcome.restored => 'Wallet restored from backup.',
+      RestoreOutcome.nothingToRestore => 'No backup found for your account.',
+      RestoreOutcome.unavailable => 'Sign in to restore your wallet.',
+      RestoreOutcome.failed => "Restore didn't complete.",
+      RestoreOutcome.needsAppUpdate => 'Update the app to restore this backup.',
     });
-  }
+  });
 
   Future<void> _signOut() async {
     final confirmed = await confirmAction(
@@ -257,9 +248,33 @@ class _AccountPageState extends ConsumerState<AccountPage> {
           ),
         ),
         const SizedBox(height: kGroupGap),
+        if (auth.needsSignIn) ...[
+          const SectionHeader('Sign in again'),
+          SettingsGroup(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(kRowInset),
+                child: Column(
+                  children: [
+                    Text(
+                      'Your Google sign-in on this phone has ended, so your '
+                      'cards are not being backed up. Your cards are still '
+                      'here.',
+                      textAlign: TextAlign.center,
+                      style: rowSubtitleStyle(palette),
+                    ),
+                    const SizedBox(height: 14),
+                    const GoogleSignInButton(),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: kGroupGap),
+        ]
         // A build with no sync service has no backup feature. Saying "turn on
         // backup" there would promise something that cannot exist.
-        if (supported) ...[
+        else if (supported) ...[
           const SectionHeader('Backup'),
           SettingsGroup(
             children: [

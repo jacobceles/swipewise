@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -24,10 +25,21 @@ class AuthState {
   final String? userId;
   final String? identifier;
 
-  /// The user's Google account email. Non-null exactly when signed in with
-  /// Google, which is what bank linking and sync require: the account service
-  /// maps the verified token to the aggregator Customer.
+  /// Email of the Google account this wallet belongs to, or null for a wallet
+  /// that never had one. Read from the local database, so it says whose wallet
+  /// this is, not that the account can be used: that is [hasSession].
   final String? email;
+
+  /// The wallet belongs to a Google account that Firebase has no session for
+  /// on this phone: Android put the app's files back on a fresh install, where
+  /// Firebase can't read its saved session, or Google ended it. The wallet
+  /// keeps working; anything that asks the account service needs a new sign-in.
+  final bool needsSignIn;
+
+  /// Signed in with Google and able to prove it. What backup, bank linking and
+  /// sync require: the account service trusts only Firebase's token.
+  bool get hasSession => email != null && !needsSignIn;
+
   final int? authTime;
   final bool isLoading;
   final String? error;
@@ -37,6 +49,7 @@ class AuthState {
     this.userId,
     this.identifier,
     this.email,
+    this.needsSignIn = false,
     this.authTime,
     this.isLoading = false,
     this.error,
@@ -47,6 +60,7 @@ class AuthState {
     String? userId,
     String? identifier,
     String? email,
+    bool? needsSignIn,
     int? authTime,
     bool? isLoading,
     String? error,
@@ -57,6 +71,7 @@ class AuthState {
       userId: userId ?? this.userId,
       identifier: identifier ?? this.identifier,
       email: email ?? this.email,
+      needsSignIn: needsSignIn ?? this.needsSignIn,
       authTime: authTime ?? this.authTime,
       isLoading: isLoading ?? this.isLoading,
       error: clearError ? null : (error ?? this.error),
@@ -145,8 +160,30 @@ class AuthNotifier extends Notifier<AuthState> {
     }
   }
 
+  /// Null only where Firebase was never started, i.e. in tests; `main` awaits
+  /// it before the first widget.
+  FirebaseAuth? get _firebase =>
+      Firebase.apps.isEmpty ? null : FirebaseAuth.instance;
+
+  /// Whether the account [userId] has no Firebase session on this phone.
+  bool _sessionMissing(String? userId) {
+    final firebase = _firebase;
+    return firebase != null && firebase.currentUser?.uid != userId;
+  }
+
   @override
   AuthState build() {
+    // Firebase drops the session by itself when Google rejects it: the account
+    // was deleted on another phone, disabled, or its access was revoked.
+    // Sign-in, sign-out and deletion set `isLoading` and settle it themselves.
+    final sub = _firebase?.authStateChanges().listen((_) {
+      if (state.isLoading || state.email == null) return;
+      final missing = _sessionMissing(state.userId);
+      if (missing != state.needsSignIn) {
+        state = state.copyWith(needsSignIn: missing);
+      }
+    });
+    ref.onDispose(() => sub?.cancel());
     Future.microtask(() => checkStatus());
     return AuthState();
   }
@@ -188,6 +225,8 @@ class AuthNotifier extends Notifier<AuthState> {
         userId: user['id'] as String,
         identifier: user['identifier'] as String,
         email: user['email'] as String?,
+        needsSignIn:
+            user['email'] != null && _sessionMissing(user['id'] as String),
         authTime: (user['auth_time'] as num?)?.toInt(),
         isLoading: false,
       );
@@ -262,13 +301,26 @@ class AuthNotifier extends Notifier<AuthState> {
       // `limit: 1` and would then choose between the two arbitrarily, making
       // the losing side's wallet unreachable.
       //
-      // Scoped to local ids on purpose: signing in over a *different* Firebase
-      // account is a different situation (one account absorbing another's
-      // data), and it can't arise anyway — the login route is only reachable
-      // when `users` is empty.
-      final existing = await db.query('users', columns: ['id'], limit: 1);
-      final priorId = existing.isEmpty ? null : existing.first['id'] as String;
-      if (priorId != null && priorId.startsWith(kLocalUserIdPrefix)) {
+      // A wallet that already has an account ([AuthState.needsSignIn]) only
+      // goes back to that account. The same email under a new id is still its
+      // owner: they deleted the account on another phone and made it again.
+      // Anyone else would absorb the owner's cards, so they are refused.
+      final existing = await db.query('users', limit: 1);
+      final priorId = existing.firstOrNull?['id'] as String?;
+      if (priorId != null && priorId != firebaseUser.uid) {
+        final priorEmail = existing.first['email'] as String?;
+        if (!priorId.startsWith(kLocalUserIdPrefix) &&
+            priorEmail?.toLowerCase() != email.toLowerCase()) {
+          await _endGoogleSession();
+          state = state.copyWith(
+            isLoading: false,
+            needsSignIn: true,
+            error:
+                'The cards on this phone belong to $priorEmail. Sign in with '
+                'that account, or sign out first to use another one.',
+          );
+          return;
+        }
         await _dbHelper.reassignUserId(from: priorId, to: firebaseUser.uid);
       }
 
@@ -451,6 +503,11 @@ class AuthNotifier extends Notifier<AuthState> {
     // the old Firebase identity, never the next account's credentials.
     state = AuthState(isLoading: true);
     await _drainAccountWork();
+    await _endGoogleSession();
+    await _clearDeviceAccount();
+  }
+
+  Future<void> _endGoogleSession() async {
     await FirebaseAuth.instance.signOut();
     try {
       await _ensureGoogleInitialized();
@@ -461,8 +518,6 @@ class AuthNotifier extends Notifier<AuthState> {
       // already signed out above, so failing here must not strand the user
       // in a half-signed-out state they can't leave.
     }
-
-    await _clearDeviceAccount();
   }
 
   /// Waits for in-flight account work (backup uploads, bank sync, reminder
