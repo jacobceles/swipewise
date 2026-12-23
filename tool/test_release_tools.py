@@ -100,7 +100,9 @@ class NotesOnlyPublicationTest(unittest.TestCase):
             with patch.object(sys, "argv", argv), \
                     patch.object(prepare, "run", side_effect=self.run_command), \
                     contextlib.redirect_stdout(io.StringIO()):
-                return prepare.main()
+                result = prepare.main()
+            self.notes = (Path(directory) / "release/RELEASE_NOTES.md").read_text()
+            return result
 
     def assert_no_publication(self):
         self.assertFalse(any(
@@ -162,6 +164,8 @@ class NotesOnlyPublicationTest(unittest.TestCase):
 
     def test_notes_only_preview_needs_no_provider_or_publication(self):
         self.assertEqual(self.invoke(publish=False), 0)
+        # The release title already names the version.
+        self.assertTrue(self.notes.startswith("Synthetic release\n"), self.notes)
         self.assertFalse(any(call[0] == "gplay" for call in self.calls))
         self.assert_no_publication()
 
@@ -215,6 +219,8 @@ class PlayApkScanUsesSourceRefTest(unittest.TestCase):
                     patch.object(prepare, "has_play_licensing", return_value=False), \
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(prepare.main(), 0)
+            notes = (Path(directory) / "release/RELEASE_NOTES.md").read_text()
+        self.assertTrue(notes.startswith("x\n"), notes)
         self.assertEqual(seen["keys"], "REF-KEYS")
         self.assertEqual(seen["gs"], "REF-GS")
         self.assertNotIn("keys.free.json", seen["args"])

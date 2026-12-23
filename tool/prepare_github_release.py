@@ -134,7 +134,7 @@ def main() -> int:
             releases = json.loads(run("gplay", "tracks", "releases", "list", "--package", PACKAGE, "--track", "production"))
             require_production(releases, version_code)
         release_notes = (
-            f"# SwipeWise {version}\n\n{changelog}\n\n"
+            f"{changelog}\n\n"
             "## Download\n\n"
             "[Google Play](https://play.google.com/store/apps/details?id=com.appsoflife.swipewise) "
             "is the official distribution channel for SwipeWise.\n"
@@ -223,7 +223,7 @@ def main() -> int:
     (output / "verification.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
     release_notes = (
-        f"# SwipeWise {version}\n\n{changelog}\n\n"
+        f"{changelog}\n\n"
         "## Download\n\n"
         "[Google Play](https://play.google.com/store/apps/details?id=com.appsoflife.swipewise) "
         "is the recommended way to install and receive automatic updates.\n\n"
