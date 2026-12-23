@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/api/database_helper.dart';
 import 'package:swipewise/api/types.dart';
 import 'package:swipewise/models/card.dart';
@@ -99,6 +100,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          authProvider.overrideWith(_SignedIn.new),
           cardsProvider.overrideWith((ref) async => cards),
           bankConnectionsByInstitutionIdProvider.overrideWith(
             (ref) async => conns,
@@ -220,4 +222,10 @@ void main() {
       expect(sectionKeyFor(_manual('a'), two), manualSectionKey);
     });
   });
+}
+
+class _SignedIn extends AuthNotifier {
+  @override
+  AuthState build() =>
+      AuthState(isLoggedIn: true, userId: 'u1', email: 'u1@example.com');
 }

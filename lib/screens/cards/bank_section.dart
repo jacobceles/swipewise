@@ -779,7 +779,11 @@ Future<void> _runDisconnect({
   required VoidCallback onStart,
   required VoidCallback onSettled,
 }) async {
-  if (!_canLinkBank(context)) return;
+  if (!_canLinkBank(context)) {
+    // The open sheet would cover the message.
+    Navigator.of(context).pop();
+    return;
+  }
   final palette = AppPalette.of(context);
   final messenger = ScaffoldMessenger.of(context);
   final container = ProviderScope.containerOf(context, listen: false);

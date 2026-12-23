@@ -99,6 +99,11 @@ void main() {
       await tester.tap(find.text('Disconnect'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Sign in from Profile first'), findsOneWidget);
+      expect(
+        find.text('Disconnect'),
+        findsNothing,
+        reason: 'an open sheet would cover the message',
+      );
       expect(find.byType(AlertDialog), findsNothing);
       expect(client.deleted, isEmpty);
       expect(repo.deleted, isEmpty);
