@@ -383,6 +383,29 @@ area's exit from others; the hash never leaves the phone and is cleared when
 the stay is set, the area is replaced or removed, on sign-out, and when
 diagnostics are turned off. So `disclosureVersion` stays 2.
 
+## Arrival policy 14 details and privacy
+
+Reports with `arrivalPolicyVersion` 14 (1.0.54) come from a build that judges
+each check as at, near or away from the stores the last alert named, instead of
+by time and a 250 m circle. A store more than 60 m from the fix (to its edge)
+is no longer named, and an uncertain alert is named from its own fix. One
+optional field is added:
+
+| Field | Where | Values |
+|---|---|---|
+| `visitBreak` | decision event | `pair`, `away`, `over_uncertain` |
+
+`visitBreak`, only on a decision that ended the last alert's visit while that
+visit still held, says what ended it: `pair` (two readings named the new
+store), `away` (one reading was clearly away from the last alert's stores),
+`over_uncertain` (one location-confirmed reading corrected an uncertain alert).
+Absent when no visit held.
+
+`sameVisitRule` no longer sends `stale_confirmation`, `spent_candidate` or
+`other_candidate_pending`; older phones and their queued attempts still do. The
+same privacy holds: a fixed word only, never a coordinate, a distance, a store
+or a timestamp. So `disclosureVersion` stays 2.
+
 ## Daily health check and privacy
 
 Once a day, on a fixed schedule, the app sends a health check: whether the

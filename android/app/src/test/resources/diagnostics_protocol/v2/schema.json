@@ -520,6 +520,13 @@
             "first_candidate_armed"
           ]
         },
+        "visitBreak": {
+          "enum": [
+            "pair",
+            "away",
+            "over_uncertain"
+          ]
+        },
         "displacementBucket": {
           "enum": [
             "m0_10",

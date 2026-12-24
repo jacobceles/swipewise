@@ -60,6 +60,7 @@
   {"name": "raw fix speed forbidden", "base": "valid-report-policy4.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 3, "fixSpeedBucket"], "value": 1},
   {"name": "unknown fix speed bucket", "base": "valid-report-policy4.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 3, "fixSpeedBucket"], "value": "mps8_12"},
   {"name": "unknown same visit rule", "base": "valid-report-policy4.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 3, "sameVisitRule"], "value": "cooldown"},
+  {"name": "unknown visit break", "base": "valid-report-policy4.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 3, "visitBreak"], "value": "left"},
   {"name": "raw displacement forbidden", "base": "valid-report-policy4.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 3, "displacementBucket"], "value": 8},
   {"name": "unknown displacement bucket", "base": "valid-report-policy4.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "events", 3, "displacementBucket"], "value": "m75_150"},
   {"name": "unknown refinement bucket", "base": "valid-report-policy4.json", "definition": "reportRequest", "path": ["content", "health", "refinementUsed"], "value": "r8"},

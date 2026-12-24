@@ -456,6 +456,7 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
             del mutant["attempt"]["properties"][field]
         for field in ("unalertedStayBucket", "healed"):  # arrival policy 12
             del mutant["attempt"]["properties"][field]
+        del mutant["event"]["properties"]["visitBreak"]  # arrival policy 14
         for bucket in ("m0_10", "m10_25"):
             mutant["event"]["properties"]["fixAccuracyBucket"]["enum"].remove(bucket)
         mutant["reportRequest"]["properties"]["schemaVersion"] = {"const": 1}
@@ -543,6 +544,17 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
                 value["content"]["attempts"][0]["events"][0]["fixAccuracyBucket"] = bucket
                 self.body(value)
         value["content"]["attempts"][0]["events"][0]["fixAccuracyBucket"] = "over999"
+        with self.assertRaises(ValueError):
+            self.body(value)
+
+    def test_arrival_policy_14_visit_break(self):
+        value = load("valid-report.json", PROTOCOL_V2)
+        value["content"]["arrivalPolicyVersion"] = 14
+        event = value["content"]["attempts"][0]["events"][-1]
+        for visit_break in ("pair", "away", "over_uncertain"):
+            event["visitBreak"] = visit_break
+            self.body(value)
+        event["visitBreak"] = "left"
         with self.assertRaises(ValueError):
             self.body(value)
 
