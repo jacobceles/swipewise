@@ -385,6 +385,44 @@ class PlazaScenarioTest {
         assertEquals(1, alerts.size)
     }
 
+    /** One check of the batch asked for a second look, and another is still looking when alerts end. */
+    @Test fun `no second look is armed once its store area is gone or another account signed in`() {
+        val ends = mapOf<String, () -> Unit>(
+            "signed out" to { GeofencePlugin.incrementAccountEpoch(context); store.clear() },
+            "signed out, areas not cleared yet" to { GeofencePlugin.incrementAccountEpoch(context) },
+            "area removed" to { store.remove("b") },
+            "area replaced" to { write("b", 55.0) },
+            "nothing changed" to {},
+        )
+        for ((name, end) in ends) {
+            DwellAlarms.clearAll(context)
+            store.clear()
+            plaza.forEach { (id, m) -> write(id, m) }
+            var armed = 0
+            val batch = CheckBatch(1) {}
+            val look = DwellCheckReceiver.secondLook(context, store.read("b")!!, SystemClock.elapsedRealtimeNanos())
+            batch.lookAgain(1L) { look(); armed = if (attempt("b") != null) 1 else 0 }
+            batch.leave()
+            end()
+            batch.leave()
+            assertEquals(name, if (name == "nothing changed") 1 else 0, armed)
+        }
+    }
+
+    /** The rules of the store's own area apply, whichever overlapping area's check found it. */
+    @Test fun `an ordinary area's check judges a store of a dense area by the dense rules`() {
+        write("c", 100.0, dense = true)
+        VisitLock.write(context, visitAt(lat, lng, "a", fence = "a", atMillis = System.currentTimeMillis() - 30 * 60_000L))
+        enter(null, "b")
+        nextCheck { fix(100.0, speed = 0.1f) }
+        assertTrue("one look is enough only at an ordinary store", alerts.isEmpty())
+        val second = attempt("c")!!
+        assertTrue(second.confirmation)
+        assertEquals("the dense wait", 30_000_000_000L, second.scheduledDueElapsedNanos - second.createdAtElapsedNanos)
+        while (waiting.isNotEmpty()) nextCheck { fix(100.0, speed = 0.1f) }
+        assertEquals(listOf(listOf("c")), alerts)
+    }
+
     @Test fun `signing out while a batch is looking writes nothing`() {
         enter(fix(0.0), "a", "b")
         location.holdCallback = true

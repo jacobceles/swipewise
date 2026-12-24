@@ -441,10 +441,9 @@ class DwellCheckReceiver : BroadcastReceiver() {
             WalkinLog.w("dwell ${meta.geofenceId}: resolution returned empty -> fail closed")
             return null
         }
-        val ownerFenceId = allMetas.firstOrNull { m ->
-            m.options.any { it.merchantId == picked.first().merchantId }
-        }?.geofenceId ?: meta.geofenceId
-        return Resolved(meta.copy(geofenceId = ownerFenceId, options = picked),
+        // Dense or not is the nearest store's own area's, whichever area's check found it.
+        val owner = allMetas.firstOrNull { m -> m.options.any { it.merchantId == picked.first().merchantId } } ?: meta
+        return Resolved(owner.copy(options = picked),
             StoreResolver.resolveTruncated(candidates, fix.accuracyM.toDouble()))
     }
 
@@ -747,11 +746,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 decision.update?.let { VisitLock.write(context, it) }
                 DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
                 val sampleNanos = observation.elapsedRealtimeNanos
-                if (decision.confirmNextDoor) batch?.lookAgain(sampleNanos) {
-                    if (!DwellAlarms.isArmed(context, meta.geofenceId))
-                        DwellAlarms.arm(context, meta.geofenceId, confirmationSeconds(meta), nextDoor = true,
-                            confirmation = true, sightingNanos = sampleNanos)
-                }
+                if (decision.confirmNextDoor) batch?.lookAgain(sampleNanos, secondLook(context, meta, sampleNanos))
                 done(context, attempt, meta, DwellOutcome.SAME_VISIT, fix, held)
                 return
             }
@@ -806,6 +801,20 @@ class DwellCheckReceiver : BroadcastReceiver() {
         /// Nearest stores kept per alert in the debug alert record.
         private const val ALERT_RECORD_ROWS = 12
         private const val MIN_CONFIRMATION_SECONDS = 15
+
+        /// Arms the confirmation of a reading at [meta]'s store when its batch ends, up to 16 s
+        /// later: not if that store area, the account or the store's own waiting check says otherwise.
+        internal fun secondLook(context: Context, meta: MerchantMeta, sampleNanos: Long): () -> Unit {
+            val store = GeofenceMetadataStore(context)
+            val epoch = GeofencePlugin.currentAccountEpoch(context)
+            val generation = store.generation(meta.geofenceId)
+            return {
+                if (GeofencePlugin.currentAccountEpoch(context) == epoch && store.generation(meta.geofenceId) == generation &&
+                    !DwellAlarms.isArmed(context, meta.geofenceId))
+                    DwellAlarms.arm(context, meta.geofenceId, confirmationSeconds(meta), nextDoor = true,
+                        confirmation = true, sightingNanos = sampleNanos)
+            }
+        }
 
         /// Delay before a next-door confirmation. The dense arrival wait has already
         /// elapsed. Confirmation and its possible recheck must fit VisitLock's 150 s
