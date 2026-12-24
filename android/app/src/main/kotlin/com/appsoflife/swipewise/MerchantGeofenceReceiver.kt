@@ -114,7 +114,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
                 val latestAnchor = VisitLock.read(context)?.anchorObservation?.elapsedRealtimeNanos ?: 0L
                 val orderedAfterEntry = observation != null &&
                     observation.elapsedRealtimeNanos > maxOf(latestEntry, latestAnchor)
-                if (orderedAfterEntry) VisitLock.observeDeparture(context, triggeringLocation)
+                VisitLock.observeDeparture(context, triggeringLocation)
                 observeLeftVisit(context, store, triggeredGeofenceIds, observation, now)
                 for (gid in triggeredGeofenceIds) {
                     val meta = store.read(gid)
@@ -162,7 +162,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
         val visit = VisitLock.read(context) ?: return
         val fenceId = visit.fenceId ?: return
         if (visit.departed || observation == null || fenceId !in ids) return
-        if (observation.elapsedRealtimeNanos <= (visit.anchorObservation?.elapsedRealtimeNanos ?: 0L)) return
+        if (observation.elapsedRealtimeNanos <= VisitLock.departureFloor(visit)) return
         val meta = store.read(fenceId) ?: return
         if (meta.lat == null || meta.lng == null || meta.radiusM == null) return
         if (ArrivalPolicy.reliableExit(observation, FenceGeometry(meta.lat, meta.lng, meta.radiusM), now)) {

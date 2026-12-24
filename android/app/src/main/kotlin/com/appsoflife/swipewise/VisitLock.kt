@@ -109,10 +109,11 @@ object VisitLock {
     internal const val CONFIRMATION_WINDOW_NANOS = 150_000_000_000L
     /// Past this many spent candidates every candidate counts as spent (storage bound).
     const val MAX_CONSUMED_CANDIDATES = 200
-    /// A departure fix must be at least this sharp and this recent.
+    /// A departure fix must be at least this sharp and this recent. Late is fine: when it was
+    /// taken decides what it shows (2026-12-23: Android delivered fixes 18-205 s late).
     const val DEPARTURE_MAX_ACCURACY_M = 100f
     const val DEPARTURE_MAX_FIX_AGE_NANOS = 120_000L * 1_000_000L
-    /// A car-speed departure fix must be at least this sharp (and as fresh as a check's fix).
+    /// A car-speed departure fix must be at least this sharp.
     const val CAR_SPEED_DEPARTURE_MAX_ACCURACY_M = 25f
 
     /// How a visit ended: a fix well outside it, or a fix at car speed after its alert.
@@ -426,22 +427,24 @@ object VisitLock {
     fun fenceEntered(visit: Visit, fenceIds: List<String>): Visit? =
         if (visit.fenceId == null || visit.fenceId !in fenceIds || !visit.left) null else visit.copy(left = false)
 
-    /// The visit ends on a fresh, sharp fix newer than the anchor and well outside it, or
-    /// (policy 12) on a fresh, sharp fix at car speed sampled after the anchor fix, or after the
-    /// post when there was none: drove off from a red light or a quick stop. Far is checked
-    /// first. No floor (an alert from before this rule) fails closed for car speed.
+    /// A departure fix must be sampled after this: the anchor's own sample, or the post when the
+    /// alert had none (crossing the lot before the alert is not leaving). 0 after a reboot.
+    fun departureFloor(visit: Visit): Long = visit.anchorObservation?.elapsedRealtimeNanos ?: visit.postedElapsedNanos
+
+    /// The visit ends on a sharp fix sampled after [departureFloor] that is well outside it, or
+    /// (policy 12) at car speed: drove off from a red light or a quick stop. Far is checked
+    /// first. With no floor, car speed fails closed.
     fun departure(visit: Visit, fix: FixObservation, nowNanos: Long): Departure? {
         if (visit.departed) return null
         if (!fix.hasAccuracy || !fix.accuracyM.isFinite() || fix.accuracyM <= 0f ||
             !fix.lat.isFinite() || !fix.lng.isFinite()) return null
-        val age = nowNanos - fix.elapsedRealtimeNanos
-        if (fix.accuracyM <= DEPARTURE_MAX_ACCURACY_M && age in 0..DEPARTURE_MAX_FIX_AGE_NANOS &&
-            fix.elapsedRealtimeNanos > (visit.anchorObservation?.elapsedRealtimeNanos ?: 0L) &&
+        val floor = departureFloor(visit)
+        if (nowNanos - fix.elapsedRealtimeNanos !in 0..DEPARTURE_MAX_FIX_AGE_NANOS ||
+            fix.elapsedRealtimeNanos <= floor) return null
+        if (fix.accuracyM <= DEPARTURE_MAX_ACCURACY_M &&
             distanceM(visit.lat, visit.lng, fix.lat, fix.lng) > RADIUS_M + fix.accuracyM) return Departure.FAR
-        val floor = visit.anchorObservation?.elapsedRealtimeNanos ?: visit.postedElapsedNanos
         val speed = fix.speedMps
-        if (floor > 0L && fix.elapsedRealtimeNanos > floor && !ArrivalPolicy.isInvalidFix(fix) &&
-            age in 0..ArrivalPolicy.MAX_FIX_AGE_NANOS && fix.accuracyM <= CAR_SPEED_DEPARTURE_MAX_ACCURACY_M &&
+        if (floor > 0L && !ArrivalPolicy.isInvalidFix(fix) && fix.accuracyM <= CAR_SPEED_DEPARTURE_MAX_ACCURACY_M &&
             speed != null && speed >= ArrivalPolicy.CAR_SPEED_MPS) return Departure.CAR_SPEED
         return null
     }
@@ -518,7 +521,9 @@ object VisitLock {
             else (System.currentTimeMillis() - visit.createdAtMillis) / 1000L
         WalkinLog.w("visit ended ${kind.name.lowercase(java.util.Locale.ROOT)} after_s=$afterS " +
             "speed=${observation.speedMps} acc=${observation.accuracyM}")
-        if (visit.confirmed) CooldownStore(context).departed(visit.merchantIds, System.currentTimeMillis())
+        // When it was taken, never before the alert it ends.
+        if (visit.confirmed) CooldownStore(context).departed(visit.merchantIds, maxOf(visit.createdAtMillis,
+            System.currentTimeMillis() - (now - observation.elapsedRealtimeNanos) / 1_000_000L))
         NotificationHelper.cancelDwell(context)
         ArrivalObserver.leftAlert(context, observation)
         visit.attemptToken?.let { ArrivalObserver.healed(context, it, kind == Departure.CAR_SPEED, observation) }

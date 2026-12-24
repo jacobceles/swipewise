@@ -113,4 +113,20 @@ class MerchantCooldownTest {
         assertTrue(VisitLock.read(context)!!.departed)
         assertTrue(store.mayAlert("a", now))
     }
+
+    /** The drive-by window runs from the alert to when the fix was taken, not to when it arrived. */
+    @Test fun `a drive-by reported late is still a drive-by`() {
+        SystemClock.sleep(200_000L)
+        val alerted = System.currentTimeMillis() - 200_000L
+        val nowNanos = SystemClock.elapsedRealtimeNanos()
+        val at = Location("fused").apply { latitude = 10.0; longitude = 20.0; accuracy = 5f }
+        VisitLock.write(context, VisitLock.anchored(10.0, 20.0, alerted, "fence", listOf(option("a")),
+            Location(at).apply { elapsedRealtimeNanos = nowNanos - 200_000_000_000L }.observation()))
+        store.markNotified(option("a"), alerted)
+        VisitLock.observeDeparture(context, Location(at).apply {
+            speed = 15f
+            elapsedRealtimeNanos = nowNanos - 60_000_000_000L // 140 s after the alert
+        })
+        assertNull(store.lastMerchantNotified("a"))
+    }
 }

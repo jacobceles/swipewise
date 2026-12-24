@@ -167,7 +167,9 @@ class VisitStateMachineTest {
         assertEquals(VisitLock.Departure.CAR_SPEED, VisitLock.departure(visit, fast.copy(speedMps = ArrivalPolicy.CAR_SPEED_MPS), now))
         assertNull(VisitLock.departure(visit, fast.copy(speedMps = 7.9f), now)) // below car speed
         assertNull(VisitLock.departure(visit, fast.copy(accuracyM = 26f), now)) // blurry
-        assertNull(VisitLock.departure(visit, fast, now + ArrivalPolicy.MAX_FIX_AGE_NANOS + 1)) // old
+        // 2026-12-23: sharp 8-10 m/s fixes arrived 18-51 s late. A late one still shows the phone left.
+        assertEquals(VisitLock.Departure.CAR_SPEED, VisitLock.departure(visit, fast, now + 51_000_000_000L))
+        assertNull(VisitLock.departure(visit, fast, now + VisitLock.DEPARTURE_MAX_FIX_AGE_NANOS + 1)) // too old
         assertNull(VisitLock.departure(visit, fast.copy(elapsedRealtimeNanos = s0), s0 + 1)) // not after the anchor
         assertNull(VisitLock.departure(visit.copy(departed = true), fast, now)) // already over
     }
@@ -181,6 +183,10 @@ class VisitStateMachineTest {
         val fast = obs(now, dLat = 0.001).copy(speedMps = 12f)
         assertEquals(VisitLock.Departure.CAR_SPEED, VisitLock.departure(approximate, fast, now))
         assertNull(VisitLock.departure(approximate, fast.copy(elapsedRealtimeNanos = now - 6_000_000_000L), now))
+        // Far away before the post is no departure from it either; with no floor (after a reboot) it is.
+        val far = obs(now - 6_000_000_000L, dLat = 0.01)
+        assertNull(VisitLock.departure(approximate, far, now))
+        assertEquals(VisitLock.Departure.FAR, VisitLock.departure(approximate.copy(postedElapsedNanos = 0L), far, now))
         // No floor at all (an alert posted before this rule existed): never a car-speed departure.
         assertNull(VisitLock.departure(approximate.copy(postedElapsedNanos = 0L), fast, now))
     }

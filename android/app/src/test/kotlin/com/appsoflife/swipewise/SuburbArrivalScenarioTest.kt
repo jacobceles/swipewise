@@ -289,6 +289,19 @@ class SuburbArrivalScenarioTest {
         assertTrue(VisitLock.read(context)!!.departed)
     }
 
+    /** 2026-12-23: a neighbour's fence entered later in the same batch hid the drive-off's order. */
+    @Test fun `a late drive-off fix counts even when another store area was entered after the anchor`() {
+        writeNextStore()
+        fire(enter(fix(speed = 0.5f))!!, fix(speed = 0f))
+        assertEquals(1, notifications.postedMetas.size)
+        SystemClock.sleep(3_000L)
+        val driveOff = fix(speed = 12f, northM = 120.0)
+        SystemClock.sleep(30_000L)
+        enter(fix(speed = 0.4f, northM = 240.0), next)
+        exit(driveOff, next)
+        assertTrue(VisitLock.read(context)!!.departed)
+    }
+
     private fun approximateAlert() {
         activity(DetectedActivity.IN_VEHICLE, agoMs = 20_000)
         fire(enter(fix(speed = 3.8f, northM = -50.0))!!, null)
