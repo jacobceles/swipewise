@@ -249,6 +249,17 @@ class SettleProbeTest {
         assertTrue(triggers.isEmpty())
     }
 
+    @Test fun `a partial search ends the chain too, unless a newer request is owed`() {
+        boundaryExit(fix(speed = 18f))
+        val served = PendingReregister.generation(context)
+        PendingReregister.request(context, FootReregister.COOLDOWN_MS, "driving")
+        PendingReregister.registeredPartly(context, served)
+        assertTrue(probeAlarms().isNotEmpty())
+        PendingReregister.registeredPartly(context, PendingReregister.generation(context))
+        assertTrue(probeAlarms().isEmpty())
+        assertTrue(PendingReregister.isPending(context))
+    }
+
     // Gemini holistic review: in city stop-and-go a probe search at each red light re-centres a
     // 150 m boundary that the car leaves at speed seconds later.
     @Test fun `a probe search buys no new probes for five minutes`() {

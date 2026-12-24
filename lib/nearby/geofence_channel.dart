@@ -98,7 +98,7 @@ class GeofenceChannel {
       'zones': zones,
       'boundary': boundary,
       'recovery_generation': recoveryGeneration,
-      // A partial search or stale fallback: native keeps the refresh backoff.
+      // A partial search, stale fallback or rough fix: native keeps the search owed.
       'needs_refresh': needsRefresh,
       // Native keeps any mute or pick sent by [updateOption] after this read.
       'option_revision': optionRevision,

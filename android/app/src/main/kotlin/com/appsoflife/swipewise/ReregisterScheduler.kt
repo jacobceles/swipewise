@@ -172,9 +172,18 @@ object PendingReregister {
         ReregisterFallbackReceiver.arm(context)
     }
 
-    /// [healthy] false (a partial search or stale fallback) keeps the coverage backoff.
-    fun complete(context: Context, expectedGeneration: Long, healthy: Boolean = true): Boolean {
-        if (healthy) resetBackoff(context)
+    /// Fences are in place, but from a partial search or a rough fix: [retryLater], in one step
+    /// with the registration, so a process death in between can't lose what is owed.
+    fun registeredPartly(context: Context, servedGeneration: Long) {
+        if (generation(context) == servedGeneration) {
+            prefs(context).edit().remove("force").commit()
+            SettleProbe.stop(context)
+        }
+        retryLater(context, "coverage", servedGeneration)
+    }
+
+    fun complete(context: Context, expectedGeneration: Long): Boolean {
+        resetBackoff(context)
         if (generation(context) != expectedGeneration) return false
         prefs(context).edit().putBoolean(KEY_PENDING, false).remove("due").remove("force").remove("reason").commit()
         ReregisterFallbackReceiver.cancel(context)

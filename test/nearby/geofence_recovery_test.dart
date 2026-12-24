@@ -517,7 +517,8 @@ void main() {
       expect(traces.join(), isNot(contains('synthetic-secret-value')));
       nativeResult!.complete(1);
       expect(await degraded.timeout(const Duration(seconds: 10)), isTrue);
-      expect(refreshRequests, 1);
+      expect(registrations.single['needs_refresh'], isTrue);
+      expect(refreshRequests, 0);
       expect(traces, contains(contains('source=stale_cache')));
       expect(traces, contains(contains('covered=0m')));
       expect(traces, contains(contains('needs_refresh=true')));
@@ -543,7 +544,7 @@ void main() {
       await registrationCalled.future.timeout(const Duration(seconds: 10));
       nativeResult!.complete(1);
       expect(await recovered.timeout(const Duration(seconds: 10)), isTrue);
-      expect(refreshRequests, 1);
+      expect(refreshRequests, 0);
       expect(traces, contains(contains('source=search')));
       expect(traces, contains(contains('needs_refresh=false')));
       expect((registrations.single['zones'] as List), hasLength(1));

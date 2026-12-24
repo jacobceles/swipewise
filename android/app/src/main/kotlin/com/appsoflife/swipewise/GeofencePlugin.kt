@@ -256,7 +256,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
         val hash = registrationSignature(zones, boundary, RESPONSIVENESS_MS)
         val merchantHash = registrationSignature(zones, null, RESPONSIVENESS_MS)
         val recoveryGeneration = (args["recovery_generation"] as? Number)?.toLong() ?: -1L
-        // A partial search or stale fallback keeps the coverage backoff running.
+        // After a partial search, a stale fallback or a rough fix the search stays owed.
         val healthy = args["needs_refresh"] != true
         val epoch = currentAccountEpoch(context)
         val force = PendingReregister.forceRecovery(context)
@@ -329,7 +329,8 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
 
         fun accepted() {
             store.writeHashes(hash, merchantHash)
-            PendingReregister.complete(context, recoveryGeneration, healthy)
+            if (healthy) PendingReregister.complete(context, recoveryGeneration)
+            else PendingReregister.registeredPartly(context, recoveryGeneration)
             ActivitySubscriber.start(context)
             result.success(merchantGeofences.size)
         }

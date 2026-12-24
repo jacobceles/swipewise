@@ -629,7 +629,8 @@ void main() {
         // Only a partial or failed search asks for a refresh: small honest
         // coverage in a dense area is not a reason to search again (no loop).
         final partial = kind == 'partial' || kind == 'partial-covered';
-        expect(refreshes, partial ? 1 : 0);
+        // Native owes it from the registration itself.
+        expect(refreshes, 0);
         expect(registrations.single['needs_refresh'], partial);
         if (kind == 'complete-empty') {
           expect(registrations.single['zones'], isEmpty);
@@ -813,7 +814,6 @@ void main() {
   // 2026-12-23: a fix 1 km rough moved every store area to the wrong place.
   group('a location rougher than 100 m', () {
     late List<Map<Object?, Object?>> registrations;
-    late int refreshes;
     late _AreaSearch search;
     late _MovingLocation location;
     late GeofenceManager manager;
@@ -827,14 +827,12 @@ void main() {
         'source': 'manual',
       });
       registrations = [];
-      refreshes = 0;
       const channel = MethodChannel('com.appsoflife/geofence');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'accountEpoch') return 7;
         if (call.method == 'recoveryGeneration') return 11;
-        if (call.method == 'requestRefresh') refreshes++;
         if (call.method == 'registeredBoundary') {
           return registrations.lastOrNull?['boundary'];
         }
@@ -874,7 +872,7 @@ void main() {
         'search', () async {
       await register(40, 10);
       expect(location.askedSharp, isTrue);
-      expect(refreshes, 0);
+      expect(registrations.single['needs_refresh'], isFalse);
       // 2000 m off but up to 600 m wrong: the 1609 m boundary may still hold.
       await register(40 + 2000 / 111195, 600);
       final [first, second] = registrations;
@@ -886,7 +884,6 @@ void main() {
       ];
       expect(stores(second), stores(first));
       expect(second['needs_refresh'], isTrue);
-      expect(refreshes, 1);
       expect(search.searchedLats, [40], reason: 'from cache: no Places call');
     });
 
@@ -899,18 +896,15 @@ void main() {
         closeTo(40.018, 0.0001),
       );
       expect(registrations.last['needs_refresh'], isTrue);
-      expect(refreshes, 1);
     });
 
     test('registers where there is no area yet, owing a search', () async {
       await register(40, 3000);
       expect(registrations.single['zones'], isNotEmpty);
       expect(registrations.single['needs_refresh'], isTrue);
-      expect(refreshes, 1);
       // A usable fix then settles it.
       await register(40, 100);
       expect(registrations.last['needs_refresh'], isFalse);
-      expect(refreshes, 1);
     });
   });
 

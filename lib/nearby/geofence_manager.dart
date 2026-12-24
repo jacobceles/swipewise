@@ -390,13 +390,6 @@ class GeofenceManager {
         needsRefresh: needsRefresh,
         optionRevision: optionRevision,
       );
-      if (needsRefresh) {
-        await GeofenceChannel.requestRefresh(
-          userId: userId,
-          accountEpoch: accountEpoch,
-          recoveryGeneration: recoveryGeneration,
-        );
-      }
       // One line that says where fences came from and how they sit, for
       // diagnosing walk-ins after the fact.
       await _trace(

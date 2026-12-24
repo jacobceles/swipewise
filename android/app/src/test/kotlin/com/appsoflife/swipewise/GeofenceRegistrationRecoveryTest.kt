@@ -564,6 +564,34 @@ class GeofenceRegistrationRecoveryTest {
         assertEquals(SystemClock.elapsedRealtime() + 5 * minute, PendingReregister.due(context))
     }
 
+    /** Parking somewhere GPS is rough: the settle must still run the search, not wait out 5 min. */
+    @Test fun `a first partial registration stays owed with its reason, and lost fences are not lost twice`() {
+        registerInitialSet()
+        for (reason in PendingReregister.BYPASS_REASONS) {
+            context.getSharedPreferences("swipewise_reregister", Context.MODE_PRIVATE).edit().clear().commit()
+            PendingReregister.request(context, 0L, reason, force = true)
+            partialRun(registers = true)
+            assertTrue(PendingReregister.isPending(context))
+            assertEquals(reason, PendingReregister.reason(context))
+            assertFalse("the fences were added again", PendingReregister.forceRecovery(context))
+            partialRun(registers = true)
+            assertEquals("coverage", PendingReregister.reason(context))
+        }
+    }
+
+    @Test fun `a partial registration does not answer a newer recovery`() {
+        registerInitialSet()
+        val served = PendingReregister.request(context, 0L, "boundary")
+        PendingReregister.request(context, 1_000L, "os_recovery", force = true)
+        val result = register(needsRefresh = true, generation = served)
+        ShadowLooper.idleMainLooper()
+        client.completeAdds()
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, result.value)
+        assertTrue(PendingReregister.forceRecovery(context))
+        assertEquals("os_recovery", PendingReregister.reason(context))
+    }
+
     @Test fun `coverage refresh keeps an earlier due from a newer boundary request`() {
         registerInitialSet()
         partialRun(registers = true)
@@ -765,7 +793,7 @@ class GeofenceRegistrationRecoveryTest {
         assertNull(result.errorCode)
     }
 
-    /// One Dart run: reads the generation, optionally registers, then asks for a refresh.
+    /// One Dart run: reads the generation, then registers or, with nothing found, asks for a refresh.
     private fun partialRun(registers: Boolean) {
         val generation = PendingReregister.generation(context)
         if (registers) {
@@ -774,8 +802,7 @@ class GeofenceRegistrationRecoveryTest {
             client.completeAdds()
             ShadowLooper.idleMainLooper()
             assertEquals(1, result.value)
-        }
-        requestRefresh(generation)
+        } else requestRefresh(generation)
     }
 
     /// The fallback alarm fires at the due time and enqueues the worker.
