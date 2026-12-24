@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../models/insights.dart';
 import '../models/reward_category.dart';
+import '../util/issuer_match.dart';
 import 'database_helper.dart';
 import 'reward_category_mapper.dart';
 import 'reward_engine.dart';
@@ -107,8 +108,8 @@ class RotatingSchedule {
 
 /// The catalog stores issuers as squashed slugs (`Bankofamerica`, `Usbank`,
 /// `Sofi`) because the bank-linked flow matches them by stripping every
-/// non-alphanumeric character — `_normalized('Bank of America')` and
-/// `_normalized('Bankofamerica')` land on the same string, which is what
+/// non-alphanumeric character — `issuerKey('Bank of America')` and
+/// `issuerKey('Bankofamerica')` land on the same string, which is what
 /// makes that fuzzy join work.
 ///
 /// Those slugs are join keys, not labels, so the free wallet flow — which
@@ -717,7 +718,10 @@ class CatalogRepository {
 
     final quarter = quarterOf(when);
     return RotatingSchedule(
-      issuerName: issuerDisplayName(rows.first['issuer'] as String),
+      issuerName: activationIssuer(
+        issuerDisplayName(rows.first['issuer'] as String),
+        rows.first['card_product_id'] as String,
+      ),
       requiresActivation: rules.any((r) => r.requiresActivation),
       rate: rules.first.rate,
       currency: labels[rules.first.pointSystemId]!,

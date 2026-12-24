@@ -10,6 +10,7 @@ import '../models/card.dart';
 import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
 import '../theme/app_theme.dart';
+import '../util/issuer_match.dart';
 
 /// Opens the Card Product Picker bottom sheet. This is the single entry
 /// point for both the "Identify this card" flow (triggered from the
@@ -61,25 +62,15 @@ class _CardProductPickerState extends ConsumerState<_CardProductPicker> {
   /// Catalog products, issuer-filtered to the card's bank when we can match
   /// it loosely, else the whole catalog (search narrows it).
   Future<List<CardProduct>> _loadProducts() async {
-    final all = await ref
-        .read(dataRepositoryProvider)
-        .catalog
-        .productsForIssuer(null);
-    // Match on an alphanumeric-only key so the synced provider ("US Bank" /
-    // "U.S. Bank") reaches the catalog's slug-derived issuer ("Usbank");
-    // a plain lowercase `contains` is defeated by the space/dots.
-    final providerKey = _issuerKey(widget.card.provider ?? '');
-    if (providerKey.isEmpty) return all;
-    final sameIssuer = all.where((p) {
-      final issuerKey = _issuerKey(p.issuer);
-      return issuerKey.isNotEmpty &&
-          (issuerKey.contains(providerKey) || providerKey.contains(issuerKey));
-    }).toList();
+    final catalog = ref.read(dataRepositoryProvider).catalog;
+    final all = (await catalog.productsForIssuer(
+      null,
+    )).where((p) => !isDuplicateListing(p)).toList();
+    final sameIssuer = all
+        .where((p) => bankSellsProduct(widget.card.provider ?? '', p))
+        .toList();
     return sameIssuer.isEmpty ? all : sameIssuer;
   }
-
-  static String _issuerKey(String s) =>
-      s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 
   @override
   void dispose() {

@@ -10,6 +10,7 @@ import '../theme/app_theme.dart';
 import '../widgets/connect_bank_app_bar.dart';
 import '../widgets/country_filter.dart';
 import 'manual_card_flow_screen.dart';
+import '../util/issuer_match.dart';
 import '../util/logger.dart';
 import '../widgets/error_state.dart';
 
@@ -24,10 +25,8 @@ final catalogProductNamesByIssuerProvider =
         final all = await repo.catalog.productsForIssuer(null);
         final byIssuer = <String, List<String>>{};
         for (final p in all) {
-          final key = p.issuer.toLowerCase().replaceAll(
-            RegExp(r'[^a-z0-9]'),
-            '',
-          );
+          if (isDuplicateListing(p)) continue;
+          final key = issuerKey(p.issuer);
           (byIssuer[key] ??= <String>[]).add(p.displayName.toLowerCase());
         }
         return byIssuer;
@@ -150,7 +149,7 @@ class _AddCardsScreenState extends ConsumerState<AddCardsScreen> {
           i.id.toLowerCase().contains(q)) {
         return true;
       }
-      final key = i.id.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+      final key = issuerKey(i.id);
       final names = productsByIssuer[key] ?? const [];
       return names.any((name) => name.contains(q));
     }).toList();

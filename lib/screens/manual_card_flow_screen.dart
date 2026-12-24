@@ -14,6 +14,7 @@ import '../providers/data_providers.dart';
 import '../theme/app_theme.dart';
 import '../widgets/connect_bank_app_bar.dart';
 import '../widgets/country_filter.dart';
+import '../util/issuer_match.dart';
 import '../util/logger.dart';
 import '../widgets/error_state.dart';
 
@@ -99,11 +100,9 @@ class _ManualCardFlowScreenState extends ConsumerState<ManualCardFlowScreen> {
     // Every country; [_SelectCards] applies the country filter, so switching
     // it on an issuer that sells in both countries (Amex) needs no reload.
     final all = await repo.catalog.productsForIssuer(null);
-    final bank = _normalized(widget.issuerQuery);
-    final matches = all.where((product) {
-      final issuer = _normalized(product.issuer);
-      return issuer == bank || issuer.contains(bank) || bank.contains(issuer);
-    }).toList();
+    final matches = all
+        .where((product) => bankSellsProduct(widget.issuerQuery, product))
+        .toList();
     matches.sort((a, b) => a.displayName.compareTo(b.displayName));
 
     final userId = ref.read(authProvider).userId;
@@ -114,9 +113,6 @@ class _ManualCardFlowScreenState extends ConsumerState<ManualCardFlowScreen> {
           )).map((l) => l.cardProductId).toSet();
     return (products: matches, owned: owned);
   }
-
-  String _normalized(String value) =>
-      value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 
   void _showDetails(List<CardProduct> products) {
     if (_selected.isEmpty) return;

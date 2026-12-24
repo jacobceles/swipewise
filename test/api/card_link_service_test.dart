@@ -49,6 +49,16 @@ void main() {
           'Usbank',
           'US Bank Altitude Go Visa Signature Card',
         ),
+        product(
+          'capitalone.discover-it-cash-back',
+          'Capitalone',
+          'Discover it Cash Back',
+        ),
+        product(
+          'discover.cash-back',
+          'Capitalone',
+          'Discover it Cash Back Credit Card',
+        ),
       ],
       rewardRules: const [],
       exclusions: const [],
@@ -96,6 +106,23 @@ void main() {
     expect(links.single.cardProductId, 'chase.freedom-flex');
     expect(await linkSource('c1'), 'heuristic');
   });
+
+  test(
+    'a Discover card links to its own product, whichever bank it syncs from',
+    () async {
+      await seedCard('c1', 'Discover it Cash Back', provider: 'Discover');
+      await seedCard('c2', 'Discover it Cash Back', provider: 'Capital One');
+      await seedCard('c3', 'Discover it Card', provider: 'Discover');
+      await CardLinkService().seedLinks('u1');
+
+      final links = await catalog.linkedCards('u1');
+      expect(links.map((l) => l.cardProductId), [
+        'discover.cash-back',
+        'discover.cash-back',
+        'discover.cash-back',
+      ]);
+    },
+  );
 
   test('explicit product_identification beats heuristic', () async {
     await seedCard('c1', 'Chase Freedom Flex', provider: 'Chase');

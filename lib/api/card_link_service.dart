@@ -1,5 +1,6 @@
 import 'package:sqflite/sqflite.dart';
 
+import '../util/issuer_match.dart';
 import '../util/logger.dart';
 import 'catalog_repository.dart';
 import 'database_helper.dart';
@@ -58,7 +59,8 @@ class CardLinkService {
     final byId = {for (final p in products) p.id: p};
     final tokenized = [
       for (final p in products)
-        (product: p, tokens: _normalizeTokens(p.displayName)),
+        if (!isDuplicateListing(p))
+          (product: p, tokens: _normalizeTokens(p.displayName)),
     ];
 
     var explicit = 0, heuristic = 0, unmatched = 0;
@@ -238,26 +240,15 @@ class CardLinkService {
     // Bank-restricted pass first (issuer ↔ provider loose match, 0.30), then
     // the full catalog at the strict 0.50 floor to avoid cross-issuer
     // false positives.
-    final providerKey = userProvider == null ? '' : _issuerKey(userProvider);
-    if (providerKey.isNotEmpty) {
-      final sameIssuer = tokenized.where((s) {
-        final issuerKey = _issuerKey(s.product.issuer);
-        return issuerKey.isNotEmpty &&
-            (issuerKey.contains(providerKey) ||
-                providerKey.contains(issuerKey));
-      });
+    if (userProvider != null) {
+      final sameIssuer = tokenized.where(
+        (s) => bankSellsProduct(userProvider, s.product),
+      );
       final within = pickWithin(sameIssuer, 0.3);
       if (within != null) return within;
     }
     return pickWithin(tokenized, 0.5);
   }
-
-  /// Collapses an issuer/provider label to an alphanumeric key so spacing and
-  /// punctuation can't block a match: the synced provider "US Bank" (or
-  /// "U.S. Bank") must reach the catalog's slug-derived issuer "Usbank".
-  /// Single-token issuers (Chase/Citi/Discover) are unaffected.
-  static String _issuerKey(String s) =>
-      s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 }
 
 class CardLinkSeedResult {
