@@ -149,7 +149,9 @@ are no longer written and there is no log-folder picker; old captures are left u
 [`location_service.dart`](../lib/nearby/location_service.dart) obtains an area-level
 Geolocator fix (medium accuracy, ten-second timeout). Its registration-only timeout
 fallback permits last-known positions up to 60 seconds old, otherwise retries with
-high accuracy for thirty seconds. This is **not** the arrival verifier's freshness policy.
+high accuracy for thirty seconds. A registration also retries, once, a fix rougher than 100 m
+(or without an accuracy) and keeps the sharper of the two; the Stores list takes the first.
+This is **not** the arrival verifier's freshness policy.
 
 While the Stores list waits for that fix it shows the saved stores around the last-known
 position (`savedStoresProvider`, at most five minutes old) in place of the loading circle. That
@@ -210,7 +212,14 @@ searches if needed, ranks merchants and calls native `registerSet`.
   rounded to 4 decimals (~11 m); coverage is measured from that same centre and against the
   merchant cap. The minimum is for practical geofencing, **not a claim of 150 m search
   completeness**. Small coverage is not a reason to search again: leaving it is the boundary
-  EXIT. Only a partial or failed search leaves recovery owed.
+  EXIT. Only a partial or failed search, or one around a rough fix, leaves recovery owed.
+- **A rough fix** (over 100 m after its retry) does not move the fences unless it shows the phone
+  left the stored boundary (distance minus accuracy past its radius). Otherwise the same area is
+  registered again from its stored centre, normally from the cache: same fences, today's cards
+  and mutes, and no gap after a reboot. With no stored boundary, or clearly elsewhere, it
+  registers around the rough fix so the phone is never without fences. A search stays owed
+  either way (from 1.0.54: on 2026-12-23 a 300 m fix moved the search and dropped a store's
+  fence for five minutes).
 - App/settings/sync changes, boundary exits, boot and periodic validation can register fences.
   Merchant fences use `INITIAL_TRIGGER_ENTER` so arrival verification starts when already
   inside a newly added fence; the boundary uses `INITIAL_TRIGGER_EXIT` so a user who left the
@@ -245,6 +254,10 @@ earlier deadline from a newer request is kept. Leaving a vehicle (an `IN_VEHICLE
 own counts) re-registers without the foot cooldown, but at most once a minute. A first failed
 driving, post-drive or OS-recovery run keeps that reason, so the next settle retries it
 without the foot cooldown; a later failure waits for the backoff.
+
+A boundary EXIT on foot whose own fix is over 100 m can't show the phone left. It asks for a
+search in 60 s through the fallback alarm, without starting the foot cooldown or resetting the
+backoff; a search already owed keeps its deadline.
 
 A boundary EXIT is a drive when activity recognition says so, or (from 1.0.48) when its fix
 is fresh (≤ 15 s), sharp (≤ 25 m) and at car speed (≥ 8 m/s): on 2026-12-21 AR had been
@@ -298,7 +311,9 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    the wait plus one budget. Acquisitions with the same maximum age share one in-flight SDK
    request; cancelling one consumer cannot cancel another, and the shared fix never counts as
    two timed samples. A consumer joining within the request's first eight seconds keeps its
-   own full eight-second deadline.
+   own full eight-second deadline. When a check's alarm fires, every other check that is due
+   joins it (`CheckBatch`), so stores entered together share one look instead of queueing eight
+   seconds each. A next-door confirmation is armed once, after the last of them has decided.
 4. [`ArrivalPolicy.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/ArrivalPolicy.kt),
    sparse (not dense) stores, policy 12 "suburb fast" (owner, 2026-12-21):
    the alert must be on the phone before the person pays. A fix in reach at most 2 m/s is the
@@ -313,13 +328,15 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    recheck included, needs at most 2 m/s; **Visit identity** pairs it with the sample that
    named the store. A park-and-walk into the store next door was rejected on 2026-12-21 by the
    old post-drive and displacement rules. Motion at a sparse store is not evidence of absence:
-   a rejection for it ends the attempt without spending its store (dense still spends).
+   a rejection for it ends the attempt and changes nothing else.
    A fresh walking transition matters only in dense areas: it defers the first check, and the
    recheck rejects only a walk that began at or after the first check's fix; a stable pair of
    samples after an older walk still posts.
 5. Missing, timed-out, stale or repeatedly coarse fixes can produce **uncertain fence advice**
    when not known to be driving, or when slow support was sampled after the last movement. This deliberately restores the old fallback rather than
-   silently dropping the arrival. The advice uses current registered options and says
+   silently dropping the arrival. Support of at most 50 m names the advice the way a precise fix
+   would (item 6), on the fence that owns the nearest store; rougher support lists its fence's
+   stores. The advice uses current registered options and says
    "You may be near…" / "Nearby card advice"; it does not use stale coordinates or establish
    a confirmed merchant identity. Permission failure, invalid/future fixes, missing geometry,
    invalidated attempts and empty precise resolution still fail closed. Sharp, independently
@@ -332,7 +349,9 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    other paths still need 50 m.
 6. Precise resolution considers all registered eligible merchants, preserving muted candidates so a
    muted shop cannot be replaced by an unmuted neighbour. The nearest non-plaza footprint
-   must be within 60 m plus accuracy. Options within the fix's accuracy (clamped to 12–25 m)
+   must be within 60 m, and no option past 60 m is listed; the fix's accuracy adds no reach
+   (owner, 2026-12-24: of five alerts for stores past 60 m, none was known right). Only support
+   rougher than 50 m, too rough to measure 60 m, still adds it. Options within the fix's accuracy (clamped to 12–25 m)
    of the nearest are ambiguous,
    capped at eight (the notification names a few and counts the rest; the sheet lists them all,
    then "Not listed? See all nearby stores", which opens Advisor's Stores list). Independent businesses keep their identities even when card advice
@@ -344,7 +363,7 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
 
 Age is measured from the fix's own timestamp to the decision. Every precise path also needs
 accuracy ≤ 50 m, a position within fence radius + accuracy + 50 m (next-door: at least
-250 m + accuracy), and a store resolved within 60 m + accuracy (legacy options without
+250 m + accuracy), and a store resolved within 60 m (legacy options without
 coordinates excepted).
 
 | Check | Fix accepted for a **precise** alert | Older fix |
@@ -388,63 +407,57 @@ inferred visit state is retained, not a production chronological visit log.
 
 ### Visit identity and suppression
 
-One verified stay should produce one alert. Only a verified same-store observation extends
-its identity; uncertain suppressions cannot slide/reassign it. Time alone does not turn a
-continuing known stay into a new arrival. A fresh fix well outside 250 m plus accuracy
-(at most 100 m accuracy, 120 s old and newer than the anchor sample) confirms departure; raw
-fence EXIT may just be drift. From 1.0.47 a fix at car speed (at least 8 m/s, at most 25 m
-accuracy and 15 s old) sampled after the anchor sample, or after the post when the alert had
-none, also ends the visit and withdraws its alert: the red light or quick stop it was is over,
-and the next store on the road is a new visit. Every fix the app receives is checked: fence
-ENTER and EXIT locations, and every check's fix, used or not.
+One stay should produce one alert, and a stop at another store its own. After an alert, every
+check asks one question of its own measured position (policy 14): is the phone still **at** the
+stores that alert named, **near** them, or **away**? Only a reading changes the answer. A check
+that got no usable fix leaves the visit exactly as it was: on 2026-12-23 a store named once and
+never confirmed held a whole plaza for two hours.
 
-A store that is neither an anchor store nor the same brand (independent businesses count
-even with identical card advice) needs two independently timed samples, not two
-overlapping callbacks returning one cached fix: 10–150 s apart, both at most 25 m accuracy.
-Dense: within 20 m of each other and no motion since the first. Elsewhere (from 1.0.48) the
-second must be at most 1 m/s (a walk past is 1.2–1.6 m/s; a walk-in still walking gets its
-recheck 10 s later, paired again with the first); distance and earlier motion do not matter,
-since the first is often from the parking lot. Accepted cost: dawdling past a strip
-neighbour can pass.
-An unstable second sample clears the candidate without spending it. A fresh, accurate next-door sample that resolves to no
-registered store is a definite rejection (the candidate is consumed), not a missing fix.
-Only such "not at this candidate" decisions spend a candidate; expiry, metadata rewrites,
-missing/timed-out fixes, permission loss and motion away from dense areas end the
-confirmation without spending it (motion also frees the candidate for a new first sample).
-Spent candidates hold the visit for at most its own window plus linger (2 h 20 min after
-the last verified anchor observation), never until reboot.
-Candidate checks do not move the original anchor or
-extend its stay. A stable return to the anchor (two stable samples, no motion since the
-earlier) unspends candidates spent before that earlier sample. An automatic confirmation cannot create an endless chain of further
-confirmations. An unidentified legacy visit has a fixed five-minute correction window:
-a timely sharp observation can adopt identities without another alert; a morning guess
-cannot retain a sliding two-hour lock over lunch. Migration clears old frequency-based
-resident bans while preserving explicit mutes and remembered picks. Frequent legitimate
-visits are **not** evidence of residency.
+[`VisitLock.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/VisitLock.kt) owns the
+one persisted visit: the anchor (where the phone was measured, never a fence centre), its
+accuracy, the named stores with their own positions, when it was last seen and posted, and up to
+three recent readings of other stores. `VisitLock.decide` is the whole rule.
 
-[`VisitLock.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/VisitLock.kt) is the
-one owner of this state: one persisted visit record, a state derived from it and the clock,
-and named transitions.
+- **At**: the fix names one of the alert's stores, or the same brand.
+- **Away**: the fix is past every named store's footprint + 60 m + its accuracy, **and** past the
+  anchor by 25 m + 1.5 times both accuracies. The first keeps the far end of a big store from
+  counting; the second keeps indoor drift from it. 250 m from the anchor is always away.
+- **Near**: anything else.
 
-```
-None ──alert posted──▶ Visiting(anchor stores, 250 m, window 20 min / linger +2 h until raw EXIT)
-Provisional (legacy, no stores; 5 min) ──sharp look──▶ Visiting (new anchor id)
-Visiting ──new independent store sampled──▶ NextDoorPending(candidate)
-NextDoorPending ──independent 2nd sample──▶ alert posts ──▶ Visiting (new anchor)
-NextDoorPending ──rejected──▶ Visiting (candidate spent) ──reliable EXIT + newer re-entry──▶ unspent
-NextDoorPending ──anchor seen again──▶ Visiting (window slides)
-Visiting(spentOnly) : own lock lapsed, spent candidates hold it to window + linger
-any ──fresh fix > 250 m + accuracy, or at car speed after the anchor──▶ None (departed);  any ──expiry──▶ None
-boot / account change: candidate, spent and anchor-sample state are dropped on read
-```
+| The fix is | Verified | Verified, dense | Uncertain, ≤ 50 m | Uncertain, 50–75 m |
+|---|---|---|---|---|
+| no visit, departed, or its store unseen for 2 h 20 min | alert | alert | alert | alert |
+| not newer than the anchor | hold | hold | hold | hold |
+| 250 m from the anchor | alert | alert | alert | alert |
+| at | hold, seen again | hold, seen again | hold | hold |
+| away, at most 1 m/s, 5 min after the alert | alert | pair | alert | hold |
+| anything else | pair | pair | hold | hold |
 
-Each check asks `VisitLock.decide` for a typed decision: a new visit (may post), one more
-candidate look, or held under a named rule (stale confirmation, spent candidate, sample
-not newer than the anchor, another candidate pending, unstable candidate, uncertain advice
-near an anchor, same visit). Rules that decide "not at this candidate" spend it. A
-confirmation attempt references its candidate by visit id + candidate sample; any change
-of anchor or candidate makes it stale. Visits saved before ids existed read back with an
-id derived from their creation time and stores, and so do old in-flight attempts.
+*Seen again* restarts the 2 h 20 min and clears the other readings; the anchor moves only to a fix
+at least as sharp. The 5 min (owner, 2026-12-24) absorb the burst while parking and walking in. A
+verified fix that contradicts an *uncertain* alert does not wait, and may count as away without
+the second condition when it is at least as sharp: a guess must be easy to correct.
+
+*Pair* means a second reading 10–150 s after one that named the new fix's nearest store, both at
+most 25 m accurate. Dense: within 20 m of each other and no motion since the first. Elsewhere the
+second must be at most 1 m/s (a walk past is 1.2–1.6 m/s); distance and earlier motion do not
+matter, since the first is often from the parking lot. A first reading arms one confirmation on
+the new store's fence; a confirmation that does not pair looks once more, and never arms another.
+Accepted cost: dawdling past a neighbour can pass, and a stop within about 70 m of the last alert
+needs both readings, so a short one may stay silent.
+
+**Departure.** Every fix the app receives is checked: fence ENTER and EXIT locations, the boundary
+EXIT, and every check's fix, used or not. A fix up to 120 s old, sampled after the anchor (and for
+an uncertain alert after its post), ends the visit and withdraws its alert when it is outside
+250 m plus its accuracy (at most 100 m) or at car speed (at least 8 m/s, at most 25 m accuracy).
+When it was sampled decides what it shows, not when Android delivered it: on 2026-12-23 sharp
+car-speed fixes came 18–51 s late. A raw fence EXIT is not a departure; it is often drift.
+
+Sample times and readings are dropped after a reboot, and the visit itself at an account change.
+A visit saved by 1.0.53 or older reads back with its stores, their positions from the live fences
+and its fix when it had one, so an update in the middle of a stay does not alert twice. Migration
+clears old frequency-based resident bans while preserving explicit mutes and remembered picks.
+Frequent legitimate visits are **not** evidence of residency.
 
 ## Recommendation
 
@@ -456,11 +469,11 @@ Geography/place type does not guarantee how the merchant ultimately codes a tran
 ## Notifications
 
 There is a six-hour per-merchant cooldown; boundary exits do **not** clear all cooldowns.
-From 1.0.48 (`CooldownStore`) a store may alert again 30 min after its alert once the visit
-that named it ended (see **Visit identity**) or another store alerted since: a revisit 2 h
-later stayed silent on 2026-12-21. A visit ended within 3 min of its alert was a drive-by and
-clears its stores' cooldowns at once. Accepted cost: two stores in one building that keep
-trading alerts can each alert every 30 min.
+A store may alert again 30 min after its alert (`CooldownStore`) once the phone was measured
+leaving it: by a departure, or by a new alert's fix past the anchor's own margin (see **Visit
+identity**). A revisit 2 h later stayed silent on 2026-12-21. Another store alerting is not
+enough, so two stores in one building don't trade alerts. A departure within 3 min of the alert
+was a drive-by and clears its stores' cooldowns at once.
 The retired per-category cooldown table is unwritten. Visit identity handles overlapping
 fences and continuing stays.
 
