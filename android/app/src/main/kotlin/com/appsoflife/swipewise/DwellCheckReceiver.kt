@@ -37,6 +37,29 @@ object DefaultNotificationPoster : NotificationPoster {
         NotificationHelper(context).postDwell(meta, sampleElapsedMillis, attemptToken)
 }
 
+/// The checks one alarm runs together (2026-12-23: seven due at once ran one after another,
+/// 8 s each, because a process handles one alarm broadcast at a time). Finishes the broadcast
+/// once, after every check left; the extra hold is the starting loop's, since a check can
+/// complete inside it. Main looper only.
+internal class CheckBatch(checks: Int, private val finish: () -> Unit) {
+    private var open = checks + 1
+    private var newest = Long.MIN_VALUE
+    private var arm: (() -> Unit)? = null
+
+    /// A check wants a second look. One per batch, armed at the end: a store area still being
+    /// checked in this batch would swallow it.
+    fun lookAgain(sampleNanos: Long, arm: () -> Unit) {
+        if (sampleNanos <= newest) return
+        newest = sampleNanos
+        this.arm = arm
+    }
+
+    fun leave() {
+        if (--open > 0) return
+        try { arm?.invoke() } finally { finish() }
+    }
+}
+
 /// Fires when a dwell timer armed on fence ENTER survives its full delay
 /// (no EXIT cancelled it). Fresh fixes refine the advice; unavailable/stale
 /// fixes use uncertain fence advice unless driving. The live attempt, account
@@ -70,7 +93,22 @@ class DwellCheckReceiver : BroadcastReceiver() {
             return
         }
 
-        val fetchingAttempt = DwellAlarms.updatePhase(context, geofenceId, token, attempt.phase.fetching) ?: return
+        val own = begin(context, attempt, nowNanos) ?: return
+        val others = DwellAlarms.due(context, nowNanos + EARLY_DELIVERY_TOLERANCE_NANOS)
+            .mapNotNull { begin(context, it, nowNanos) }
+        val pending = goAsync()
+        val batch = CheckBatch(1 + others.size) { pending?.finish() }
+        (listOf(own) + others).forEach { check(context, it, nowNanos, batch) }
+        batch.leave()
+    }
+
+    /// A check taken off its alarm: the attempt as it waited, as it now fetches, and its fence.
+    private class Started(val waited: DwellAttempt, val fetching: DwellAttempt, val meta: MerchantMeta)
+
+    private fun begin(context: Context, attempt: DwellAttempt, nowNanos: Long): Started? {
+        val geofenceId = attempt.geofenceId
+        val token = attempt.token
+        val fetchingAttempt = DwellAlarms.updatePhase(context, geofenceId, token, attempt.phase.fetching) ?: return null
         ArrivalObserver.alarm(context, attempt, nowNanos)
 
         val meta = GeofenceMetadataStore(context).read(geofenceId)
@@ -78,17 +116,24 @@ class DwellCheckReceiver : BroadcastReceiver() {
             WalkinLog.w("dwell $geofenceId: no_meta (fence set replaced mid-dwell)")
             DwellAlarms.cancel(context, geofenceId, token)
             ArrivalObserver.decided(context, attempt, DwellOutcome.NO_META)
-            return
+            return null
         }
         if (meta.lat == null || meta.lng == null || meta.radiusM == null ||
             ArrivalPolicy.isInvalidFence(FenceGeometry(meta.lat, meta.lng, meta.radiusM))) {
             WalkinLog.w("dwell $geofenceId: missing or invalid geometry -> fail closed")
             done(context, attempt, meta, DwellOutcome.NO_META)
             DwellAlarms.cancel(context, geofenceId, token)
-            return
+            return null
         }
+        return Started(attempt, fetchingAttempt, meta)
+    }
 
-        val pending = goAsync()
+    private fun check(context: Context, started: Started, nowNanos: Long, batch: CheckBatch) {
+        val attempt = started.waited
+        val fetchingAttempt = started.fetching
+        val meta = started.meta
+        val geofenceId = attempt.geofenceId
+        val token = attempt.token
         val cts = CancellationTokenSource()
         var finished = false
 
@@ -106,7 +151,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             } finally {
                 activeAcquisitions.remove(geofenceId to token)
                 cts.cancel()
-                pending?.finish()
+                batch.leave()
             }
         }
 
@@ -118,7 +163,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         // dense, next-door, quarantined and motion checks need 15 s (see [minimumSampleNanos]).
         val sparse = !meta.dense && fetchingAttempt.quarantineNanos == 0L
         // Policy 12: an activity reading alone no longer demands a fresh fix at an ordinary store.
-        val maxAgeMs = if (sparse && !fetchingAttempt.isNextDoor && (intentIndex == 0 ||
+        val maxAgeMs = if (sparse && !fetchingAttempt.isNextDoor && (!attempt.isRecheck ||
                 !fetchingAttempt.motionRecheck && RecentMotionStore.boundary(context, fetchingAttempt) == 0L))
             ArrivalPolicy.MAX_IN_FENCE_FIX_AGE_MS else ArrivalPolicy.MAX_FIX_AGE_MS
         fun minimumNanos(): Long = DwellAlarms.validateAttempt(context, geofenceId, token)
@@ -143,7 +188,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                     verdictWithoutFix(context, meta, current, DwellOutcome.NO_FIX_SECURITY,
                         ArrivalObserver.atCheck(context, result.fix, SystemClock.elapsedRealtimeNanos()))
                 } else if (result.fix != null && result.accepted) {
-                    verdictWithFix(context, meta, result.fix, current)
+                    verdictWithFix(context, meta, result.fix, current, batch)
                 } else {
                     // A rejected next-door fix is sharp even when a newer, blurrier sample became the
                     // newest; both are seen, the older first.
@@ -236,6 +281,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         meta: MerchantMeta,
         fix: Location,
         attempt: DwellAttempt,
+        batch: CheckBatch,
     ) {
         val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
         val currentObs = FixObservation(
@@ -351,7 +397,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                     return
                 }
                 maybePost(context, found, measured, fix.latitude, fix.longitude, resolved.byFix, attempt, fix.elapsedRealtimeNanos,
-                    currentObs, detail.copy(truncated = resolved.truncated))
+                    currentObs, detail.copy(truncated = resolved.truncated), batch)
             }
         }
     }
@@ -649,6 +695,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         sampleNanos: Long,
         observation: FixObservation? = null,
         detail: ArrivalObserver.Detail = ArrivalObserver.Detail(),
+        batch: CheckBatch? = null,
     ) {
         val currentAttempt = DwellAlarms.validateAttempt(context, attempt.geofenceId, attempt.token)
         if (currentAttempt == null) {
@@ -706,8 +753,9 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 decision.update?.let { VisitLock.write(context, it) }
                 if (decision.rule.spendsCandidate) DwellAlarms.reject(context, attempt.geofenceId, attempt.token)
                 else DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
-                if (decision.confirmNextDoor && !DwellAlarms.isArmed(context, meta.geofenceId)) {
-                    DwellAlarms.arm(context, meta.geofenceId, confirmationSeconds(meta), nextDoor = true, confirmation = true)
+                if (decision.confirmNextDoor) batch?.lookAgain(sampleNanos) {
+                    if (!DwellAlarms.isArmed(context, meta.geofenceId))
+                        DwellAlarms.arm(context, meta.geofenceId, confirmationSeconds(meta), nextDoor = true, confirmation = true)
                 }
                 done(context, attempt, meta, DwellOutcome.SAME_VISIT, fix,
                     counted.copy(sameVisitRule = ArrivalObserver.sameVisitRule(decision)))

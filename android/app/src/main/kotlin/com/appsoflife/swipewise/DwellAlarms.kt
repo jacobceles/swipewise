@@ -433,6 +433,13 @@ object DwellAlarms {
         prefsAttempts(context).edit().remove(geofenceId).commit()
     }
 
+    /// Live attempts waiting for an alarm due by [byNanos], earliest first. One taken early leaves
+    /// its alarm set: a delivery that no longer matches the attempt's phase does nothing.
+    fun due(context: Context, byNanos: Long): List<DwellAttempt> = prefsAttempts(context).all.keys
+        .mapNotNull { getAttempt(context, it) }
+        .filter { it.phase.isWaiting && it.scheduledDueElapsedNanos <= byNanos }
+        .sortedWith(compareBy({ it.scheduledDueElapsedNanos }, { it.geofenceId }))
+
     /// Ends the attempt with a decision that the user is not at its next-door
     /// candidate, spending that candidate. The only place a confirmation is consumed.
     fun reject(context: Context, geofenceId: String, token: Long) {
