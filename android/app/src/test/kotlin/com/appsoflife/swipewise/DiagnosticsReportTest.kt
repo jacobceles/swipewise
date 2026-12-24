@@ -321,7 +321,8 @@ class DiagnosticsReportTest {
             })
         // Every visit rule has a wire name; a first candidate is named apart from the same visit.
         assertEquals(HoldRule.entries.map { it.name } + listOf("RECHECK_CANDIDATE", "FIRST_CANDIDATE_ARMED"),
-            DiagnosticsReport.SameVisitRule.entries.map { it.name })
+            DiagnosticsReport.SameVisitRule.entries.map { it.name }.filterNot {
+                it in setOf("STALE_CONFIRMATION", "SPENT_CANDIDATE", "OTHER_CANDIDATE_PENDING") })
     }
 
     @Test fun `arrival policy 7 accuracy buckets serialize and stored over50 rows still read`() {

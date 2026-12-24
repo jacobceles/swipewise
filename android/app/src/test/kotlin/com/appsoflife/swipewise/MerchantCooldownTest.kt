@@ -57,12 +57,18 @@ class MerchantCooldownTest {
         assertTrue(store.mayAlert("a", t0 + 30 * min))
     }
 
-    @Test fun `another store alerting after it also ends the wait after 30 min`() {
+    // Two stores in one building must not trade alerts all through a sit-down.
+    @Test fun `another store alerting does not end the wait, being measured leaving does`() {
         store.markNotified(option("a"), t0)
         store.markNotified(option("b"), t0 + 10 * min)
-        assertFalse(store.mayAlert("a", t0 + 29 * min))
-        assertTrue(store.mayAlert("a", t0 + 30 * min))
+        assertFalse(store.mayAlert("a", t0 + 60 * min))
+        store.left(listOf("a", "never alerted"), t0 + 60 * min)
+        assertTrue(store.mayAlert("a", t0 + 60 * min))
         assertFalse("b's own wait is unchanged", store.mayAlert("b", t0 + 60 * min))
+        store.markNotified(option("a"), t0 + 60 * min)
+        store.left(listOf("a"), t0 + 70 * min)
+        assertFalse("still 30 min after its own alert", store.mayAlert("a", t0 + 89 * min))
+        assertTrue(store.mayAlert("a", t0 + 90 * min))
     }
 
     @Test fun `a departure within three minutes of the alert was a drive-by and clears it`() {
@@ -102,8 +108,7 @@ class MerchantCooldownTest {
             elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos() - 1_000_000_000L
             time = now
         }
-        VisitLock.write(context, VisitLock.anchored(10.0, 20.0, now - min, "fence", listOf(option("a")),
-            fix.observation()))
+        VisitLock.write(context, VisitLock.anchored(fix.observation(), now - min, "fence", listOf(option("a")), uncertain = false))
         store.markNotified(option("a"), now - min)
         SystemClock.sleep(5_000L)
         VisitLock.observeDeparture(context, Location(fix).apply {
@@ -120,8 +125,9 @@ class MerchantCooldownTest {
         val alerted = System.currentTimeMillis() - 200_000L
         val nowNanos = SystemClock.elapsedRealtimeNanos()
         val at = Location("fused").apply { latitude = 10.0; longitude = 20.0; accuracy = 5f }
-        VisitLock.write(context, VisitLock.anchored(10.0, 20.0, alerted, "fence", listOf(option("a")),
-            Location(at).apply { elapsedRealtimeNanos = nowNanos - 200_000_000_000L }.observation()))
+        VisitLock.write(context, VisitLock.anchored(
+            Location(at).apply { elapsedRealtimeNanos = nowNanos - 200_000_000_000L }.observation(),
+            alerted, "fence", listOf(option("a")), uncertain = false))
         store.markNotified(option("a"), alerted)
         VisitLock.observeDeparture(context, Location(at).apply {
             speed = 15f

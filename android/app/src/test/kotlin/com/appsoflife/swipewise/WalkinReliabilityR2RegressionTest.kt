@@ -196,8 +196,7 @@ class WalkinReliabilityR2RegressionTest {
             MerchantOption("r2_neighbour", "Synthetic Neighbour", "Retail", "Other Card", 2.0,
                 lat = neighbourLat, lng = lng),
         )))
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence,
-            listOf("r2_shop")))
+        VisitLock.write(context, visitAt(lat, lng, "r2_shop", fence = fence))
         val attempt = enter(null)
         SystemClock.sleep(30_000L)
         // 30 m accuracy resolves identity but exceeds the 25 m stability bound.
@@ -474,11 +473,7 @@ class WalkinReliabilityR2RegressionTest {
 
     @Test fun `departure must be newer than the accepted anchor`() {
         val anchor = fix()
-        VisitLock.write(context, VisitLock.Visit(
-            lat, lng, System.currentTimeMillis(), fence,
-            listOf("r2_shop"),
-            anchorObservation = anchor.observation(),
-        ))
+        VisitLock.write(context, visitAt(lat, lng, "r2_shop", sampleNanos = anchor.elapsedRealtimeNanos))
         val oldOutside = fix(atLat = lat + 0.01, ageMillis = 60_000)
         VisitLock.observeDeparture(context, oldOutside)
         assertFalse("A cached pre-anchor sample is not a departure", VisitLock.read(context)!!.departed)
@@ -494,13 +489,10 @@ class WalkinReliabilityR2RegressionTest {
             MerchantOption("r2_neighbour", "Synthetic Neighbour", "Retail", "Other Card", 2.0,
                 lat = neighbourLat, lng = lng),
         )))
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence,
-            listOf("r2_shop")))
+        VisitLock.write(context, visitAt(lat, lng, "r2_shop", fence = fence))
         val initial = enterAndWaitDwell(null)
         fire(initial, fix(atLat = neighbourLat, accuracy = 10f))
-        val candidate = VisitLock.read(context)!!
-        assertEquals("r2_neighbour", candidate.nextDoorCandidateId)
-        assertNotNull(candidate.candidateObservation)
+        assertEquals(listOf("r2_neighbour"), VisitLock.read(context)!!.sightings.single().storeIds)
         val confirmation = DwellAlarms.getAttempt(context, fence)!!
         assertNotEquals(initial.token, confirmation.token)
         SystemClock.sleep(60_000L)
@@ -509,25 +501,22 @@ class WalkinReliabilityR2RegressionTest {
         assertNull(DwellAlarms.getAttempt(context, fence))
     }
 
-    // An unstable candidate is not evidence of absence: it is cleared, not spent (1.0.33).
-    @Test fun `unstable next door confirmation is cleared not spent across a repeated enter`() {
+    // Two blurry readings prove nothing either way: a sharp return can still name the store.
+    @Test fun `an unstable next door confirmation does not block a sharp return`() {
         val neighbourLat = lat + 0.0006
         store.write(store.read(fence)!!.copy(options = listOf(
             store.read(fence)!!.primary,
             MerchantOption("r2_neighbour", "Synthetic Neighbour", "Retail", "Other Card", 2.0,
                 lat = neighbourLat, lng = lng),
         )))
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence,
-            listOf("r2_shop")))
+        VisitLock.write(context, visitAt(lat, lng, "r2_shop", fence = fence))
         fire(enterAndWaitDwell(null), fix(atLat = neighbourLat, accuracy = 30f))
         val confirmation = DwellAlarms.getAttempt(context, fence)!!
         fire(confirmation, fix(atLat = neighbourLat, accuracy = 30f))
         val recheck = DwellAlarms.getAttempt(context, fence)!!
         assertTrue(recheck.isRecheck)
         fire(recheck, fix(atLat = neighbourLat, accuracy = 30f))
-        val visit = VisitLock.read(context)!!
-        assertFalse("r2_neighbour" in visit.consumedCandidates)
-        assertNull(visit.nextDoorCandidateId)
+        assertTrue(VisitLock.read(context)!!.sightings.isEmpty())
         fire(enterAndWaitDwell(null), fix(atLat = neighbourLat, accuracy = 10f))
         assertTrue("a sharp return names it again and needs a new confirmation", DwellAlarms.getAttempt(context, fence)!!.confirmation)
         assertTrue(notifications.postedMetas.isEmpty())
@@ -670,95 +659,10 @@ class WalkinReliabilityR2RegressionTest {
         assertEquals("r2_shop", notifications.postedMetas.single().primary.merchantId)
     }
 
-    @Test fun `reliable candidate exit and genuinely newer reentry reset only spent candidate`() {
+    @Test fun `an expired visit arms no next door check`() {
         val now = SystemClock.elapsedRealtimeNanos()
-        VisitLock.write(context, VisitLock.Visit(lat, lng,
-            System.currentTimeMillis() - VisitLock.WINDOW_MS - VisitLock.LINGER_MS - 1, fence,
-            listOf("anchor"), consumedCandidates = setOf("r2_shop", "other"),
-            consumedAtNanos = mapOf("r2_shop" to now - 1_000_000L, "other" to now - 1_000_000L)))
-        transition(Geofence.GEOFENCE_TRANSITION_EXIT, fix(atLat = lat + 0.0013))
-        assertTrue("r2_shop" in VisitLock.read(context)!!.consumedCandidates)
-        SystemClock.sleep(1L)
-        transition(Geofence.GEOFENCE_TRANSITION_ENTER, fix())
-        assertEquals(setOf("other"), VisitLock.read(context)!!.consumedCandidates)
-    }
-
-    @Test fun `unresolvable confirmation consumes its original candidate`() {
-        val neighbor = lat + 0.0006
-        store.write(store.read(fence)!!.copy(options = listOf(store.read(fence)!!.primary,
-            MerchantOption("neighbor", "Neighbor", "Retail", "Card", 2.0, lat = neighbor, lng = lng))))
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("r2_shop")))
-        fire(enterAndWaitDwell(null), fix(atLat = neighbor))
-        val confirmation = DwellAlarms.getAttempt(context, fence)!!
-        SystemClock.sleep(30_000L)
-        fire(confirmation, fix(atLat = lat - 0.0015))
-        assertNull(DwellAlarms.getAttempt(context, fence))
-        assertTrue("neighbor" in VisitLock.read(context)!!.consumedCandidates)
-    }
-
-    @Test fun `stale confirmation consumes owned candidate without consuming replacement`() {
-        val neighbor = lat + 0.0006
-        store.write(store.read(fence)!!.copy(options = listOf(store.read(fence)!!.primary,
-            MerchantOption("neighbor", "Neighbor", "Retail", "Card", 2.0, lat = neighbor, lng = lng))))
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("r2_shop")))
-        fire(enterAndWaitDwell(null), fix(atLat = neighbor))
-        val confirmation = DwellAlarms.getAttempt(context, fence)!!
-        val visit = VisitLock.read(context)!!
-        VisitLock.write(context, visit.copy(nextDoorCandidateId = "replacement",
-            candidateSampleNanos = visit.candidateSampleNanos + 1))
-        SystemClock.sleep(30_000L)
-        fire(confirmation, fix(atLat = lat - 0.0015))
-        val after = VisitLock.read(context)!!
-        assertTrue("neighbor" in after.consumedCandidates)
-        assertFalse("replacement" in after.consumedCandidates)
-        assertEquals("replacement", after.nextDoorCandidateId)
-    }
-
-    @Test fun `old confirmation cannot consume a different anchor created in same millisecond`() {
-        val neighbor = lat + 0.0006
-        store.write(store.read(fence)!!.copy(options = listOf(store.read(fence)!!.primary,
-            MerchantOption("neighbor", "Neighbor", "Retail", "Card", 2.0, lat = neighbor, lng = lng))))
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("r2_shop")))
-        fire(enterAndWaitDwell(null), fix(atLat = neighbor))
-        val confirmation = DwellAlarms.getAttempt(context, fence)!!
-        val old = VisitLock.read(context)!!
-        // A new anchor posted in the same millisecond, carrying the old candidate's fields.
-        VisitLock.write(context, VisitLock.Visit(lat, lng, old.atMillis, fence, listOf("new_anchor"),
-            createdAtMillis = old.createdAtMillis, nextDoorCandidateId = old.nextDoorCandidateId,
-            candidateSampleNanos = old.candidateSampleNanos))
-        DwellAlarms.reject(context, fence, confirmation.token)
-        assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
-    }
-
-    @Test fun `spent candidate holds the visit through its linger`() {
-        val now = System.currentTimeMillis()
-        VisitLock.write(context, VisitLock.Visit(lat, lng, now - VisitLock.WINDOW_MS - 1,
-            fence, listOf("anchor"), left = true, consumedCandidates = setOf("r2_shop"),
-            consumedAtNanos = mapOf("r2_shop" to SystemClock.elapsedRealtimeNanos() - 1_000_000L)))
-        val attempt = enter(null)
-        SystemClock.sleep(30_000L)
-        fire(attempt, fix())
-        assertTrue(notifications.postedMetas.isEmpty())
-        assertTrue("r2_shop" in VisitLock.read(context)!!.consumedCandidates)
-    }
-
-    // Someone living within 250 m of a store must not lose its alerts until reboot.
-    @Test fun `spent candidate expires with the visit window and linger`() {
-        val now = System.currentTimeMillis()
-        VisitLock.write(context, VisitLock.Visit(lat, lng, now - VisitLock.WINDOW_MS - VisitLock.LINGER_MS - 1,
-            fence, listOf("anchor"), consumedCandidates = setOf("r2_shop"),
-            consumedAtNanos = mapOf("r2_shop" to SystemClock.elapsedRealtimeNanos() - 1_000_000L)))
-        val attempt = enter(null)
-        SystemClock.sleep(30_000L)
-        fire(attempt, fix())
-        assertEquals("r2_shop", notifications.postedMetas.single().primary.merchantId)
-    }
-
-    @Test fun `expired spent candidates do not arm next door checks on every stop`() {
-        val now = SystemClock.elapsedRealtimeNanos()
-        VisitLock.write(context, VisitLock.Visit(lat, lng,
-            System.currentTimeMillis() - VisitLock.WINDOW_MS - VisitLock.LINGER_MS - 1, fence, listOf("anchor"),
-            consumedCandidates = setOf("r2_shop"), consumedAtNanos = mapOf("r2_shop" to now - 1_000_000L)))
+        VisitLock.write(context, visitAt(lat, lng, "anchor", fence = fence,
+            atMillis = System.currentTimeMillis() - VisitLock.HOLD_MS - 1))
         ActivityTransitionReceiver().handleTransitions(context, listOf(
             com.google.android.gms.location.ActivityTransitionEvent(com.google.android.gms.location.DetectedActivity.WALKING, 0, now - 2_000_000_000L),
             com.google.android.gms.location.ActivityTransitionEvent(com.google.android.gms.location.DetectedActivity.STILL, 0, now - 1_000_000_000L),
@@ -766,12 +670,8 @@ class WalkinReliabilityR2RegressionTest {
         assertNull(DwellAlarms.getAttempt(context, fence))
     }
 
-    @Test fun `reliable departure ends expired episode and permits a fresh arrival`() {
-        val now = SystemClock.elapsedRealtimeNanos()
-        VisitLock.write(context, VisitLock.Visit(lat, lng,
-            System.currentTimeMillis() - VisitLock.WINDOW_MS - VisitLock.LINGER_MS - 1,
-            fence, listOf("anchor"), consumedCandidates = setOf("r2_shop"),
-            consumedAtNanos = mapOf("r2_shop" to now - 1_000_000L)))
+    @Test fun `a reliable departure permits a fresh arrival at the same store`() {
+        VisitLock.write(context, visitAt(lat, lng, "r2_shop", fence = fence))
         VisitLock.observeDeparture(context, fix(atLat = lat + 0.01))
         assertTrue(VisitLock.read(context)!!.departed)
         val attempt = enter(null)
@@ -780,13 +680,12 @@ class WalkinReliabilityR2RegressionTest {
         assertEquals("r2_shop", notifications.postedMetas.single().primary.merchantId)
     }
 
-    @Test fun `activity can probe different candidate after failure without retrying spent candidate`() {
+    @Test fun `stopping after a walk looks for the store next door`() {
         val neighbor = lat + 0.0006
         store.write(store.read(fence)!!.copy(options = listOf(store.read(fence)!!.primary,
             MerchantOption("other", "Other", "Retail", "Card", 2.0, lat = neighbor, lng = lng))))
         val now = SystemClock.elapsedRealtimeNanos()
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("anchor"),
-            consumedCandidates = setOf("r2_shop"), consumedAtNanos = mapOf("r2_shop" to now - 10_000_000_000L)))
+        VisitLock.write(context, visitAt(lat, lng, "r2_shop", fence = fence))
         val events = listOf(
             com.google.android.gms.location.ActivityTransitionEvent(com.google.android.gms.location.DetectedActivity.WALKING, 0, now - 2_000_000_000L),
             com.google.android.gms.location.ActivityTransitionEvent(com.google.android.gms.location.DetectedActivity.STILL, 0, now - 1_000_000_000L),
@@ -796,59 +695,7 @@ class WalkinReliabilityR2RegressionTest {
         assertNotNull("a different candidate must be discoverable", probe)
         SystemClock.sleep(30_000L)
         fire(probe!!, fix(atLat = neighbor))
-        assertEquals("other", VisitLock.read(context)!!.nextDoorCandidateId)
-        assertTrue(DwellAlarms.getAttempt(context, fence)!!.confirmation)
-    }
-
-    @Test fun `repeated external activity probes resolving spent candidate never confirm or post`() {
-        val now = SystemClock.elapsedRealtimeNanos()
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("anchor"),
-            consumedCandidates = setOf("r2_shop"), consumedAtNanos = mapOf("r2_shop" to now - 10_000_000_000L)))
-        fun walkingThenStill() {
-            val time = SystemClock.elapsedRealtimeNanos()
-            ActivityTransitionReceiver().handleTransitions(context, listOf(
-                com.google.android.gms.location.ActivityTransitionEvent(com.google.android.gms.location.DetectedActivity.WALKING, 0, time - 2_000_000_000L),
-                com.google.android.gms.location.ActivityTransitionEvent(com.google.android.gms.location.DetectedActivity.STILL, 0, time - 1_000_000_000L),
-            ), time)
-        }
-        walkingThenStill()
-        val probe = DwellAlarms.getAttempt(context, fence)!!
-        SystemClock.sleep(30_000L)
-        fire(probe, fix())
-        assertTrue(notifications.postedMetas.isEmpty())
-        assertNull(DwellAlarms.getAttempt(context, fence))
-        SystemClock.sleep(3_000L)
-        walkingThenStill()
-        val second = DwellAlarms.getAttempt(context, fence)!!
-        assertFalse(second.confirmation)
-        SystemClock.sleep(30_000L)
-        fire(second, fix())
-        assertNull(DwellAlarms.getAttempt(context, fence))
-        assertTrue(notifications.postedMetas.isEmpty())
-    }
-
-    @Test fun `spent candidate probe followed by external activity can discover another candidate`() {
-        val neighbor = lat + 0.0006
-        store.write(store.read(fence)!!.copy(options = listOf(store.read(fence)!!.primary,
-            MerchantOption("other", "Other", "Retail", "Card", 2.0, lat = neighbor, lng = lng))))
-        val now = SystemClock.elapsedRealtimeNanos()
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("anchor"),
-            consumedCandidates = setOf("r2_shop"), consumedAtNanos = mapOf("r2_shop" to now - 1_000_000L)))
-        fun probe(source: Location?) {
-            val time = SystemClock.elapsedRealtimeNanos()
-            ActivityTransitionReceiver().handleTransitions(context, listOf(
-                com.google.android.gms.location.ActivityTransitionEvent(com.google.android.gms.location.DetectedActivity.WALKING, 0, time - 2_000_000_000L),
-                com.google.android.gms.location.ActivityTransitionEvent(com.google.android.gms.location.DetectedActivity.STILL, 0, time - 1_000_000_000L),
-            ), time)
-            val attempt = DwellAlarms.getAttempt(context, fence)!!
-            SystemClock.sleep(30_000L)
-            fire(attempt, source?.let { fix(atLat = it.latitude) })
-            SystemClock.sleep(3_000L)
-        }
-        probe(fix())
-        assertNull(DwellAlarms.getAttempt(context, fence))
-        probe(fix(atLat = neighbor))
-        assertEquals("other", VisitLock.read(context)!!.nextDoorCandidateId)
+        assertEquals(listOf("other"), VisitLock.read(context)!!.sightings.single().storeIds)
         assertTrue(DwellAlarms.getAttempt(context, fence)!!.confirmation)
     }
 
@@ -856,9 +703,7 @@ class WalkinReliabilityR2RegressionTest {
         val neighbor = lat + 0.0006
         store.write(store.read(fence)!!.copy(options = listOf(store.read(fence)!!.primary,
             MerchantOption("other", "Other", "Retail", "Card", 2.0, lat = neighbor, lng = lng))))
-        val now = SystemClock.elapsedRealtimeNanos()
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("anchor"),
-            consumedCandidates = setOf("r2_shop"), consumedAtNanos = mapOf("r2_shop" to now - 1_000_000L)))
+        VisitLock.write(context, visitAt(lat, lng, "r2_shop", fence = fence))
         repeat(2) { index ->
             val time = SystemClock.elapsedRealtimeNanos()
             ActivityTransitionReceiver().handleTransitions(context, listOf(
@@ -870,77 +715,53 @@ class WalkinReliabilityR2RegressionTest {
             fire(attempt, if (index == 0) null else fix(atLat = neighbor))
             SystemClock.sleep(3_000L)
         }
-        assertEquals("other", VisitLock.read(context)!!.nextDoorCandidateId)
-    }
-
-    @Test fun `two external activity anchor samples can reset spent candidate`() {
-        val now = SystemClock.elapsedRealtimeNanos()
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("r2_shop"),
-            consumedCandidates = setOf("other"), consumedAtNanos = mapOf("other" to now - 1_000_000L)))
-        repeat(2) {
-            val time = SystemClock.elapsedRealtimeNanos()
-            ActivityTransitionReceiver().handleTransitions(context, listOf(
-                com.google.android.gms.location.ActivityTransitionEvent(com.google.android.gms.location.DetectedActivity.WALKING, 0, time - 2_000_000_000L),
-                com.google.android.gms.location.ActivityTransitionEvent(com.google.android.gms.location.DetectedActivity.STILL, 0, time - 1_000_000_000L),
-            ), time)
-            val attempt = DwellAlarms.getAttempt(context, fence)!!
-            SystemClock.sleep(60_000L)
-            fire(attempt, fix(accuracy = 10f))
-            SystemClock.sleep(3_000L)
-        }
-        assertFalse("other" in VisitLock.read(context)!!.consumedCandidates)
-        assertTrue(notifications.postedMetas.isEmpty())
+        assertEquals(listOf("other"), VisitLock.read(context)!!.sightings.single().storeIds)
     }
 
     private fun pendingConfirmation(): DwellAttempt {
         val neighbor = lat + 0.0006
         store.write(store.read(fence)!!.copy(options = listOf(store.read(fence)!!.primary,
             MerchantOption("neighbor", "Neighbor", "Retail", "Card", 2.0, lat = neighbor, lng = lng))))
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("r2_shop")))
+        VisitLock.write(context, visitAt(lat, lng, "r2_shop", fence = fence))
         fire(enterAndWaitDwell(null), fix(atLat = neighbor))
         return DwellAlarms.getAttempt(context, fence)!!.also { assertTrue(it.confirmation) }
     }
 
-    @Test fun `confirmation persisted before visit ids still spends its candidate after upgrade`() {
+    @Test fun `a confirmation armed by an older version keeps its first reading's time`() {
         val confirmation = pendingConfirmation()
-        val visit = VisitLock.read(context)!!
-        // Pre-id format: no "id" on the visit; the attempt copied the anchor's fields.
-        context.getSharedPreferences("swipewise_visit_lock", Context.MODE_PRIVATE).edit().remove("id").commit()
-        val legacy = org.json.JSONObject(confirmation.toJson()).apply {
-            remove("confirmationOf")
-            put("confirmationCandidateId", "neighbor")
-            put("confirmationCandidateSampleNanos", visit.candidateSampleNanos)
-            put("confirmationAnchorCreatedAtMillis", visit.createdAtMillis)
-            put("confirmationAnchorMerchantIds", org.json.JSONArray(visit.merchantIds))
+        val sample = VisitLock.read(context)!!.sightings.single().fix.elapsedRealtimeNanos
+        assertEquals(sample, confirmation.sightingNanos)
+        val old = org.json.JSONObject(confirmation.toJson()).apply {
+            remove("sightingNanos")
+            put("confirmationOf", org.json.JSONObject().put("visitId", 7L).put("candidateId", "neighbor").put("sampleNanos", sample))
         }
-        context.getSharedPreferences("swipewise_dwell_attempts", Context.MODE_PRIVATE).edit()
-            .putString(fence, legacy.toString()).commit()
-        DwellAlarms.reject(context, fence, confirmation.token)
-        assertTrue("neighbor" in VisitLock.read(context)!!.consumedCandidates)
+        assertEquals(confirmation, DwellAttempt.fromJson(old.toString()))
     }
 
     // Expiry, metadata rewrites and missing fixes are not evidence the user is not next door.
-    @Test fun `expired confirmation leaves its candidate unspent`() {
+    @Test fun `an expired confirmation leaves the visit unchanged`() {
         val confirmation = pendingConfirmation()
+        val visit = VisitLock.read(context)
         val wait = confirmation.deadlineElapsedNanos - SystemClock.elapsedRealtimeNanos() + 31_000_000_000L
         SystemClock.sleep((wait + 999_999L) / 1_000_000L)
         DwellAlarms.invalidateIfStale(context, fence)
         assertNull(DwellAlarms.getAttempt(context, fence))
-        assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
-        assertEquals("neighbor", VisitLock.read(context)!!.nextDoorCandidateId)
+        assertEquals(visit, VisitLock.read(context))
     }
 
-    @Test fun `metadata rewrite cancelling a confirmation leaves its candidate unspent`() {
+    @Test fun `a store list rewrite cancelling a confirmation leaves the visit unchanged`() {
         pendingConfirmation()
+        val visit = VisitLock.read(context)
         store.write(store.read(fence)!!.copy(dwellSeconds = 40))
         assertNull(DwellAlarms.getAttempt(context, fence))
-        assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
+        assertEquals(visit, VisitLock.read(context))
         store.remove(fence)
-        assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
+        assertEquals(visit, VisitLock.read(context))
     }
 
-    @Test fun `gps timeouts ending a confirmation leave its candidate unspent`() {
+    @Test fun `gps timeouts ending a confirmation leave the visit unchanged`() {
         val confirmation = pendingConfirmation()
+        val visit = VisitLock.read(context)
         SystemClock.sleep(30_000L)
         fire(confirmation, null)
         val recheck = DwellAlarms.getAttempt(context, fence)!!
@@ -948,39 +769,17 @@ class WalkinReliabilityR2RegressionTest {
         fire(recheck, null)
         assertNull(DwellAlarms.getAttempt(context, fence))
         assertTrue(notifications.postedMetas.isEmpty())
-        assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
+        assertEquals(visit, VisitLock.read(context))
     }
 
-    @Test fun `reliable exit ending confirmation permits newer candidate reentry`() {
-        val neighbor = lat + 0.0006
-        store.write(store.read(fence)!!.copy(options = listOf(store.read(fence)!!.primary,
-            MerchantOption("neighbor", "Neighbor", "Retail", "Card", 2.0, lat = neighbor, lng = lng))))
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), fence, listOf("r2_shop")))
-        fire(enterAndWaitDwell(null), fix(atLat = neighbor))
-        assertTrue(DwellAlarms.getAttempt(context, fence)!!.confirmation)
+    @Test fun `an exit ending a confirmation does not cost the store its return`() {
+        pendingConfirmation()
         SystemClock.sleep(1L)
         transition(Geofence.GEOFENCE_TRANSITION_EXIT, fix(atLat = lat + 0.0013))
-        assertTrue("neighbor" in VisitLock.read(context)!!.consumedCandidates)
-        SystemClock.sleep(1L)
-        transition(Geofence.GEOFENCE_TRANSITION_ENTER, fix(atLat = neighbor))
-        assertFalse("neighbor" in VisitLock.read(context)!!.consumedCandidates)
+        assertNull(DwellAlarms.getAttempt(context, fence))
+        assertTrue(notifications.postedMetas.isEmpty())
+        fire(enterAndWaitDwell(null), fix(atLat = lat + 0.0006))
+        assertEquals("neighbor", notifications.postedMetas.single().primary.merchantId)
     }
 
-    @Test fun `independently stable return to expired anchor resets spent candidate`() {
-        val now = SystemClock.elapsedRealtimeNanos()
-        // Anchor lock lapsed (window elapsed after a raw EXIT); spent candidate still lingering.
-        VisitLock.write(context, VisitLock.Visit(lat, lng,
-            System.currentTimeMillis() - VisitLock.WINDOW_MS - 1,
-            fence, listOf("r2_shop"), left = true, consumedCandidates = setOf("other"),
-            consumedAtNanos = mapOf("other" to now - 1_000_000L)))
-        val first = enter(null)
-        SystemClock.sleep(30_000L)
-        fire(first, fix(accuracy = 10f))
-        assertTrue("other" in VisitLock.read(context)!!.consumedCandidates)
-        val second = enter(null)
-        SystemClock.sleep(60_000L)
-        fire(second, fix(accuracy = 10f))
-        assertFalse("other" in VisitLock.read(context)!!.consumedCandidates)
-        assertTrue(notifications.postedMetas.isEmpty())
-    }
 }

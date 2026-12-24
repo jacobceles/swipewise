@@ -113,7 +113,7 @@ class MvpArrivalRegressionTest {
         // Suppressed as same visit! No second notification inside the warehouse!
         assertEquals(1, notifications.postedMetas.size)
         val visit = VisitLock.read(context)!!
-        assertTrue(visit.confirmed)
+        assertFalse(visit.uncertain)
         assertEquals(listOf("costco"), visit.merchantIds)
     }
 

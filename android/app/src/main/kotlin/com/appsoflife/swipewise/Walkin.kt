@@ -122,15 +122,18 @@ object StoreResolver {
     /// own stores instead (capped, closest first).
     const val MAX_ACCURACY_M = 50f
 
-    /// The closest store must be this close (to its edge, plus the fix's
-    /// accuracy) for the user to count as inside it. A red light 93 m from a
-    /// nail salon passed the fence check (fence + accuracy + slack) and
-    /// posted it (2026-10-17).
+    /// A store must be this close (to its edge) for the user to count as inside it.
+    /// A red light 93 m from a nail salon passed the fence check (fence + accuracy +
+    /// slack) and posted it (2026-10-17). The fix's accuracy adds no reach (owner,
+    /// 2026-12-24: of five alerts for stores past 60 m, none was known right), unless
+    /// it is too rough to measure 60 m at all (past [MAX_ACCURACY_M]).
     const val AT_STORE_M = 60.0
 
     data class Candidate(val option: MerchantOption, val distanceM: Double)
 
-    fun atStore(nearestM: Double, accuracyM: Double): Boolean = nearestM <= AT_STORE_M + accuracyM
+    private fun reachM(accuracyM: Double) = if (accuracyM > MAX_ACCURACY_M) AT_STORE_M + accuracyM else AT_STORE_M
+
+    fun atStore(nearestM: Double, accuracyM: Double): Boolean = nearestM <= reachM(accuracyM)
 
     /// Stores within [reachM] of the fix, measured to the store's edge rather
     /// than its pin: a big-box store's pin can sit 150 m from where the user
@@ -193,14 +196,13 @@ object StoreResolver {
         )
     }
 
-    /// Resolves [all] and verifies the closest non-plaza candidate is within
-    /// [atStore] distance for [accuracyM]. Returns `emptyList()` when [all] is
+    /// Resolves the stores of [all] within [atStore] distance for [accuracyM], once the
+    /// closest non-plaza one is. Returns `emptyList()` when [all] is
     /// empty (caller falls back to fence options), `null` when the nearest
     /// non-plaza store is too far (`not_at_store`), or the resolved list.
     fun resolveAtStore(all: List<Candidate>, accuracyM: Double): List<MerchantOption>? {
-        val picked = resolve(all, accuracyM)
-        if (picked.isEmpty()) return emptyList()
-        return if (atStore(nearestM(all)!!, accuracyM)) picked else null
+        val nearest = nearestM(all) ?: return emptyList()
+        return if (atStore(nearest, accuracyM)) resolve(all.filter { atStore(it.distanceM, accuracyM) }, accuracyM) else null
     }
 
     /// Edge distance to the closest eligible store, a plaza pin only when it is all
@@ -239,14 +241,10 @@ object StoreResolver {
 
 /// One-time retirement of frequency-based bans; user mutes and picks are untouched.
 object WalkinState {
-    fun migrate(context: Context, nowMillis: Long = System.currentTimeMillis()) {
+    fun migrate(context: Context) {
         val p = context.getSharedPreferences("swipewise_walkin_state", Context.MODE_PRIVATE)
         if (p.getInt("version", 0) >= 1) return
         context.getSharedPreferences("swipewise_resident", Context.MODE_PRIVATE).edit().clear().commit()
-        val visit = VisitLock.read(context)
-        if (visit != null && !visit.confirmed && !VisitLock.isActive(visit, nowMillis)) {
-            context.getSharedPreferences("swipewise_visit_lock", Context.MODE_PRIVATE).edit().clear().commit()
-        }
         p.edit().putInt("version", 1).commit()
     }
 }

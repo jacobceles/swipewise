@@ -334,8 +334,8 @@ class SettleProbeTest {
 
     @Test fun `a probe's fix can end the visit`() {
         val anchor = fix(speed = 0f, ageMs = 5_000L)
-        VisitLock.write(context, VisitLock.anchored(10.0, 20.0, System.currentTimeMillis(), "fence",
-            listOf(MerchantOption("a", "Synthetic A", "Retail", "Card", 1.0)), anchor.observation()))
+        VisitLock.write(context, VisitLock.anchored(anchor.observation(), System.currentTimeMillis(), "fence",
+            listOf(MerchantOption("a", "Synthetic A", "Retail", "Card", 1.0)), uncertain = false))
         PendingReregister.request(context, FootReregister.COOLDOWN_MS, "driving")
         SettleProbe.start(context, fix(speed = 18f, accuracy = 40f).observation())
         assertFalse(VisitLock.read(context)!!.departed)

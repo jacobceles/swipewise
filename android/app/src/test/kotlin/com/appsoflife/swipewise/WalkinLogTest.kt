@@ -55,8 +55,8 @@ class WalkinLogTest {
             ShadowLog.clear()
             WalkinLog.enabled = true
             val posted = android.os.SystemClock.elapsedRealtimeNanos()
-            VisitLock.write(context, VisitLock.anchored(10.0, 20.0, System.currentTimeMillis(), "fence",
-                listOf(MerchantOption("a", "Synthetic A", "Retail", "Card", 1.0)), null, postedElapsedNanos = posted))
+            VisitLock.write(context, VisitLock.anchored(FixObservation(10.0, 20.0, 10f, posted), System.currentTimeMillis(), "fence",
+                listOf(MerchantOption("a", "Synthetic A", "Retail", "Card", 1.0)), uncertain = false, postedElapsedNanos = posted))
             android.os.SystemClock.sleep(65_000L)
             VisitLock.observeDeparture(context, android.location.Location("fused").apply {
                 latitude = 10.0; longitude = 20.0; accuracy = 6f; speed = 15f

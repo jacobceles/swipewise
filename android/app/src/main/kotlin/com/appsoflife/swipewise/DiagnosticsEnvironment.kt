@@ -41,8 +41,11 @@ internal object DiagnosticsEnvironment {
      * 13 (1.0.48): next door follows policy 12 at walking pace on a 15 s fix, paired with the
      * sample that named the store (no post_drive_recheck); sparse motion spends no candidate;
      * home-improvement place type alone is not big-box. No new fields.
+     * 14 (1.0.54): the visit is judged at, near or away from a measured position (visitBreak), not
+     * by time and spent candidates; late fixes count as departures; checks due together share one
+     * look; uncertain advice is named from its support fix; no store past 60 m is named.
      */
-    private const val ARRIVAL_POLICY_VERSION = 13
+    private const val ARRIVAL_POLICY_VERSION = 14
 
     private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
         if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED

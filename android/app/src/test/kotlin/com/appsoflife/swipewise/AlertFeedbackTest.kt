@@ -191,7 +191,7 @@ class AlertFeedbackTest {
         GeofenceMetadataStore(context).write(muted)
         val armed = DwellAlarms.arm(context, "fence", 60)!!
         CooldownStore(context).markNotified(single.primary, System.currentTimeMillis() - 1_000L)
-        VisitLock.write(context, VisitLock.Visit(40.0, -74.0, System.currentTimeMillis(), "fence", listOf("a")))
+        VisitLock.write(context, visitAt(40.0, -74.0, "a"))
         post(single, armed.token)
         val before = arrivalState()
         press()

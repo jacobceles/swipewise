@@ -579,7 +579,7 @@ class ArrivalScenarioTest {
 
     // --- Mall visit lock ---
 
-    @Test fun `outlet mall A then unstable B leaves B unspent and C still confirms`() {
+    @Test fun `outlet mall A then unstable B, and C still confirms`() {
         val bLat = lat + 0.0006
         val cLat = lat - 0.0006
         store.write(store.read(sparse)!!.copy(options = listOf(
@@ -587,22 +587,16 @@ class ArrivalScenarioTest {
             MerchantOption("mall_b", "Synthetic B", "Retail", "Card B", 2.0, lat = bLat, lng = lng),
             MerchantOption("mall_c", "Synthetic C", "Retail", "Card C", 2.0, lat = cLat, lng = lng),
         )))
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), sparse, listOf("mall_a")))
+        VisitLock.write(context, visitAt(lat, lng, "mall_a", fence = sparse))
         val atB = { acc: Float -> fix(accuracy = acc, northM = 0.0006 * 111_195.0) }
         val atC = { acc: Float -> fix(accuracy = acc, northM = -0.0006 * 111_195.0) }
 
         fire(enter(null), atB(30f))
-        assertEquals("mall_b", VisitLock.read(context)!!.nextDoorCandidateId)
         fire(DwellAlarms.getAttempt(context, sparse)!!, atB(30f))
         fire(recheckOf(), atB(30f))
-        val afterB = VisitLock.read(context)!!
-        assertFalse("an unstable sample is not evidence of absence", "mall_b" in afterB.consumedCandidates)
-        assertNull(afterB.nextDoorCandidateId)
-        assertNull(afterB.candidateObservation)
         assertTrue(notifications.postedMetas.isEmpty())
 
         fire(enter(null), atC(10f))
-        assertEquals("mall_c", VisitLock.read(context)!!.nextDoorCandidateId)
         val confirmation = DwellAlarms.getAttempt(context, sparse)!!
         assertTrue(confirmation.confirmation)
         fire(confirmation, atC(10f))
@@ -611,7 +605,7 @@ class ArrivalScenarioTest {
 
     @Test fun `walking then still arms the next door check after the confirmation delay`() {
         store.write(denseMeta())
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(), dense, listOf("scn_cafe")))
+        VisitLock.write(context, visitAt(lat, lng, "scn_cafe", fence = dense))
         val now = SystemClock.elapsedRealtimeNanos()
         ActivityTransitionReceiver().handleTransitions(context, listOf(
             ActivityTransitionEvent(DetectedActivity.WALKING, ActivityTransition.ACTIVITY_TRANSITION_ENTER, now - 2 * second),

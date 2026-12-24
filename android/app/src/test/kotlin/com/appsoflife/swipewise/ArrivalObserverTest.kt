@@ -827,13 +827,24 @@ class ArrivalObserverTest {
     }
 
     @Test fun `visit rules name what held the check`() {
-        assertNull(ArrivalObserver.sameVisitRule(VisitDecision.NewVisit))
-        assertEquals(DiagnosticsReport.SameVisitRule.RECHECK_CANDIDATE, ArrivalObserver.sameVisitRule(VisitDecision.RecheckCandidate))
+        assertNull(ArrivalObserver.sameVisitRule(VisitDecision.NewVisit(null)))
+        assertEquals(DiagnosticsReport.SameVisitRule.RECHECK_CANDIDATE, ArrivalObserver.sameVisitRule(VisitDecision.Recheck(visitAt(0.0, 0.0, "a"))))
         assertEquals(DiagnosticsReport.SameVisitRule.FIRST_CANDIDATE_ARMED,
             ArrivalObserver.sameVisitRule(VisitDecision.Held(HoldRule.SAME_VISIT, confirmNextDoor = true)))
         for (rule in HoldRule.entries) {
             assertEquals(rule.name, ArrivalObserver.sameVisitRule(VisitDecision.Held(rule))!!.name)
         }
+    }
+
+    @Test fun `an alert that ended a visit says what ended it, the first one nothing`() {
+        arriveAndCheck()
+        assertFalse(decisions().last().has("visitBreak"))
+        VisitLock.write(context, VisitLock.anchored(fix(ageMillis = 1_000).apply { latitude = 40.0014 }.observation(), // ~156 m
+            System.currentTimeMillis() - 10 * 60_000L, "elsewhere",
+            listOf(MerchantOption("x", "X", "Dining", "Card", 1.0, lat = 40.0014, lng = -74.0)), uncertain = false))
+        CooldownStore.clear(context)
+        arriveAndCheck()
+        assertEquals("away", decisions().last().getString("visitBreak"))
     }
 
     @Test fun `a second check in the same visit records the same visit rule`() {

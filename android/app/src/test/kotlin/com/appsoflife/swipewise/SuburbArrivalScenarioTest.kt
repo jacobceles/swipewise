@@ -307,7 +307,7 @@ class SuburbArrivalScenarioTest {
         fire(enter(fix(speed = 3.8f, northM = -50.0))!!, null)
         fire(attempt()!!, fix(accuracy = 65f, speed = 0.4f, northM = 10.0), null)
         assertTrue(notifications.postedMetas.single().approximate)
-        assertNull("an approximate alert has no anchor sample", VisitLock.read(context)!!.anchorObservation)
+        assertTrue(VisitLock.read(context)!!.uncertain)
         SystemClock.sleep(3_000L)
     }
 

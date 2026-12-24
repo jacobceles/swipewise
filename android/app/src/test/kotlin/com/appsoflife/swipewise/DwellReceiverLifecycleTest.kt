@@ -140,13 +140,11 @@ class FakeNotificationPoster : NotificationPoster {
 class DwellReceiverLifecycleTest {
 
     @Test fun `coarse venue exit and uncertain neighbour do not restart a confirmed visit`() {
-        // SystemClock.sleep does not age the wall clock, so backdate the visit past its 20-minute window.
-        val anchor = VisitLock.Visit(testLat, testLng, System.currentTimeMillis() - 30 * 60_000L,
-            fenceId = testGid, merchantIds = listOf("venue"))
-        VisitLock.write(context, anchor)
+        VisitLock.write(context, visitAt(testLat, testLng, "venue", fence = testGid,
+            atMillis = System.currentTimeMillis() - 30 * 60_000L))
         MerchantGeofenceReceiver().handleTransition(context, Geofence.GEOFENCE_TRANSITION_EXIT,
             listOf(testGid), mockLocation(accuracy = 135f))
-        assertFalse(VisitLock.read(context)!!.left)
+        assertFalse(VisitLock.read(context)!!.departed)
 
         // A no-fix observation of a different business must not replace the venue.
         val attempt = DwellAlarms.arm(context, testGid, 30, triggeringLocation = mockLocation())!!
@@ -175,11 +173,8 @@ class DwellReceiverLifecycleTest {
     }
 
     @Test fun `approximate neighbour cannot replace recently confirmed visit after precise exit`() {
-        // 30 min old and exited: past its 20-minute window, so only the linger
-        // (near-anchor) rule can hold it; the plain same-visit check cannot.
-        val visitedAt = System.currentTimeMillis() - 30 * 60_000L
-        VisitLock.write(context, VisitLock.Visit(testLat, testLng, visitedAt,
-            fenceId = testGid, merchantIds = listOf("venue"), left = true))
+        VisitLock.write(context, visitAt(testLat, testLng, "venue", fence = testGid,
+            atMillis = System.currentTimeMillis() - 30 * 60_000L))
         // ENTER supplies the support that uncertain advice needs, so only the
         // near-anchor rule can hold this one back.
         val attempt = DwellAlarms.arm(context, testGid, 30, triggeringLocation = mockLocation())!!
@@ -333,26 +328,66 @@ class DwellReceiverLifecycleTest {
     }
 
     @Test
-    fun `next door candidate cannot reuse a sample from another boot`() {
-        VisitLock.write(context, VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid,
-            listOf("A"), nextDoorCandidateId = "B", candidateSampleNanos = SystemClock.elapsedRealtimeNanos()))
-        assertEquals("B", VisitLock.read(context)!!.nextDoorCandidateId)
+    fun `sightings and sample times do not outlive the boot, the anchor does`() {
+        val sample = SystemClock.elapsedRealtimeNanos()
+        val visit = visitAt(testLat, testLng, "A", fence = testGid, sampleNanos = sample).copy(postedElapsedNanos = sample,
+            sightings = listOf(VisitLock.Sighting(listOf("B"), mockLocation().observation())))
+        VisitLock.write(context, visit)
+        assertEquals(visit, VisitLock.read(context))
         BootIdentity.testBootCount = 2
-        assertNull(VisitLock.read(context)!!.nextDoorCandidateId)
-        assertEquals(0L, VisitLock.read(context)!!.candidateSampleNanos)
+        assertEquals(visit.copy(anchorNanos = 0L, postedElapsedNanos = 0L, sightings = emptyList()), VisitLock.read(context))
+    }
+
+    /** Signing out or turning alerts off starts a new account episode. */
+    @Test
+    fun `a visit does not outlive its account episode`() {
+        VisitLock.write(context, visitAt(testLat, testLng, "A", fence = testGid))
+        GeofencePlugin.incrementAccountEpoch(context)
+        assertNull(VisitLock.read(context))
+    }
+
+    /** An update mid-visit must not alert for the same store again. */
+    @Test
+    fun `a visit saved by an older version still holds, with its fix and its stores' positions`() {
+        val sample = mockLocation(lat = testLat + 0.0001, accuracy = 14f).observation()
+        val at = System.currentTimeMillis() - 60_000L
+        fun old(withFix: Boolean) = context.getSharedPreferences("swipewise_visit_lock", Context.MODE_PRIVATE).edit().clear()
+            .putLong("lat", testLat.toRawBits()).putLong("lng", testLng.toRawBits()).putLong("at", at).putLong("created", at - 5L)
+            .putString("fence", testGid).putString("ids", "store_1,gone").putString("brands", "").putInt("schema", 1)
+            .putBoolean("confirmed", true).putBoolean("left", true).putString("candidate", "x")
+            .putInt("sample_boot", 1).putLong("sample_epoch", GeofencePlugin.currentAccountEpoch(context))
+            .putLong("posted_nanos", 9L).putLong("attempt_token", 5L)
+            .apply { if (withFix) putString("anchor_observation", sample.json().toString()) }.commit()
+        old(withFix = true)
+        val visit = VisitLock.read(context)!!
+        assertEquals(VisitLock.Visit(sample.lat, sample.lng, 14f, at, at - 5L, testGid,
+            listOf(VisitLock.NamedStore("store_1", null, testLat, testLng, 0.0), VisitLock.NamedStore("gone", null, null, null, 0.0)),
+            anchorNanos = sample.elapsedRealtimeNanos, postedElapsedNanos = 9L, attemptToken = 5L), visit)
+        VisitLock.write(context, visit)
+        assertEquals("written back in the new form", visit, VisitLock.read(context))
+        old(withFix = false)
+        val approximate = VisitLock.read(context)!!
+        assertNull(approximate.accuracyM)
+        assertEquals("its post is still the floor", 9L, VisitLock.departureFloor(approximate))
+        BootIdentity.testBootCount = 2
+        assertEquals(0L, VisitLock.departureFloor(VisitLock.read(context)!!))
+        GeofencePlugin.incrementAccountEpoch(context)
+        assertNull(VisitLock.read(context))
     }
 
     @Test
-    fun `late automatic confirmation cannot start an endless confirmation chain`() {
-        VisitLock.write(context, VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid,
-            listOf("old-store"), nextDoorCandidateId = "store_1",
-            candidateSampleNanos = SystemClock.elapsedRealtimeNanos() - 200_000_000_000L))
-        val attempt = DwellAlarms.arm(context, testGid, 60, nextDoor = true, confirmation = true)!!
+    fun `a confirmation too late to pair looks once more and never arms another`() {
+        VisitLock.write(context, visitAt(testLat, testLng, "old-store", fence = testGid))
+        val attempt = DwellAlarms.arm(context, testGid, 60, nextDoor = true, confirmation = true,
+            sightingNanos = SystemClock.elapsedRealtimeNanos() - 200_000_000_000L)!!
         SystemClock.sleep(60_000L)
-        ActivityState.set(context, DetectedActivity.STILL, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
-            SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
-        fakeLocationProvider.nextFix = mockLocation()
+        fakeLocationProvider.nextFix = mockLocation(accuracy = 30f)
         DwellCheckReceiver().receive(context, dwellIntent(attempt.token, nextDoor = true), fakeLocationProvider)
+        val recheck = DwellAlarms.getAttempt(context, testGid)!!
+        assertEquals(attempt.token, recheck.token)
+        SystemClock.sleep(10_000L)
+        fakeLocationProvider.nextFix = mockLocation(accuracy = 30f)
+        DwellCheckReceiver().receive(context, dwellIntent(recheck.token, recheck = true, nextDoor = true), fakeLocationProvider)
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
         assertNull(DwellAlarms.getAttempt(context, testGid))
         assertEquals(listOf("old-store"), VisitLock.read(context)!!.merchantIds)
@@ -400,7 +435,7 @@ class DwellReceiverLifecycleTest {
         // A late callback cannot post again or promote approximate advice to a confirmed visit.
         fakeLocationProvider.heldSuccessCallback?.invoke(mockLocation())
         assertEquals(1, fakeNotificationPoster.postedMetas.size)
-        assertTrue(VisitLock.read(context)!!.confirmed)
+        assertTrue(VisitLock.read(context)!!.uncertain)
         assertEquals(listOf("store_1"), VisitLock.read(context)!!.merchantIds)
     }
 
@@ -1007,7 +1042,7 @@ class DwellReceiverLifecycleTest {
         // 1. Initial post for Store A
         VisitLock.write(
             context,
-            VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a")),
+            visitAt(testLat, testLng, "store_a", fence = testGid),
         )
 
         // 2. User moves to Store B: first check resolves Store B -> held back as SAME_VISIT
@@ -1048,7 +1083,7 @@ class DwellReceiverLifecycleTest {
 
         VisitLock.write(
             context,
-            VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a")),
+            visitAt(testLat, testLng, "store_a", fence = testGid),
         )
 
         ActivityState.set(
@@ -1094,7 +1129,7 @@ class DwellReceiverLifecycleTest {
 
         VisitLock.write(
             context,
-            VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a")),
+            visitAt(testLat, testLng, "store_a", fence = testGid),
         )
 
         // First sharp sample names the next-door shop; visit identity asks for confirmation.
@@ -1131,7 +1166,7 @@ class DwellReceiverLifecycleTest {
         val storeA = MerchantOption("store_a", "Store A", "Retail", "Card 1", 3.0, lat = testLat, lng = testLng)
         val storeB = MerchantOption("store_b", "Store B", "Retail", "Card 2", 2.0, lat = testLat + 0.0006, lng = testLng)
         GeofenceMetadataStore(context).write(MerchantMeta(testGid, listOf(storeA, storeB), testLat, testLng, testRadius))
-        VisitLock.write(context, VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a")))
+        VisitLock.write(context, visitAt(testLat, testLng, "store_a", fence = testGid))
 
         // Driving across the lot just before the first look.
         val attempt1 = DwellAlarms.arm(context, testGid, 10)!!
@@ -1162,12 +1197,10 @@ class DwellReceiverLifecycleTest {
         GeofenceMetadataStore(context).write(MerchantMeta(testGid, listOf(storeA, storeB), testLat, testLng, testRadius,
             dense = dense))
         val first = mockLocation(lat = testLat + 0.0006, accuracy = 8f, speedMps = 0.5f).observation()
-        VisitLock.write(context, VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a"),
-            nextDoorCandidateId = "store_b", candidateSampleNanos = first.elapsedRealtimeNanos,
-            candidateObservation = first))
-        val attempt = DwellAlarms.arm(context, testGid, 15, nextDoor = true, confirmation = true)!!
-        assertEquals("store_b", attempt.confirmationOf?.candidateId)
-        return attempt
+        VisitLock.write(context, visitAt(testLat, testLng, "store_a", fence = testGid)
+            .copy(sightings = listOf(VisitLock.Sighting(listOf("store_b"), first))))
+        return DwellAlarms.arm(context, testGid, 15, nextDoor = true, confirmation = true,
+            sightingNanos = first.elapsedRealtimeNanos)!!
     }
 
     /** Fires [attempt] and its recheck with fixes at store_b still moving at 2.5 m/s. */
@@ -1185,22 +1218,17 @@ class DwellReceiverLifecycleTest {
     }
 
     /**
-     * 2026-12-21: a store next door rejected only for motion stayed spent for the visit, so
-     * the user's later stop there never alerted. Motion at a sparse store is not evidence of
-     * absence: the attempt ends, the candidate is freed for a new sample, and nothing is spent.
+     * 2026-12-21: a store next door rejected only for motion stayed blocked for the visit, so the
+     * user's later stop there never alerted. Motion says nothing about the store: nothing changes.
      */
     @Test
-    fun `a sparse next door confirmation still moving ends without spending the store`() {
-        keepMoving(armMovingConfirmation(dense = false))
-        val visit = VisitLock.read(context)!!
-        assertTrue(visit.consumedCandidates.isEmpty())
-        assertNull(visit.nextDoorCandidateId)
-    }
-
-    @Test
-    fun `a dense next door confirmation still moving spends the store`() {
-        keepMoving(armMovingConfirmation(dense = true))
-        assertEquals(setOf("store_b"), VisitLock.read(context)!!.consumedCandidates)
+    fun `a next door confirmation still moving leaves the visit unchanged`() {
+        for (dense in listOf(false, true)) {
+            val attempt = armMovingConfirmation(dense)
+            val visit = VisitLock.read(context)
+            keepMoving(attempt)
+            assertEquals("dense=$dense", visit, VisitLock.read(context))
+        }
     }
 
     /** Arms a confirmation for store_b named 15 s ago from the lot, then fires it and its recheck. */
@@ -1224,12 +1252,10 @@ class DwellReceiverLifecycleTest {
     }
 
     @Test
-    fun `a walk past the store next door does not post or spend it`() {
+    fun `a walk past the store next door does not post`() {
         confirmWalking(atConfirmation = 1.4f, atRecheck = 1.4f)
         assertTrue(fakeNotificationPoster.postedMetas.isEmpty())
-        val visit = VisitLock.read(context)!!
-        assertTrue(visit.consumedCandidates.isEmpty())
-        assertNull(visit.nextDoorCandidateId)
+        assertNull(DwellAlarms.getAttempt(context, testGid))
     }
 
     @Test
@@ -1238,7 +1264,7 @@ class DwellReceiverLifecycleTest {
 
         VisitLock.write(
             context,
-            VisitLock.Visit(testLat, testLng, System.currentTimeMillis(), testGid, listOf("store_a")),
+            visitAt(testLat, testLng, "store_a", fence = testGid),
         )
 
         val receiver = ActivityTransitionReceiver()

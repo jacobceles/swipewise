@@ -103,7 +103,7 @@ class NotificationLifecycleTest {
         val context = RuntimeEnvironment.getApplication() as Context
         SystemClock.sleep(1_000_000L)
         NotificationHelper(context).postDwell(meta("A"))
-        VisitLock.write(context, VisitLock.Visit(40.0, -100.0, System.currentTimeMillis(), "m_A", listOf("A")))
+        VisitLock.write(context, visitAt(40.0, -100.0, "A"))
         fun fix(lat: Double) = Location("test").apply {
             latitude = lat; longitude = -100.0; accuracy = 10f
             elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()

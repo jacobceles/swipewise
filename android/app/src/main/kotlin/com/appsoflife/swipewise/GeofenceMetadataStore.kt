@@ -313,9 +313,10 @@ private fun JSONObject.nullableString(key: String): String? {
 /// (`category_notification_cooldown` is no longer used: its 30-min strip-mall
 /// suppression is [VisitLock]'s job now, and it silenced real second visits
 /// such as dinner, then dessert across the road.)
-/// When each store last alerted, and when a visit naming it last ended (`ended:<id>`). A store
-/// alerts again after [TTL_MS], or after [REALERT_MS] once its visit ended or another store
-/// alerted since (2026-12-21: a store revisited 2 h later stayed silent). A visit ended within
+/// When each store last alerted, and when the phone last left it (`ended:<id>`). A store
+/// alerts again after [TTL_MS], or after [REALERT_MS] once the phone was measured leaving it
+/// (2026-12-21: a store revisited 2 h later stayed silent). Another store alerting is not
+/// enough: two in one building would trade alerts. A visit ended within
 /// [DRIVE_BY_MS] of the alert was a drive-by: its stores may alert again at once.
 class CooldownStore(private val context: Context) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -328,8 +329,14 @@ class CooldownStore(private val context: Context) {
         val since = nowMillis - alerted
         if (since >= TTL_MS) return true
         if (since < REALERT_MS) return false // a clock set back stays blocked, as before
-        if (prefs.getLong(ENDED + merchantId, Long.MIN_VALUE) >= alerted) return true
-        return prefs.all.any { (key, value) -> !key.startsWith(ENDED) && value is Long && value > alerted }
+        return prefs.getLong(ENDED + merchantId, Long.MIN_VALUE) >= alerted
+    }
+
+    /// A new visit began at [atMillis], measured away from the spot that alerted for [merchantIds].
+    fun left(merchantIds: List<String>, atMillis: Long) {
+        val edit = prefs.edit()
+        for (id in merchantIds) if (lastMerchantNotified(id) != null) edit.putLong(ENDED + id, atMillis)
+        edit.commit()
     }
 
     /// A visit naming [merchantIds] ended at [atMillis] (VisitLock.observeDeparture).

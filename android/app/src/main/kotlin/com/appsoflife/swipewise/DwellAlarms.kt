@@ -68,9 +68,8 @@ data class DwellAttempt(
     val motionBoundaryNanos: Long = 0L,
     val stopProvenThroughNanos: Long = 0L,
     val motionRecheck: Boolean = false,
-    /// The visit candidate this confirmation was armed for; stale once the visit's
-    /// pending candidate is no longer this ref.
-    val confirmationOf: CandidateRef? = null,
+    /// A confirmation's first reading: its own fix must be an independent one, sampled later.
+    val sightingNanos: Long = 0L,
 ) {
     val isRecheck: Boolean get() = phase.recheckIndex >= 1
 
@@ -100,10 +99,7 @@ data class DwellAttempt(
         put("motionBoundaryNanos", motionBoundaryNanos)
         put("stopProvenThroughNanos", stopProvenThroughNanos)
         put("motionRecheck", motionRecheck)
-        confirmationOf?.let {
-            put("confirmationOf", JSONObject().put("visitId", it.visitId).put("candidateId", it.candidateId)
-                .put("sampleNanos", it.sampleNanos))
-        }
+        put("sightingNanos", sightingNanos)
     }.toString()
 
     companion object {
@@ -136,24 +132,11 @@ data class DwellAttempt(
                 motionBoundaryNanos = o.optLong("motionBoundaryNanos", 0L),
                 stopProvenThroughNanos = o.optLong("stopProvenThroughNanos", 0L),
                 motionRecheck = o.optBoolean("motionRecheck", false),
-                confirmationOf = candidateRefFromJson(o),
+                // Attempts armed by 1.0.53 or older keep it under their candidate.
+                sightingNanos = o.optLong("sightingNanos", o.optJSONObject("confirmationOf")?.optLong("sampleNanos") ?: 0L),
             )
         } catch (_: Exception) {
             null
-        }
-
-        /// Attempts persisted before visit ids copied the anchor's creation time and
-        /// stores; [VisitLock.legacyId] maps them to the id that visit reads back with.
-        private fun candidateRefFromJson(o: JSONObject): CandidateRef? {
-            o.optJSONObject("confirmationOf")?.let {
-                return CandidateRef(it.getLong("visitId"), it.getString("candidateId"), it.getLong("sampleNanos"))
-            }
-            val candidate = o.optString("confirmationCandidateId", "").ifEmpty { null } ?: return null
-            val anchorIds = o.optJSONArray("confirmationAnchorMerchantIds")?.let { a ->
-                (0 until a.length()).map { a.getString(it) }
-            } ?: emptyList()
-            return CandidateRef(VisitLock.legacyId(o.optLong("confirmationAnchorCreatedAtMillis", 0L), anchorIds),
-                candidate, o.optLong("confirmationCandidateSampleNanos", 0L))
         }
     }
 }
@@ -273,6 +256,7 @@ object DwellAlarms {
         nextDoor: Boolean = false,
         triggeringLocation: Location? = null,
         confirmation: Boolean = false,
+        sightingNanos: Long = 0L,
         nowElapsedNanos: Long = SystemClock.elapsedRealtimeNanos(),
     ): DwellAttempt? {
         val bootCount = BootIdentity.getBootCount(context)
@@ -333,7 +317,7 @@ object DwellAlarms {
             entryObservation = entry,
             entryReceiptNanos = nowElapsedNanos,
             supportingObservation = support,
-            confirmationOf = if (confirmation) VisitLock.read(context)?.pendingCandidate() else null,
+            sightingNanos = sightingNanos,
         )
 
         saveAttempt(context, attempt)
@@ -417,9 +401,7 @@ object DwellAlarms {
         }
     }
 
-    /// Ends the attempt without judging its next-door candidate: expiry, metadata
-    /// rewrites, missing fixes, permission loss and motion at a sparse store are not
-    /// evidence of absence.
+    /// Ends the attempt. It says nothing about any store or the visit: only a reading does.
     fun cancel(context: Context, geofenceId: String, token: Long? = null) {
         val existing = getAttemptRaw(context, geofenceId)
         if (token != null && existing != null && existing.token != token) {
@@ -439,14 +421,6 @@ object DwellAlarms {
         .mapNotNull { getAttempt(context, it) }
         .filter { it.phase.isWaiting && it.scheduledDueElapsedNanos <= byNanos }
         .sortedWith(compareBy({ it.scheduledDueElapsedNanos }, { it.geofenceId }))
-
-    /// Ends the attempt with a decision that the user is not at its next-door
-    /// candidate, spending that candidate. The only place a confirmation is consumed.
-    fun reject(context: Context, geofenceId: String, token: Long) {
-        val existing = getAttemptRaw(context, geofenceId)
-        if (existing?.token == token) VisitLock.rejectCandidate(context, existing)
-        cancel(context, geofenceId, token)
-    }
 
     fun clearAll(context: Context) {
         context.deleteSharedPreferences(LEGACY_ARMED_PREFS)

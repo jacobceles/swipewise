@@ -78,6 +78,7 @@ internal object ArrivalObserver {
         val lastCarSpeed: DiagnosticsReport.CarSpeedGap? = null,
         val storeApproach: DiagnosticsReport.StoreApproach? = null,
         val runnerUpGap: DiagnosticsReport.RunnerUpGap? = null,
+        val visitBreak: DiagnosticsReport.VisitBreak? = null,
     )
 
     /**
@@ -126,8 +127,8 @@ internal object ArrivalObserver {
 
     /** The visit rule that held a check; null when the visit lets it alert. */
     internal fun sameVisitRule(decision: VisitDecision): DiagnosticsReport.SameVisitRule? = when (decision) {
-        VisitDecision.NewVisit -> null
-        VisitDecision.RecheckCandidate -> DiagnosticsReport.SameVisitRule.RECHECK_CANDIDATE
+        is VisitDecision.NewVisit -> null
+        is VisitDecision.Recheck -> DiagnosticsReport.SameVisitRule.RECHECK_CANDIDATE
         is VisitDecision.Held ->
             if (decision.rule == HoldRule.SAME_VISIT && decision.confirmNextDoor) DiagnosticsReport.SameVisitRule.FIRST_CANDIDATE_ARMED
             else DiagnosticsReport.SameVisitRule.valueOf(decision.rule.name)
@@ -353,7 +354,7 @@ internal object ArrivalObserver {
             nearestStore = detail.nearest, activity = detail.activity, activityAge = detail.activityAge,
             fixSpeed = detail.fixSpeed, sameVisitRule = detail.sameVisitRule.takeIf { outcome == DwellOutcome.SAME_VISIT },
             displacement = detail.displacement, lastCarSpeed = detail.lastCarSpeed, storeApproach = detail.storeApproach,
-            runnerUpGap = detail.runnerUpGap))
+            runnerUpGap = detail.runnerUpGap, visitBreak = detail.visitBreak))
         if (!live) recorder(context).finishAttempt(attempt.token, final, notification)
     }
 

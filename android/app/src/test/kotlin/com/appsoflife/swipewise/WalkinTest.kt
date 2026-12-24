@@ -90,109 +90,6 @@ class WalkinTest {
         assertTrue(StoreResolver.resolve(emptyList(), 10.0).isEmpty())
     }
 
-    @Test
-    fun `a second alert nearby within the window is the same visit`() {
-        val last = VisitLock.Visit(40.5014, -74.8549, 1_000_000L)
-        // ~60 m away, 2 minutes later: the neighbour's overlapping fence.
-        assertTrue(VisitLock.isSameVisit(last, 40.5019, -74.8549, 1_000_000L + 120_000L))
-    }
-
-    @Test
-    fun `far away or after the window is a new visit`() {
-        val last = VisitLock.Visit(40.5014, -74.8549, 1_000_000L)
-        // ~2.7 km away (Buffalo Wild Wings vs Chick-fil-A), minutes later.
-        assertFalse(VisitLock.isSameVisit(last, 40.5262, -74.8543, 1_000_000L + 300_000L))
-        // Same spot, but after the window.
-        assertFalse(VisitLock.isSameVisit(last, 40.5014, -74.8549, 1_000_000L + VisitLock.WINDOW_MS))
-        assertFalse(VisitLock.isSameVisit(null, 40.5014, -74.8549, 0L))
-    }
-
-    @Test
-    fun `walking next door, two consecutive sharp fixes naming a new store are a new visit`() {
-        val last = VisitLock.Visit(
-            40.5014, -74.8549, 1_000_000L, "m_a",
-            listOf("a"),
-        )
-        val later = 1_000_000L + 300_000L
-        // First check naming store b is held back in case it's a single indoor-drift fix.
-        assertTrue(VisitLock.isSameVisit(last, 40.50176, -74.8549, later, listOf(store("b"))))
-        val sample = 1_000_000_000_000L
-        val afterFirst = VisitLock.refresh(last, later, listOf(store("b")), "m_b", sample)
-        assertEquals("b", afterFirst.nextDoorCandidateId)
-        // Second consecutive check naming store b confirms the move next door.
-        assertTrue(VisitLock.isSameVisit(afterFirst, 40.50176, -74.8549, later, listOf(store("b")), sample))
-        assertEquals(last.atMillis, afterFirst.atMillis)
-        assertEquals(last.fenceId, afterFirst.fenceId)
-        assertFalse(VisitLock.isSameVisit(afterFirst, 40.50176, -74.8549, later + 60_000L, listOf(store("b")), sample + 60_000_000_000L))
-        // If the second check drifts back to store a, the candidate resets.
-        val driftedBack = VisitLock.refresh(afterFirst, later + 60_000L, listOf(store("a")), "m_a")
-        assertNull(driftedBack.nextDoorCandidateId)
-        assertTrue(VisitLock.isSameVisit(driftedBack, 40.50176, -74.8549, later + 120_000L, listOf(store("b"))))
-        // Still in store a, or a fix too close to tell a from b: same visit.
-        assertTrue(VisitLock.isSameVisit(last, 40.5014, -74.8549, later, listOf(store("a"))))
-        assertTrue(VisitLock.isSameVisit(last, 40.5014, -74.8549, later, listOf(store("b"), store("a"))))
-        // No sharp fix: nothing says the store changed.
-        assertTrue(VisitLock.isSameVisit(last, 40.50176, -74.8549, later, null))
-    }
-
-    @Test
-    fun `a same-brand counter stays held back but an independent next-door store is released on the second check`() {
-        // Same-brand counter/store (e.g. Costco Wholesale -> Costco Bakery) stays held back even after two consecutive checks.
-        val costcoWholesale = MerchantOption("costco_main", "Costco Wholesale", null, "Costco Visa", 2.0, brandId = "costco")
-        val costcoBakery = MerchantOption("costco_bakery", "Costco Bakery", null, "Costco Visa", 2.0, brandId = "costco")
-        val costcoVisit = VisitLock.Visit(
-            40.5014, -74.8549, 1_000_000L, "m_costco",
-            listOf("costco_main"),
-            brandIds = listOf("costco"), confirmed = true,
-        )
-        val sample1 = 1_000_000_000_000L
-        val check1Time = 1_000_000L + 60_000L
-        assertTrue(VisitLock.isSameVisit(costcoVisit, 40.5016, -74.8549, check1Time, listOf(costcoBakery), sample1))
-        val costcoRefreshed = VisitLock.refresh(costcoVisit, check1Time, listOf(costcoBakery), "m_costco", sample1)
-        assertNull(costcoRefreshed.nextDoorCandidateId)
-        val sample2 = sample1 + 60_000_000_000L
-        val check2Time = check1Time + 60_000L
-        assertTrue(VisitLock.isSameVisit(costcoRefreshed, 40.5016, -74.8549, check2Time, listOf(costcoBakery), sample2))
-
-        // Independent next-door store with the same card advice (e.g. Starbucks -> Dunkin)
-        // is held back on the first check and breaks the visit lock on the second consecutive check.
-        val coffee = MerchantOption("starbucks", "Starbucks", null, "Gold", 4.0)
-        val other = MerchantOption("dunkin", "Dunkin", null, "Gold", 4.0)
-        val last = VisitLock.Visit(
-            40.5014, -74.8549, 1_000_000L, "m_s",
-            listOf("starbucks"),
-            confirmed = true,
-        )
-        val sample = 1_000_000_000_000L
-        val later = 1_000_000L + 60_000L
-        assertTrue(VisitLock.isSameVisit(last, 40.5016, -74.8549, later, listOf(other), sample))
-        val afterFirst = VisitLock.refresh(last, later, listOf(other), "m_d", sample)
-        assertEquals("dunkin", afterFirst.nextDoorCandidateId)
-        assertFalse(VisitLock.isSameVisit(afterFirst, 40.5016, -74.8549, later + 60_000L, listOf(other), sample + 60_000_000_000L))
-    }
-
-    @Test
-    fun `the same store is held within the visit lock and alerts again once window and linger expire`() {
-        val s = store("store_a")
-        val last = VisitLock.Visit(
-            40.5014, -74.8549, 1_000_000L, "m_a",
-            listOf("store_a"),
-            confirmed = true,
-        )
-        assertTrue(VisitLock.isSameVisit(last, 40.5014, -74.8549, 1_000_000L + 5 * 60_000L, listOf(s)))
-        val expiredTime = 1_000_000L + VisitLock.WINDOW_MS + VisitLock.LINGER_MS + 1_000L
-        assertFalse(VisitLock.isActive(last, expiredTime))
-        assertFalse(VisitLock.isSameVisit(last, 40.5014, -74.8549, expiredTime, listOf(s)))
-    }
-
-    @Test
-    fun `a visit first named by a coarse fix is corrected, not alerted twice`() {
-        // Costco 2026-10-17: the first alert came from a 244 m fix, so the visit
-        // remembers no store, and the sharp look at Costco Wholesale is held back.
-        val last = VisitLock.Visit(40.5014, -74.8549, 1_000_000L, "m_tire")
-        assertTrue(VisitLock.isSameVisit(last, 40.5016, -74.8549, 1_200_000L, listOf(store("costco"))))
-    }
-
     private fun at(id: String, lat: Double, footprint: Double = 0.0) =
         MerchantOption(id, id, null, "card-$id", null, lat, -74.8549, footprint)
 
@@ -241,17 +138,6 @@ class WalkinTest {
     }
 
     @Test
-    fun `an uncertain morning visit cannot suppress a sharp lunch arrival`() {
-        val morning = VisitLock.Visit(40.50, -74.85, 1_000_000L, "m_guess")
-        val fallback = VisitLock.refresh(morning, 1_000_000L + 120_000L)
-        assertEquals(morning, fallback)
-        assertFalse(VisitLock.isSameVisit(fallback, 40.50, -74.85, 1_000_000L + 2L * 3600_000L, listOf(store("lunch"))))
-        val corrected = VisitLock.refresh(morning, 1_200_000L, listOf(store("actual")), "m_actual")
-        assertEquals(listOf("actual"), corrected.merchantIds)
-        assertTrue(corrected.confirmed)
-    }
-
-    @Test
     fun `a store 93 m away is not one the user is in`() {
         // The 2026-10-17 red light: nearest store 93 m, fix accuracy 12 m.
         assertFalse(StoreResolver.atStore(93.0, 12.0))
@@ -259,14 +145,15 @@ class WalkinTest {
         assertTrue(StoreResolver.atStore(2.0, 18.0))
     }
 
+    /** Owner, 2026-12-24: the fix's accuracy adds no reach, unless it is too rough to measure 60 m. */
     @Test
-    fun `a stay that keeps being held back keeps the lock`() {
-        // Alert at 17:08, held back at 17:25 (lock restarted), next check 17:33.
-        val start = VisitLock.Visit(40.362, -74.303, 0L, "m_a", listOf("a"))
-        val refreshed = start.copy(atMillis = 17L * 60_000L)
-        val at1733 = 25L * 60_000L
-        assertTrue(VisitLock.isSameVisit(start, 40.362, -74.303, at1733))
-        assertTrue(VisitLock.isSameVisit(refreshed, 40.362, -74.303, at1733))
+    fun `no store past 60 m is named, however uncertain a usable fix is`() {
+        fun named(accuracy: Double, vararg metres: Double) = StoreResolver.resolveAtStore(
+            metres.map { StoreResolver.Candidate(store("s${it.toInt()}"), it) }, accuracy)?.map { it.merchantId }
+        assertEquals(listOf("s60"), named(50.0, 60.0))
+        assertNull(named(50.0, 60.1))
+        assertEquals("nor listed beside a nearer one", listOf("s50"), named(25.0, 50.0, 70.0))
+        assertEquals(listOf("s110"), named(55.0, 110.0))
     }
 
     private fun advised(id: String, card: String?, rate: Double?) = MerchantOption(id, id, null, card, rate)
@@ -359,18 +246,6 @@ class WalkinTest {
     }
 
     @Test
-    fun `a visit lingers past its window until the user leaves its fence`() {
-        // Last held back at 15:32; the walk next door came at 15:56.
-        val visit = VisitLock.Visit(40.50, -74.85, 0L, "m_gym", listOf("gym"))
-        val at1556 = 24L * 60_000L
-        assertTrue(VisitLock.isActive(visit, at1556))
-        assertFalse(VisitLock.isActive(visit.copy(left = true), at1556))
-        assertFalse(VisitLock.isActive(visit.copy(fenceId = null), at1556))
-        assertFalse(VisitLock.isActive(visit, 8L * 3600_000L))
-        assertFalse(VisitLock.isActive(visit.copy(departed = true), at1556))
-    }
-
-    @Test
     fun `the last pick goes first, nothing is dropped, most recent wins`() {
         val opts = listOf(store("pharmacy"), store("patidar"))
         val (none, noneReordered) = StoreResolver.preferPicked(opts, emptyMap())
@@ -427,26 +302,6 @@ class WalkinTest {
             accuracyM = 10.0,
         )
         assertNull(resolved)
-    }
-
-    @Test
-    fun `visit lock active within 250 m and refresh clears left`() {
-        val visit = VisitLock.Visit(40.5014, -74.8549, 1_000_000L, "m_a", listOf("a"), left = true)
-        assertEquals(visit, VisitLock.refresh(visit, 1_060_000L, fenceId = "m_b"))
-        val refreshed = VisitLock.refresh(visit, 1_060_000L, listOf(store("a")), "m_b")
-        assertFalse(refreshed.left)
-        assertEquals("m_b", refreshed.fenceId)
-        assertTrue(VisitLock.isActive(refreshed, 1_100_000L, 40.5015, -74.8549))
-        assertFalse(VisitLock.isActive(refreshed, 1_100_000L, 40.5200, -74.8549))
-    }
-
-    @Test
-    fun `separate legitimate trips do not establish residency`() {
-        val day = 24L * 60L * 60L * 1000L
-        for (i in 1..3) {
-            val previous = VisitLock.Visit(40.50, -74.85, (i - 1) * day, "m_station", listOf("station"), departed = true)
-            assertFalse(VisitLock.isSameVisit(previous, 40.50, -74.85, i * day, listOf(store("station"))))
-        }
     }
 
     @Test

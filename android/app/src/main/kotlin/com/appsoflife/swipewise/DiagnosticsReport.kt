@@ -130,7 +130,10 @@ internal object DiagnosticsReport {
             }
         }
     }
-    /** What held a check as the same visit: [HoldRule] names, then the two re-arming rules. */
+    /** What ended the last alert's visit while it still held (policy 14). */
+    enum class VisitBreak { PAIR, AWAY, OVER_UNCERTAIN }
+    /** What held a check as the same visit: [HoldRule] names, then the two re-arming rules.
+     *  STALE_CONFIRMATION, SPENT_CANDIDATE and OTHER_CANDIDATE_PENDING: only in attempts stored before policy 14. */
     enum class SameVisitRule {
         STALE_CONFIRMATION, SPENT_CANDIDATE, NOT_NEWER_THAN_ANCHOR, OTHER_CANDIDATE_PENDING, UNSTABLE_CANDIDATE,
         UNCERTAIN_NEAR_ANCHOR, SAME_VISIT, RECHECK_CANDIDATE, FIRST_CANDIDATE_ARMED,
@@ -357,6 +360,7 @@ internal object DiagnosticsReport {
         val lastCarSpeed: CarSpeedGap? = null,
         val storeApproach: StoreApproach? = null,
         val runnerUpGap: RunnerUpGap? = null,
+        val visitBreak: VisitBreak? = null,
     ) {
         init {
             require(elapsedMs in 0..3_600_000)
@@ -392,6 +396,7 @@ internal object DiagnosticsReport {
                 lastCarSpeed?.let { put("lastCarSpeedBucket", it.wire()) }
                 storeApproach?.let { put("storeApproach", it.wire()) }
                 runnerUpGap?.let { put("runnerUpGapBucket", it.wire()) }
+                visitBreak?.let { put("visitBreak", it.wire()) }
             }
     }
 
@@ -559,6 +564,7 @@ internal object DiagnosticsReport {
                 if (event.has("lastCarSpeedBucket")) enumValue(event.getString("lastCarSpeedBucket")) else null,
                 if (event.has("storeApproach")) enumValue(event.getString("storeApproach")) else null,
                 if (event.has("runnerUpGapBucket")) enumValue(event.getString("runnerUpGapBucket")) else null,
+                if (event.has("visitBreak")) enumValue(event.getString("visitBreak")) else null,
             )
         }
         return Attempt(

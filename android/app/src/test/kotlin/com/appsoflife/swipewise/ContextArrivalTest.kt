@@ -186,8 +186,7 @@ class ContextArrivalTest {
     @Test
     fun `dense next door confirmation and recheck fit independent sample window`() {
         GeofenceMetadataStore(context).write(metadata())
-        VisitLock.write(context, VisitLock.Visit(lat, lng, System.currentTimeMillis(),
-            fenceId = "old_fence", merchantIds = listOf("old_store")))
+        VisitLock.write(context, visitAt(lat, lng, "old_store", fence = "old_fence"))
         val attempt = DwellAlarms.arm(context, gid, denseWait)!!
         SystemClock.sleep(denseWait * 1_000L)
         ActivityState.set(context, DetectedActivity.STILL, ActivityTransition.ACTIVITY_TRANSITION_ENTER,

@@ -76,14 +76,12 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
                 // Crossing into the next store area at car speed ends the last visit first, so
                 // this store is not held as the same visit.
                 VisitLock.observeDeparture(context, triggeringLocation)
-                VisitLock.clearLeft(context, triggeredGeofenceIds)
                 for (gid in triggeredGeofenceIds) {
                     val meta = store.read(gid)
                     if (meta == null) {
                         continue
                     }
                     if (WalkinLog.isActive) logEntrySupport(context, gid, meta, observation, now)
-                    VisitLock.resetCandidateOnEntry(context, meta, observation, now)
                     val existing = DwellAlarms.getAttempt(context, gid)
                     if (existing != null) {
                         val support = ArrivalEvidence.support(context, meta, observation, now)
@@ -108,20 +106,12 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
                 }
             }
             Geofence.GEOFENCE_TRANSITION_EXIT -> {
-                val latestEntry = triggeredGeofenceIds.mapNotNull {
-                    DwellAlarms.getAttempt(context, it)?.supportingObservation?.elapsedRealtimeNanos
-                }.maxOrNull() ?: 0L
-                val latestAnchor = VisitLock.read(context)?.anchorObservation?.elapsedRealtimeNanos ?: 0L
-                val orderedAfterEntry = observation != null &&
-                    observation.elapsedRealtimeNanos > maxOf(latestEntry, latestAnchor)
                 VisitLock.observeDeparture(context, triggeringLocation)
                 observeLeftVisit(context, store, triggeredGeofenceIds, observation, now)
                 for (gid in triggeredGeofenceIds) {
                     val meta = store.read(gid)
                     val fence = if (meta?.lat != null && meta.lng != null && meta.radiusM != null)
                         FenceGeometry(meta.lat, meta.lng, meta.radiusM) else null
-                    if (meta != null && fence != null && ArrivalPolicy.reliableExit(observation, fence, now))
-                        VisitLock.recordCandidateExit(context, meta, observation!!.elapsedRealtimeNanos, now)
                     val attempt = DwellAlarms.getAttempt(context, gid) ?: continue
                     val lastEntry = maxOf(attempt.supportingObservation?.elapsedRealtimeNanos ?: 0L,
                         attempt.entryObservation?.elapsedRealtimeNanos ?: 0L)
@@ -129,10 +119,8 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
                     val newer = observation == null || observation.elapsedRealtimeNanos > lastEntry
                     if (fence != null && ArrivalPolicy.reliableExit(observation, fence, now) &&
                         observation!!.elapsedRealtimeNanos > lastEntry) {
-                        DwellAlarms.reject(context, gid, attempt.token)
+                        DwellAlarms.cancel(context, gid, attempt.token)
                         ArrivalObserver.cancelled(context, attempt, DiagnosticsReport.Outcome.CANCELLED_EXIT)
-                        if (meta != null) VisitLock.recordConfirmationExit(context, attempt, meta,
-                            observation.elapsedRealtimeNanos, now)
                     } else if (newer && (fence == null || !ArrivalPolicy.reliableExit(observation, fence, now))) {
                         DwellAlarms.updateEvidence(context, attempt) {
                             it.copy(quarantineNanos = maxOf(it.quarantineNanos, now),
@@ -140,16 +128,6 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
                         }
                         ArrivalObserver.quarantined(context, attempt)
                     }
-                }
-                // Indoor geofence drift must cancel the fence attempt, but a
-                // coarse EXIT must not shorten a confirmed venue's linger.
-                if (orderedAfterEntry && triggeringLocation != null && triggeringLocation.hasAccuracy() &&
-                    triggeringLocation.accuracy.isFinite() && triggeringLocation.accuracy > 0f &&
-                    triggeringLocation.accuracy <= ArrivalPolicy.MAX_ACCURACY_M &&
-                    android.os.SystemClock.elapsedRealtimeNanos() - triggeringLocation.elapsedRealtimeNanos in
-                        0..ArrivalPolicy.MAX_FIX_AGE_NANOS
-                ) {
-                    VisitLock.markLeft(context, triggeredGeofenceIds)
                 }
             }
         }

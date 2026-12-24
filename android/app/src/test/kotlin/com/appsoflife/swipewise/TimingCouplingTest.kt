@@ -121,19 +121,20 @@ class TimingCouplingTest {
 
     /**
      * A confirmation's fix pairs with the sample that named its candidate only when at least
-     * [ArrivalPolicy.MIN_INDEPENDENT_INTERVAL_NANOS] newer, and its recheck's with a fix newer than
-     * the confirmation's own; the acquisition waits for such a fix instead of returning a cached one.
+     * [ArrivalPolicy.MIN_INDEPENDENT_INTERVAL_NANOS] newer, and its recheck's as long after the
+     * confirmation's own; the acquisition waits for such a fix instead of returning a cached one.
      */
     @Test fun `a next-door confirmation waits for a fix independent of its candidate sample`() {
         val sample = 500 * nanosPerSecond
-        val confirmation = nextDoor().copy(confirmation = true, confirmationOf = CandidateRef(1L, "b", sample),
+        val confirmation = nextDoor().copy(confirmation = true, sightingNanos = sample,
             entryReceiptNanos = sample + 15 * nanosPerSecond, lastUncertainExitNanos = sample - 1)
         for (sparse in listOf(true, false)) {
             assertEquals(sample + ArrivalPolicy.MIN_INDEPENDENT_INTERVAL_NANOS - 1,
                 DwellCheckReceiver.minimumSampleNanos(confirmation, sparse))
             val recheck = confirmation.copy(phase = AttemptPhase.FETCHING_RECHECK,
                 initialElapsedNanos = sample + 16 * nanosPerSecond)
-            assertEquals(sample + 16 * nanosPerSecond, DwellCheckReceiver.minimumSampleNanos(recheck, sparse))
+            // The confirmation's own fix may be the first sharp one, so its recheck must pair with it too.
+            assertEquals(sample + 26 * nanosPerSecond - 1, DwellCheckReceiver.minimumSampleNanos(recheck, sparse))
         }
         // An uncertain EXIT after the candidate sample still raises the floor.
         val exited = confirmation.copy(lastUncertainExitNanos = sample + 20 * nanosPerSecond)
@@ -149,7 +150,7 @@ class TimingCouplingTest {
         for (m in listOf(meta(true, ArrivalPolicy.DENSE_MIN_DWELL_SECONDS), meta(false, MerchantMeta.DEFAULT_DWELL_SECONDS))) {
             val total = (DwellCheckReceiver.confirmationSeconds(m) + DwellCheckReceiver.recheckSeconds(m, nextDoor())) *
                 nanosPerSecond + 2 * budget
-            assertTrue("dense=${m.dense}", total <= VisitLock.CONFIRMATION_WINDOW_NANOS)
+            assertTrue("dense=${m.dense}", total <= ArrivalPolicy.MAX_BASELINE_INTERVAL_NANOS)
         }
     }
 }
