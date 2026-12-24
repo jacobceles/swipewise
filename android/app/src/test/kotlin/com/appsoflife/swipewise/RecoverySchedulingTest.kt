@@ -384,4 +384,40 @@ class RecoverySchedulingTest {
         BoundaryGeofenceReceiver().onReceive(context, exit)
         assertEquals(moving.elapsedRealtimeNanos, RecentMotionStore.latest(context))
     }
+
+    private fun boundaryExit(accuracyM: Float?, speedMps: Float = 0.5f) {
+        val at = android.location.Location("test").apply {
+            latitude = 40.0; longitude = -74.0; speed = speedMps
+            accuracyM?.let { accuracy = it }
+            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+        }
+        BoundaryGeofenceReceiver().onReceive(context, Intent()
+            .putExtra("com.google.android.location.intent.extra.transition",
+                com.google.android.gms.location.Geofence.GEOFENCE_TRANSITION_EXIT)
+            .putExtra("com.google.android.location.intent.extra.geofence_list", ArrayList<ByteArray>())
+            .putExtra("com.google.android.location.intent.extra.triggering_location", at))
+    }
+
+    /** A rough fix can't show the phone left: look again in a minute, without using up the 5 min wait. */
+    @Test fun `a rough boundary EXIT asks for a search in 60 s`() {
+        for (accuracy in listOf(100.1f, 2_000f, null)) {
+            context.getSharedPreferences("swipewise_reregister", Context.MODE_PRIVATE).edit().clear().commit()
+            boundaryExit(accuracy)
+            assertEquals("accuracy=$accuracy", 0, enqueued)
+            assertTrue(PendingReregister.isPending(context))
+            assertEquals(SystemClock.elapsedRealtime() + 60_000L, PendingReregister.due(context))
+            assertFalse("the foot wait has not started", FootReregister.tooSoon(context, SystemClock.elapsedRealtime()))
+        }
+        boundaryExit(100f)
+        assertEquals("a usable one searches at once", 1, enqueued)
+    }
+
+    @Test fun `a rough boundary EXIT leaves a running backoff alone`() {
+        backedOff()
+        val prefs = context.getSharedPreferences("swipewise_reregister", Context.MODE_PRIVATE)
+        val before = prefs.all.toString()
+        assertTrue(PendingReregister.isPending(context))
+        boundaryExit(400f)
+        assertEquals(before, prefs.all.toString())
+    }
 }

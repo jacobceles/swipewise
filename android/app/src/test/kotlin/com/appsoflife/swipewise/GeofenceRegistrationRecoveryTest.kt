@@ -744,6 +744,19 @@ class GeofenceRegistrationRecoveryTest {
         )), result)
     }
 
+    @Test fun `the registered area is readable, and gone once alerts are off`() {
+        fun area() = ChannelResult().also { plugin.onMethodCall(MethodCall("registeredBoundary", null), it) }.value
+        assertNull(area())
+        register()
+        ShadowLooper.idleMainLooper()
+        client.completeAdds()
+        ShadowLooper.idleMainLooper()
+        assertEquals(listOf("lat", "lng", "radius_m").associateWith { (boundary[it] as Number).toDouble() }, area())
+        plugin.onMethodCall(MethodCall("unregisterAll", null), ChannelResult())
+        ShadowLooper.idleMainLooper()
+        assertNull(area())
+    }
+
     private fun requestRefresh(generation: Long) = ChannelResult().also { result ->
         plugin.onMethodCall(MethodCall("requestRefresh", mapOf(
             "user_id" to "synthetic-user", "account_epoch" to 41L, "recovery_generation" to generation,

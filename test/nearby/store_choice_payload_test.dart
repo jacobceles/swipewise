@@ -103,8 +103,9 @@ void main() {
 
 class _Location extends LocationService {
   @override
-  Future<({double lat, double lng})> getOneShot() async =>
-      (lat: 39.74, lng: -104.99);
+  Future<({double lat, double lng, double accuracyM})> getOneShot({
+    bool sharp = false,
+  }) async => (lat: 39.74, lng: -104.99, accuracyM: 10.0);
   @override
   Future<LocationPermission> currentPermission() async =>
       LocationPermission.always;

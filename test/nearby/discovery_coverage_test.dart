@@ -810,6 +810,110 @@ void main() {
     },
   );
 
+  // 2026-12-23: a fix 1 km rough moved every store area to the wrong place.
+  group('a location rougher than 100 m', () {
+    late List<Map<Object?, Object?>> registrations;
+    late int refreshes;
+    late _AreaSearch search;
+    late _MovingLocation location;
+    late GeofenceManager manager;
+
+    setUp(() async {
+      await db.insert('users', {'id': 'u', 'identifier': 'User'});
+      await db.insert('cards', {
+        'id': 'c',
+        'user_id': 'u',
+        'name': 'Card',
+        'source': 'manual',
+      });
+      registrations = [];
+      refreshes = 0;
+      const channel = MethodChannel('com.appsoflife/geofence');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'accountEpoch') return 7;
+        if (call.method == 'recoveryGeneration') return 11;
+        if (call.method == 'requestRefresh') refreshes++;
+        if (call.method == 'registeredBoundary') {
+          return registrations.lastOrNull?['boundary'];
+        }
+        if (call.method == 'registerSet') {
+          registrations.add(call.arguments as Map<Object?, Object?>);
+          return (registrations.last['zones'] as List).length;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      search = _AreaSearch('full-radius');
+      location = _MovingLocation();
+      manager = GeofenceManager(
+        cache: TileCache(),
+        search: search,
+        location: location,
+        repo: DataRepository(),
+      );
+    });
+
+    Future<void> register(double lat, double accuracyM) async {
+      location
+        ..lat = lat
+        ..accuracyM = accuracyM;
+      expect(
+        await manager.ensureRegistered(
+          userId: 'u',
+          enabled: true,
+          radiusMi: 1,
+          trigger: 'background',
+        ),
+        isTrue,
+      );
+    }
+
+    test('keeps the area it cannot show the phone left, and owes a '
+        'search', () async {
+      await register(40, 10);
+      expect(location.askedSharp, isTrue);
+      expect(refreshes, 0);
+      // 2000 m off but up to 600 m wrong: the 1609 m boundary may still hold.
+      await register(40 + 2000 / 111195, 600);
+      final [first, second] = registrations;
+      expect(second['boundary'], first['boundary']);
+      expect(first['zones'], isNotEmpty);
+      // This search fake reports no density, which only the cached run then has.
+      Object stores(Map<Object?, Object?> r) => [
+        for (final z in r['zones'] as List) {...z as Map}..remove('dense'),
+      ];
+      expect(stores(second), stores(first));
+      expect(second['needs_refresh'], isTrue);
+      expect(refreshes, 1);
+      expect(search.searchedLats, [40], reason: 'from cache: no Places call');
+    });
+
+    test('moves to a place it shows the phone reached, still owing a '
+        'search', () async {
+      await register(40, 10);
+      await register(40 + 2000 / 111195, 300);
+      expect(
+        (registrations.last['boundary'] as Map)['lat'],
+        closeTo(40.018, 0.0001),
+      );
+      expect(registrations.last['needs_refresh'], isTrue);
+      expect(refreshes, 1);
+    });
+
+    test('registers where there is no area yet, owing a search', () async {
+      await register(40, 3000);
+      expect(registrations.single['zones'], isNotEmpty);
+      expect(registrations.single['needs_refresh'], isTrue);
+      expect(refreshes, 1);
+      // A usable fix then settles it.
+      await register(40, 100);
+      expect(registrations.last['needs_refresh'], isFalse);
+      expect(refreshes, 1);
+    });
+  });
+
   test(
     'cached registration does not requestRefresh when coverage >= boundary radius',
     () async {
@@ -889,9 +993,16 @@ void main() {
 
 class _MovingLocation extends LocationService {
   double lat = 40;
+  double accuracyM = 10;
+  bool? askedSharp;
   @override
-  Future<({double lat, double lng})> getOneShot() async =>
-      (lat: lat, lng: -100.0);
+  Future<({double lat, double lng, double accuracyM})> getOneShot({
+    bool sharp = false,
+  }) async {
+    askedSharp = sharp;
+    return (lat: lat, lng: -100.0, accuracyM: accuracyM);
+  }
+
   @override
   Future<LocationPermission> currentPermission() async =>
       LocationPermission.always;
@@ -901,6 +1012,7 @@ class _AreaSearch extends MerchantSearchProvider {
   _AreaSearch(this.kind);
   final String kind;
   int calls = 0;
+  final List<double> searchedLats = [];
   @override
   Future<NearbySearchResult> nearbyCovered({
     required double lat,
@@ -909,6 +1021,7 @@ class _AreaSearch extends MerchantSearchProvider {
     Set<String>? categoryIds,
   }) async {
     calls++;
+    searchedLats.add(lat);
     // capped-dense: just over the 50 m dedup radius apart, so 50 groups end well inside 300 m.
     final latStep = kind == 'capped-dense' ? 0.0005 : 0.0008;
     final lngStep = kind == 'capped-dense' ? 0.0007 : 0.0008;

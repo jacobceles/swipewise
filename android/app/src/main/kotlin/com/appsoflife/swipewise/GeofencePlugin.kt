@@ -135,6 +135,9 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 result.success(null)
             }
             "getRegisteredCount" -> result.success(store.count())
+            "registeredBoundary" -> result.success(store.readBoundary()?.let {
+                mapOf("lat" to it.lat, "lng" to it.lng, "radius_m" to it.radiusM.toDouble())
+            })
             "accountEpoch" -> result.success(currentAccountEpoch(context))
             "recoveryGeneration" -> result.success(PendingReregister.generation(context))
             "requestRefresh" -> {

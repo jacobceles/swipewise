@@ -42,9 +42,18 @@ class LocationService {
   Future<LocationPermission> currentPermission() =>
       Geolocator.checkPermission();
 
+  /// The roughest fix an area search may move the store alerts to. Rougher, it
+  /// can name a place the phone never was (2026-12-23).
+  static const double maxSearchAccuracyM = 100;
+
   /// Never shows Android's dialog: a missing grant throws [LocationDenied].
   /// Only `NearbyPermissionGate` asks, after its disclosure.
-  Future<({double lat, double lng})> getOneShot() async {
+  ///
+  /// With [sharp], a fix rougher than [maxSearchAccuracyM] is retried once at
+  /// high accuracy; the sharper one is returned, so check its `accuracyM`.
+  Future<({double lat, double lng, double accuracyM})> getOneShot({
+    bool sharp = false,
+  }) async {
     lastFix = null;
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw LocationServiceDisabled();
@@ -57,15 +66,19 @@ class LocationService {
       throw LocationDenied(permanent: false);
     }
     lastFix = DiagnosticsRegistrationFix.failed;
+    ({double lat, double lng, double accuracyM})? rough;
     try {
-      final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.medium,
-          timeLimit: Duration(seconds: 10),
+      final fix = _fix(
+        await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.medium,
+            timeLimit: Duration(seconds: 10),
+          ),
         ),
       );
       lastFix = DiagnosticsRegistrationFix.fresh;
-      return (lat: pos.latitude, lng: pos.longitude);
+      if (!sharp || fix.accuracyM <= maxSearchAccuracyM) return fix;
+      rough = fix;
     } on TimeoutException {
       // Cold-GPS fixes routinely exceed 10 s in a Doze-throttled background
       // isolate. A *recent* last-known position is good enough to register
@@ -74,27 +87,45 @@ class LocationService {
       final age = last == null
           ? null
           : DateTime.now().difference(last.timestamp);
-      if (last != null && age != null && age <= maxLastKnownAge) {
-        _reportFallback(fresh: true, age: age);
+      final fresh = last != null && age != null && age <= maxLastKnownAge;
+      _reportFallback(fresh: fresh, age: age);
+      if (fresh) {
+        final fix = _fix(last);
         lastFix = DiagnosticsRegistrationFix.lastKnownUnder60s;
-        return (lat: last.latitude, lng: last.longitude);
+        if (!sharp || fix.accuracyM <= maxSearchAccuracyM) return fix;
+        rough = fix;
       }
       // Stale or absent last-known fix: do NOT register around a point the
-      // user may have driven far past. Retry once for a real fix — high
-      // accuracy + a longer budget gives cold GPS a genuine chance — and if
-      // that also fails let it throw so the worker retries rather than
-      // freezing the fence set on the wrong town.
-      _reportFallback(fresh: false, age: age);
-      final retry = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 30),
+      // user may have driven far past.
+    }
+    // Retry once for a real fix — high accuracy + a longer budget gives cold
+    // GPS a genuine chance — and if that also fails with nothing in hand, let it
+    // throw so the worker retries rather than freezing the fence set on the
+    // wrong town.
+    try {
+      final retry = _fix(
+        await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            timeLimit: Duration(seconds: 30),
+          ),
         ),
       );
+      if (rough != null && rough.accuracyM < retry.accuracyM) return rough;
       lastFix = DiagnosticsRegistrationFix.retry;
-      return (lat: retry.latitude, lng: retry.longitude);
+      return retry;
+    } catch (_) {
+      if (rough == null) rethrow;
+      return rough;
     }
   }
+
+  /// Android reports a missing accuracy as 0: unknown, so as rough as can be.
+  static ({double lat, double lng, double accuracyM}) _fix(Position p) => (
+    lat: p.latitude,
+    lng: p.longitude,
+    accuracyM: p.accuracy > 0 ? p.accuracy : double.infinity,
+  );
 
   /// Where the phone was up to [maxAge] ago, without waiting. Null when that
   /// is unknown, or when location is off or not allowed ([getOneShot] says

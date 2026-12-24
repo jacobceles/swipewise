@@ -225,8 +225,25 @@ class GeofenceManager {
     String? source;
     var located = false;
     try {
-      final fix = await location.getOneShot();
+      final here = await location.getOneShot(sharp: true);
       located = true;
+      // A rough fix must not move the fences to a place the phone may never
+      // have been (2026-12-23). Unless it shows the phone left their area,
+      // register that same area again: same fences, today's cards, and after a
+      // reboot no gap. Whichever area it is, a search with a better fix is owed.
+      final rough = here.accuracyM > LocationService.maxSearchAccuracyM;
+      final held = rough ? await GeofenceChannel.registeredBoundary() : null;
+      final keep =
+          held != null &&
+          _haversineMeters(held.lat, held.lng, here.lat, here.lng) -
+                  here.accuracyM <=
+              held.radiusM;
+      final fix = keep
+          ? (lat: held.lat, lng: held.lng)
+          : (lat: here.lat, lng: here.lng);
+      if (rough) {
+        await _trace('rough fix -> ${keep ? 'same area' : 'new area'}');
+      }
       final queryKey = nearbyQueryKey(categoryIds, radiusMi);
       var area = await cache.read(
         lat: fix.lat,
@@ -358,11 +375,12 @@ class GeofenceManager {
         centerLng: fix.lng,
         coverageM: effectiveCoverageM,
       );
-      // Only a partial or failed search is worth repeating. Small coverage
+      // Only a partial or failed search, or one around a rough fix, is worth
+      // repeating. Small coverage
       // is the real density of the area: the boundary EXIT re-registers when
       // the user leaves it, and searching again in place found the same 20
       // stores every 5 min.
-      final needsRefresh = area.partial || searchError != null;
+      final needsRefresh = area.partial || searchError != null || rough;
       final count = await GeofenceChannel.registerSet(
         userId: userId,
         accountEpoch: accountEpoch,

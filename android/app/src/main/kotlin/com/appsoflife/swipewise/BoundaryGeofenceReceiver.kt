@@ -27,7 +27,6 @@ class BoundaryGeofenceReceiver : BroadcastReceiver() {
         RecentMotionStore.observe(context, event.triggeringLocation?.observation())
         ArrivalObserver.sawFix(context, event.triggeringLocation?.observation())
         ArrivalObserver.observeUnalertedStay(context, event.triggeringLocation?.observation())
-        PendingReregister.resetBackoff(context) // A new area: its search gets the short wait again.
 
         // Don't re-register mid-drive — you'd cross each new boundary again and
         // again on a long trip. Instead defer: remember a re-registration is
@@ -40,6 +39,14 @@ class BoundaryGeofenceReceiver : BroadcastReceiver() {
         val carSpeed = !arDriving && SettleProbe.atCarSpeed(exitFix, android.os.SystemClock.elapsedRealtimeNanos())
         val driving = arDriving || carSpeed
         WalkinLog.w("boundary EXIT driving=$driving car_speed=$carSpeed${if (driving) " -> defer" else ""}")
+        // Too rough to show the phone left (2026-12-23), and the search would likely get no better
+        // a fix now: look again in a minute. Nothing else changes; a search already owed keeps its wait.
+        if (!driving && exitFix != null && (!exitFix.hasAccuracy || exitFix.accuracyM > MAX_FIX_ACCURACY_M)) {
+            WalkinLog.w("boundary EXIT acc=${exitFix.accuracyM.toInt()} too rough -> look again")
+            if (!PendingReregister.isPending(context)) PendingReregister.request(context, ROUGH_RETRY_MS, "boundary")
+            return
+        }
+        PendingReregister.resetBackoff(context) // A new area: its search gets the short wait again.
         if (driving) {
             PendingReregister.request(context, FootReregister.COOLDOWN_MS, "driving")
             // Safety net: if activity recognition never delivers the settle
@@ -64,5 +71,8 @@ class BoundaryGeofenceReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION = "com.appsoflife.swipewise.BOUNDARY"
+        /// As `LocationService.maxSearchAccuracyM`.
+        private const val MAX_FIX_ACCURACY_M = 100f
+        private const val ROUGH_RETRY_MS = 60_000L
     }
 }

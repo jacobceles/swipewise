@@ -62,12 +62,13 @@ class _FakeGeolocator extends GeolocatorPlatform {
 Position _pos({
   double lat = 10,
   double lng = 20,
+  double accuracy = 5,
   required DateTime timestamp,
 }) => Position(
   latitude: lat,
   longitude: lng,
   timestamp: timestamp,
-  accuracy: 5,
+  accuracy: accuracy,
   altitude: 0,
   altitudeAccuracy: 0,
   heading: 0,
@@ -204,6 +205,70 @@ void main() {
     expect(fix.lng, 8);
     expect(fake.currentCalls, 2);
     expect(fake.requestedAccuracies.last, LocationAccuracy.high);
+  });
+
+  // 2026-12-23: the area search trusted any location, however rough.
+  group('a sharp fix is asked for', () {
+    Future<(({double lat, double lng, double accuracyM}), _FakeGeolocator)>
+    locate({
+      double? first,
+      double? lastKnown,
+      double? retry,
+      bool sharp = true,
+    }) async {
+      final now = DateTime.now();
+      final fake = _FakeGeolocator(
+        lastKnown: lastKnown == null
+            ? null
+            : _pos(lat: 2, accuracy: lastKnown, timestamp: now),
+        onGetCurrent: (a) async {
+          final (lat, accuracy) = a == LocationAccuracy.high
+              ? (3.0, retry)
+              : (1.0, first);
+          if (accuracy == null) throw TimeoutException('cold gps');
+          return _pos(lat: lat, accuracy: accuracy, timestamp: now);
+        },
+      );
+      GeolocatorPlatform.instance = fake;
+      return (await LocationService().getOneShot(sharp: sharp), fake);
+    }
+
+    test('100 m is sharp enough, with no retry', () async {
+      final (fix, fake) = await locate(first: 100);
+      expect((fix.lat, fix.accuracyM, fake.currentCalls), (1, 100, 1));
+    });
+
+    test('a rough one is retried once, and the sharper is kept', () async {
+      final (better, fake) = await locate(first: 101, retry: 12);
+      expect((better.lat, better.accuracyM), (3, 12));
+      expect(fake.requestedAccuracies, [
+        LocationAccuracy.medium,
+        LocationAccuracy.high,
+      ]);
+      final (same, _) = await locate(first: 400, retry: 900);
+      expect((same.lat, same.accuracyM), (1, 400));
+    });
+
+    test('a rough one is returned as such when the retry finds none', () async {
+      expect((await locate(first: 400)).$1.accuracyM, 400);
+      expect((await locate(lastKnown: 400)).$1.accuracyM, 400);
+    });
+
+    test('a rough last-known one is retried too', () async {
+      expect((await locate(lastKnown: 400, retry: 20)).$1.lat, 3);
+      expect((await locate(lastKnown: 40, retry: 20)).$1.lat, 2);
+    });
+
+    test('a fix without an accuracy counts as rough', () async {
+      expect((await locate(first: 0, retry: 20)).$1.lat, 3);
+      expect((await locate(first: 0)).$1.accuracyM, double.infinity);
+    });
+
+    // The Stores page shows a list now rather than a better one 30 s later.
+    test('otherwise any fix is returned at once', () async {
+      final (fix, fake) = await locate(first: 900, retry: 5, sharp: false);
+      expect((fix.accuracyM, fake.currentCalls), (900, 1));
+    });
   });
 
   // Location is asked for by NearbyPermissionGate, after its disclosure, never

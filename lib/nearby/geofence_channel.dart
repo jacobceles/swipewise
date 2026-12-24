@@ -106,6 +106,21 @@ class GeofenceChannel {
     return count ?? 0;
   }
 
+  /// The area the registered fences cover; null when none are registered.
+  static Future<({double lat, double lng, double radiusM})?>
+  registeredBoundary() async {
+    final m = await _channel.invokeMapMethod<String, Object?>(
+      'registeredBoundary',
+    );
+    return m == null
+        ? null
+        : (
+            lat: (m['lat'] as num).toDouble(),
+            lng: (m['lng'] as num).toDouble(),
+            radiusM: (m['radius_m'] as num).toDouble(),
+          );
+  }
+
   /// The native count of [updateOption] calls. Read before the mutes and
   /// picks that go into a registration.
   static Future<int> optionRevision() async =>

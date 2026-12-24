@@ -441,7 +441,9 @@ class _Location extends LocationService {
   _Location(this.lat);
   final double lat;
   @override
-  Future<({double lat, double lng})> getOneShot() async => (lat: lat, lng: 0.0);
+  Future<({double lat, double lng, double accuracyM})> getOneShot({
+    bool sharp = false,
+  }) async => (lat: lat, lng: 0.0, accuracyM: 10.0);
   @override
   Future<LocationPermission> currentPermission() async =>
       LocationPermission.always;
