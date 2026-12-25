@@ -63,6 +63,10 @@ class CardSummary {
   // with credit-card debt is semantically wrong.
   final String? accountType;
 
+  /// Which version of the card this is, from the linked catalog product. See
+  /// `CardProduct.versionNote`.
+  final String? versionNote;
+
   CardSummary({
     required this.cardId,
     required this.source,
@@ -86,6 +90,7 @@ class CardSummary {
     this.reminderLeadDays,
     this.lastUsedAt,
     this.accountType,
+    this.versionNote,
   });
 
   /// Name to show in the UI. Honors the user's universal rename override
@@ -170,7 +175,8 @@ class CardSummary {
         imageUrl == other.imageUrl &&
         institutionLogo == other.institutionLogo &&
         lastUsedAt == other.lastUsedAt &&
-        accountType == other.accountType;
+        accountType == other.accountType &&
+        versionNote == other.versionNote;
   }
 
   @override
@@ -193,6 +199,7 @@ class CardSummary {
     institutionLogo,
     lastUsedAt,
     accountType,
+    versionNote,
   ]);
 }
 

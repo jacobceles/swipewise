@@ -122,13 +122,13 @@ class _CardDetailsSheet extends ConsumerWidget {
                         : 'Identify card',
                     visualDensity: VisualDensity.compact,
                   ),
-                  const SizedBox(width: 4),
-                  Text(
-                    '•••• ${card.lastFour ?? '----'}',
-                    style: AppText.monoXs(),
-                  ),
+                  if (card.versionNote == null) ...[
+                    const SizedBox(width: 4),
+                    _CardDigits(card: card),
+                  ],
                 ],
               ),
+              if (card.versionNote != null) _CardDigits(card: card),
               if (IdentifyCardBanner.shouldShowFor(card)) ...[
                 const SizedBox(height: 12),
                 IdentifyCardBanner(card: card),

@@ -14,6 +14,7 @@ import '../providers/data_providers.dart';
 import '../theme/app_theme.dart';
 import '../widgets/connect_bank_app_bar.dart';
 import '../widgets/country_filter.dart';
+import '../widgets/identify_card_sheet.dart' show cardVersionLine;
 import '../util/issuer_match.dart';
 import '../util/logger.dart';
 import '../widgets/error_state.dart';
@@ -99,11 +100,11 @@ class _ManualCardFlowScreenState extends ConsumerState<ManualCardFlowScreen> {
     final repo = ref.read(dataRepositoryProvider);
     // Every country; [_SelectCards] applies the country filter, so switching
     // it on an issuer that sells in both countries (Amex) needs no reload.
+    // Already sorted by name, newest version of a card first.
     final all = await repo.catalog.productsForIssuer(null);
     final matches = all
         .where((product) => bankSellsProduct(widget.issuerQuery, product))
         .toList();
-    matches.sort((a, b) => a.displayName.compareTo(b.displayName));
 
     final userId = ref.read(authProvider).userId;
     final owned = userId == null
@@ -313,9 +314,10 @@ class _SelectCardsState extends State<_SelectCards> {
     final selectable = visible
         .where((p) => !widget.owned.contains(p.id))
         .toList();
+    // Of a card with two versions the user has one, so they pick it themselves.
+    final bulk = selectable.where((p) => p.versionNote == null).toList();
     final allSelected =
-        selectable.isNotEmpty &&
-        selectable.every((p) => widget.selected.contains(p.id));
+        bulk.isNotEmpty && bulk.every((p) => widget.selected.contains(p.id));
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
@@ -371,10 +373,10 @@ class _SelectCardsState extends State<_SelectCards> {
               Text('AVAILABLE CARDS', style: AppText.labelSm()),
               const Spacer(),
               TextButton(
-                onPressed: selectable.isEmpty
+                onPressed: bulk.isEmpty
                     ? null
                     : () {
-                        for (final p in selectable) {
+                        for (final p in allSelected ? selectable : bulk) {
                           widget.onChanged(p.id, !allSelected);
                         }
                       },
@@ -518,7 +520,13 @@ class _DetailsCard extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(product.displayName, style: AppText.titleMd()),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(product.displayName, style: AppText.titleMd()),
+                  ?cardVersionLine(product),
+                ],
+              ),
             ),
           ],
         ),
@@ -717,6 +725,7 @@ class _OutcomeTile extends StatelessWidget {
                   color: successful ? AppColors.mutedFg : AppColors.red,
                 ),
               ),
+              ?cardVersionLine(outcome.product),
             ],
           ),
         ),
@@ -803,6 +812,7 @@ class _ProductTile extends StatelessWidget {
                     '${product.network ?? 'Card'} • Credit',
                     style: AppText.bodySm(),
                   ),
+                  ?cardVersionLine(product),
                 ],
               ),
             ),

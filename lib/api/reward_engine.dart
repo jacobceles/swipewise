@@ -226,6 +226,7 @@ class CardProduct {
     this.retiredAt,
     this.country,
     this.currency,
+    this.versionNote,
   });
 
   final String id;
@@ -245,6 +246,11 @@ class CardProduct {
   final String? imageUrl;
   final String catalogVersion;
   final String? retiredAt;
+
+  /// Which version of the card this is ("Opened before Nov 18, 2026"), for a
+  /// card whose terms changed for new customers only: both versions carry the
+  /// name printed on the card. Null for every other card.
+  final String? versionNote;
 
   /// ISO country the product is sold in. NULL on catalogs published before
   /// Canada, where every card was American — read it as 'US'.

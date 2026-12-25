@@ -147,10 +147,7 @@ class _CardRow extends ConsumerWidget {
                           ],
                         ),
                         const SizedBox(height: 2),
-                        Text(
-                          '•••• ${card.lastFour ?? '----'}',
-                          style: AppText.monoXs(),
-                        ),
+                        _CardDigits(card: card),
                       ],
                     ),
                   ),
@@ -247,6 +244,27 @@ class _CardRow extends ConsumerWidget {
 
     return rowContainer;
   }
+}
+
+/// "•••• 1234", and for a card with versions which one it is.
+class _CardDigits extends StatelessWidget {
+  const _CardDigits({required this.card});
+  final CardSummary card;
+
+  @override
+  Widget build(BuildContext context) => Text.rich(
+    TextSpan(
+      text: '•••• ${card.lastFour ?? '----'}',
+      style: AppText.monoXs(),
+      children: [
+        if (card.versionNote != null)
+          TextSpan(
+            text: ' · ${card.versionNote}',
+            style: AppText.bodySm(color: AppPalette.of(context).muted),
+          ),
+      ],
+    ),
+  );
 }
 
 class _CardArt extends StatelessWidget {

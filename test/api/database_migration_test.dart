@@ -29,7 +29,7 @@ void main() {
   // release before v22, v22 = the release before v23, v23 = the release
   // before v24), run the real _onUpgrade, and require the end state to
   // equal a fresh install's schema.
-  const currentVersion = 26;
+  const currentVersion = 27;
 
   Future<Map<String, String>> schemaOf(Database db) async {
     final rows = await db.rawQuery(
@@ -1033,7 +1033,7 @@ void main() {
             'auth_time': 1700000000,
           },
         ]);
-        expect(await upgraded.getVersion(), 26);
+        expect(await upgraded.getVersion(), currentVersion);
         expect(await upgraded.rawQuery('PRAGMA foreign_key_check'), isEmpty);
         // Foreign keys are back on and point at the rebuilt table.
         expect((await upgraded.rawQuery('PRAGMA foreign_keys')).single.values, [
@@ -1153,6 +1153,20 @@ void main() {
       expect(await db.query('store_picks'), hasLength(1));
     },
   );
+
+  test('v26→27 adds version_note and imports the catalog again', () async {
+    final db = await _openDatabase(inMemoryDatabasePath);
+    await DatabaseHelper.bootstrapSchema(db);
+    await db.execute('ALTER TABLE card_products DROP COLUMN version_note');
+    await db.insert('catalog_state', {'id': 1, 'data_version': 7});
+    await DatabaseHelper.runUpgrade(db, 26, 27);
+    final cols = (await db.rawQuery(
+      'PRAGMA table_info(card_products)',
+    )).map((r) => r['name']);
+    expect(cols, contains('version_note'));
+    expect(await db.query('catalog_state'), isEmpty);
+    await DatabaseHelper.runUpgrade(db, 26, 27); // re-runnable
+  });
 }
 
 /// A row for [table] filling only its NOT NULL columns without defaults.

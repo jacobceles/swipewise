@@ -113,6 +113,14 @@
               "null"
             ],
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "version_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "description": "Optional. Tells apart two versions of one card that share a printed name, shown as is. Older version: 'Opened before <date>'; current one: 'Opened <date> or later'."
           }
         }
       }

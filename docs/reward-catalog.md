@@ -95,6 +95,13 @@ that choice through a SIM swap or a trip. `CatalogRepository._countryClause` app
 before Canada carry no `country` at all and are entirely American, so a NULL reads as US instead
 of emptying the picker.
 
+### Two versions of one card
+
+When an issuer changes a card for new customers only, the catalog keeps both versions under the name
+printed on the card. `card_products.version_note` ("Opened before Nov 18, 2026" / "Opened Nov 18, 2026
+or later") tells them apart; every other card has none. The app shows it as is wherever a card is
+picked or listed, puts the current version first, and leaves both out of *Select all*.
+
 ## Hydration
 
 [`catalog_loader.dart`](../lib/api/catalog_loader.dart) — `CatalogLoader.hydrateIfNeeded(userId)`
@@ -132,9 +139,11 @@ card, highest precedence first:
 
 1. **explicit** — the card's `card_overrides.product_identification`, when it's a slug
    present in the *current* catalog (`source = preconfirmed`).
-2. **heuristic** — fuzzy name match `cards.name` → `card_products.display_name` (Jaccard;
+2. **manual** — a card added by hand is the product it was added as, which its id names
+   (`manual:<card_product_id>`). It is never matched by name (`source = manual`).
+3. **heuristic** — fuzzy name match `cards.name` → `card_products.display_name` (Jaccard;
    bank-restricted pass at 0.30, then full catalog at 0.50), `confidence` stored.
-3. **unmatched** — no row written; the Identify Card sheet is the user-facing affordance.
+4. **unmatched** — no row written; the Identify Card sheet is the user-facing affordance.
 
 A `user_confirmed` link (written by the Identify Card flow via `confirmLink`) is the top of
 the precedence ladder and is **never downgraded** by a re-seed. On a match the service also

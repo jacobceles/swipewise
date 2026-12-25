@@ -332,7 +332,8 @@ class CatalogRepository {
   }
 
   /// Catalog products for an issuer (case-insensitive), for the Identify
-  /// Card picker. Null/empty issuer returns the whole catalog.
+  /// Card picker. Null/empty issuer returns the whole catalog. Sorted by name;
+  /// of a card with two versions, the one new customers get comes first.
   Future<List<CardProduct>> productsForIssuer(String? issuer) async {
     final db = await _dbHelper.database;
     final hasIssuer = issuer != null && issuer.trim().isNotEmpty;
@@ -340,7 +341,7 @@ class CatalogRepository {
       'card_products',
       where: hasIssuer ? 'LOWER(issuer) = ?' : null,
       whereArgs: hasIssuer ? [issuer.trim().toLowerCase()] : null,
-      orderBy: 'display_name',
+      orderBy: "display_name, version_note LIKE 'Opened before%'",
     );
     return rows.map(_product).toList(growable: false);
   }
@@ -788,6 +789,7 @@ class CatalogRepository {
     retiredAt: r['retired_at'] as String?,
     country: r['country'] as String?,
     currency: r['currency'] as String?,
+    versionNote: r['version_note'] as String?,
   );
 
   RewardRule? _rule(Map<String, Object?> r) {

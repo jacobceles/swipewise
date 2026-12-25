@@ -212,7 +212,7 @@ class DatabaseHelper {
   }
 
   OpenDatabaseOptions _openOptions() => OpenDatabaseOptions(
-    version: 26,
+    version: 27,
     onConfigure: _onConfigureVersioned,
     onCreate: _onCreate,
     onUpgrade: _onUpgrade,
@@ -746,6 +746,20 @@ class DatabaseHelper {
     if (oldVersion < 26 && newVersion >= 26) {
       await db.execute('DROP TABLE IF EXISTS merchant_search_cache');
       await db.execute(_createMerchantSearchCacheSql);
+    }
+    // v27: which version of a card a product is. The catalog on the device may
+    // already carry the text, dropped on import because the column was missing,
+    // so clear the loaded marker: the next launch imports it again.
+    if (oldVersion < 27 && newVersion >= 27) {
+      final productCols = (await db.rawQuery(
+        'PRAGMA table_info(card_products)',
+      )).map((r) => r['name'] as String).toSet();
+      if (productCols.isNotEmpty && !productCols.contains('version_note')) {
+        await db.execute(
+          'ALTER TABLE card_products ADD COLUMN version_note TEXT',
+        );
+        await db.delete('catalog_state');
+      }
     }
   }
 
@@ -1321,7 +1335,9 @@ class DatabaseHelper {
         -- NULL means US/USD: catalogs published before Canada carried neither
         -- column, and every card in them was American.
         country TEXT,
-        currency TEXT
+        currency TEXT,
+        -- Tells apart two versions of one card (v27). NULL for all others.
+        version_note TEXT
       )
     ''');
 

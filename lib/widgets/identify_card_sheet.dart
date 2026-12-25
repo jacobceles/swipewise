@@ -290,6 +290,17 @@ class _CardProductPickerState extends ConsumerState<_CardProductPicker> {
   }
 }
 
+/// The line telling two versions of one card apart, or null for a card that has
+/// no versions.
+Widget? cardVersionLine(CardProduct product) => product.versionNote == null
+    ? null
+    : Text(
+        product.versionNote!,
+        style: AppText.bodySm(
+          color: AppColors.foreground,
+        ).copyWith(fontWeight: FontWeight.w600),
+      );
+
 class _ProductRow extends StatelessWidget {
   const _ProductRow({required this.product, required this.onTap});
   final CardProduct product;
@@ -325,11 +336,19 @@ class _ProductRow extends StatelessWidget {
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                product.displayName,
-                style: AppText.bodyMd().copyWith(fontWeight: FontWeight.w600),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    product.displayName,
+                    style: AppText.bodyMd().copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  ?cardVersionLine(product),
+                ],
               ),
             ),
             Icon(LucideIcons.chevronRight, size: 18, color: palette.muted),
@@ -368,6 +387,7 @@ class _ConfirmIdentityDialog extends StatelessWidget {
                   product.displayName,
                   style: AppText.bodyMd().copyWith(fontWeight: FontWeight.w600),
                 ),
+                ?cardVersionLine(product),
                 if (card.lastFour != null) ...[
                   const SizedBox(height: 4),
                   Text(

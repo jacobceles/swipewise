@@ -66,11 +66,17 @@ class CardRepository {
         card_overrides.identification_source     AS o_identification_source,
         card_overrides.due_day                   AS o_due_day,
         card_overrides.reminder_enabled          AS o_reminder_enabled,
-        card_overrides.reminder_lead_days        AS o_reminder_lead_days
+        card_overrides.reminder_lead_days        AS o_reminder_lead_days,
+        card_products.version_note               AS version_note
       FROM cards
       LEFT JOIN card_overrides
         ON card_overrides.card_id = cards.id
        AND card_overrides.user_id = cards.user_id
+      LEFT JOIN card_links
+        ON card_links.card_id = cards.id
+       AND card_links.user_id = cards.user_id
+      LEFT JOIN card_products
+        ON card_products.card_product_id = card_links.card_product_id
       WHERE cards.user_id = ?
       ''',
       [userId],
@@ -165,6 +171,7 @@ class CardRepository {
               ? null
               : DateTime.tryParse(lastUsedRaw),
           accountType: m['account_type'] as String?,
+          versionNote: m['version_note'] as String?,
         ),
       );
     }
@@ -258,6 +265,9 @@ class CardRepository {
     });
   }
 
+  /// A hand-added card's id is this plus its catalog product id.
+  static const manualCardIdPrefix = 'manual:';
+
   /// Creates a catalog-backed manual card and its reward-engine link in one
   /// transaction. A product can appear once in a wallet; adding it again
   /// returns [ManualCardAddStatus.alreadyInWallet] for the result screen.
@@ -281,7 +291,7 @@ class CardRepository {
     String? institutionLogo,
   }) async {
     final db = await _dbHelper.database;
-    final cardId = 'manual:$productId';
+    final cardId = '$manualCardIdPrefix$productId';
     return db.transaction((txn) async {
       final existingLink = await txn.query(
         'card_links',

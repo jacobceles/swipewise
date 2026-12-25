@@ -78,6 +78,8 @@ void main() {
       appColumns.forEach((table, columns) {
         final rows = (bundle[table] as List).cast<Map<String, dynamic>>();
         for (final column in columns) {
+          // Optional: only cards with two versions carry it.
+          if (column == 'version_note') continue;
           final missing = rows.where((r) => !r.containsKey(column)).length;
           if (missing > 0) {
             violations.add(

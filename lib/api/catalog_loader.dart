@@ -365,6 +365,7 @@ class CatalogLoader {
     'retired_at',
     'country',
     'currency',
+    'version_note',
   ];
   @visibleForTesting
   static const rewardRuleCols = [
