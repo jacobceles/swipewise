@@ -388,7 +388,12 @@ class WalletBackupController {
         .read(walletBackupRepositoryProvider)
         .apply(snapshot, userId: userId);
     // A backup from another version may bind cards differently (see seedLinks).
-    await CardLinkService().seedLinks(userId);
+    // The next launch binds them again, so a failure never fails the restore.
+    try {
+      await CardLinkService().seedLinks(userId);
+    } catch (e) {
+      Log.w('backup', 'restored cards not bound', e);
+    }
     await _recordSynced(userId, snapshot, uploaded: false);
     // The backed-up diagnostics choice reaches native too; none leaves this
     // device's default alone, and a native failure never fails the restore.

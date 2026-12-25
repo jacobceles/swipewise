@@ -317,7 +317,8 @@ class _SelectCardsState extends State<_SelectCards> {
     // Of a card with two versions the user has one, so they pick it themselves.
     final bulk = selectable.where((p) => p.versionNote == null).toList();
     final allSelected =
-        bulk.isNotEmpty && bulk.every((p) => widget.selected.contains(p.id));
+        selectable.any((p) => widget.selected.contains(p.id)) &&
+        bulk.every((p) => widget.selected.contains(p.id));
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
@@ -373,7 +374,7 @@ class _SelectCardsState extends State<_SelectCards> {
               Text('AVAILABLE CARDS', style: AppText.labelSm()),
               const Spacer(),
               TextButton(
-                onPressed: bulk.isEmpty
+                onPressed: bulk.isEmpty && !allSelected
                     ? null
                     : () {
                         for (final p in allSelected ? selectable : bulk) {

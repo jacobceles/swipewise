@@ -85,6 +85,17 @@ void main() {
     expect(await cardIds(c), ['restored']);
   });
 
+  test('a restore succeeds even when binding its cards fails', () async {
+    final db = await DatabaseHelper().database;
+    await db.execute('ALTER TABLE card_products RENAME TO gone');
+    final c = make();
+    expect(
+      await c.read(walletBackupControllerProvider).restoreNow(),
+      RestoreOutcome.restored,
+    );
+    expect(await db.query('cards'), hasLength(1));
+  });
+
   test('a restore binds the restored cards', () async {
     final db = await DatabaseHelper().database;
     await db.insert('card_products', {

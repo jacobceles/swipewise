@@ -109,6 +109,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Continue · 0 selected'), findsOneWidget);
 
+    // Only the two versions in view: nothing to select in bulk, but a picked
+    // one can be cleared.
+    await tester.enterText(find.byType(TextField), 'atmos');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select all'));
+    await tester.pumpAndSettle();
+    expect(find.text('Continue · 0 selected'), findsOneWidget);
+    await tester.tap(find.text(_newer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear all'));
+    await tester.pumpAndSettle();
+    expect(find.text('Continue · 0 selected'), findsOneWidget);
+
     await tester.tap(find.text(_older));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Continue · 1 selected'));
