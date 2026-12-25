@@ -84,6 +84,19 @@ void main() {
 
     expect(await cardIds(c), ['restored']);
   });
+
+  test('a restore binds the restored cards', () async {
+    final db = await DatabaseHelper().database;
+    await db.insert('card_products', {
+      'card_product_id': 'x.restored',
+      'issuer': 'X',
+      'display_name': 'Restored',
+      'catalog_version': 't',
+    });
+    await make().read(walletBackupControllerProvider).restoreNow();
+    final link = (await db.query('card_links')).single;
+    expect(link['card_product_id'], 'x.restored');
+  });
 }
 
 class _SignedIn extends AuthNotifier {

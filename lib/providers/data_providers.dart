@@ -574,6 +574,9 @@ final catalogReadyProvider = FutureProvider<CatalogLoadResult>((ref) async {
   // Bind the user's existing cards now so the engine has data on app open,
   // not only after the next sync. Idempotent; never downgrades a confirmed link.
   await CardLinkService().seedLinks(auth.userId!);
+  // The import and the binding may have changed names, art and versions of
+  // cards the Cards page read before them.
+  if (ref.mounted) ref.invalidate(cardsProvider);
   return result;
 });
 

@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 
 import '../api/account_api.dart';
+import '../api/card_link_service.dart';
 import '../api/data_repository.dart';
 import '../api/settings_repository.dart';
 import '../screens/profile/diagnostics_page.dart';
@@ -386,6 +387,8 @@ class WalletBackupController {
     await _ref
         .read(walletBackupRepositoryProvider)
         .apply(snapshot, userId: userId);
+    // A backup from another version may bind cards differently (see seedLinks).
+    await CardLinkService().seedLinks(userId);
     await _recordSynced(userId, snapshot, uploaded: false);
     // The backed-up diagnostics choice reaches native too; none leaves this
     // device's default alone, and a native failure never fails the restore.

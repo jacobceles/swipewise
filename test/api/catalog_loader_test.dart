@@ -271,6 +271,7 @@ void main() {
       final data = newerThanFloor();
       final first = (data['card_products'] as List).first as Map;
       first['display_name'] = 'Fetched From R2';
+      first['version_note'] = 'Opened before Nov 18, 2026';
       final productId = first['card_product_id'] as String;
       final container = ProviderContainer(
         overrides: [
@@ -295,7 +296,42 @@ void main() {
       }
       final after = await container.read(catalogSnapshotProvider.future);
       expect(after.products[productId]?.displayName, 'Fetched From R2');
+      expect(
+        after.products[productId]?.versionNote,
+        'Opened before Nov 18, 2026',
+      );
     });
+  });
+
+  test('a card list read before the import is read again after it', () async {
+    await seedUser('u1');
+    // Hand-added as Venture X, bound to Venture by an older release.
+    final db = await DatabaseHelper().database;
+    await db.insert('cards', {
+      'id': 'manual:capitalone.venture-x-rewards',
+      'user_id': 'u1',
+      'source': 'manual',
+      'provider': 'Capitalone',
+      'name': 'Old Wrong Name',
+    });
+    final container = ProviderContainer(
+      overrides: [
+        authProvider.overrideWith(_Auth.new),
+        onboardingSeenProvider.overrideWith(_Onboarded.new),
+        catalogLoaderProvider.overrideWithValue(
+          CatalogLoader(remote: _RemoteCatalogService('{}')),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final sub = container.listen(cardsProvider, (_, _) {});
+    addTearDown(sub.close);
+    final before = await container.read(cardsProvider.future);
+    expect(before.single.name, 'Old Wrong Name');
+
+    await container.read(catalogReadyProvider.future);
+    final after = await container.read(cardsProvider.future);
+    expect(after.single.name, contains('Venture X'));
   });
 
   group('unchanged catalog at launch', () {

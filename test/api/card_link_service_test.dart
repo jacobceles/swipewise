@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:swipewise/api/card_link_service.dart';
+import 'package:swipewise/api/card_repository.dart';
 import 'package:swipewise/api/catalog_repository.dart';
 import 'package:swipewise/api/database_helper.dart';
 
@@ -44,6 +45,8 @@ void main() {
       cardProducts: [
         product('chase.freedom-flex', 'Chase', 'Chase Freedom Flex'),
         product('amex.gold', 'Amex', 'American Express Gold Card'),
+        product('capitalone.venture', 'Capitalone', 'Venture Rewards'),
+        product('capitalone.venture-x', 'Capitalone', 'Venture X Rewards'),
         product(
           'usbank.altitude-go',
           'Usbank',
@@ -183,6 +186,86 @@ void main() {
       expect(links.single.cardProductId, 'usbank.altitude-go');
     },
   );
+
+  test('a hand-added card stays the product it was added as', () async {
+    // By name Venture X reads as Venture (one-letter words are dropped).
+    await CardRepository(DatabaseHelper()).addManualCard(
+      userId: 'u1',
+      productId: 'capitalone.venture-x',
+      issuer: 'Capitalone',
+      name: 'Venture X Rewards',
+      network: null,
+      imageUrl: null,
+    );
+    await CardLinkService().seedLinks('u1');
+    var links = await catalog.linkedCards('u1');
+    expect(links.single.cardProductId, 'capitalone.venture-x');
+
+    // What releases up to 1.0.54 left behind: the wrong link and its name.
+    final db = await DatabaseHelper().database;
+    await db.update('card_links', {
+      'card_product_id': 'capitalone.venture',
+      'source': 'heuristic',
+    });
+    await db.update('cards', {'name': 'Venture Rewards'});
+    await CardLinkService().seedLinks('u1');
+    links = await catalog.linkedCards('u1');
+    expect(links.single.cardProductId, 'capitalone.venture-x');
+    expect(links.single.cardName, 'Venture X Rewards');
+
+    // Until the user says it is another card.
+    await CardLinkService().confirmLink(
+      userId: 'u1',
+      cardId: links.single.cardId,
+      cardProductId: 'amex.gold',
+    );
+    await CardLinkService().seedLinks('u1');
+    links = await catalog.linkedCards('u1');
+    expect(links.single.cardProductId, 'amex.gold');
+  });
+
+  test('a hand-added card missing from this catalog keeps its link', () async {
+    await seedCard('manual:capitalone.gone', 'Venture Gone Rewards');
+    await catalog.upsertLink(
+      userId: 'u1',
+      cardId: 'manual:capitalone.gone',
+      cardProductId: 'capitalone.gone',
+      source: 'manual',
+    );
+    await CardLinkService().seedLinks('u1');
+    final links = await catalog.linkedCards('u1');
+    expect(links.single.cardProductId, 'capitalone.gone');
+  });
+
+  test('a bank card keeps its version when a second one appears', () async {
+    final db = await DatabaseHelper().database;
+    await seedCard('bank:1', 'American Express Gold Card', provider: 'Amex');
+    await CardLinkService().seedLinks('u1');
+    await db.update('card_products', {
+      'version_note': 'Opened before Nov 18, 2026',
+    }, where: "card_product_id = 'amex.gold'");
+    await db.insert('card_products', {
+      'card_product_id': 'amex.gold-2026',
+      'issuer': 'Amex',
+      'display_name': 'American Express Gold Card',
+      'catalog_version': 't',
+      'version_note': 'Opened Nov 18, 2026 or later',
+    });
+    await CardLinkService().seedLinks('u1');
+    final links = await catalog.linkedCards('u1');
+    expect(links.single.cardProductId, 'amex.gold');
+  });
+
+  test('a hand-added duplicate listing links to the real card', () async {
+    await seedCard(
+      'manual:capitalone.discover-it-cash-back',
+      'Discover it Cash Back',
+      provider: 'Capitalone',
+    );
+    await CardLinkService().seedLinks('u1');
+    final links = await catalog.linkedCards('u1');
+    expect(links.single.cardProductId, 'discover.cash-back');
+  });
 
   test('an unrecognizable card gets no link row', () async {
     await seedCard('c1', 'Mystery Metal Card', provider: 'Unknown');

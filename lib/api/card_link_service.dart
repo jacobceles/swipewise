@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../util/issuer_match.dart';
 import '../util/logger.dart';
+import 'card_repository.dart';
 import 'catalog_repository.dart';
 import 'database_helper.dart';
 import 'reward_engine.dart';
@@ -14,9 +15,11 @@ import 'reward_engine.dart';
 /// Resolution per card, highest precedence first:
 ///   1. **explicit** — the card's `card_overrides.product_identification`,
 ///      when it's a slug present in the *current* catalog (`preconfirmed`).
-///   2. **heuristic** — fuzzy name match `cards.name` → `card_products
+///   2. **manual** — a card added by hand is the product it was added as,
+///      which its id names. Never matched by name: Venture X reads as Venture.
+///   3. **heuristic** — fuzzy name match `cards.name` → `card_products
 ///      .display_name` (Jaccard, bank-restricted then full), `confidence` set.
-///   3. **unmatched** — no row written; the Identify Card sheet (B5) is the
+///   4. **unmatched** — no row written; the Identify Card sheet (B5) is the
 ///      affordance.
 ///
 /// A `user_confirmed` link (written by the identify sheet) is never
@@ -99,19 +102,45 @@ class CardLinkService {
         continue;
       }
 
+      // The id is the truth, not the current link: releases up to 1.0.54
+      // re-matched these cards by name and could store the wrong product.
+      if (cardId.startsWith(CardRepository.manualCardIdPrefix)) {
+        final added =
+            byId[cardId.substring(CardRepository.manualCardIdPrefix.length)];
+        // Not in this catalog (an older bundled copy): keep the link as it is.
+        if (added == null) continue;
+        if (!isDuplicateListing(added)) {
+          await _catalog.upsertLink(
+            userId: userId,
+            cardId: cardId,
+            cardProductId: added.id,
+            source: 'manual',
+          );
+          await _upgradeCardDisplay(db, userId, cardId, added);
+          explicit++;
+          continue;
+        }
+      }
+
       final match = _bestMatch(name, provider, tokenized);
       if (match == null) {
         unmatched++;
         continue;
       }
+      // A name can't tell two versions of a card apart: stay with the linked one
+      // when a second version joins the catalog.
+      final linked = byId[row['linked_pid']];
+      final product = linked?.displayName == match.product.displayName
+          ? linked!
+          : match.product;
       await _catalog.upsertLink(
         userId: userId,
         cardId: cardId,
-        cardProductId: match.product.id,
+        cardProductId: product.id,
         source: 'heuristic',
         confidence: match.score,
       );
-      await _upgradeCardDisplay(db, userId, cardId, match.product);
+      await _upgradeCardDisplay(db, userId, cardId, product);
       heuristic++;
     }
 
