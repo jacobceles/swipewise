@@ -333,6 +333,58 @@ void main() {
     },
   );
 
+  test('a mall pin widens the fence only when no store shares it', () {
+    applyCategoriesJson(
+      File('assets/vocab/categories.json').readAsStringSync(),
+    );
+    ({int radius, Map<String, int> footprints}) fence(
+      List<String> types, {
+      required bool dense,
+    }) {
+      final f = buildPayloadForTest(
+        merchants: [
+          for (final (i, type) in types.indexed)
+            NearbyMerchant(
+              id: '$i $type',
+              name: 'Synthetic $type',
+              placeType: type,
+              lat: 40,
+              lng: -100,
+              distanceMi: 0,
+            ),
+        ],
+        lookup: const BestCardLookup(byCategory: {}, byBrand: {}),
+        dense: dense,
+        oneFence: true,
+      ).single;
+      return (
+        radius: f['radius_m'] as int,
+        footprints: {
+          for (final o in (f['options'] as List).cast<Map>())
+            o['place_type'] as String: o['footprint_m'] as int,
+        },
+      );
+    }
+
+    const mall = 'shopping_mall', small = 'clothing_store';
+    const big = 'department_store';
+    for (final (dense, reach) in [(false, 80), (true, 25)]) {
+      // Whichever of the two anchors the fence.
+      for (final types in [
+        [mall, small],
+        [small, mall],
+      ]) {
+        final shared = fence(types, dense: dense);
+        expect(shared.radius, 100, reason: '$types dense=$dense');
+        expect(shared.footprints, {mall: reach, small: 0});
+      }
+      expect(fence([mall], dense: dense).radius, 100 + reach);
+      expect(fence([mall, mall], dense: dense).radius, 100 + reach);
+      expect(fence([mall, big], dense: dense).radius, 100 + reach);
+      expect(fence([mall, small, big], dense: dense).radius, 100 + reach);
+    }
+  });
+
   test('supermarkets get no big-box footprint; dense big-box is capped', () {
     applyCategoriesJson(
       File('assets/vocab/categories.json').readAsStringSync(),

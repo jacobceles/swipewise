@@ -196,6 +196,7 @@ searches if needed, ranks merchants and calls native `registerSet`.
 - Merchants within 50 m share a stable place-ID-anchored cluster. Up to 50 closest clusters
   are registered. Each option retains its own position and mute flag.
 - Merchant fences default to 100 m; big-box footprints add 80 m, or 25 m in a dense cluster.
+  A mall's own pin adds its footprint only when no store shares its cluster.
   Big-box is physical: a big-box place type (department, warehouse, hypermarket, mall), or
   the main floor of a big-format brand (`GeofenceManager.bigBoxBrandIds`: Walmart, Target,
   Costco, Home Depot, Lowe's …; its fuel or pharmacy counter is not). A reward category is

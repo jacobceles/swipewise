@@ -672,6 +672,9 @@ class GeofenceManager {
       // alert.
       var dwell = 0;
       var footprint = 0;
+      // A mall's own pin is never named beside a real store, so it may not
+      // widen that store's fence.
+      final onlyPlazas = all.every((m) => m.placeType == 'shopping_mall');
       final options = <Map<String, dynamic>>[];
       for (final m in all) {
         final label = CategoryLabelResolver.labelFor(
@@ -712,7 +715,10 @@ class GeofenceManager {
                     bigBoxFloorPlaceTypes.contains(m.placeType)))
             ? (clusterDense == true ? denseBigBoxFootprintM : bigBoxFootprintM)
             : 0;
-        footprint = math.max(footprint, storeFootprint);
+        final plaza = m.placeType == 'shopping_mall';
+        if (!plaza || onlyPlazas) {
+          footprint = math.max(footprint, storeFootprint);
+        }
         final categoryBest =
             lookup.byCategory[category] ??
             (category.isTravelSubcategory
@@ -747,7 +753,7 @@ class GeofenceManager {
           'lng': m.lng,
           'footprint_m': storeFootprint,
           // A shopping plaza's own pin: never the store you pay at.
-          if (m.placeType == 'shopping_mall') 'plaza': true,
+          if (plaza) 'plaza': true,
           'category': label,
           'place_type': m.placeType,
           'category_enum': category.name,
@@ -821,10 +827,16 @@ List<Map<String, dynamic>> buildPayloadForTest({
   CardPick? catchAll,
   BrandResolver? brandResolver,
   bool? dense = false,
+  bool oneFence = false,
 }) {
-  final clusters = [
-    for (final m in merchants) _MerchantCluster(primary: m, others: []),
-  ];
+  final clusters = oneFence
+      ? [
+          _MerchantCluster(
+            primary: merchants.first,
+            others: merchants.sublist(1),
+          ),
+        ]
+      : [for (final m in merchants) _MerchantCluster(primary: m, others: [])];
   return GeofenceManager(
     cache: TileCache(),
     search: _DummySearch(),

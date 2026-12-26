@@ -91,7 +91,8 @@ data class MerchantMeta(
     val isCluster: Boolean get() = options.size > 1
 
     /// A store area grown for a big store's physical footprint (policy 12: one more recheck).
-    val isBigStore: Boolean get() = options.any { it.footprintM > 0.0 }
+    /// A mall's own pin has a footprint too, but says nothing about the stores listed with it.
+    val isBigStore: Boolean get() = options.filterNot { it.plaza }.ifEmpty { options }.any { it.footprintM > 0.0 }
 
     companion object {
         /** Mirrors the indoor wait in `settings_repository.dart`. */
