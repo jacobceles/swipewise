@@ -16,7 +16,7 @@ import 'reward_engine.dart';
 ///   1. **explicit** — the card's `card_overrides.product_identification`,
 ///      when it's a slug present in the *current* catalog (`preconfirmed`).
 ///   2. **manual** — a card added by hand is the product it was added as,
-///      which its id names. Never matched by name: Venture X reads as Venture.
+///      which its id names. Never matched by name.
 ///   3. **heuristic** — fuzzy name match `cards.name` → `card_products
 ///      .display_name` (Jaccard, bank-restricted then full), `confidence` set.
 ///   4. **unmatched** — no row written; the Identify Card sheet (B5) is the
@@ -225,15 +225,18 @@ class CardLinkService {
     'signature',
   };
 
+  /// "+" and a lone "x" name a different card (One Key+, Venture X). Other
+  /// single letters are dropped: "U.S. Bank" must still match "US Bank".
   static List<String> _normalizeTokens(String name) {
     final cleaned = name
         .toLowerCase()
+        .replaceAll('+', ' plus ')
         .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
         .trim();
     if (cleaned.isEmpty) return const [];
     return [
       for (final t in cleaned.split(' '))
-        if (t.length >= 2 && !_stopwords.contains(t)) t,
+        if ((t.length >= 2 || t == 'x') && !_stopwords.contains(t)) t,
     ];
   }
 

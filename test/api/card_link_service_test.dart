@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:swipewise/api/card_link_service.dart';
@@ -188,7 +191,6 @@ void main() {
   );
 
   test('a hand-added card stays the product it was added as', () async {
-    // By name Venture X reads as Venture (one-letter words are dropped).
     await CardRepository(DatabaseHelper()).addManualCard(
       userId: 'u1',
       productId: 'capitalone.venture-x',
@@ -265,6 +267,111 @@ void main() {
     await CardLinkService().seedLinks('u1');
     final links = await catalog.linkedCards('u1');
     expect(links.single.cardProductId, 'discover.cash-back');
+  });
+
+  group('the real bundled catalog', () {
+    late List<Map<String, Object?>> products;
+
+    setUp(() async {
+      final data =
+          jsonDecode(File('assets/catalog/free.json').readAsStringSync())
+              as Map<String, dynamic>;
+      products = (data['card_products'] as List).cast<Map<String, Object?>>();
+      await catalog.replaceCatalog(
+        pointSystems: const [],
+        cardProducts: [
+          for (final p in products)
+            {...p, 'foreign_tx_fee_pct': p['foreign_tx_fee_pct'] ?? -1.0},
+        ],
+        rewardRules: const [],
+        exclusions: const [],
+      );
+    });
+
+    /// The product each card links to, by card id.
+    Future<Map<String, String>> linked() async {
+      await CardLinkService().seedLinks('u1');
+      return {
+        for (final l in await catalog.linkedCards('u1'))
+          l.cardId: l.cardProductId,
+      };
+    }
+
+    test("every product's own name finds it again", () async {
+      // Two countries' cards whose names differ only in a dropped word, a
+      // symbol or word order: a name can't tell these apart.
+      const known = {
+        'amex.en-ca-credit-cards-gold-rewards-card',
+        'amex.en-ca-credit-cards-green-card',
+        'amex.en-ca-credit-cards-hilton-honors-card',
+      };
+      final nameOf = {
+        for (final p in products)
+          p['card_product_id'] as String: p['display_name'] as String,
+      };
+      final issuerOf = {
+        for (final p in products)
+          p['card_product_id'] as String: p['issuer'] as String,
+      };
+      // Never matched on purpose: the discover.* card is the real one.
+      final ids = nameOf.keys.where(
+        (id) => id != 'capitalone.discover-it-cash-back',
+      );
+      for (final id in ids) {
+        await seedCard(id, nameOf[id]!, provider: issuerOf[id]);
+      }
+      final links = await linked();
+      final wrong = [
+        for (final id in ids)
+          if (!known.contains(id) &&
+              (nameOf[links[id]] != nameOf[id] ||
+                  issuerOf[links[id]] != issuerOf[id]))
+            '$id "${nameOf[id]}" -> ${links[id]}',
+      ];
+      expect(wrong, isEmpty);
+    });
+
+    test(
+      '"X" and "+" tell cards apart, however the bank writes them',
+      () async {
+        const ventureX = 'capitalone.venture-x-rewards';
+        const ventureXBusiness =
+            'capitalone.small-business-credit-cards-venture-x-business';
+        const cashPlus =
+            'usbank.credit-cards-cash-plus-visa-signature-credit-card-html';
+        final cases = {
+          ('Capital One', 'Venture'): 'Venture Rewards',
+          ('Capital One', 'Capital One Venture Card'): 'Venture Rewards',
+          ('Capital One', 'Venture X'): ventureX,
+          ('Capital One', 'Capital One Venture X'): ventureX,
+          ('Capital One', 'Venture X Business'): ventureXBusiness,
+          ('Wells Fargo', 'One Key'): 'One Key® Card',
+          ('Wells Fargo', 'One Key+'): 'wellsfargo.one-key-plus-credit-card',
+          ('Wells Fargo', 'One Key Plus Card'):
+              'wellsfargo.one-key-plus-credit-card',
+          // "U.S." stays dropped: the bank may write "US".
+          ('U.S. Bank', 'U.S. Bank Cash+ Visa Signature Card'): cashPlus,
+          ('US Bank', 'US Bank Cash Plus Visa Signature Card'): cashPlus,
+          (null, 'US Bank Cash+'): cashPlus,
+        };
+        for (final (i, (provider, name)) in cases.keys.indexed) {
+          await seedCard('bank:$i', name, provider: provider);
+        }
+        final links = await linked();
+        for (final (i, MapEntry(:key, :value)) in cases.entries.indexed) {
+          final id = links['bank:$i'];
+          expect(
+            [
+              id,
+              for (final p in products)
+                if (p['card_product_id'] == id) p['display_name'],
+            ],
+            contains(value),
+            reason: key.$2,
+          );
+        }
+      },
+    );
   });
 
   test('an unrecognizable card gets no link row', () async {
