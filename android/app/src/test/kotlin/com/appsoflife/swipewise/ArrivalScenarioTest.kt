@@ -98,7 +98,7 @@ class ArrivalScenarioTest {
         DwellCheckReceiver().onReceive(context, Intent(context, DwellCheckReceiver::class.java).apply {
             action = "com.appsoflife.swipewise.DWELL_CHECK:${attempt.geofenceId}"
             putExtra("token", attempt.token)
-            putExtra("recheck", attempt.isRecheck)
+            putExtra("recheck_index", attempt.phase.recheckIndex)
             putExtra("next_door", attempt.isNextDoor)
         })
     }
@@ -118,6 +118,10 @@ class ArrivalScenarioTest {
 
     private fun recheckOf(gid: String = sparse) = DwellAlarms.getAttempt(context, gid)!!.also {
         assertEquals(AttemptPhase.RECHECK_ARMED, it.phase)
+    }
+
+    private fun thirdLookOf(gid: String) = DwellAlarms.getAttempt(context, gid)!!.also {
+        assertEquals(AttemptPhase.RECHECK2_ARMED, it.phase)
     }
 
     // --- Motion at ordinary stores (policy 12): a slow fix in reach is the stop ---
@@ -248,6 +252,7 @@ class ArrivalScenarioTest {
         fire(attempt, fix(speed = 1.4f, northM = 24.0))
         assertTrue(notifications.postedMetas.isEmpty())
         fire(recheckOf(dense), fix(speed = 1.4f, northM = 66.0))
+        fire(thirdLookOf(dense), fix(speed = 1.4f, northM = 87.0))
         assertTrue(notifications.postedMetas.isEmpty())
         assertNull(DwellAlarms.getAttempt(context, dense))
     }
@@ -267,20 +272,28 @@ class ArrivalScenarioTest {
         assertTrue(notifications.postedMetas.isEmpty())
     }
 
-    @Test fun `indoor dense stop with null speed alerts at the first check`() {
+    /** All three looks with fixes too rough to pair: only STILL can prove the stop. */
+    private fun fireRough(attempt: DwellAttempt, speed: Float? = null) {
+        fire(attempt, fix(accuracy = 30f, speed = speed))
+        fire(recheckOf(dense), fix(accuracy = 30f, speed = speed))
+        assertTrue(notifications.postedMetas.isEmpty())
+        fire(thirdLookOf(dense), fix(accuracy = 30f, speed = speed))
+    }
+
+    @Test fun `indoor dense stop with null speed alerts at the third look`() {
         store.write(denseMeta())
         val attempt = enter(null, dense)
         SystemClock.sleep(10_000L)
         activity(DetectedActivity.STILL)
-        fire(attempt, fix(accuracy = 15f, northM = 3.0))
+        fireRough(attempt)
         assertFalse(notifications.postedMetas.single().approximate)
     }
 
-    @Test fun `dense STILL 130 s old still proves a stop`() {
+    @Test fun `dense STILL 105 s old still proves a stop`() {
         store.write(denseMeta())
         activity(DetectedActivity.STILL, agoMs = 70_000) // the entry fix is 40 s old: STILL is 30 s before it
         val attempt = enter(fix(ageMs = 40_000), dense)
-        fire(attempt, fix(speed = 0f))
+        fireRough(attempt, speed = 0f)
         assertFalse(notifications.postedMetas.single().approximate)
     }
 
@@ -288,45 +301,47 @@ class ArrivalScenarioTest {
         store.write(denseMeta())
         activity(DetectedActivity.STILL, agoMs = 71_000)
         val attempt = enter(fix(ageMs = 40_000), dense)
-        fire(attempt, fix(speed = 0f))
+        fireRough(attempt, speed = 0f)
         assertTrue(notifications.postedMetas.isEmpty())
-        recheckOf(dense)
     }
 
     @Test fun `train STILL before ENTER then fast movement is not a dense stop`() {
         store.write(denseMeta())
         activity(DetectedActivity.STILL, agoMs = 20_000)
         val attempt = enter(fix(speed = 15f), dense)
-        fire(attempt, fix(speed = 0f))
+        fireRough(attempt, speed = 0f)
         assertTrue(notifications.postedMetas.isEmpty())
-        recheckOf(dense)
     }
 
-    @Test fun `dense check with no fix gets its one recheck`() {
+    @Test fun `dense check with no fix gets its two rechecks`() {
         store.write(denseMeta())
         val attempt = enter(fix(), dense)
         fire(attempt, null)
         assertTrue(notifications.postedMetas.isEmpty())
         fire(recheckOf(dense), null)
+        fire(thirdLookOf(dense), null)
         assertTrue(notifications.postedMetas.isEmpty())
         assertNull(DwellAlarms.getAttempt(context, dense))
     }
 
-    @Test fun `dense pair 30 s apart at 22 m accuracy and 15 m drift is a stop`() {
+    @Test fun `dense pair 25 s apart at 22 m accuracy and 15 m drift is a stop`() {
         store.write(denseMeta())
         val attempt = enter(null, dense)
         fire(attempt, fix(accuracy = 22f))
         val recheck = recheckOf(dense)
-        assertEquals(30 * second, recheck.scheduledDueElapsedNanos - SystemClock.elapsedRealtimeNanos())
-        fire(recheck, fix(accuracy = 22f, northM = 15.0))
+        assertEquals(10 * second, recheck.scheduledDueElapsedNanos - SystemClock.elapsedRealtimeNanos())
+        fire(recheck, fix(accuracy = 22f, northM = 8.0))
+        val third = thirdLookOf(dense)
+        assertEquals(15 * second, third.scheduledDueElapsedNanos - SystemClock.elapsedRealtimeNanos())
+        fire(third, fix(accuracy = 22f, northM = 15.0))
         assertFalse(notifications.postedMetas.single().approximate)
     }
 
-    @Test fun `dense ENTER waits 60 s`() {
+    @Test fun `dense ENTER waits 10 s`() {
         store.write(denseMeta())
-        assertEquals(60, ArrivalPolicy.DENSE_MIN_DWELL_SECONDS)
+        assertEquals(10, ArrivalPolicy.DENSE_MIN_DWELL_SECONDS)
         val attempt = enter(fix(), dense)
-        assertEquals(60 * second, attempt.scheduledDueElapsedNanos - attempt.createdAtElapsedNanos)
+        assertEquals(10 * second, attempt.scheduledDueElapsedNanos - attempt.createdAtElapsedNanos)
     }
 
     // --- Location: one acquisition for every check ---

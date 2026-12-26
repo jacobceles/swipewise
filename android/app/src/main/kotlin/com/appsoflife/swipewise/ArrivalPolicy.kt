@@ -60,9 +60,9 @@ object ArrivalPolicy {
     const val MAX_FALLBACK_SUPPORT_AGE_NANOS = 120_000L * 1_000_000L
     /// Budget of one location acquisition (first check's request and fresh high-accuracy job).
     const val FIX_BUDGET_MS = 8_000L
-    /// Minimum dwell on dense fences, applied only by native registration. Its 30 s
-    /// recheck must pair with the first check: see TimingCouplingTest.
-    const val DENSE_MIN_DWELL_SECONDS = 60
+    /// Minimum dwell on dense fences, applied only by native registration (policy 15; 60 s
+    /// before, which phones often delivered a minute late or never).
+    const val DENSE_MIN_DWELL_SECONDS = 10
     const val FUTURE_SLACK_NANOS = 1_000L * 1_000_000L // 1 second
     const val SLACK_M = 50.0f
     const val MOVING_SPEED_MPS = 2.0f // Restore the working baseline's brisk-walk cutoff.
@@ -74,12 +74,15 @@ object ArrivalPolicy {
     const val CAR_SPEED_MPS = 8f
     const val STATIONARY_SPEED_CEILING_MPS = 0.5f
     const val MAX_STABLE_DISPLACEMENT_M = 20.0
-    const val MAX_STABLE_IMPLIED_SPEED_MPS = 0.67f // 20 m over the 30 s dense recheck
+    const val MAX_STABLE_IMPLIED_SPEED_MPS = 0.67f // 20 m over the 30 s dense next-door recheck
     /// A sparse next-door pair's second sample: slower than walking past.
     const val NEXT_DOOR_PAIR_SPEED_MPS = 1.0f
     /// A single-sample dense stop needs STILL no older than this before the entry fix.
     const val STILL_BEFORE_ENTRY_NANOS = 30_000L * 1_000_000L
     const val MIN_INDEPENDENT_INTERVAL_NANOS = 10_000L * 1_000_000L // 10 seconds
+    /// A dense arrival's two samples are at least this far apart: a walker covers 30-40 m in it.
+    /// The third look comes this long after the first: see TimingCouplingTest.
+    const val DENSE_MIN_PAIR_NANOS = 25_000L * 1_000_000L // 25 seconds
     const val MAX_BASELINE_INTERVAL_NANOS = 150_000L * 1_000_000L // 150 seconds baseline ceiling
     const val AR_MOTION_WINDOW_NANOS = 30L * 60L * 1_000_000_000L // Walking transition may lag a stop.
     const val AR_WALK_WINDOW_NANOS = 2L * 60L * 1_000_000_000L // 2 minutes
@@ -96,10 +99,11 @@ object ArrivalPolicy {
         !isInvalidFix(fix) && fix.accuracyM <= MAX_ACCURACY_M &&
             nowElapsedNanos - fix.elapsedRealtimeNanos in 0..MAX_FIX_AGE_NANOS
 
-    fun independentlyStable(prior: FixObservation?, current: FixObservation): Boolean {
+    fun independentlyStable(prior: FixObservation?, current: FixObservation,
+        minIntervalNanos: Long = MIN_INDEPENDENT_INTERVAL_NANOS): Boolean {
         if (prior == null || isInvalidFix(prior) || isInvalidFix(current)) return false
         val interval = current.elapsedRealtimeNanos - prior.elapsedRealtimeNanos
-        if (interval !in MIN_INDEPENDENT_INTERVAL_NANOS..MAX_BASELINE_INTERVAL_NANOS) return false
+        if (interval !in minIntervalNanos..MAX_BASELINE_INTERVAL_NANOS) return false
         val seconds = interval / 1_000_000_000.0
         val displacement = distanceM(prior.lat, prior.lng, current.lat, current.lng)
         return prior.accuracyM <= MAX_STABLE_FIX_ACCURACY_M &&
@@ -108,6 +112,20 @@ object ArrivalPolicy {
             displacement / seconds <= MAX_STABLE_IMPLIED_SPEED_MPS &&
             (current.speedMps == null || current.speedMps <= STATIONARY_SPEED_CEILING_MPS)
     }
+
+    /// Two samples proving a stop in a dense area: stable, the first taken after the latest motion.
+    fun densePair(first: FixObservation?, second: FixObservation, latestMotionNanos: Long,
+        minIntervalNanos: Long = DENSE_MIN_PAIR_NANOS): Boolean =
+        independentlyStable(first, second, minIntervalNanos) && first!!.elapsedRealtimeNanos > latestMotionNanos
+
+    /// Whether a dense arrival's recheck keeps [first] as its pair's first sample: it is sharp,
+    /// and nothing shows the phone moved since. Looks 10 and 15 s apart that each replaced it
+    /// would never be [DENSE_MIN_PAIR_NANOS] apart. A [current] too rough to compare says nothing.
+    fun keepsFirstSample(first: FixObservation?, current: FixObservation, latestMotionNanos: Long): Boolean =
+        first != null && first.accuracyM <= MAX_STABLE_FIX_ACCURACY_M && first.elapsedRealtimeNanos > latestMotionNanos &&
+            (current.accuracyM > MAX_STABLE_FIX_ACCURACY_M ||
+                distanceM(first.lat, first.lng, current.lat, current.lng) <= MAX_STABLE_DISPLACEMENT_M &&
+                (current.speedMps == null || current.speedMps <= STATIONARY_SPEED_CEILING_MPS))
 
     /// Two samples naming the same store next door, away from dense areas: 10–150 s apart, both
     /// as sharp as a stable pair's (indoor drift at 30 m names neighbours), the second at most
@@ -157,7 +175,7 @@ object ArrivalPolicy {
         latestMotionNanos: Long = 0L,
         /// Sample time of the ENTER fix (its receipt when there was none).
         entryFixNanos: Long = entryReceiptNanos,
-        /// This attempt may still arm another recheck (a big store's first recheck may).
+        /// This attempt may still arm another recheck (a big store's or dense arrival's first recheck may).
         mayRecheckAgain: Boolean = !isRecheck,
     ): ArrivalDecision {
         if (fence == null || isInvalidFence(fence)) {
@@ -181,32 +199,38 @@ object ArrivalPolicy {
         }
         // Sparse fences evaluate an in-reach fix up to MAX_IN_FENCE_FIX_AGE_NANOS old as if
         // fresh: the provider can return the 30-60 s old entry fix while the user is
-        // stationary in the store. Dense fences, next-door checks (their fix must be a new
-        // sample, not the one that named the store), anything older, and (except next-door
-        // checks) a fix from before the attempt's ENTER take the stale path: a precise
-        // alert needs a sample taken after the user was seen entering. With the 10 s sparse
-        // wait the ENTER fix can be at most 10 s old, so its age alone proves nothing.
+        // stationary in the store. So does a dense arrival's fix that completes its pair: the
+        // two samples prove the stop, not the fix's age (policy 15). Other dense fixes, next-door
+        // checks (their fix must be a new sample, not the one that named the store), anything
+        // older, and (except next-door checks) a fix from before the attempt's ENTER take the
+        // stale path: a precise alert needs a sample taken after the user was seen entering.
+        // With the 10 s wait the ENTER fix can be at most 10 s old, so its age alone proves nothing.
         val predatesEntry = !isNextDoor && currentFix.elapsedRealtimeNanos <= entryReceiptNanos
         val isStaleDriving = activity != null &&
             activity.type == DetectedActivity.IN_VEHICLE &&
             activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
             nowElapsedNanos - activity.elapsedRealtimeNanos in 0 until AR_DRIVE_LONG_WINDOW_NANOS
         val ordinary = !dense && !isNextDoor
+        val denseArrival = dense && !isNextDoor
+        // A pair proves a stop only if its first sample came after the latest motion.
+        val stableAfterMotion = densePair(priorFix, currentFix, latestMotionNanos,
+            if (denseArrival) DENSE_MIN_PAIR_NANOS else MIN_INDEPENDENT_INTERVAL_NANOS)
+        val maxAgeNanos = if (ordinary || denseArrival && stableAfterMotion) MAX_IN_FENCE_FIX_AGE_NANOS else MAX_FIX_AGE_NANOS
         val movingLimit = if (ordinary && isRecheck) SLOW_RECHECK_MPS else MOVING_SPEED_MPS
         if (currentFix.speedMps != null && currentFix.speedMps > movingLimit && ageNanos > MAX_FIX_AGE_NANOS) {
-            // Motion seen after ENTER earns the recheck owed to motion; only a big store's first
-            // recheck earns another.
+            // Motion seen after ENTER earns the recheck owed to motion; only a big store's or
+            // dense arrival's first recheck earns another.
             val recheck = mayRecheckAgain && !predatesEntry && ageNanos <= MAX_IN_FENCE_FIX_AGE_NANOS
             return decision(if (recheck) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT, DwellOutcome.MOVING_RECHECK,
                 "stale_moving_fix", distance, maxReach, motionRecheck = recheck,
                 motionReject = DiagnosticsReport.MotionRejectReason.SPEED)
         }
-        if (predatesEntry || ageNanos > MAX_FIX_AGE_NANOS && (dense || isNextDoor || ageNanos > MAX_IN_FENCE_FIX_AGE_NANOS)) {
+        if (predatesEntry || ageNanos > maxAgeNanos) {
             // At an ordinary store a long IN_VEHICLE reading only refuses the fallback
             // when no slower support newer than the last movement exists (the receiver's call).
             return if (isNextDoor || dense) {
                 decision(
-                    if (dense && !isRecheck && !isStaleDriving) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT,
+                    if (dense && mayRecheckAgain && !isStaleDriving) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT,
                     if (isStaleDriving) DwellOutcome.MOVING_RECHECK else DwellOutcome.STALE_FIX,
                     if (isStaleDriving) "stale_fix_while_driving" else if (dense) "stale_fix_dense" else "stale_fix_next_door",
                     distance,
@@ -261,7 +285,6 @@ object ArrivalPolicy {
             (nowElapsedNanos - activity.elapsedRealtimeNanos) < AR_MOTION_WINDOW_NANOS
 
         var hasDisplacementMotion = false
-        val isIndependentlyStable = independentlyStable(priorFix, currentFix)
 
         if (priorFix != null && !isInvalidFix(priorFix) && priorFix.elapsedRealtimeNanos != currentFix.elapsedRealtimeNanos) {
             val dtNanos = currentFix.elapsedRealtimeNanos - priorFix.elapsedRealtimeNanos
@@ -276,9 +299,6 @@ object ArrivalPolicy {
             }
         }
 
-        // A pair proves a stop only if its first sample came after the latest motion.
-        val stableAfterMotion = isIndependentlyStable && priorFix!!.elapsedRealtimeNanos > latestMotionNanos
-
         // Dense streets take minutes to cross. Neither a surviving timer nor
         // the same cached entry fix proves the user stopped at a business.
         // Vehicle EXIT is deliberately not an exemption (trains do that too).
@@ -288,15 +308,18 @@ object ArrivalPolicy {
             activity.elapsedRealtimeNanos <= nowElapsedNanos &&
             activity.elapsedRealtimeNanos > latestMotionNanos &&
             activity.elapsedRealtimeNanos >= entryFixNanos - STILL_BEFORE_ENTRY_NANOS
-        val freshStop = ageNanos <= MAX_FIX_AGE_NANOS &&
+        // Alone it says nothing about a stop that began seconds ago: at an arrival the fix must
+        // also be [DENSE_MIN_PAIR_NANOS] after the ENTER.
+        val longAfterEntry = !denseArrival ||
+            currentFix.elapsedRealtimeNanos - maxOf(entryFixNanos, entryReceiptNanos) >= DENSE_MIN_PAIR_NANOS
+        val freshStop = ageNanos <= MAX_FIX_AGE_NANOS && longAfterEntry &&
             currentFix.accuracyM <= MAX_ACCURACY_M && still &&
             (currentFix.speedMps == null || currentFix.speedMps <= STATIONARY_SPEED_CEILING_MPS)
         // Independent samples can supersede an older walking transition,
         // but not one that began during or after their stability interval.
         val walkingAfterBaseline = isFreshWalking &&
             (priorFix == null || activity!!.elapsedRealtimeNanos >= priorFix.elapsedRealtimeNanos)
-        val stopped = ageNanos <= MAX_FIX_AGE_NANOS &&
-            !walkingAfterBaseline && !hasDefiniteHighSpeed && !hasDisplacementMotion && !isFreshDriving &&
+        val stopped = !walkingAfterBaseline && !hasDefiniteHighSpeed && !hasDisplacementMotion && !isFreshDriving &&
             (stableAfterMotion || freshStop)
         if (stopped) {
             return decision(ArrivalVerdict.VERIFIED, DwellOutcome.POSTED,
@@ -304,7 +327,7 @@ object ArrivalPolicy {
                     DiagnosticsReport.StopProof.TWO_SAMPLE else DiagnosticsReport.StopProof.STILL_ONLY)
         }
         return decision(
-            if (isRecheck) ArrivalVerdict.REJECT else ArrivalVerdict.RECHECK,
+            if (mayRecheckAgain) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT,
             DwellOutcome.MOVING_RECHECK, "dense_stop_unconfirmed", distance, allowed,
             motionReject = when {
                 hasDefiniteHighSpeed -> DiagnosticsReport.MotionRejectReason.SPEED

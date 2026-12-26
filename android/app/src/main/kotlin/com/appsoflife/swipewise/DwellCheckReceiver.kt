@@ -159,15 +159,20 @@ class DwellCheckReceiver : BroadcastReceiver() {
 
         // One acquisition for every check; FreshLocationAcquisition owns the 8 s budget. Sparse
         // unquarantined checks other than next door may use a cached fix up to 120 s old (first
-        // checks, and rechecks with no motion or driving), but only one sampled after ENTER;
-        // dense, next-door, quarantined and motion checks need 15 s (see [minimumSampleNanos]).
+        // checks, and rechecks with no motion or driving); dense, next-door, quarantined and
+        // motion checks need 15 s. An arrival's must be sampled after ENTER (see [minimumSampleNanos]).
         val sparse = !meta.dense && fetchingAttempt.quarantineNanos == 0L
+        val denseArrival = isDenseArrival(meta, fetchingAttempt)
         // Policy 12: an activity reading alone no longer demands a fresh fix at an ordinary store.
         val maxAgeMs = if (sparse && !fetchingAttempt.isNextDoor && (!attempt.isRecheck ||
                 !fetchingAttempt.motionRecheck && RecentMotionStore.boundary(context, fetchingAttempt) == 0L))
             ArrivalPolicy.MAX_IN_FENCE_FIX_AGE_MS else ArrivalPolicy.MAX_FIX_AGE_MS
+        // Decided once, when the look starts: a dense arrival's last look waits for a fix that can
+        // pair with its first sample, so the second look's 14 s old one cannot answer it.
+        val pairFloorNanos = if (denseArrival && !mayRecheckAgain(meta, fetchingAttempt))
+            densePairFloorNanos(initialObservation(fetchingAttempt), nowNanos) else 0L
         fun minimumNanos(): Long = DwellAlarms.validateAttempt(context, geofenceId, token)
-            ?.let { minimumSampleNanos(it, sparse) } ?: Long.MAX_VALUE
+            ?.let { maxOf(minimumSampleNanos(it, sparse || meta.dense), pairFloorNanos) } ?: Long.MAX_VALUE
         FreshLocationAcquisition.acquire(context, ::minimumNanos, maxAgeMs, cts.token,
             accepts = { fix ->
                 val current = DwellAlarms.validateAttempt(context, geofenceId, token)
@@ -190,6 +195,12 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 } else if (result.fix != null && result.accepted) {
                     verdictWithFix(context, meta, result.fix, current, batch)
                 } else {
+                    // Before the observers below: verdictWithFix observes the fix it is given.
+                    val paired = if (denseArrival) retainedPair(context, current, result, minimumNanos()) else null
+                    if (paired != null) {
+                        verdictWithFix(context, meta, paired, current, batch, completesPair = true)
+                        return@finishOnce
+                    }
                     // A rejected next-door fix is sharp even when a newer, blurrier sample became the
                     // newest; both are seen, the older first.
                     val unaccepted = listOfNotNull(result.rejectedFix?.takeIf { it.elapsedRealtimeNanos != result.fix?.elapsedRealtimeNanos }, result.fix)
@@ -256,10 +267,11 @@ class DwellCheckReceiver : BroadcastReceiver() {
                             !supported.isNextDoor && supportRefusal(context, meta, supported, now) != null
                         else -> false
                     }
-                    if (!supported.isRecheck &&
+                    val mayLookAgain = if (denseArrival) mayRecheckAgain(meta, supported) else !supported.isRecheck
+                    if (mayLookAgain &&
                         (meta.dense || retainedOutcome == DwellOutcome.COARSE_RECHECK || beforeUncertainExit || noSupport)) {
-                        // A coarse, stale or missing measurement is not evidence of absence:
-                        // one fresh recheck. Dense still never falls back afterwards.
+                        // A coarse, stale or missing measurement is not evidence of absence: one
+                        // fresh recheck, two for a dense arrival. Dense still never falls back afterwards.
                         quarantineRecheck(context, meta, supported, outcome, seen)
                         return@finishOnce
                     }
@@ -269,12 +281,31 @@ class DwellCheckReceiver : BroadcastReceiver() {
         }
     }
 
+    /**
+     * Policy 15: indoors a dense arrival's look often times out while the phone still returns a
+     * fix 15-120 s old. The newest one may be the second sample of the attempt's pair (never a
+     * first one, and never a stop on its own); null when it does not complete it.
+     */
+    private fun retainedPair(context: Context, attempt: DwellAttempt, result: AcquisitionResult, minimumNanos: Long): Location? {
+        if (result.end != AcquisitionEnd.TIMEOUT) return null
+        // retainedEvidence stops at three samples; the newest usable one may only be the latest fix.
+        val latest = result.fix?.takeIf { it.accuracy <= ArrivalPolicy.MAX_ACCURACY_M }
+        val fix = (result.retainedEvidence + listOfNotNull(latest)).maxByOrNull { it.elapsedRealtimeNanos } ?: return null
+        return fix.takeIf {
+            it.elapsedRealtimeNanos > minimumNanos &&
+                SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos <= ArrivalPolicy.MAX_IN_FENCE_FIX_AGE_NANOS &&
+                ArrivalPolicy.densePair(initialObservation(attempt), it.observation(), RecentMotionStore.boundary(context, attempt))
+        }
+    }
+
+    /** [completesPair]: [fix] is a [retainedPair], which may be older than a check's 15 s. */
     private fun verdictWithFix(
         context: Context,
         meta: MerchantMeta,
         fix: Location,
         attempt: DwellAttempt,
         batch: CheckBatch,
+        completesPair: Boolean = false,
     ) {
         val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
         val currentObs = FixObservation(
@@ -299,7 +330,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             return
         }
         if (attempt.quarantineNanos > 0L) {
-            val usable = ArrivalPolicy.isFresh(currentObs, nowElapsedNanos) &&
+            val usable = (completesPair || ArrivalPolicy.isFresh(currentObs, nowElapsedNanos)) &&
                 currentObs.elapsedRealtimeNanos > attempt.quarantineNanos &&
                 ArrivalEvidence.compatible(context, meta, currentObs)
             if (!usable) {
@@ -356,7 +387,10 @@ class DwellCheckReceiver : BroadcastReceiver() {
                     geofenceId = meta.geofenceId,
                     recheckSeconds = recheckSeconds(meta, attempt),
                     attempt = attempt,
-                    priorObservation = currentObs,
+                    // Null keeps the sample the attempt has.
+                    priorObservation = currentObs.takeUnless {
+                        isDenseArrival(meta, attempt) && ArrivalPolicy.keepsFirstSample(priorObs, it, motion)
+                    },
                     nowElapsedNanos = nowElapsedNanos,
                     motionRecheck = decision.motionRecheck,
                     allowSecond = mayRecheckAgain(meta, attempt),
@@ -485,7 +519,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         detail: ArrivalObserver.Detail = ArrivalObserver.Detail(),
     ) {
         val rearmed = DwellAlarms.armRecheck(context, meta.geofenceId,
-            recheckSeconds(meta, attempt), attempt, null)
+            recheckSeconds(meta, attempt), attempt, null, allowSecond = isDenseArrival(meta, attempt))
         if (rearmed == null) {
             DwellAlarms.cancel(context, meta.geofenceId, attempt.token)
         }
@@ -816,33 +850,50 @@ class DwellCheckReceiver : BroadcastReceiver() {
             }
         }
 
-        /// Delay before a next-door confirmation. The dense arrival wait has already
-        /// elapsed. Confirmation and its possible recheck must fit VisitLock's 150 s
+        /// Delay before a next-door confirmation. The dense arrival's own looks have already
+        /// ended. Confirmation and its possible recheck must fit VisitLock's 150 s
         /// sample window: see TimingCouplingTest.
         internal fun confirmationSeconds(meta: MerchantMeta): Int =
             if (meta.dense) DENSE_CONFIRMATION_SECONDS else maxOf(meta.dwellSeconds, MIN_CONFIRMATION_SECONDS)
 
-        /// A check's fix must be sampled after this: any uncertain EXIT; at a sparse store other
+        /// A check's fix must be sampled after this: any uncertain EXIT; with [afterEnter], other
         /// than next door, the ENTER receipt; for a next-door confirmation, at least the
         /// independent interval after its first reading (VisitLock pairs the two), and on a
         /// next-door recheck, as long after the first look's own fix.
-        internal fun minimumSampleNanos(attempt: DwellAttempt, sparse: Boolean): Long {
+        internal fun minimumSampleNanos(attempt: DwellAttempt, afterEnter: Boolean): Long {
             fun after(sample: Long?) = if (sample == null || sample == 0L) 0L
                 else sample + ArrivalPolicy.MIN_INDEPENDENT_INTERVAL_NANOS - 1
             val ownFirst = if (attempt.isNextDoor && attempt.isRecheck) attempt.initialElapsedNanos else null
-            val entry = if (sparse && !attempt.isNextDoor) attempt.entryReceiptNanos else 0L
+            val entry = if (afterEnter && !attempt.isNextDoor) attempt.entryReceiptNanos else 0L
             return maxOf(attempt.lastUncertainExitNanos, entry, after(attempt.sightingNanos), after(ownFirst))
+        }
+
+        /// Time a dense last look keeps for a fix to arrive once one can pair.
+        private const val PAIR_FLOOR_MARGIN_MS = 2_000L
+
+        /// The floor of a dense arrival's last look: [ArrivalPolicy.DENSE_MIN_PAIR_NANOS] after
+        /// [first], when the look reaches that with [PAIR_FLOOR_MARGIN_MS] to spare. 0 when it
+        /// doesn't, or when [first] is too rough to pair: then any fix after ENTER will do, since
+        /// STILL can decide.
+        internal fun densePairFloorNanos(first: FixObservation?, startNanos: Long): Long {
+            if (first == null || first.accuracyM > ArrivalPolicy.MAX_STABLE_FIX_ACCURACY_M) return 0L
+            val pairs = first.elapsedRealtimeNanos + ArrivalPolicy.DENSE_MIN_PAIR_NANOS
+            return if (pairs <= startNanos + (ArrivalPolicy.FIX_BUDGET_MS - PAIR_FLOOR_MARGIN_MS) * 1_000_000L) pairs - 1 else 0L
         }
 
         // Receivers, fused callbacks, and alarm cancellation run on the main looper.
         private val activeAcquisitions = mutableMapOf<Pair<String, Long>, () -> Unit>()
 
-        /// Delay before a recheck. Dense checks recheck once after 30 s. Sparse stores, next
-        /// door included (2026-12-21), recheck after 10 s, and a big store's second recheck
-        /// (armed from the first; never next door) after 15 s more (policy 12). A confirmation
-        /// and its recheck must fit VisitLock's 150 s sample window: see TimingCouplingTest.
+        /// The first checks after an ENTER in a dense area (policy 15), not a next-door check.
+        private fun isDenseArrival(meta: MerchantMeta, attempt: DwellAttempt): Boolean = meta.dense && !attempt.isNextDoor
+
+        /// Delay before a recheck. Dense next-door checks recheck once after 30 s. Everything
+        /// else rechecks after 10 s (sparse next door since 2026-12-21), and the second recheck
+        /// of a big store (policy 12) or a dense arrival (policy 15; armed from the first, never
+        /// next door) comes 15 s after that. A confirmation and its recheck must fit VisitLock's
+        /// 150 s sample window: see TimingCouplingTest.
         internal fun recheckSeconds(meta: MerchantMeta, attempt: DwellAttempt): Int = when {
-            meta.dense -> DENSE_RECHECK_SECONDS
+            meta.dense && attempt.isNextDoor -> DENSE_RECHECK_SECONDS
             attempt.isRecheck -> BIG_STORE_SECOND_RECHECK_SECONDS
             else -> SPARSE_RECHECK_SECONDS
         }
@@ -851,17 +902,17 @@ class DwellCheckReceiver : BroadcastReceiver() {
         /// covers them all. Unknown metadata gets the longest budget any fence may arm.
         internal fun recheckBudgetSeconds(meta: MerchantMeta?, nextDoor: Boolean): Int = when {
             meta == null -> maxOf(DENSE_RECHECK_SECONDS, SPARSE_RECHECK_SECONDS + BIG_STORE_SECOND_RECHECK_SECONDS)
-            meta.dense -> DENSE_RECHECK_SECONDS
+            meta.dense && nextDoor -> DENSE_RECHECK_SECONDS
             nextDoor -> SPARSE_RECHECK_SECONDS
-            meta.isBigStore -> SPARSE_RECHECK_SECONDS + BIG_STORE_SECOND_RECHECK_SECONDS
+            meta.dense || meta.isBigStore -> SPARSE_RECHECK_SECONDS + BIG_STORE_SECOND_RECHECK_SECONDS
             else -> SPARSE_RECHECK_SECONDS
         }
 
-        /// Whether the check now running may arm another recheck: any first check, and a big
-        /// ordinary store's first recheck.
+        /// Whether the check now running may arm another recheck: any first check, and the first
+        /// recheck of a big ordinary store or a dense arrival.
         internal fun mayRecheckAgain(meta: MerchantMeta, attempt: DwellAttempt): Boolean =
             attempt.phase == AttemptPhase.FETCHING_INITIAL ||
-                attempt.phase == AttemptPhase.FETCHING_RECHECK && !meta.dense && !attempt.isNextDoor && meta.isBigStore
+                attempt.phase == AttemptPhase.FETCHING_RECHECK && !attempt.isNextDoor && (meta.dense || meta.isBigStore)
 
         private const val DENSE_RECHECK_SECONDS = 30
         internal const val SPARSE_RECHECK_SECONDS = 10

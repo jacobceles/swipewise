@@ -16,7 +16,8 @@ enum class AttemptPhase {
     FETCHING_INITIAL,
     RECHECK_ARMED,
     FETCHING_RECHECK,
-    /// A big store's second recheck (policy 12); never followed by a third.
+    /// The second recheck of a big store (policy 12) or a dense arrival (policy 15); never
+    /// followed by a third.
     RECHECK2_ARMED,
     FETCHING_RECHECK2,
     COMPLETED;
@@ -334,8 +335,8 @@ object DwellAlarms {
         dwellSeconds + maxOf(dwellSeconds, MIN_RECHECK_BUDGET_SECONDS,
             DwellCheckReceiver.recheckBudgetSeconds(meta, nextDoor)) + LATE_ALARM_SLACK_SECONDS
 
-    /// Arms the first recheck from the first check, or, with [allowSecond], a big store's
-    /// second recheck from the first recheck. Never a third.
+    /// Arms the first recheck from the first check, or, with [allowSecond], a big store's or
+    /// dense arrival's second recheck from the first recheck. Never a third.
     fun armRecheck(
         context: Context,
         geofenceId: String,

@@ -606,4 +606,83 @@ class ArrivalPolicyTest {
         assertEquals(ArrivalVerdict.REJECT, eval(20, recheck = true).verdict)
         assertEquals(false, eval(20, recheck = true).motionRecheck)
     }
+
+    // --- Dense arrivals (policy 15) ---
+
+    private val s = 1_000_000_000L
+
+    /** A dense look [agoS] after its fix, whose first sample came [intervalS] before that fix. */
+    private fun dense(intervalS: Double, agoS: Long = 0, northM: Double = 0.0, speed: Float? = null, priorAcc: Float = 15f,
+        acc: Float = 15f, activity: ActivityObservation? = null, motionAgoS: Long? = null, recheck: Boolean = false,
+        nextDoor: Boolean = false, mayRecheckAgain: Boolean = !recheck, enterAgoS: Long = 200): ArrivalDecision {
+        val sample = baseNanos - agoS * s
+        return ArrivalPolicy.evaluate(fix(lat = 40.5014 + northM / 111_195.0, elapsedNanos = sample, speedMps = speed, acc = acc),
+            fix(elapsedNanos = sample - (intervalS * s).toLong(), acc = priorAcc), fence, activity, recheck, nextDoor, baseNanos,
+            dense = true, latestMotionNanos = motionAgoS?.let { baseNanos - it * s } ?: 0L,
+            entryReceiptNanos = baseNanos - enterAgoS * s, mayRecheckAgain = mayRecheckAgain)
+    }
+
+    @Test
+    fun `a dense arrival's pair is 25 s apart, sharp, near and slow`() {
+        assertEquals(ArrivalVerdict.VERIFIED, dense(25.0).verdict)
+        assertEquals(DiagnosticsReport.StopProof.TWO_SAMPLE, dense(25.0).stopProof)
+        assertEquals("24.9 s", ArrivalVerdict.RECHECK, dense(24.9).verdict)
+        assertEquals("20 m", ArrivalVerdict.VERIFIED, dense(35.0, northM = 19.9).verdict)
+        assertEquals("over 20 m", ArrivalVerdict.RECHECK, dense(35.0, northM = 20.1).verdict)
+        assertEquals("0.7 m/s without a speed", ArrivalVerdict.RECHECK, dense(25.0, northM = 17.5).verdict)
+        assertEquals("0.5 m/s", ArrivalVerdict.VERIFIED, dense(25.0, speed = 0.5f).verdict)
+        assertEquals("0.6 m/s", ArrivalVerdict.RECHECK, dense(25.0, speed = 0.6f).verdict)
+        assertEquals("rough second", ArrivalVerdict.RECHECK, dense(25.0, acc = 25.1f).verdict)
+        assertEquals("rough first", ArrivalVerdict.RECHECK, dense(25.0, priorAcc = 25.1f).verdict)
+        assertEquals("motion after the first", ArrivalVerdict.RECHECK, dense(25.0, motionAgoS = 20).verdict)
+        // Next door keeps its 10 s pair.
+        assertEquals(ArrivalVerdict.VERIFIED, dense(10.0, nextDoor = true).verdict)
+    }
+
+    @Test
+    fun `an older fix verifies a dense arrival only as the second of its pair`() {
+        assertEquals(ArrivalVerdict.VERIFIED, dense(25.0, agoS = 120).verdict)
+        assertEquals("over 120 s", ArrivalVerdict.RECHECK, dense(25.0, agoS = 121).verdict)
+        assertEquals("no pair", ArrivalVerdict.RECHECK, dense(24.0, agoS = 16).verdict)
+        assertEquals("reported as stale", DwellOutcome.STALE_FIX, dense(24.0, agoS = 16).outcome)
+        assertEquals("STILL alone", ArrivalVerdict.RECHECK, dense(24.0, agoS = 16, activity = activity()).verdict)
+        assertEquals("next door", ArrivalVerdict.REJECT, dense(30.0, agoS = 16, nextDoor = true, recheck = true).verdict)
+        assertEquals("before the ENTER", ArrivalVerdict.RECHECK, dense(25.0, agoS = 60, enterAgoS = 60).verdict)
+        for (type in listOf(DetectedActivity.IN_VEHICLE, DetectedActivity.WALKING)) assertEquals("type=$type", ArrivalVerdict.RECHECK,
+            dense(25.0, agoS = 60, activity = activity(type, elapsedNanos = baseNanos - 70 * s)).verdict)
+    }
+
+    @Test
+    fun `STILL alone proves a dense arrival from 25 s after the ENTER and its fix`() {
+        fun still(enterAgoS: Long, entryFixAgoS: Long = enterAgoS, nextDoor: Boolean = false) = ArrivalPolicy.evaluate(
+            fix(acc = 40f), null, fence, activity(), false, nextDoor, baseNanos, dense = true,
+            entryReceiptNanos = baseNanos - enterAgoS * s, entryFixNanos = baseNanos - entryFixAgoS * s).verdict
+        assertEquals(ArrivalVerdict.VERIFIED, still(25))
+        assertEquals(ArrivalVerdict.RECHECK, still(24))
+        assertEquals("a late ENTER", ArrivalVerdict.RECHECK, still(10, entryFixAgoS = 60))
+        assertEquals("next door unchanged", ArrivalVerdict.VERIFIED, still(10, nextDoor = true))
+    }
+
+    @Test
+    fun `a dense arrival's recheck looks again while it may`() {
+        for (agoS in listOf(0L, 16L)) { // unconfirmed, stale
+            assertEquals(ArrivalVerdict.RECHECK, dense(10.0, agoS, recheck = true, mayRecheckAgain = true).verdict)
+            assertEquals(ArrivalVerdict.REJECT, dense(10.0, agoS, recheck = true, mayRecheckAgain = false).verdict)
+        }
+    }
+
+    @Test
+    fun `a dense pair keeps its first sample until the phone moves`() {
+        val first = fix(elapsedNanos = baseNanos)
+        fun keeps(first: FixObservation? = this.fix(), northM: Double = 0.0, speed: Float? = null, acc: Float = 15f, motion: Long = 0L) =
+            ArrivalPolicy.keepsFirstSample(first, fix(lat = 40.5014 + northM / 111_195.0, elapsedNanos = baseNanos + 10 * s,
+                speedMps = speed, acc = acc), motion)
+        assertEquals(true, keeps(first, northM = 19.9, speed = 0.5f))
+        assertEquals("moved", false, keeps(first, northM = 20.1))
+        assertEquals("moving", false, keeps(first, speed = 0.6f))
+        assertEquals("too rough to compare", true, keeps(first, northM = 60.0, speed = 1.3f, acc = 25.1f))
+        assertEquals("rough itself", false, keeps(first.copy(accuracyM = 25.1f)))
+        assertEquals("motion since", false, keeps(first, motion = baseNanos))
+        assertEquals("none", false, keeps(null))
+    }
 }

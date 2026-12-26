@@ -406,6 +406,17 @@ Absent when no visit held.
 same privacy holds: a fixed word only, never a coordinate, a distance, a store
 or a timestamp. So `disclosureVersion` stays 2.
 
+## Arrival policy 15 details and privacy
+
+Reports with `arrivalPolicyVersion` 15 (1.0.56) come from a build that checks a
+dense store area 10, 20 and 35 s after entry (before: 60 and 90 s) and alerts
+there only on two stationary samples at least 25 s apart, or on a still reading
+with a fix that long after entry. The last sample may be up to 120 s old, so a
+`verified` dense decision may carry `fixAgeBucket` `s15_60` or `s60_120`. A
+dense attempt may now have two rechecks. A mall's own pin no longer widens the
+area of the stores around it, which changes `fenceRadiusBucket`. No field is
+added, and the same privacy holds. So `disclosureVersion` stays 2.
+
 ## Daily health check and privacy
 
 Once a day, on a fixed schedule, the app sends a health check: whether the

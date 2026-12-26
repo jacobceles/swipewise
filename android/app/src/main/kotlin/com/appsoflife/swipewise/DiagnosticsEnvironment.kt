@@ -44,8 +44,12 @@ internal object DiagnosticsEnvironment {
      * 14 (1.0.54): the visit is judged at, near or away from a measured position (visitBreak), not
      * by time and spent candidates; late fixes count as departures; checks due together share one
      * look; uncertain advice is named from its support fix; no store past 60 m is named.
+     * 15 (1.0.56): dense arrivals look 10, 20 and 35 s after ENTER (was 60 and 90 s) and need a
+     * pair of samples 25 s apart, or STILL with a fix 25 s after ENTER; a look that timed out may
+     * complete the pair with a fix up to 120 s old. A mall's pin no longer makes a cluster a big
+     * store. No new fields.
      */
-    private const val ARRIVAL_POLICY_VERSION = 14
+    private const val ARRIVAL_POLICY_VERSION = 15
 
     private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
         if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED

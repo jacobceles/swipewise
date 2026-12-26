@@ -287,7 +287,7 @@ register an empty merchant set **with a current boundary**, avoiding a stranded 
 [`DwellAlarms.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/DwellAlarms.kt)
 and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
 
-1. ENTER arms the fence's dwell (10 s; at least 60 s when dense). Android
+1. ENTER arms the fence's dwell (10 s, dense or not). Android
    detection/delivery may be later than the physical arrival. A repeated ENTER preserves the
    token/deadline, including while a location request is in flight. A fresh ENTER location
    may seed a baseline observation.
@@ -308,7 +308,8 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    checks, next-door checks, motion rechecks and checks after an uncertain EXIT allow 15 s.
    The first fix
    within that age, at most 50 m accuracy and newer than the attempt's floor (any uncertain
-   EXIT; sparse non-next-door checks, rechecks included: its ENTER receipt; a next-door
+   EXIT; checks other than next door, rechecks included: its ENTER receipt; a dense arrival's
+   last look: 25 s after its first sample, see **Dense timing**; a next-door
    confirmation: 10 s after the sample that named its store, and on its recheck, after its own
    first fix) ends the acquisition; the policy still
    judges it by its own time (see **Fix age** below). There is no second acquisition: a fix
@@ -325,8 +326,8 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    stop: activity readings (IN_VEHICLE, WALKING), displacement between samples and the old
    post-drive rule no longer veto it. Faster than 2 m/s, or a fix older than motion seen after
    it, earns one recheck 10 s later, which accepts up to 3 m/s (a slow walk, a cart, a
-   drive-through queue) anywhere in reach. A big store (a footprint) may recheck once more,
-   15 s after that; nothing rechecks a third time. So a park-and-walk alert lands about 20 s
+   drive-through queue) anywhere in reach. A big store (a footprint; a mall's own pin counts only
+   when no store shares its area) may recheck once more, 15 s after that; nothing rechecks a third time. So a park-and-walk alert lands about 20 s
    after ENTER, a big store's by 35 s. The accepted cost: stopped 10 s within reach of a store
    (a red light, creeping traffic) alerts; driving off withdraws it (see **Visit identity**).
    Next door (from 1.0.48) the same, except the fix must be at most 15 s old and every check,
@@ -334,9 +335,9 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    named the store. A park-and-walk into the store next door was rejected on 2026-12-21 by the
    old post-drive and displacement rules. Motion at a sparse store is not evidence of absence:
    a rejection for it ends the attempt and changes nothing else.
-   A fresh walking transition matters only in dense areas: it defers the first check, and the
-   recheck rejects only a walk that began at or after the first check's fix; a stable pair of
-   samples after an older walk still posts.
+   A fresh walking transition matters only in dense areas: a walk that began at or after the
+   pair's first sample holds the alert back; a stable pair of samples after an older walk still
+   posts.
 5. Missing, timed-out, stale or repeatedly coarse fixes can produce **uncertain fence advice**
    when not known to be driving, or when slow support was sampled after the last movement. This deliberately restores the old fallback rather than
    silently dropping the arrival. Support of at most 50 m names the advice the way a precise fix
@@ -347,8 +348,8 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    invalidated attempts and empty precise resolution still fail closed. Sharp, independently
    timed observations remain useful for next-door confirmation and superseding old driving
    evidence, but are not a universal precondition for an ordinary alert. Dense fences never
-   use uncertain advice; a coarse or stale first check there is not evidence of absence and
-   schedules exactly one fresh high-accuracy recheck. Uncertain
+   use uncertain advice; a look there without a usable fix is not evidence of absence, and the
+   next one still runs, up to three looks in all. Uncertain
    ("location uncertain") alerts require a credible arrival location within **75 m**
    accuracy (at most 60 s old when the ENTER or a check received it); precise alerts and all
    other paths still need 50 m.
@@ -377,16 +378,31 @@ coordinates excepted).
 | Sparse next-door check | ≤ 15 s, 10 s after the sample that named the store | No alert (a confirmation rechecks once) |
 | Sparse recheck, no motion | Newer than the ENTER receipt and ≤ 120 s | Uncertain advice if eligible |
 | Sparse recheck after motion | ≤ 15 s and newer than the ENTER receipt | Uncertain advice only with support newer than the motion |
-| Any check after an uncertain EXIT | ≤ 15 s and newer than that EXIT | One more recheck, never uncertain advice |
-| Dense first check | ≤ 15 s | One fresh recheck, never uncertain advice |
-| Dense recheck | ≤ 15 s | No alert |
+| Any check after an uncertain EXIT | ≤ 15 s and newer than that EXIT (a dense pair's second sample: ≤ 120 s) | The next recheck if one is left, never uncertain advice |
+| Dense arrival, each look | ≤ 15 s and newer than the ENTER receipt | ≤ 120 s only as the second sample of its pair; otherwise the next look, or no alert after the third. Never uncertain advice |
+| Dense next-door check | ≤ 15 s, 10 s after the sample that named the store | One recheck, then no alert |
 
-**Dense timing.** Dense fences wait 60 s, then at most one 30 s recheck (owner decision,
-2026-12-05), so a dense alert arrives about 60–90 s after ENTER. A dense precise alert
-needs a STILL stop (valid until Android reports another activity, and from no earlier than
-30 s before the ENTER fix) or two independently timed samples at most 150 s apart. A
-stationary ENTER fix can pair with the first check's fix; otherwise the recheck supplies
-the second sample. `TimingCouplingTest` pins these numbers.
+**Dense timing** (policy 15). A dense arrival looks 10, 20 and 35 s after ENTER, like a big
+store; the 60 s wait and 30 s recheck before it mostly never finished on phones that deliver
+alarms late. It needs proof of a stop, one of:
+
+- **Two samples** 25–150 s apart, both at most 25 m accurate, at most 20 m and 0.67 m/s apart, the
+  second at most 0.5 m/s if it has a speed, the first after the latest motion. Someone walking
+  covers 30–40 m in 25 s. The first is the oldest sharp sample the phone has not moved from
+  (often the ENTER fix); a fix that shows it moved takes its place, one too rough to compare or
+  no fix at all does not.
+- **STILL** (valid until Android reports another activity, and from no earlier than 30 s before the
+  ENTER fix) with a fix at most 0.5 m/s if it has a speed, sampled at least 25 s after the ENTER
+  and its fix.
+
+Walking that began after the first sample, driving, or a fix over 2 m/s holds it back. The third
+look waits for a fix 25 s newer than the first sample when its 8 s can reach that, so the second
+look's cached fix cannot answer it. A look that times out may use the newest fix it did get, up to
+120 s old, as the second sample only: indoors that is often all a phone returns. So a dense alert
+usually arrives 35–50 s after ENTER. Accepted costs: standing 25 s beside shops (a long crossing, a
+bus stop) can alert once; walking straight in without one sharp fix 25 s after the first stays
+silent; a third look that runs late can alert someone who stood there and has just left.
+`TimingCouplingTest` pins these numbers.
 
 **Uncertain** ("location uncertain") advice is used only without a usable fix (none, timed
 out, stale as above, or coarse on the recheck). It is never used on dense fences or on

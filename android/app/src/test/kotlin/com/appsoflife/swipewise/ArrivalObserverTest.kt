@@ -251,8 +251,9 @@ class ArrivalObserverTest {
             assertEquals(entryAgeMs == 0L, attempt.initialLat != null)
             assertNotNull(attempt.entryObservation)
             SystemClock.sleep(60_000L)
-            // ~5 m north, taken 30 s after the ENTER: too old for the dense 15 s limit, never accepted.
-            location.nextFix = fix(ageMillis = 30_000, accuracy = 15f).apply { latitude = 40.000045 }
+            // ~5 m north, taken 30 s after the ENTER: too old for the dense 15 s limit, never accepted,
+            // and too rough to complete a pair.
+            location.nextFix = fix(ageMillis = 30_000, accuracy = 30f).apply { latitude = 40.000045 }
             check(attempt)
             ArrivalObserver.cancelled(context, attempt, Outcome.CANCELLED_INVALIDATED)
             DwellAlarms.clearAll(context)

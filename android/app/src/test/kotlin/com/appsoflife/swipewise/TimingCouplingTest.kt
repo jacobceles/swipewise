@@ -15,39 +15,61 @@ class TimingCouplingTest {
     private fun ordinary() = DwellAttempt(1L, "coupling", 0L, 0L, 0, 0L, 0L, 0L)
 
     /**
-     * Dense waits 60 s, then rechecks once after 30 s. Both intervals sit inside the
-     * independent-sample window, so a stationary ENTER fix already pairs with the first
-     * check, and the first check always pairs with its recheck.
+     * Policy 15: a dense arrival looks 10, 20 and 35 s after ENTER. The third look comes exactly
+     * the pair's 25 s after the first, inside the independent-sample window with every
+     * acquisition's budget, and the whole path ends before the deadline.
      */
-    @Test fun `dense wait and its recheck both pair inside the baseline window`() {
+    @Test fun `a dense arrival's third look pairs with its first before the deadline`() {
         val dense = meta(true, ArrivalPolicy.DENSE_MIN_DWELL_SECONDS)
-        val budget = ArrivalPolicy.FIX_BUDGET_MS * 1_000_000L
-        val waitNanos = dense.dwellSeconds * nanosPerSecond
-        val recheckNanos = DwellCheckReceiver.recheckSeconds(dense, ordinary()) * nanosPerSecond
-        assertTrue(waitNanos + budget <= ArrivalPolicy.MAX_BASELINE_INTERVAL_NANOS)
-        assertTrue(recheckNanos >= ArrivalPolicy.MIN_INDEPENDENT_INTERVAL_NANOS)
-        assertTrue(recheckNanos + budget <= ArrivalPolicy.MAX_BASELINE_INTERVAL_NANOS)
+        val first = DwellCheckReceiver.recheckSeconds(dense, at(AttemptPhase.FETCHING_INITIAL))
+        val second = DwellCheckReceiver.recheckSeconds(dense, at(AttemptPhase.FETCHING_RECHECK))
+        assertEquals(listOf(10, 10, 15), listOf(dense.dwellSeconds, first, second))
+        assertEquals(first + second, DwellCheckReceiver.recheckBudgetSeconds(dense, false))
+        assertTrue(DwellCheckReceiver.mayRecheckAgain(dense, at(AttemptPhase.FETCHING_RECHECK)))
+        assertEquals(false, DwellCheckReceiver.mayRecheckAgain(dense, at(AttemptPhase.FETCHING_RECHECK2)))
 
-        val enter = FixObservation(40.0, -74.0, 10f, 1_000 * nanosPerSecond)
-        // The first check's fix is at least a moment after the dwell alarm (delivery + acquisition).
-        val firstCheck = enter.copy(lat = 40.0001, elapsedRealtimeNanos = enter.elapsedRealtimeNanos + waitNanos + nanosPerSecond)
-        assertEquals(ArrivalVerdict.VERIFIED, ArrivalPolicy.evaluate(firstCheck, enter, fence, null, isRecheck = false,
-            nowElapsedNanos = firstCheck.elapsedRealtimeNanos, dense = true).verdict)
-        // Walking 20 m during the wait is not a stop at the first check: it rechecks.
-        val walked = firstCheck.copy(lat = 40.0002)
-        assertEquals(ArrivalVerdict.RECHECK, ArrivalPolicy.evaluate(walked, enter, fence, null, isRecheck = false,
-            nowElapsedNanos = walked.elapsedRealtimeNanos, dense = true).verdict)
-        // The recheck pairs with the first check: 15 m over 30 s is still a stop (<= 0.67 m/s).
-        val recheck = walked.copy(lat = walked.lat + 0.000135, accuracyM = 22f,
-            elapsedRealtimeNanos = walked.elapsedRealtimeNanos + recheckNanos)
-        assertEquals(ArrivalVerdict.VERIFIED, ArrivalPolicy.evaluate(recheck, walked.copy(accuracyM = 22f), fence, null,
-            isRecheck = true, nowElapsedNanos = recheck.elapsedRealtimeNanos, dense = true).verdict)
+        val budget = ArrivalPolicy.FIX_BUDGET_MS * 1_000_000L
+        assertEquals(ArrivalPolicy.DENSE_MIN_PAIR_NANOS, (first + second) * nanosPerSecond)
+        assertTrue((first + second) * nanosPerSecond + 3 * budget <= ArrivalPolicy.MAX_BASELINE_INTERVAL_NANOS)
+        val path = (dense.dwellSeconds + first + second) * nanosPerSecond + 3 * budget
+        assertTrue(path <= DwellAlarms.deadlineSeconds(dense.dwellSeconds, dense, false) * nanosPerSecond)
     }
 
-    /** Owner decision 2026-12-05: a dense alert lands about 90 s after ENTER (60 s wait + 30 s recheck). */
-    @Test fun `typical dense alert lands about ninety seconds after ENTER`() {
+    /** Dense next door keeps 30 s, one 30 s recheck and no third look. */
+    @Test fun `a dense next-door check keeps its delays and single recheck`() {
         val dense = meta(true, ArrivalPolicy.DENSE_MIN_DWELL_SECONDS)
-        assertEquals(90, dense.dwellSeconds + DwellCheckReceiver.recheckSeconds(dense, ordinary()))
+        assertEquals(30, DwellCheckReceiver.confirmationSeconds(dense))
+        assertEquals(30, DwellCheckReceiver.recheckSeconds(dense, nextDoor()))
+        assertEquals(30, DwellCheckReceiver.recheckBudgetSeconds(dense, true))
+        assertEquals(false, DwellCheckReceiver.mayRecheckAgain(dense, nextDoor().copy(phase = AttemptPhase.FETCHING_RECHECK)))
+    }
+
+    /** The last dense look waits for the pair's 25 s only when its 8 s can still reach them. */
+    @Test fun `the last dense look's floor is the pair's 25 s, when in reach`() {
+        val first = FixObservation(40.0, -74.0, 25f, 1_000 * nanosPerSecond)
+        fun floor(startS: Long, accuracy: Float = 25f) =
+            DwellCheckReceiver.densePairFloorNanos(first.copy(accuracyM = accuracy), (1_000 + startS) * nanosPerSecond)
+        val pairs = 1_025 * nanosPerSecond - 1
+        assertEquals("on time", pairs, floor(25))
+        assertEquals("a second early", pairs, floor(24))
+        assertEquals("late", pairs, floor(90))
+        assertEquals("just in reach", pairs, floor(19))
+        assertEquals("reached too late for a fix", 0L, floor(18))
+        assertEquals("replaced at the second look: out of reach", 0L, floor(15))
+        assertEquals("too rough to pair", 0L, floor(25, accuracy = 25.1f))
+        assertEquals("no first sample", 0L, DwellCheckReceiver.densePairFloorNanos(null, 1_025 * nanosPerSecond))
+    }
+
+    /** A mall's own pin (80 m footprint) buys no second recheck for the small stores listed with it. */
+    @Test fun `a mall pin makes a store area big only on its own`() {
+        val shop = MerchantOption("m", "Store", "Dining", "Card", 1.0)
+        val mall = MerchantOption("mall", "Mall", "Shopping", "Card", 1.0, footprintM = 80.0, plaza = true)
+        val department = MerchantOption("d", "Department", "Retail", "Card", 1.0, footprintM = 80.0)
+        fun area(vararg options: MerchantOption) = meta(false, 10).copy(options = options.toList())
+        for ((m, big) in listOf(area(mall, shop) to false, area(mall) to true, area(mall, shop, department) to true)) {
+            assertEquals(big, m.isBigStore)
+            assertEquals(big, DwellCheckReceiver.mayRecheckAgain(m, at(AttemptPhase.FETCHING_RECHECK)))
+        }
     }
 
     /** The oldest usable ENTER support must still be usable when the default dwell's first check falls back. */
@@ -97,7 +119,7 @@ class TimingCouplingTest {
             val before = m.dwellSeconds + maxOf(m.dwellSeconds, 30) + 120
             assertTrue(DwellAlarms.deadlineSeconds(m.dwellSeconds, m, nextDoor) >= before)
         }
-        assertEquals(240, DwellAlarms.deadlineSeconds(60, meta(true, 60), false)) // dense unchanged
+        assertEquals(240, DwellAlarms.deadlineSeconds(60, meta(true, 60), false)) // a 60 s wait stored by an older version
     }
 
     /** ENTER support must still carry the approximate alert at a big store's last recheck. */
