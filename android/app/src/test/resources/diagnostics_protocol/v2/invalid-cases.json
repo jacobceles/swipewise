@@ -72,5 +72,8 @@
   {"name": "unknown registration counter bucket", "base": "valid-report-policy4.json", "definition": "reportRequest", "path": ["content", "health", "registrationSummary", "ok"], "value": "c16_30"},
   {"name": "unknown registration counter", "base": "valid-report-policy4.json", "definition": "reportRequest", "path": ["content", "health", "registrationSummary", "succeeded"], "value": "none"},
   {"name": "health check registration summary forbidden", "base": "valid-health-check.json", "definition": "reportRequest", "path": ["content", "registrationSummary"], "value": {"ok": "none", "partial": "none", "deferredDriving": "none", "failed": "none", "boundaryExits": "none", "vehicleExits": "none"}},
-  {"name": "incomplete registration summary", "base": "valid-report-policy4.json", "definition": "reportRequest", "path": ["content", "health", "registrationSummary", "vehicleExits"], "remove": true}
+  {"name": "incomplete registration summary", "base": "valid-report-policy4.json", "definition": "reportRequest", "path": ["content", "health", "registrationSummary", "vehicleExits"], "remove": true},
+  {"name": "unknown buzz ending", "base": "valid-report-policy16.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "buzz"], "value": "silent"},
+  {"name": "raw buzz delay forbidden", "base": "valid-report-policy16.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "buzz"], "value": 25},
+  {"name": "buzz time forbidden", "base": "valid-report-policy16.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "buzzDelaySeconds"], "value": 25}
 ]

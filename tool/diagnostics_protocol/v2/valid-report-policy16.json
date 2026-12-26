@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 2,
+  "reportId": "00000000-0000-4000-8000-000000000051",
+  "deletionCapability": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEA",
+  "content": {
+    "disclosureVersion": 2,
+    "appBuild": 71,
+    "arrivalPolicyVersion": 16,
+    "manufacturer": "samsung",
+    "androidApi": 35,
+    "capabilities": {
+      "notifications": "enabled",
+      "notificationChannel": "enabled",
+      "locationPermission": "background_precise",
+      "activityPermission": "enabled",
+      "exactAlarm": "enabled",
+      "batterySaver": "disabled",
+      "backgroundRestricted": "disabled",
+      "ignoresBatteryOptimizations": "enabled"
+    },
+    "health": {
+      "discovery": "available",
+      "registration": "registered",
+      "cache": "hit",
+      "observedAttempts": 1,
+      "droppedAttempts": 0,
+      "droppedEvents": 0,
+      "incomplete": false
+    },
+    "attempts": [
+      {
+        "attemptId": "00000000-0000-4000-8000-000000000052",
+        "startedOffsetSeconds": 2400,
+        "context": "baseline",
+        "departureBucket": "none",
+        "stayBucket": "none",
+        "healed": false,
+        "buzz": "buzzed",
+        "effectiveDwellSeconds": 10,
+        "verificationMode": "balanced",
+        "entryQuality": "compatible",
+        "capabilities": {
+          "notifications": "enabled",
+          "notificationChannel": "enabled",
+          "locationPermission": "background_precise",
+          "activityPermission": "enabled",
+          "exactAlarm": "enabled",
+          "batterySaver": "disabled",
+          "backgroundRestricted": "disabled",
+          "ignoresBatteryOptimizations": "enabled"
+        },
+        "outcome": "verified",
+        "notification": "submitted",
+        "incomplete": false,
+        "events": [
+          {
+            "seq": 0,
+            "stage": "enter",
+            "elapsedMs": 0,
+            "enterLagBucket": "s0_15",
+            "entrySpeedBucket": "mps5_8"
+          },
+          {
+            "seq": 1,
+            "stage": "arm",
+            "elapsedMs": 0,
+            "scheduledDelayMs": 10000
+          },
+          {
+            "seq": 2,
+            "stage": "notification_submission",
+            "elapsedMs": 11000,
+            "check": "initial",
+            "outcome": "notification_submitted"
+          },
+          {
+            "seq": 3,
+            "stage": "decision",
+            "elapsedMs": 11000,
+            "check": "initial",
+            "outcome": "verified",
+            "stopProof": "live_dwell",
+            "candidateCount": "two_to_four",
+            "candidatesTruncated": false,
+            "nearestStoreBucket": "m0_15",
+            "fixSpeedBucket": "mps0_0_5",
+            "lastCarSpeedBucket": "m1_3"
+          }
+        ]
+      }
+    ]
+  }
+}

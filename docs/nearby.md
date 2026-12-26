@@ -86,8 +86,9 @@ collected under the old version is discarded.
 - **Collected:** alert timing, coarse location-quality buckets, motion-derived outcomes
   (including, as rough time ranges, how long before a check the phone last moved at vehicle
   speed and how soon after an alert it did, how long after an alert it stayed, whether an alert
-  was withdrawn because the phone drove off, how long it stayed in a store area that did not
-  alert, and whether it moved toward a store between two checks; never a raw speed or distance),
+  was withdrawn because the phone drove off, how the delayed sound of an alert posted silently
+  ended, how long it stayed in a store area that did not alert, and whether it moved toward a
+  store between two checks; never a raw speed or distance),
   Android capability states (notifications, permissions, battery/background restrictions),
   app build, manufacturer category, Android version and optional fixed-choice feedback. Each
   visit in a report also carries how many whole minutes before the report was packaged it
@@ -557,7 +558,13 @@ logs, and its diagnostics `enter` event carries, how late Android delivered it
 Since arrival policy 8 (1.0.39, diagnostics only) acquisition results also bucket their fix's time
 after the ENTER (`fixPostEnterBucket`), approximate fallbacks the speed and time of the support they
 used, attempts say where their dense/sparse context came from (`contextSource`), and unaccepted
-fixes carry `displacementBucket`. Activity events
+fixes carry `displacementBucket`. Since policy 16 an alert posted silently first carries how its
+buzz ended (`buzz`: `buzzed`, `buzzed_late`, `withdrawn`, `not_buzzed`, or `pending` when it never came;
+the v2 README defines them). `not_buzzed` covers every reason there was nothing left to buzz, which
+are deliberately not told apart. `buzz` is written as `pending` with the silent post, and only
+the first ending replaces it. Reports are built every 6 h or on **Send now**, so one could fall
+between the two: an attempt still `pending` is held back until its alert's 30 min are over, and goes
+with the next run. Activity events
 use event monotonic time and ignore old/future-invalid batches; a saved old STILL is not
 an all-clear. Silence alone does not prove a transition subscription failed.
 

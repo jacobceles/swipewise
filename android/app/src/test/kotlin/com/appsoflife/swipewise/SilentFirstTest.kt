@@ -54,6 +54,11 @@ class SilentFirstTest {
     private val lng = -74.0
     private val areas = mapOf("K" to 0.0, "M" to 16.0, "Z" to 400.0)
 
+    private val header = DiagnosticsReport.Availability.UNKNOWN.let { unknown ->
+        DiagnosticsController.ReportHeader(71, 16, DiagnosticsReport.Manufacturer.GOOGLE, 34, DiagnosticsReport.Capabilities(
+            unknown, unknown, DiagnosticsReport.LocationPermission.UNKNOWN, unknown, unknown, unknown, unknown, unknown))
+    }
+
     /** The real notification, and the names and visit of every post that makes a sound. */
     private val loud = mutableListOf<String>()
     private val owedWhilePosting = mutableListOf<Long>()
@@ -71,7 +76,7 @@ class SilentFirstTest {
 
     @Before fun setUp() {
         File(context.noBackupFilesDir, "diagnostics-v1.db").delete()
-        diagnostics = AuthorizedDiagnosticsFixture(context)
+        diagnostics = AuthorizedDiagnosticsFixture(context) { header }
         SystemClock.sleep(10_000_000L)
         BootIdentity.testBootCount = 1
         GeofencePlugin.accountEpoch = 1
@@ -495,6 +500,179 @@ class SilentFirstTest {
         assertBuzzed()
         look(fix())
         assertEquals(1, loud.size)
+    }
+
+    // --- what a report says about it ---
+
+    /** Each alert's `buzz` in the newest report, frozen now; empty when that made none. */
+    private fun reported(): List<String> {
+        if (DiagnosticsController.get(context).freezePendingReports(header) == 0) return emptyList()
+        return DiagnosticsDatabase(context).use { db ->
+            db.readableDatabase.rawQuery("SELECT payload FROM outbox ORDER BY rowid DESC LIMIT 1", null).use {
+                it.moveToFirst()
+                val attempts = JSONObject(String(it.getBlob(0), Charsets.UTF_8)).getJSONObject("content").getJSONArray("attempts")
+                (0 until attempts.length()).map(attempts::getJSONObject).filter { a -> a.getString("notification") == "submitted" }
+                    .map { a -> a.optString("buzz", "absent") }
+            }
+        }
+    }
+
+    /** One alert after driving, [then] what happens to it, and the ending its report carries. */
+    private fun endingOf(then: () -> Unit): String {
+        fresh()
+        alertAfterDriving()
+        assertEquals("held until its buzz ended", emptyList<String>(), reported())
+        then()
+        return reported().single()
+    }
+
+    private fun exit(speed: Float = 12f) = transition(Geofence.GEOFENCE_TRANSITION_EXIT, fix(90.0, speed))
+    private fun mark() = AlertFeedbackReceiver().onReceive(context, shadowOf(alert!!.actions[0].actionIntent).savedIntent)
+    private fun loseAlarm() = alarms.cancel(buzzAlarm()!!.operation!!)
+
+    @Test fun `a report says buzzed for an alarm on time, late when it started over 10 s after`() {
+        assertEquals("buzzed", endingOf { fireBuzz { fix() } })
+        assertEquals("buzzed", endingOf { fireBuzz(lateMs = 9_900L) { fix() } })
+        assertEquals("the look's 8 s are not late", "buzzed", endingOf {
+            location.holdCallback = true
+            fireBuzz(lateMs = 5_000L) { fix() }
+            SystemClock.sleep(8_000L)
+            location.heldSuccessCallback!!.invoke(fix())
+            location.holdCallback = false
+            assertEquals(1, loud.size)
+        })
+        assertEquals("buzzed_late", endingOf { fireBuzz(lateMs = 10_100L) { fix() } })
+    }
+
+    @Test fun `a report says late for a buzz by a later check at the stores`() {
+        assertEquals("buzzed_late", endingOf {
+            loseAlarm()
+            SystemClock.sleep(30_000L)
+            stopAt(3.0)
+            assertBuzzed()
+        })
+        assertEquals("after a look too rough to tell", "buzzed_late", endingOf {
+            fireBuzz { fix(30.0, 12f, accuracy = 30f) }
+            SystemClock.sleep(20_000L)
+            stopAt(3.0)
+            assertBuzzed()
+        })
+    }
+
+    @Test fun `a report says withdrawn when the phone left before the buzz, not after it`() {
+        assertEquals("before the alarm", "withdrawn", endingOf { SystemClock.sleep(9_000L); exit(); fireBuzz { fix() } })
+        assertEquals("seen by its look", "withdrawn", endingOf { fireBuzz { fix(60.0, 12f) } })
+        fresh()
+        alertAfterDriving()
+        stopAt(400.0)
+        fireBuzz { fix(400.0) }
+        assertEquals("left for another alert, which has its own", listOf("withdrawn", "buzzed"), reported())
+        assertEquals("buzzed first", "buzzed", endingOf { fireBuzz { fix() }; SystemClock.sleep(5_000L); exit(); assertTrue(visit.departed) })
+    }
+
+    @Test fun `a report says only not buzzed when the alert was gone or marked, also when the phone left since`() {
+        assertEquals("gone", "not_buzzed", endingOf { NotificationHelper.cancelDwell(context); fireBuzz { fix() } })
+        assertEquals("then left", "not_buzzed", endingOf {
+            NotificationHelper.cancelDwell(context)
+            SystemClock.sleep(9_000L)
+            exit()
+            fireBuzz { fix() }
+        })
+        assertEquals("marked", "not_buzzed", endingOf { mark(); fireBuzz { fix() } })
+        assertEquals("during the look", "not_buzzed", endingOf {
+            location.holdCallback = true
+            fireBuzz { fix() }
+            NotificationHelper.cancelDwell(context)
+            location.heldSuccessCallback!!.invoke(fix())
+            location.holdCallback = false
+        })
+        assertEquals("seen by a later check", "not_buzzed", endingOf {
+            loseAlarm()
+            NotificationHelper.cancelDwell(context)
+            SystemClock.sleep(30_000L)
+            stopAt(3.0)
+        })
+    }
+
+    @Test fun `a report says not buzzed when it came due but could not post`() {
+        assertEquals("muted", "not_buzzed", endingOf { write("K", muted = true); fireBuzz { fix() } })
+        assertEquals("expired", "not_buzzed", endingOf {
+            NotificationHelper.cancelDwell(context) // Android's timeout
+            fireBuzz(lateMs = 30 * 60_000L) { fix() }
+        })
+        assertEquals("notifications off", "not_buzzed", endingOf {
+            shadowOf(nm).setNotificationsEnabled(false)
+            nm.cancelAll()
+            fireBuzz { fix() }
+            shadowOf(nm).setNotificationsEnabled(true)
+        })
+        assertEquals("store alerts off", "not_buzzed", endingOf {
+            val intent = alarmIntent()
+            plugin("unregisterAll")
+            fireBuzz(intent) { fix() }
+        })
+    }
+
+    @Test fun `a report says pending for a buzz that never came or a newer alert replaced`() {
+        assertEquals("lost", "pending", endingOf { loseAlarm(); expireHold() })
+        assertEquals("still driving", "pending", endingOf { fireBuzz { fix(30.0, 12f, accuracy = 30f) }; expireHold() })
+        assertEquals("a newer alert's visit", "pending", endingOf {
+            VisitLock.write(context, visit.copy(attemptToken = visit.attemptToken!! + 1))
+            fireBuzz { fix() }
+            expireHold()
+        })
+    }
+
+    /** The hold runs on the wall clock, which the test's sleeps do not move. */
+    private fun expireHold() = DiagnosticsDatabase(context).use {
+        it.writableDatabase.execSQL("UPDATE attempts SET posted_at=posted_at-${30 * 60_000L}")
+    }
+
+    @Test fun `a loud alert has no buzz in its report, whatever follows`() {
+        fresh()
+        stopAt(3.0)
+        assertLoudAtOnce("walked in")
+        ArrivalObserver.buzzUnwanted(context, visit.attemptToken!!)
+        SystemClock.sleep(9_000L)
+        exit()
+        assertEquals(listOf("absent"), reported())
+    }
+
+    @Test fun `with collection off, or failing, the alert still buzzes and nothing is recorded`() {
+        fun rows() = DiagnosticsDatabase(context).use { db ->
+            db.readableDatabase.rawQuery("SELECT COUNT(*) FROM attempts", null).use { it.moveToFirst(); it.getInt(0) }
+        }
+        DiagnosticsController.get(context).setSharing(false)
+        alertAfterDriving()
+        assertSilent()
+        fireBuzz { fix() }
+        assertBuzzed()
+        assertEquals(0, rows())
+
+        DiagnosticsController.get(context).setSharing(true)
+        fresh()
+        alertAfterDriving()
+        DiagnosticsController.get(context).setSharing(false) // turned off while the buzz is owed
+        fireBuzz { fix() }
+        assertBuzzed()
+        assertEquals(0, rows())
+
+        val recorder = ArrivalObserver.recorder
+        ArrivalObserver.recorder = { error("diagnostics broken") }
+        try {
+            fresh()
+            alertAfterDriving()
+            assertSilent()
+            fireBuzz { fix() }
+            assertBuzzed()
+            fresh()
+            alertAfterDriving()
+            fireBuzz { fix(60.0, 12f) }
+            assertNull(alert)
+            assertTrue(visit.departed)
+        } finally {
+            ArrivalObserver.recorder = recorder
+        }
     }
 
     // --- process, boot, account, a new alert ---

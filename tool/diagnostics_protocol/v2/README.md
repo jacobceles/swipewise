@@ -417,6 +417,38 @@ dense attempt may now have two rechecks. A mall's own pin no longer widens the
 area of the stores around it, which changes `fenceRadiusBucket`. No field is
 added, and the same privacy holds. So `disclosureVersion` stays 2.
 
+## Arrival policy 16 details and privacy
+
+Reports with `arrivalPolicyVersion` 16 (after 1.0.56) come from a build that
+posts a verified alert at an ordinary store silently when the phone was at car
+speed in the 120 s before it, and posts it again with its sound (the buzz) 25 s
+later unless the phone drove off. One optional field is added:
+
+| Field | Where | Values |
+|---|---|---|
+| `buzz` | attempt | `buzzed`, `buzzed_late`, `withdrawn`, `not_buzzed`, `pending` |
+
+`buzz`, only on an attempt whose alert was posted silently first, says how that
+ended. The first ending counts:
+
+- `buzzed`: the alarm posted the alert with its sound.
+- `buzzed_late`: a later check at the stores did, or an alarm that started more
+  than 10 s after it was due.
+- `withdrawn`: a fix showed the phone leaving while the buzz was still owed.
+- `not_buzzed`: it came due but there was nothing to buzz: the alert was no
+  longer showing or was marked, its first store was muted, notifications or
+  store alerts were off, or it had expired. These are deliberately not told
+  apart, so the field never says what the user did with an alert.
+- `pending`: none of these happened before the report was made: the alarm was
+  lost, a new alert took its place, or the phone was still driving.
+
+An attempt that is still `pending` is held back from reports until 30 minutes
+after its alert, the alert's lifetime, and its feedback label waits with it. So
+`pending` in a report means the buzz never came, not that it was still to come
+(the one exception is a clock change). The same privacy holds: a fixed word
+only, never a time, a delay, a store or a coordinate. So `disclosureVersion`
+stays 2.
+
 ## Daily health check and privacy
 
 Once a day, on a fixed schedule, the app sends a health check: whether the
@@ -486,7 +518,7 @@ Method names and arguments are as in v1, with these changes:
 |---|---|
 | `sharingPreference`, `disclosureRequired`, `effectiveCollection` | bool |
 | `blockedReason` | `"none"` \| `"off"` \| `"disclosure"` \| `"configuration"` \| `"signed_out"` |
-| `pendingAttempts` | int: exactly what the next upload sends: finished attempts of the current generation within the 48-hour window, plus attempts in packaged reports not yet sent. In-progress attempts count once finished |
+| `pendingAttempts` | int: exactly what the next upload sends: finished attempts of the current generation within the 48-hour window (not a silent alert still awaiting its buzz, see policy 16), plus attempts in packaged reports not yet sent. In-progress attempts count once finished |
 | `pendingReports` | int: packaged reports not yet sent |
 | `deletionReceipts` | int |
 | `deletionStatus` | `"idle"` \| `"queued"` |

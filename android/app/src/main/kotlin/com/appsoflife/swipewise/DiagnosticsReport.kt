@@ -132,6 +132,8 @@ internal object DiagnosticsReport {
     }
     /** What ended the last alert's visit while it still held (policy 14). */
     enum class VisitBreak { PAIR, AWAY, OVER_UNCERTAIN }
+    /** How the buzz of an alert posted silently first ended (policy 16); PENDING: not, or not known. */
+    enum class Buzz { BUZZED, BUZZED_LATE, WITHDRAWN, NOT_BUZZED, PENDING }
     /** What held a check as the same visit: [HoldRule] names, then the two re-arming rules.
      *  STALE_CONFIRMATION, SPENT_CANDIDATE and OTHER_CANDIDATE_PENDING: only in attempts stored before policy 14. */
     enum class SameVisitRule {
@@ -421,12 +423,15 @@ internal object DiagnosticsReport {
         val stay: Stay? = null,
         val unalertedStay: Stay? = null,
         val healed: Boolean? = null,
+        /** Alerts posted silently first only: see [Buzz]. */
+        val buzz: Buzz? = null,
     ) {
         init {
             require(uuid.matches(attemptId))
             require(departure == null || notification == Notification.SUBMITTED)
             require(stay == null || notification == Notification.SUBMITTED)
             require(healed == null || notification == Notification.SUBMITTED)
+            require(buzz == null || notification == Notification.SUBMITTED)
             require(unalertedStay == null || notification != Notification.SUBMITTED)
             require(startedOffsetSeconds in 0..MAX_OFFSET_SECONDS && startedOffsetSeconds % 60 == 0)
             require(effectiveDwellSeconds in 1..3600 && events.size <= 20)
@@ -440,6 +445,7 @@ internal object DiagnosticsReport {
             .apply { stay?.let { put("stayBucket", it.wire()) } }
             .apply { unalertedStay?.let { put("unalertedStayBucket", it.wire()) } }
             .apply { healed?.let { put("healed", it) } }
+            .apply { buzz?.let { put("buzz", it.wire()) } }
             .put("effectiveDwellSeconds", effectiveDwellSeconds).put("verificationMode", verificationMode.wire())
             .put("entryQuality", entryQuality.wire()).put("capabilities", capabilities.json())
             .put("outcome", outcome.wire()).put("notification", notification.wire())
@@ -578,6 +584,7 @@ internal object DiagnosticsReport {
             if (json.has("stayBucket")) enumValue(json.getString("stayBucket")) else null,
             if (json.has("unalertedStayBucket")) enumValue(json.getString("unalertedStayBucket")) else null,
             if (json.has("healed")) json.getBoolean("healed") else null,
+            if (json.has("buzz")) enumValue(json.getString("buzz")) else null,
         )
     }
 

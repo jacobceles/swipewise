@@ -642,6 +642,15 @@
         "healed": {
           "type": "boolean"
         },
+        "buzz": {
+          "enum": [
+            "buzzed",
+            "buzzed_late",
+            "withdrawn",
+            "not_buzzed",
+            "pending"
+          ]
+        },
         "effectiveDwellSeconds": {
           "type": "integer",
           "minimum": 1,
