@@ -329,7 +329,17 @@ class NearbyPermissionGate {
   /// Triggered by the Stores-view reliability banner, which detects the
   /// missing grants and re-checks after this returns. The banner press is
   /// the opt-in; only battery adds a dialog, to say what to tap.
-  static Future<void> requestReliability(BuildContext context) async {
+  ///
+  /// A second tap while one is running shares it: permission_handler throws on
+  /// a second request.
+  static Future<void> requestReliability(BuildContext context) =>
+      _reliability ??= _requestReliability(
+        context,
+      ).whenComplete(() => _reliability = null);
+
+  static Future<void>? _reliability;
+
+  static Future<void> _requestReliability(BuildContext context) async {
     final alarmBefore = await Permission.scheduleExactAlarm.status;
     if (!alarmBefore.isGranted) {
       final after = await Permission.scheduleExactAlarm.request();
@@ -353,16 +363,26 @@ class NearbyPermissionGate {
     ),
   );
 
+  static bool _dialogOpen = false;
+
   /// Only "Agree" is consent: a tap outside does nothing and Back declines.
+  /// One dialog at a time: a call while one is open is not agreed.
   static Future<bool> _agrees(
     BuildContext context,
     DisclosureDialog dialog,
   ) async {
-    final agreed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => dialog,
-    );
+    if (_dialogOpen) return false;
+    _dialogOpen = true;
+    final bool? agreed;
+    try {
+      agreed = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => dialog,
+      );
+    } finally {
+      _dialogOpen = false;
+    }
     Log.i(
       'permissions',
       '"${dialog.title}" → ${agreed == true ? 'agreed' : 'declined'}',

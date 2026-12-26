@@ -191,8 +191,7 @@ class _StoreAlertsCardState extends ConsumerState<StoreAlertsCard>
               : '“Allow all the time”, so alerts work when the app is closed',
         AlertCheck.activity => 'Tells walking in from driving past',
         AlertCheck.battery => '“Unrestricted”, so Android doesn’t pause alerts',
-        AlertCheck.alarms =>
-          'Times the alert for about a minute after you walk in',
+        AlertCheck.alarms => 'Lets alerts come on time',
       };
 }
 

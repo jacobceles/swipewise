@@ -98,6 +98,16 @@ void main() {
       expect(find.text('Allow'), findsOneWidget);
     });
 
+    testWidgets('alarms off: alerts may be late, and why', (tester) async {
+      await _pumpCard(
+        tester,
+        nearbyOn: true,
+        checks: {..._allOk, AlertCheck.alarms: false},
+      );
+      expect(find.text('Alerts may be late'), findsOneWidget);
+      expect(find.text('Lets alerts come on time'), findsOneWidget);
+    });
+
     testWidgets('paused: location alone is enough to stop alerts', (
       tester,
     ) async {

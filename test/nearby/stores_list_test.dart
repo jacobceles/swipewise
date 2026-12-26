@@ -45,6 +45,8 @@ void main() {
       body: SingleChildScrollView(child: NearbyStoresView()),
     ),
     bool gateDone = true,
+    bool reliable = true,
+    bool hasCards = true,
   }) async {
     final container = ProviderContainer(
       overrides: [
@@ -56,12 +58,12 @@ void main() {
         advisorViewProvider.overrideWith(_StoresView.new),
         categoryTilesProvider.overrideWith((_) async => []),
         brandTilesProvider.overrideWith((_) async => []),
-        cardsProvider.overrideWith((_) async => [_CardFake()]),
+        cardsProvider.overrideWith((_) async => [if (hasCards) _CardFake()]),
         nearbyRadiusProvider.overrideWith(_Radius.new),
         nearbyPlaceTypesProvider.overrideWith(_Types.new),
         cardPreferenceOrderProvider.overrideWith(_Order.new),
         currentCountryProvider.overrideWith((_) async => 'CA'),
-        reliabilityGrantsProvider.overrideWith((_) async => true),
+        reliabilityGrantsProvider.overrideWith((_) async => reliable),
         mutedMerchantIdsProvider.overrideWith((_) async => <String>{}),
         dataRepositoryProvider.overrideWithValue(repo),
         tileCacheProvider.overrideWithValue(
@@ -206,6 +208,60 @@ void main() {
       );
     });
   }
+
+  group('the reliability banner', () {
+    final banner = find.text('Make store alerts reliable');
+
+    testWidgets('shows for a missing grant, and says what it does', (
+      tester,
+    ) async {
+      android.permission = LocationPermission.always;
+      await open(tester, reliable: false);
+      expect(banner, findsOneWidget);
+      expect(
+        find.textContaining(
+          '"Alarms & reminders" lets alerts come on time (it sets no alarms).',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('stays away with every grant in place', (tester) async {
+      android.permission = LocationPermission.always;
+      await open(tester);
+      expect(banner, findsNothing);
+    });
+
+    testWidgets('stays away without cards', (tester) async {
+      android.permission = LocationPermission.always;
+      await open(tester, reliable: false, hasCards: false);
+      expect(banner, findsNothing);
+    });
+
+    for (final permission in [
+      LocationPermission.denied,
+      LocationPermission.deniedForever,
+      LocationPermission.whileInUse,
+    ]) {
+      testWidgets('stays away with location ${permission.name}', (
+        tester,
+      ) async {
+        android.permission = permission;
+        await open(tester, reliable: false);
+        expect(banner, findsNothing);
+      });
+    }
+
+    testWidgets('waits until the location permission is known', (tester) async {
+      final known = Completer<LocationPermission>();
+      android.pending = known.future;
+      await open(tester, reliable: false);
+      expect(banner, findsNothing);
+      known.complete(LocationPermission.always);
+      await settle(tester);
+      expect(banner, findsOneWidget);
+    });
+  });
 }
 
 /// Providers settle over several microtask turns; the live fix stays pending.
@@ -219,6 +275,7 @@ Future<void> settle(WidgetTester tester) async {
 class _Android extends GeolocatorPlatform {
   bool on = true;
   LocationPermission permission = LocationPermission.whileInUse;
+  Future<LocationPermission>? pending;
   Position? last;
   // Lazy: made inside the test's fake clock, or its answer never arrives.
   late final live = Completer<Position>();
@@ -227,7 +284,7 @@ class _Android extends GeolocatorPlatform {
   Future<bool> isLocationServiceEnabled() async => on;
 
   @override
-  Future<LocationPermission> checkPermission() async => permission;
+  Future<LocationPermission> checkPermission() async => pending ?? permission;
 
   @override
   Future<Position?> getLastKnownPosition({

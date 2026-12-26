@@ -95,11 +95,15 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
       data: (p) => isAtLeastWhileInUse(p) && !isAlwaysAllowed(p),
       orElse: () => false,
     );
+    final hasBackground = permAsync.maybeWhen(
+      data: isAlwaysAllowed,
+      orElse: () => false,
+    );
     // No cards, no alerts to make reliable (and nothing asked yet).
     final hasCards = ref.watch(cardsProvider).value?.isNotEmpty ?? false;
     final needsReliabilityBanner =
         hasCards &&
-        !needsBgBanner &&
+        hasBackground &&
         ref
             .watch(reliabilityGrantsProvider)
             .maybeWhen(data: (granted) => !granted, orElse: () => false);
@@ -336,10 +340,9 @@ class _ReliabilityBanner extends ConsumerWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '"Alarms & reminders" times your alert for about a minute '
-                  'after you walk in (it sets no alarms). "Unrestricted" '
-                  'battery stops Android pausing alerts. Neither noticeably '
-                  'affects battery life.',
+                  '"Alarms & reminders" lets alerts come on time (it sets no '
+                  'alarms). "Unrestricted" battery stops Android pausing '
+                  'alerts. Neither noticeably affects battery life.',
                   style: AppText.bodySm().copyWith(fontSize: 11),
                 ),
               ],

@@ -148,4 +148,53 @@ void main() {
     expect(find.text('Open Settings'), findsNothing);
     expect(native, isNot(contains('openBatterySettings')));
   });
+
+  /// Two taps before the first one's platform calls answer.
+  Future<void> tapTwice(
+    WidgetTester tester,
+    Future<void> Function(BuildContext) ask,
+  ) => tapAsk(tester, (context) => Future.wait([ask(context), ask(context)]));
+
+  testWidgets('a double tap on the banner opens one dialog', (tester) async {
+    await tapTwice(tester, NearbyPermissionGate.requestReliability);
+    expect(find.text('Open Settings'), findsOneWidget);
+    await tester.tap(find.text('Not now'));
+    await tester.pumpAndSettle();
+    expect(find.text('Open Settings'), findsNothing);
+
+    // Closed, so the next tap works.
+    await tester.tap(find.text('ask'));
+    await tester.pumpAndSettle();
+    expect(find.text('Open Settings'), findsOneWidget);
+    await tester.tap(find.text('Open Settings'));
+    await tester.pumpAndSettle();
+    expect(native.where((m) => m == 'openBatterySettings'), hasLength(1));
+  });
+
+  testWidgets('a double tap on the banner asks for alarms once', (
+    tester,
+  ) async {
+    alarmsGranted = false;
+    await tapTwice(tester, NearbyPermissionGate.requestReliability);
+    expect(requested, [Permission.scheduleExactAlarm.value]);
+    await tester.tap(find.text('ask'));
+    await tester.pumpAndSettle();
+    expect(requested, hasLength(2));
+  });
+
+  testWidgets('a second dialog is refused while one is open', (tester) async {
+    await tapTwice(tester, NearbyPermissionGate.askBattery);
+    expect(find.text('Open Settings'), findsOneWidget);
+    await tester.tap(find.text('Open Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Open Settings'), findsNothing);
+    // The refused one did not count as agreed.
+    expect(native.where((m) => m == 'openBatterySettings'), hasLength(1));
+
+    await tester.tap(find.text('ask'));
+    await tester.pumpAndSettle();
+    expect(find.text('Open Settings'), findsOneWidget);
+    await tester.tap(find.text('Not now'));
+    await tester.pumpAndSettle();
+  });
 }
