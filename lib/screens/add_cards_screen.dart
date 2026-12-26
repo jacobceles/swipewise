@@ -116,7 +116,8 @@ class _AddCardsScreenState extends ConsumerState<AddCardsScreen> {
                 onRetry: () => ref.invalidate(catalogIssuersProvider),
               );
             }(),
-            AsyncData(:final value) => _IssuerList(
+            // Also while a refreshed catalog is read again.
+            AsyncValue(:final value?) => _IssuerList(
               issuers: _visible(value, productsByIssuer),
               counts: counts,
               added: added,

@@ -737,6 +737,8 @@ class _TabSlot extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return async.when(
+      // Keep the tab while a refreshed catalog is read again.
+      skipLoadingOnReload: true,
       data: (data) {
         final isEmpty = data is List && data.isEmpty;
         return isEmpty ? empty : child;

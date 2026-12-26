@@ -97,4 +97,48 @@ void main() {
       expect(find.text('Card missing? Tell us'), findsOneWidget);
     },
   );
+
+  testWidgets('a catalog refresh keeps the list and the search', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          catalogIssuersProvider.overrideWith((ref) async {
+            final generation = ref.watch(catalogGenerationProvider);
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            return [
+              for (final id in ['Chase', if (generation > 0) 'Chartway'])
+                CatalogIssuer(
+                  id: id,
+                  displayName: id,
+                  productCount: 1,
+                  countries: const {'US'},
+                ),
+            ];
+          }),
+          catalogProductNamesByIssuerProvider.overrideWith(
+            (ref) async => const {},
+          ),
+          walletCountsByIssuerProvider.overrideWith((ref) async => const {}),
+        ],
+        child: const MaterialApp(home: AddCardsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Cha');
+    await tester.pump();
+    final field = tester.state(find.byType(EditableText));
+
+    ProviderScope.containerOf(
+      tester.element(find.byType(AddCardsScreen)),
+    ).read(catalogGenerationProvider.notifier).bump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.text('Chartway'), findsOneWidget);
+    expect(find.text('Cha'), findsOneWidget);
+    expect(tester.state(find.byType(EditableText)), same(field));
+  });
 }

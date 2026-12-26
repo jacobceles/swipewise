@@ -87,13 +87,22 @@ class Perms {
 }
 
 class NearbyPermissionGate {
+  static final _requests = <Permission, Future<PermissionStatus>>{};
+
+  /// Asks Android. A second tap while the request is running shares it:
+  /// permission_handler throws on a second request.
+  static Future<PermissionStatus> _request(Permission permission) =>
+      _requests[permission] ??= permission.request().whenComplete(() {
+        _requests.remove(permission);
+      });
+
   /// Notifications (POST_NOTIFICATIONS, Android 13+). [AskResult.blocked]
   /// when Android won't show its dialog any more: Settings is the only way.
   static Future<AskResult> askNotifications() async {
     final before = await Permission.notification.status;
     if (before.isGranted) return AskResult.granted;
     if (before.isPermanentlyDenied) return AskResult.blocked;
-    final after = await Permission.notification.request();
+    final after = await _request(Permission.notification);
     Log.i('permissions', 'Notifications: before=$before → after=$after');
     if (after.isGranted) return AskResult.granted;
     return after.isPermanentlyDenied ? AskResult.blocked : AskResult.denied;
@@ -237,7 +246,7 @@ class NearbyPermissionGate {
   }
 
   static Future<bool> askExactAlarms() async {
-    final after = await Permission.scheduleExactAlarm.request();
+    final after = await _request(Permission.scheduleExactAlarm);
     Log.i('permissions', 'Exact alarms → $after');
     return after.isGranted;
   }
@@ -342,7 +351,7 @@ class NearbyPermissionGate {
   static Future<void> _requestReliability(BuildContext context) async {
     final alarmBefore = await Permission.scheduleExactAlarm.status;
     if (!alarmBefore.isGranted) {
-      final after = await Permission.scheduleExactAlarm.request();
+      final after = await _request(Permission.scheduleExactAlarm);
       Log.i('permissions', 'Exact alarms: before=$alarmBefore → after=$after');
       return;
     }

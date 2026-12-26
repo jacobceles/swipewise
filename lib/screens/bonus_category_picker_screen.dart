@@ -36,7 +36,6 @@ class _BonusCategoryPickerScreenState
   // rather than a Set so hitting the `choose` cap can evict the oldest pick
   // instead of just refusing the tap — see `_toggle`.
   final Map<String, List<RewardCategory>> _selections = {};
-  bool _seeded = false;
 
   @override
   Widget build(BuildContext context) {
@@ -98,10 +97,11 @@ class _BonusCategoryPickerScreenState
         for (final r in members)
           if (r.category != null) r.category!,
       ]..sort((a, b) => a.label.compareTo(b.label));
-      if (!_seeded) {
-        _selections[g.groupId] = (chosen[g.groupId] ?? const <RewardCategory>{})
-            .toList();
-      }
+      // Once per group: a catalog refresh may add one while the user is picking.
+      _selections.putIfAbsent(
+        g.groupId,
+        () => (chosen[g.groupId] ?? const <RewardCategory>{}).toList(),
+      );
       sections.add(
         _GroupSection(
           group: g,
@@ -115,7 +115,6 @@ class _BonusCategoryPickerScreenState
         ),
       );
     }
-    _seeded = true;
 
     final product = snapshot.products[productId];
     final issuer = product == null ? '' : issuerDisplayName(product.issuer);

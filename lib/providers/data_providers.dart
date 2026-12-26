@@ -300,7 +300,7 @@ final earliestTransactionDateProvider = FutureProvider<DateTime?>((ref) async {
 // a bank sync cannot add or remove an issuer.
 final catalogIssuersProvider = FutureProvider<List<CatalogIssuer>>((ref) async {
   final repo = ref.watch(dataRepositoryProvider);
-  await ref.watch(catalogReadyProvider.future);
+  await _catalogReady(ref);
   // Every country: the picker narrows by [CatalogIssuer.countries] in memory,
   // so flipping its country filter never reloads the grid.
   return repo.catalog.issuers();
@@ -323,7 +323,7 @@ final walletCountsByIssuerProvider = FutureProvider<Map<String, int>>((
   if (!auth.isLoggedIn) return const {};
   ref.watch(cardsProvider);
   final repo = ref.watch(dataRepositoryProvider);
-  await ref.watch(catalogReadyProvider.future);
+  await _catalogReady(ref);
   return repo.catalog.linkedCountsByIssuer(auth.userId!);
 });
 
@@ -335,7 +335,7 @@ final cardPerksProvider = FutureProvider.family<List<CardPerk>, String>((
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return const [];
   final repo = ref.watch(dataRepositoryProvider);
-  await ref.watch(catalogReadyProvider.future);
+  await _catalogReady(ref);
   return repo.catalog.perksForCard(auth.userId!, cardId);
 });
 
@@ -345,7 +345,7 @@ final cardRewardsByCardProvider =
       final auth = ref.watch(sessionProvider);
       if (!auth.isLoggedIn) return const [];
       final repo = ref.watch(dataRepositoryProvider);
-      await ref.watch(catalogReadyProvider.future);
+      await _catalogReady(ref);
       return repo.catalog.rewardsForCard(auth.userId!, cardId);
     });
 
@@ -358,7 +358,7 @@ final cardForeignFeeProvider = FutureProvider.family<double?, String>((
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return null;
   final repo = ref.watch(dataRepositoryProvider);
-  await ref.watch(catalogReadyProvider.future);
+  await _catalogReady(ref);
   return repo.catalog.foreignFeeForCard(auth.userId!, cardId);
 });
 
@@ -368,7 +368,7 @@ final cardRotatingScheduleProvider =
       final auth = ref.watch(sessionProvider);
       if (!auth.isLoggedIn) return null;
       final repo = ref.watch(dataRepositoryProvider);
-      await ref.watch(catalogReadyProvider.future);
+      await _catalogReady(ref);
       return repo.catalog.rotatingScheduleForCard(auth.userId!, cardId);
     });
 
@@ -522,10 +522,10 @@ final merchantSummaryProvider =
 /// The loader [catalogReadyProvider] hydrates through; a seam for tests.
 final catalogLoaderProvider = Provider<CatalogLoader>((_) => CatalogLoader());
 
-/// Bumped when a catalog lands after boot (the background refresh), so
-/// [catalogSnapshotProvider] re-reads it. A counter rather than
-/// `ref.invalidate`: the snapshot depends on [catalogReadyProvider], and a
-/// provider may not invalidate its own dependent.
+/// Bumped when a catalog lands after boot (the background refresh), so every
+/// provider that reads the catalog tables ([_catalogReady]) re-reads them. A
+/// counter rather than `ref.invalidate`: they depend on [catalogReadyProvider],
+/// and a provider may not invalidate its own dependent.
 class CatalogGenerationNotifier extends Notifier<int> {
   @override
   int build() => 0;
@@ -588,13 +588,19 @@ final catalogReadyProvider = FutureProvider<CatalogLoadResult>((ref) async {
   return result;
 });
 
+/// What a provider awaits before it reads the catalog tables: the boot import,
+/// and again each catalog that lands after it.
+Future<void> _catalogReady(Ref ref) {
+  ref.watch(catalogGenerationProvider);
+  return ref.watch(catalogReadyProvider.future);
+}
+
 // Doesn't watch walletGenerationProvider: derived from the global catalog tables, not user sync data;
 // cascades off catalogReadyProvider when the bundle changes.
 final catalogSnapshotProvider = FutureProvider<CatalogSnapshot>((ref) async {
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return CatalogSnapshot.empty;
-  ref.watch(catalogGenerationProvider);
-  await ref.watch(catalogReadyProvider.future);
+  await _catalogReady(ref);
   final repo = ref.watch(dataRepositoryProvider);
   return repo.catalog.loadSnapshot();
 });
@@ -687,7 +693,7 @@ final bonusSelectionGroupsProvider =
       cardProductId,
     ) async {
       final repo = ref.watch(dataRepositoryProvider);
-      await ref.watch(catalogReadyProvider.future);
+      await _catalogReady(ref);
       return repo.catalog.selectionGroupsForProduct(cardProductId);
     });
 

@@ -17,6 +17,7 @@ import 'package:swipewise/api/remote_asset_service.dart';
 import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/settings_provider.dart';
+import 'package:swipewise/screens/add_cards_screen.dart';
 
 /// Pins the catalog hydration (B2). Opens an in-memory DB with
 /// `foreign_keys = ON`, runs the catalog JSON through `CatalogLoader`, and
@@ -470,6 +471,97 @@ void main() {
       },
     );
 
+    test('every open catalog list is read again, and only then', () async {
+      final db = await addCard();
+      // Linked from the start, so only the catalog's content changes.
+      const old = {
+        'card_product_id': 'x.live-only',
+        'issuer': 'X',
+        'display_name': 'Old Name',
+        'catalog_version': 'old',
+      };
+      final now = DateTime.now();
+      final floor = newerThanFloor();
+      (floor['card_products'] as List).add(old);
+      final live = newerThanFloor();
+      live['dataVersion'] = (live['dataVersion'] as int) + 1;
+      final pointSystem = (live['point_systems'] as List).first as Map;
+      Map<String, dynamic> rule(String kind) => {
+        'rule_id': 'x.live-only#$kind',
+        'card_product_id': 'x.live-only',
+        'kind': kind,
+        'category': 'dining',
+        'rate': 5.0,
+        'point_system_id': pointSystem['point_system_id'],
+      };
+      (live['card_products'] as List).addAll([
+        {...old, 'foreign_tx_fee_pct': 2.5},
+        {...old, 'card_product_id': 'y.new', 'issuer': 'Y'},
+      ]);
+      (live['reward_rules'] as List).addAll([
+        rule('category'),
+        {
+          ...rule('rotating'),
+          'rotation_year': now.year,
+          'rotation_quarter': (now.month + 2) ~/ 3,
+        },
+      ]);
+      (live['product_perks'] as List).add({
+        'card_product_id': 'x.live-only',
+        'perk_id': 'x.perk',
+        'kind': 'BENEFIT',
+        'title': 'Live Perk',
+      });
+      live['bonus_selections'] = [
+        ...?live['bonus_selections'] as List?,
+        {'id': 'x.group', 'card_product_id': 'x.live-only', 'choose': 1},
+      ];
+      final loader = _RefreshLater(jsonEncode(floor), jsonEncode(live));
+      final container = start(loader);
+
+      final reads = <String, int>{};
+      final values = <String, Object? Function()>{};
+      void open<T>(String name, FutureProvider<T> provider) {
+        final sub = container.listen(provider, (_, next) {
+          if (!next.isLoading) reads[name] = (reads[name] ?? 0) + 1;
+        });
+        addTearDown(sub.close);
+        values[name] = () => sub.read().value;
+      }
+
+      open('issuers', catalogIssuersProvider);
+      open('names', catalogProductNamesByIssuerProvider);
+      open('perks', cardPerksProvider(cardId));
+      open('rewards', cardRewardsByCardProvider(cardId));
+      open('fee', cardForeignFeeProvider(cardId));
+      open('rotating', cardRotatingScheduleProvider(cardId));
+      open('groups', bonusSelectionGroupsProvider('x.live-only'));
+      await until(() async => reads.length == values.length);
+      await pumpEventQueue();
+      expect(await db.query('card_links'), hasLength(1));
+      expect(reads.values, everyElement(1), reason: 'one read at start');
+      List<String> issuers() => [
+        for (final i in values['issuers']!() as List<CatalogIssuer>) i.id,
+      ];
+      expect(issuers(), isNot(contains('Y')));
+      expect(values['perks']!(), isEmpty);
+      expect(values['rewards']!(), isEmpty);
+      expect(values['fee']!(), -1);
+      expect(values['rotating']!(), isNull);
+      expect(values['groups']!(), isEmpty);
+
+      loader.release.complete();
+      await until(() async => reads.values.every((n) => n > 1));
+      expect(reads.values, everyElement(2), reason: '$reads');
+      expect(issuers(), contains('Y'));
+      expect(values['names']!() as Map, contains('y'));
+      expect(values['perks']!(), hasLength(1));
+      expect(values['rewards']!(), hasLength(1));
+      expect(values['fee']!(), 2.5);
+      expect(values['rotating']!(), isNotNull);
+      expect(values['groups']!(), hasLength(1));
+    });
+
     test(
       'a refresh that lands after the account is gone does nothing',
       () async {
@@ -740,6 +832,31 @@ class _SavedCopyCatalogService extends _RemoteCatalogService {
   @override
   Future<String?> readCached(String key) async =>
       File(CatalogLoader.defaultAssetPath).readAsString();
+
+  @override
+  Future<void> saveCachedDataVersion(String key, int version) async {}
+}
+
+/// Starts on [saved]; [live] is on R2, fetched once [release] completes.
+class _RefreshLater extends CatalogLoader {
+  _RefreshLater(String saved, String live)
+    : super(remote: _SavedThenLive(saved, live));
+  final release = Completer<void>();
+
+  @override
+  Future<bool> refreshFromRemote() async {
+    await release.future;
+    return super.refreshFromRemote();
+  }
+}
+
+class _SavedThenLive extends _RemoteCatalogService {
+  _SavedThenLive(this.saved, super.live);
+  final String saved;
+
+  @override
+  Future<String?> readCached(String key) async =>
+      key == 'catalog' ? saved : null;
 
   @override
   Future<void> saveCachedDataVersion(String key, int version) async {}

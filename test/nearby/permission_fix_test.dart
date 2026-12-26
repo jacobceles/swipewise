@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
@@ -44,6 +46,49 @@ void main() {
       await NearbyPermissionGate.allowNotifications();
       expect(perms.requests, 0);
       expect(perms.settingsOpened, 1);
+    });
+  });
+
+  // permission_handler throws on a request while one is running.
+  group('a request already running is shared', () {
+    for (final (name, ask) in [
+      ('exact alarms', NearbyPermissionGate.askExactAlarms),
+      ('notifications', NearbyPermissionGate.askNotifications),
+    ]) {
+      test('$name: a double tap asks once, a later tap again', () async {
+        perms.afterRequest = PermissionStatus.denied;
+        perms.answer = Completer();
+        final taps = Future.wait<Object>([ask(), ask()]);
+        await pumpEventQueue();
+        expect(perms.requests, 1);
+        perms.answer!.complete();
+        await taps;
+        await ask();
+        expect(perms.requests, 2);
+      });
+
+      test('$name: a failed request does not block the next', () async {
+        perms.answer = Completer();
+        final failed = expectLater(ask(), throwsStateError);
+        await pumpEventQueue();
+        perms.answer!.completeError(StateError('synthetic'));
+        await failed;
+        perms.answer = null;
+        await ask();
+        expect(perms.requests, 2);
+      });
+    }
+
+    testWidgets('exact alarms: also with the Stores banner', (tester) async {
+      perms.answer = Completer();
+      final row = NearbyPermissionGate.askExactAlarms();
+      final banner = await tester.tapping(
+        NearbyPermissionGate.requestReliability,
+      );
+      expect(perms.requests, 1);
+      perms.answer!.complete();
+      await banner();
+      expect(await row, isTrue);
     });
   });
 
