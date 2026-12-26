@@ -14,12 +14,17 @@ import org.json.JSONObject
 /// not call driving. 2026-12-21: AR had been silent for days; an 18 m/s EXIT counted as on
 /// foot, the owed search waited out the five-minute foot deferral, and the stores at the end
 /// of the drive were fenced late. [BoundaryGeofenceReceiver] owes that search as a drive and
-/// [start]s a chain: an exact alarm every [INTERVAL_MS], at most [MAX_PROBES], one fresh fix
-/// each. The first that shows the phone stopped runs the search. Not tracking: the chain keeps
-/// only its newest fix, on the phone, to compare the next one with; sign-out clears it.
+/// [start]s a chain: an exact alarm every [INTERVAL_MS], one fresh fix each, until
+/// [MAX_PROBES] in a row did not see the car moving, or [MAX_CHAIN_MS]. The first that shows
+/// the phone stopped runs the search. Not tracking: the chain keeps only its newest fix, on
+/// the phone, to compare the next one with; sign-out clears it.
 internal object SettleProbe {
     const val INTERVAL_MS = 60_000L
+    /// Probes in a row that did not measure the car moving. A moving one starts the count again
+    /// (2026-12-24: ten in all ended mid-drive, and the fallback alarm searched 7 min late).
     const val MAX_PROBES = 10
+    /// No drive is probed longer than this; the fallback alarm still owes the search.
+    const val MAX_CHAIN_MS = 2 * 60 * 60_000L
     /// Two speedless fixes this close are one stop.
     private const val SETTLED_DISTANCE_M = 50.0
     private const val PREFS = "swipewise_reregister"
@@ -102,11 +107,13 @@ internal object SettleProbe {
         }
     }
 
-    /// Why the chain is over, or null: a search or AR's settle has taken over. (A completed
-    /// search, the only end of "owed", stops the chain itself: PendingReregister.complete.)
+    /// Why the chain is over, or null: a search or AR's settle has taken over, or it ran too
+    /// long. (A completed search, the only end of "owed", stops the chain itself:
+    /// PendingReregister.complete.)
     private fun stopReason(context: Context, chain: Chain): String? = when {
         FootReregister.lastRun(context) > chain.startMs -> "searched"
         ActivityState.isLikelyDriving(context) -> "activity driving"
+        SystemClock.elapsedRealtime() - chain.startMs >= MAX_CHAIN_MS -> "max time"
         else -> null
     }
 
@@ -136,7 +143,10 @@ internal object SettleProbe {
         // Like AR's settle after a drive it skips the foot cooldown. The 60 s since the last
         // search that AR's settle keeps holds by construction: probes start 60 s after the
         // chain, and a search since the chain started ends it.
-        if (verdict == Verdict.MOVING) mark(context, KEY_MOVING_AT, now)
+        if (verdict == Verdict.MOVING) {
+            mark(context, KEY_MOVING_AT, now)
+            prefs(context).edit().putInt(KEY_COUNT, 0).commit()
+        }
         if (verdict == Verdict.SETTLED) {
             stop(context)
             mark(context, KEY_SEARCHED_AT, now)
@@ -148,7 +158,7 @@ internal object SettleProbe {
         if (verdict != Verdict.UNKNOWN && observation != null) {
             prefs(context).edit().putString(KEY_LAST, observation.json().toString()).commit()
         }
-        if (chain.count >= MAX_PROBES) stop(context) else arm(context)
+        if (verdict != Verdict.MOVING && chain.count >= MAX_PROBES) stop(context) else arm(context)
     }
 
     /// A probe saw the drive within the last two minutes: the fallback alarm should not search

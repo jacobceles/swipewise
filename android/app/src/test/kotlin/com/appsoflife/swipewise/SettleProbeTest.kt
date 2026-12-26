@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config
  * 2026-12-21: activity recognition had been silent for days. A boundary EXIT at 18 m/s
  * counted as on foot, the owed search waited out the five-minute foot deferral, and the
  * stores at the end of the drive were fenced late. A car-speed EXIT now owes the search as
- * a drive, and settle probes (one fresh fix a minute, at most ten) run it once stopped.
+ * a drive, and settle probes (one fresh fix a minute) run it once stopped.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -309,12 +309,59 @@ class SettleProbeTest {
         assertEquals(listOf(DiagnosticsReport.RegistrationTrigger.FALLBACK), triggers)
     }
 
-    @Test fun `probes stop after ten`() {
+    @Test fun `probes stop after ten that did not see the car moving`() {
         boundaryExit(fix(speed = 18f))
-        repeat(SettleProbe.MAX_PROBES) { probe(fix(speed = 15f)) }
+        repeat(SettleProbe.MAX_PROBES) { probe(null) }
         assertTrue(probeAlarms().isEmpty())
         assertTrue(triggers.isEmpty())
         assertTrue("the fallback alarm still owes it", PendingReregister.isPending(context))
+    }
+
+    // 2026-12-24: ten probes ended mid-drive, and the next search came 7 min late.
+    @Test fun `a long drive keeps its probes, and stopping after 30 minutes searches at once`() {
+        boundaryExit(fix(speed = 18f))
+        repeat(30) { probe(fix(speed = 25f)) }
+        assertTrue(triggers.isEmpty())
+        probe(fix(speed = 0.5f))
+        assertEquals(listOf(DiagnosticsReport.RegistrationTrigger.FALLBACK), triggers)
+        assertTrue(probeAlarms().isEmpty())
+    }
+
+    @Test fun `a moving probe starts the count of ten again`() {
+        boundaryExit(fix(speed = 18f))
+        repeat(SettleProbe.MAX_PROBES - 1) { probe(null) }
+        probe(fix(speed = 25f))
+        repeat(SettleProbe.MAX_PROBES - 1) { probe(null) }
+        assertEquals(1, probeAlarms().size)
+        probe(null)
+        assertTrue(probeAlarms().isEmpty())
+    }
+
+    @Test fun `two hours end the chain mid-drive, and the fallback still searches once its hold is over`() {
+        boundaryExit(fix(speed = 18f))
+        repeat(119) { probe(fix(speed = 25f)) }
+        assertEquals("one minute to go", 1, probeAlarms().size)
+        val calls = location.callCount
+        probe(fix(speed = 25f))
+        assertEquals("no more fixes", calls, location.callCount)
+        assertTrue(probeAlarms().isEmpty())
+        assertTrue(triggers.isEmpty())
+        fallback() // a probe saw the drive a minute ago
+        assertTrue(triggers.isEmpty())
+        fallback()
+        assertEquals(listOf(DiagnosticsReport.RegistrationTrigger.FALLBACK), triggers)
+    }
+
+    @Test fun `an answer after the two hours does nothing either`() {
+        boundaryExit(fix(speed = 18f))
+        repeat(118) { probe(fix(speed = 25f)) }
+        SystemClock.sleep(SettleProbe.INTERVAL_MS + 55_000L) // a late alarm, 5 s before the limit
+        val release = probeHeld()
+        SystemClock.sleep(6_000L)
+        release(fix(speed = 0f))
+        assertTrue(triggers.isEmpty())
+        assertTrue(probeAlarms().isEmpty())
+        assertTrue(PendingReregister.isPending(context))
     }
 
     @Test fun `probes stop once activity recognition reports driving`() {
