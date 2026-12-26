@@ -225,17 +225,17 @@ Future<List<NearbyMerchantWithReward>> _withBestCards(
   final repo = ref.read(dataRepositoryProvider);
   final brandResolver = repo.loadBrandResolver();
   final prefOrder = await ref.watch(cardPreferenceOrderProvider.future);
-  // Abroad, rank with FX fees, the same answer the Advisor gives.
-  final isForeign = await ref.watch(travelIsForeignProvider.future);
+  // Rank with FX fees, the same answer the Advisor gives.
+  final currentCountry = await ref.watch(currentCountryProvider.future);
   final lookup = await repo.queryBestCardByCategory(
     userId,
     cardPreferenceOrder: prefOrder,
-    isForeign: isForeign,
+    currentCountry: currentCountry,
   );
   final catchAll = await repo.queryBestCatchAllCard(
     userId,
     cardPreferenceOrder: prefOrder,
-    isForeign: isForeign,
+    currentCountry: currentCountry,
   );
 
   stores.sort((a, b) => a.distanceMi.compareTo(b.distanceMi));

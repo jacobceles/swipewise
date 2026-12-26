@@ -355,6 +355,36 @@ void main() {
     },
   );
 
+  // The search point is in the US; both cards are Canadian, so without it the
+  // user would be taken to be in Canada and no fee would count.
+  for (final (name, feeCard, winner, dropBonus) in [
+    ('category', 'dining-card', 'Synthetic Flat Card', false),
+    ('everyday', 'flat-card', 'Synthetic Dining Card', true),
+  ]) {
+    test('the $name pick counts the foreign fee at the search point', () async {
+      await db.update('card_products', {
+        'country': 'CA',
+        'foreign_tx_fee_pct': 0.0,
+      });
+      await db.update(
+        'card_products',
+        {'foreign_tx_fee_pct': 3.0},
+        where: 'card_product_id = ?',
+        whereArgs: [feeCard],
+      );
+      if (dropBonus) {
+        await db.delete('reward_rules', where: "kind = 'category'");
+      }
+      final subject = manager(
+        MockClient((_) async => http.Response(_merchantBody, 200)),
+      );
+      expect(await run(subject), isTrue);
+      final zone = (registrations.single['zones'] as List).single as Map;
+      final option = (zone['options'] as List).single as Map;
+      expect(option['best_card_name'], winner);
+    });
+  }
+
   test('Play services unavailable is its own registration outcome', () async {
     final subject = manager(
       MockClient((_) async => http.Response(_merchantBody, 200)),

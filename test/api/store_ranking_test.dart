@@ -60,6 +60,15 @@ void main() {
             'CA': ['mastercard'],
           },
         },
+        {
+          'brandId': 'loblaws',
+          'displayName': 'Loblaws',
+          'category': 'grocery',
+          'aliases': ['loblaws'],
+          'acceptedNetworks': {
+            'CA': ['visa', 'mastercard'],
+          },
+        },
       ]),
     );
   });
@@ -113,8 +122,13 @@ void main() {
     );
   }
 
-  EngineRanker ranker(CatalogSnapshot s, List<String> products) => EngineRanker(
+  EngineRanker ranker(
+    CatalogSnapshot s,
+    List<String> products, {
+    String? currentCountry,
+  }) => EngineRanker(
     snapshot: s,
+    currentCountry: currentCountry,
     linkedCards: [
       for (final p in products)
         LinkedCard(cardId: 'c-$p', cardProductId: p, cardName: p),
@@ -257,6 +271,40 @@ void main() {
       expect(r.general.first.isBest, isTrue);
       expect(r.general.last.cardName, 'tdvisa'); // 2% Visa, still refused
       expect(r.general.last.notAcceptedReason, 'Costco takes Mastercard only');
+    });
+
+    test("a US wallet in Canada gets Costco Canada's rule", () {
+      final r = ranker(s, ['dc', 'costcovisa'], currentCountry: 'CA');
+      final sheet = r.rewardRanking(
+        RewardCategory.wholesale,
+        brandFilter: 'costco',
+      );
+      expect(sheet.general.first.cardName, 'dc');
+      expect(sheet.general.first.isBest, isTrue);
+      expect(
+        sheet.general.last.notAcceptedReason,
+        'Costco takes Mastercard only',
+      );
+      expect(r.bestCardByCategory().byBrand['costco']?.name, 'dc');
+    });
+
+    test('a store with a rule only in Canada has it for a US wallet there', () {
+      // Gold earns the most everywhere (1x at 2¢), but is an Amex.
+      final cards = ['gold', 'mystery'];
+      final there = ranker(s, cards, currentCountry: 'CA');
+      expect(there.bestCardByCategory().byBrand['loblaws']?.name, 'mystery');
+      // No rule for it at home: nothing to say beyond the everyday card.
+      final atHome = ranker(s, cards, currentCountry: 'US');
+      expect(atHome.bestCardByCategory().byBrand['loblaws'], isNull);
+    });
+
+    test('a country without a rule rules no card out', () {
+      final sheet = ranker(
+        s,
+        ['dc', 'costcovisa'],
+        currentCountry: 'FR',
+      ).rewardRanking(RewardCategory.wholesale, brandFilter: 'costco');
+      expect(sheet.general.map((e) => e.notAcceptedReason), [null, null]);
     });
 
     test('an even US/CA wallet breaks the tie using homeCountry (R5)', () {

@@ -5,6 +5,7 @@ import '../api/brand_resolver.dart';
 import '../api/data_repository.dart';
 import '../api/reward_category_mapper.dart';
 import '../api/settings_repository.dart';
+import '../api/travel.dart';
 import '../api/types.dart';
 import '../models/insights.dart';
 import '../models/reward_category.dart';
@@ -326,18 +327,18 @@ class GeofenceManager {
       final cappedClusters = merchantCapped
           ? clusters.sublist(0, merchantCap)
           : clusters;
-      // Abroad, rank with FX fees (travel mode), as the Advisor does. The
-      // search point decides; a failed geocode reads as home.
-      final isForeign = await repo.isAbroadAt(userId, fix.lat, fix.lng);
+      // Rank with FX fees, as the Advisor does. The search point decides; a
+      // failed geocode reads as the wallet's own country.
+      final currentCountry = await countryForCoordinate(fix.lat, fix.lng);
       final lookup = await repo.queryBestCardByCategory(
         userId,
         cardPreferenceOrder: cardPreferenceOrder,
-        isForeign: isForeign,
+        currentCountry: currentCountry,
       );
       final catchAll = await repo.queryBestCatchAllCard(
         userId,
         cardPreferenceOrder: cardPreferenceOrder,
-        isForeign: isForeign,
+        currentCountry: currentCountry,
       );
       final brandResolver = repo.loadBrandResolver();
       final payload = _buildPayload(

@@ -353,7 +353,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   /// Re-read the fix; uncertain country lookups refresh in the background.
   Future<void> _recheckAbroad() async {
     final auth = ref.read(sessionProvider);
-    if (auth.isLoggedIn) ref.invalidate(travelIsForeignProvider);
+    if (auth.isLoggedIn) ref.invalidate(currentCountryProvider);
   }
 
   Future<void> _consumePendingMerchant() async {

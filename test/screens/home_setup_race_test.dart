@@ -154,6 +154,7 @@ void main() {
   ) async {
     final navigator = GlobalKey<NavigatorState>();
     String? pending;
+    var countryLooks = 0;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     const geofence = MethodChannel('com.appsoflife/geofence');
@@ -169,6 +170,10 @@ void main() {
         authProvider.overrideWith(_Guest.new),
         proEntitlementProvider.overrideWith(FreeUser.new),
         advisorViewProvider.overrideWith(_CategoriesView.new),
+        currentCountryProvider.overrideWith((_) async {
+          countryLooks++;
+          return null;
+        }),
         nearbyEnabledProvider.overrideWith(_NearbyOff.new),
         backupSupportedProvider.overrideWithValue(false),
         walletBackupControllerProvider.overrideWithValue(_NoBackup()),
@@ -231,10 +236,16 @@ void main() {
         {'merchant_id': 'b', 'name': 'Store B'},
       ],
     });
+    final looksBefore = countryLooks;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
+    expect(
+      countryLooks,
+      greaterThan(looksBefore),
+      reason: 'a border may have been crossed while the app was away',
+    );
     expect(find.text('Store B'), findsOneWidget);
     expect(find.byType(NearbyStoresView), findsNothing);
 

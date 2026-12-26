@@ -3,9 +3,10 @@ import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:geocoding/geocoding.dart';
 import 'offline_country.dart';
 
-/// Foreign-travel mode (N7) — deciding whether the user is abroad so the reward
-/// engine can rank FX-fee-aware. The pieces are kept as small pure functions
-/// (unit-testable); only [countryForCoordinate] touches the OS geocoder.
+/// Foreign-travel mode (N7) — where the user is, so the reward engine can rank
+/// FX-fee-aware, and whether that is abroad, for the travel banner. The pieces
+/// are kept as small pure functions (unit-testable); only
+/// [countryForCoordinate] touches the OS geocoder.
 
 /// Maps a bank-account currency to the ISO-3166 alpha-2 country we treat as the
 /// user's home. Only the currencies the app supports (USD/CAD); null otherwise.
@@ -30,8 +31,7 @@ String? deviceLocaleCountry() => WidgetsBinding
     ?.toUpperCase();
 
 /// True only when [home] and [current] are both known and differ. Unknown on
-/// either side → false: we never guess "abroad" (a false positive would steer
-/// the user off their best domestic card).
+/// either side → false: we never guess "abroad".
 bool isForeignTravel({String? home, String? current}) {
   if (home == null || current == null) return false;
   return home.toUpperCase() != current.toUpperCase();

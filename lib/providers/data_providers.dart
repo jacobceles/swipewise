@@ -614,31 +614,42 @@ final cardLinksProvider = FutureProvider<List<LinkedCard>>((ref) async {
 /// ([LocationService.maxLastKnownAge], 60 s).
 const _travelMaxLastKnownAge = Duration(minutes: 5);
 
-/// A fully-assembled [EngineRanker], or null when not logged in / the catalog
-/// isn't hydrated / the user has no linked cards (nothing for the engine to
-/// rank). Built from the snapshot, links, activations, and preference order.
-/// Whether the user is currently abroad (country ≠ home) — flips the engine's
-/// FX-fee-aware ranking (N7). Home = [DataRepository.homeCountry]; current =
-/// a recent last-known fix. Rechecked on app resume (HomeScreen). Polygon
-/// interiors are offline; uncertain points refresh via the OS in the background.
-/// Any unknown → false. Never holds local recommendations behind a geocoder.
+/// The country the user is in, or null when unknown: a recent last-known fix.
+/// Decides which cards pay a foreign-transaction fee here (N7). Rechecked on app
+/// resume (HomeScreen). Polygon interiors are offline; uncertain points refresh
+/// via the OS in the background. Never holds local recommendations behind a
+/// geocoder.
+final currentCountryProvider = FutureProvider<String?>((ref) async {
+  // Not wallet data, but a sync is a moment to look again where the phone is.
+  ref.watch(walletGenerationProvider);
+  if (!ref.watch(sessionProvider).isLoggedIn) return null;
+  try {
+    final fix = await LocationService().lastKnown();
+    if (fix == null || fix.age > _travelMaxLastKnownAge || !ref.mounted) {
+      return null;
+    }
+    final offline = await OfflineCountry.countryAt(fix.lat, fix.lng);
+    if (!ref.mounted) return null;
+    // Watching the value, not the future: local recommendations never wait
+    // for a network-backed OS geocoder. Its completion rebuilds the ranker.
+    return offline ??
+        ref.watch(_geocodedCountryProvider((fix.lat, fix.lng))).asData?.value;
+  } catch (_) {
+    return null;
+  }
+});
+
+/// Whether the user is abroad ([currentCountryProvider] ≠
+/// [DataRepository.homeCountry]), for the Advisor's travel banner. Any unknown
+/// → false.
 final travelIsForeignProvider = FutureProvider<bool>((ref) async {
   ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return false;
+  final repo = ref.watch(dataRepositoryProvider);
+  final current = await ref.watch(currentCountryProvider.future);
+  if (current == null) return false;
   try {
-    final repo = ref.watch(dataRepositoryProvider);
-    final fix = await LocationService().lastKnown();
-    if (fix == null || fix.age > _travelMaxLastKnownAge || !ref.mounted) {
-      return false;
-    }
-    final offline = await OfflineCountry.countryAt(fix.lat, fix.lng);
-    if (!ref.mounted) return false;
-    // Watching the value, not the future: local recommendations never wait
-    // for a network-backed OS geocoder. Its completion rebuilds the ranker.
-    final current =
-        offline ??
-        ref.watch(_geocodedCountryProvider((fix.lat, fix.lng))).asData?.value;
     return isForeignTravel(
       home: await repo.homeCountry(auth.userId!),
       current: current,
@@ -680,6 +691,9 @@ final bonusSelectionGroupsProvider =
       return repo.catalog.selectionGroupsForProduct(cardProductId);
     });
 
+/// A fully-assembled [EngineRanker], or null when not logged in / the catalog
+/// isn't hydrated / the user has no linked cards (nothing for the engine to
+/// rank). Built from the snapshot, links, activations, and preference order.
 final engineRankerProvider = FutureProvider<EngineRanker?>((ref) async {
   ref.watch(walletGenerationProvider);
   final auth = ref.watch(sessionProvider);
@@ -691,7 +705,7 @@ final engineRankerProvider = FutureProvider<EngineRanker?>((ref) async {
   if (links.isEmpty) return null;
   final activations = await repo.catalog.activations(auth.userId!);
   final prefOrder = await ref.watch(cardPreferenceOrderProvider.future);
-  final isForeign = await ref.watch(travelIsForeignProvider.future);
+  final currentCountry = await ref.watch(currentCountryProvider.future);
   final bonusSelections = await ref.watch(bonusSelectionsProvider.future);
   final homeCountry = await repo.homeCountry(auth.userId!);
   return EngineRanker(
@@ -700,20 +714,19 @@ final engineRankerProvider = FutureProvider<EngineRanker?>((ref) async {
     when: DateTime.now(),
     activationsByCard: activations,
     cardPreferenceOrder: prefOrder,
-    isForeign: isForeign,
+    currentCountry: currentCountry,
     selectedBonusCategories: bonusSelections,
     homeCountry: homeCountry,
   );
 });
 
-/// The user's cards that charge no foreign-transaction fee — the "take these
-/// abroad" list for foreign-travel mode (N7). A card whose product is missing
-/// (or defaults its fee to 0) is treated the same as the engine treats it, so
-/// this list stays consistent with the FX-aware ranking.
+/// The user's cards that charge no foreign-transaction fee where the user is —
+/// the "use these here" list for foreign-travel mode (N7).
 // Doesn't watch walletGenerationProvider: cascades via cardLinksProvider + the global catalog snapshot.
 final noForeignFeeCardsProvider = FutureProvider<List<LinkedCard>>((ref) async {
   final links = await ref.watch(cardLinksProvider.future);
   final snapshot = await ref.watch(catalogSnapshotProvider.future);
+  final here = await ref.watch(currentCountryProvider.future);
   return [
     for (final c in links)
       // `== 0`, not `?? 0 == 0`. `foreignTxFeePct` is null when the fee was
@@ -721,7 +734,10 @@ final noForeignFeeCardsProvider = FutureProvider<List<LinkedCard>>((ref) async {
       // so this banner named cards as fee-free on no evidence, to a user
       // standing in another country deciding which card to hand over. Null is
       // now excluded: the banner claims only what the catalog actually knows.
-      if (snapshot.products[c.cardProductId]?.foreignTxFeePct == 0) c,
+      // A card from the country the user is in pays no foreign fee there.
+      if (snapshot.products[c.cardProductId] case final p?
+          when p.foreignTxFeePct == 0 || (p.country ?? 'US') == here)
+        c,
   ];
 });
 

@@ -136,7 +136,7 @@ class _RewardsTab extends ConsumerWidget {
 }
 
 /// "Foreign transaction fee · None / 3% / Not known" — what the card costs
-/// abroad, which ranking only applies while the user is abroad.
+/// abroad, which ranking only applies outside the card's own country.
 class _ForeignFeeLine extends StatelessWidget {
   const _ForeignFeeLine({required this.feePct});
   final double feePct;

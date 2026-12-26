@@ -468,7 +468,7 @@ void main() {
           linkedCards: links,
           when: when,
           cardPreferenceOrder: const ['cB'],
-          isForeign: true,
+          currentCountry: 'FR',
         ).rewardRanking(RewardCategory.dining).general;
         expect(ranking.first.cardId, 'cA'); // no-FX-fee card wins abroad
       },
@@ -480,7 +480,7 @@ void main() {
         linkedCards: links,
         when: when,
         cardPreferenceOrder: const ['cB'],
-        isForeign: abroad,
+        currentCountry: abroad ? 'FR' : 'US',
       );
       expect(r(abroad: false).bestCatchAllCard()?.id, 'cB');
       expect(r(abroad: true).bestCatchAllCard()?.id, 'cA');
@@ -529,7 +529,7 @@ void main() {
         linkedCards: links,
         when: when,
         cardPreferenceOrder: const ['cU'],
-        isForeign: true,
+        currentCountry: 'FR',
       ).rewardRanking(RewardCategory.dining).general;
       expect(ranking.first.cardId, 'cK');
     });
@@ -551,10 +551,126 @@ void main() {
         snapshot: s,
         linkedCards: links,
         when: when,
-        isForeign: true,
+        currentCountry: 'FR',
       ).rewardRanking(RewardCategory.dining).general;
       final u = ranking.firstWhere((r) => r.cardId == 'cU');
       expect(u.effectiveCentsPerDollar, 2.0);
+    });
+  });
+
+  group('foreign fee per card in a wallet with US and Canadian cards', () {
+    // The Canadian card earns more, but each card's fee costs more than the
+    // difference, so whichever card is at home must win.
+    CardProduct product(String id, String? country, double? fee) => CardProduct(
+      id: id,
+      issuer: 'x',
+      displayName: id,
+      catalogVersion: 't',
+      country: country,
+      foreignTxFeePct: fee,
+    );
+    CatalogSnapshot mixed({
+      double? usFee = 3,
+      double? caFee = 2.5,
+      double usRate = 1.5,
+    }) => CatalogSnapshot(
+      products: {
+        // No country: a catalog from before Canada, read as American.
+        'us': product('us', null, usFee),
+        'us2': product('us2', 'US', usFee),
+        'ca': product('ca', 'CA', caFee),
+      },
+      rulesByProduct: {
+        'us': [rule('us', 'u', RewardRuleKind.baseline, rate: usRate)],
+        'us2': [rule('us2', 'u2', RewardRuleKind.baseline, rate: 1)],
+        'ca': [rule('ca', 'c', RewardRuleKind.baseline, rate: 2)],
+      },
+      exclusionsByRule: const {},
+      pointSystems: const {
+        'usd': PointSystem(id: 'usd', displayName: 'usd', baselineCentValue: 1),
+      },
+    );
+    final us = link('cUs', 'us', 'US Card');
+    final us2 = link('cUs2', 'us2', 'Other US Card');
+    final ca = link('cCa', 'ca', 'CA Card');
+
+    EngineRanker at(
+      String? country, {
+      CatalogSnapshot? snapshot,
+      List<LinkedCard>? cards,
+      String home = 'US',
+      List<String> pref = const [],
+    }) => EngineRanker(
+      snapshot: snapshot ?? mixed(),
+      linkedCards: cards ?? [us, ca],
+      when: when,
+      currentCountry: country,
+      homeCountry: home,
+      cardPreferenceOrder: pref,
+    );
+    Map<String, double> values(EngineRanker r) => {
+      for (final c in r.rewardRanking(RewardCategory.dining).general)
+        c.cardId: c.effectiveCentsPerDollar,
+    };
+
+    // The user's home must not matter once the location is known.
+    for (final home in ['US', 'CA']) {
+      test('at a US store only the Canadian card pays its fee, home $home', () {
+        final r = at('US', home: home);
+        expect(values(r), {'cUs': 1.5, 'cCa': -0.5});
+        expect(r.bestCatchAllCard()?.id, 'cUs');
+      });
+
+      test('at a Canadian store only the US card pays it, home $home', () {
+        final r = at('CA', home: home);
+        expect(values(r), {'cCa': 2.0, 'cUs': -1.5});
+        expect(r.bestCatchAllCard()?.id, 'cCa');
+      });
+    }
+
+    test("without a location the user is in the wallet's country", () {
+      final mostlyUs = at(null, cards: [us, us2, ca], home: 'CA');
+      expect(values(mostlyUs), {'cUs': 1.5, 'cUs2': 1.0, 'cCa': -0.5});
+      expect(mostlyUs.bestCatchAllCard()?.id, 'cUs');
+      // An even split is decided by the home country.
+      expect(values(at(null, home: 'CA')), {'cCa': 2.0, 'cUs': -1.5});
+      expect(at(null, home: 'CA').bestCatchAllCard()?.id, 'cCa');
+    });
+
+    test('in a third country every card pays its fee', () {
+      final r = at('FR');
+      expect(values(r), {'cCa': -0.5, 'cUs': -1.5});
+      expect(r.bestCatchAllCard()?.id, 'cCa');
+    });
+
+    group('tie-break on a known fee', () {
+      test('a card at home beats a foreign one whose fee is unknown', () {
+        // Neither fee was captured; at home that doesn't matter.
+        final r = at(
+          'US',
+          snapshot: mixed(usFee: null, caFee: null, usRate: 2),
+          pref: ['cCa'],
+        );
+        expect(values(r), {'cUs': 2.0, 'cCa': 2.0});
+        expect(
+          r.rewardRanking(RewardCategory.dining).general.first.cardId,
+          'cUs',
+        );
+        expect(r.bestCatchAllCard()?.id, 'cUs');
+      });
+
+      test('a card at home and a known 0% are equally known', () {
+        final r = at(
+          'US',
+          snapshot: mixed(usFee: null, caFee: 0, usRate: 2),
+          pref: ['cCa'],
+        );
+        expect(
+          r.rewardRanking(RewardCategory.dining).general.first.cardId,
+          'cCa',
+        );
+        expect(r.bestCatchAllCard()?.id, 'cCa');
+      });
     });
   });
 

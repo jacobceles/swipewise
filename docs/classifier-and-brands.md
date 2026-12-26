@@ -101,7 +101,8 @@ nearby path runs the same registry but splits the inputs — see
   on the store sheet, dimmed, with the reason ("Costco takes Visa only"), and is never the
   store's best card in the Stores list, the Brands tab or an arrival notification. **Absent means
   unknown, not "takes nothing"**: an uncurated store, or a card whose catalog `network` names
-  zero or two networks, never rules a card out. The country is the wallet's (most of its cards).
+  zero or two networks, never rules a card out. The country is the one the user
+  is in, or without a location the wallet's (most of its cards).
 
   Hand-curated, because no feed publishes it and it rarely changes. Add a store only from a
   primary source, and record it here:

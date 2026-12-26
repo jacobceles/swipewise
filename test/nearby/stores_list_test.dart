@@ -28,8 +28,10 @@ void main() {
 
   late _Android android;
   late _Search search;
+  late _Repo repo;
 
   setUp(() {
+    repo = _Repo();
     android = _Android();
     final original = GeolocatorPlatform.instance;
     GeolocatorPlatform.instance = android;
@@ -58,10 +60,10 @@ void main() {
         nearbyRadiusProvider.overrideWith(_Radius.new),
         nearbyPlaceTypesProvider.overrideWith(_Types.new),
         cardPreferenceOrderProvider.overrideWith(_Order.new),
-        travelIsForeignProvider.overrideWith((_) async => false),
+        currentCountryProvider.overrideWith((_) async => 'CA'),
         reliabilityGrantsProvider.overrideWith((_) async => true),
         mutedMerchantIdsProvider.overrideWith((_) async => <String>{}),
-        dataRepositoryProvider.overrideWithValue(_Repo()),
+        dataRepositoryProvider.overrideWithValue(repo),
         tileCacheProvider.overrideWithValue(
           _Cache({
             1.0: ['Saved Store'],
@@ -97,6 +99,15 @@ void main() {
     expect(find.text('Saved Store'), findsOneWidget);
     expect(spinner, findsNothing);
     expect(search.calls, 0, reason: 'a second paid search on every open');
+  });
+
+  testWidgets('cards are ranked for the country the user is in', (
+    tester,
+  ) async {
+    android.last = _at(1, age: recently);
+    await open(tester);
+    expect(repo.categoryCountries, {'CA'});
+    expect(repo.catchAllCountries, {'CA'});
   });
 
   testWidgets('the new location then corrects the list', (tester) async {
@@ -292,6 +303,9 @@ NearbySearchResult _result(List<String> names, double lat) =>
     );
 
 class _Repo extends Fake implements DataRepository {
+  final categoryCountries = <String?>{};
+  final catchAllCountries = <String?>{};
+
   @override
   BrandResolver loadBrandResolver() => BrandResolver.fromDefaultRegistry();
 
@@ -299,15 +313,21 @@ class _Repo extends Fake implements DataRepository {
   Future<BestCardLookup> queryBestCardByCategory(
     String userId, {
     List<String> cardPreferenceOrder = const [],
-    bool isForeign = false,
-  }) async => BestCardLookup.empty;
+    String? currentCountry,
+  }) async {
+    categoryCountries.add(currentCountry);
+    return BestCardLookup.empty;
+  }
 
   @override
   Future<CardPick?> queryBestCatchAllCard(
     String userId, {
     List<String> cardPreferenceOrder = const [],
-    bool isForeign = false,
-  }) async => null;
+    String? currentCountry,
+  }) async {
+    catchAllCountries.add(currentCountry);
+    return null;
+  }
 }
 
 class _CardFake extends Fake implements CardSummary {}

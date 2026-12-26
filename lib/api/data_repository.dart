@@ -14,7 +14,6 @@ import 'sync_state_repository.dart';
 import 'transaction_repository.dart';
 import 'travel.dart';
 import 'types.dart';
-import '../util/logger.dart';
 
 /// Composition root. Holds long-lived instances of the per-concern
 /// repositories and exposes them as fields ([cards], [transactions],
@@ -122,15 +121,6 @@ class DataRepository {
     final wallet = await catalog.walletCountries(userId);
     if (wallet.length == 1) return wallet.single;
     return deviceLocaleCountry();
-  }
-
-  /// Whether ([lat], [lng]) is outside [homeCountry]. Any unknown → false.
-  Future<bool> isAbroadAt(String userId, double lat, double lng) async {
-    final home = await homeCountry(userId);
-    if (home == null) return false;
-    final current = await countryForCoordinate(lat, lng);
-    Log.i('travel', 'home=$home current=$current');
-    return isForeignTravel(home: home, current: current);
   }
 
   Future<MerchantSummary?> queryMerchantSummary(
@@ -256,7 +246,7 @@ class DataRepository {
   Future<EngineRanker?> _buildRanker(
     String userId,
     List<String> cardPreferenceOrder, {
-    bool isForeign = false,
+    String? currentCountry,
   }) async {
     final snapshot = await catalog.loadSnapshot();
     if (snapshot.isEmpty) return null;
@@ -268,7 +258,7 @@ class DataRepository {
       when: DateTime.now(),
       activationsByCard: await catalog.activations(userId),
       cardPreferenceOrder: cardPreferenceOrder,
-      isForeign: isForeign,
+      currentCountry: currentCountry,
       selectedBonusCategories: await catalog.bonusSelections(),
       homeCountry: await homeCountry(userId),
     );
@@ -277,12 +267,12 @@ class DataRepository {
   Future<BestCardLookup> queryBestCardByCategory(
     String userId, {
     List<String> cardPreferenceOrder = const [],
-    bool isForeign = false,
+    String? currentCountry,
   }) async {
     final ranker = await _buildRanker(
       userId,
       cardPreferenceOrder,
-      isForeign: isForeign,
+      currentCountry: currentCountry,
     );
     return ranker?.bestCardByCategory() ?? BestCardLookup.empty;
   }
@@ -290,12 +280,12 @@ class DataRepository {
   Future<CardPick?> queryBestCatchAllCard(
     String userId, {
     List<String> cardPreferenceOrder = const [],
-    bool isForeign = false,
+    String? currentCountry,
   }) async {
     final ranker = await _buildRanker(
       userId,
       cardPreferenceOrder,
-      isForeign: isForeign,
+      currentCountry: currentCountry,
     );
     return ranker?.bestCatchAllCard();
   }

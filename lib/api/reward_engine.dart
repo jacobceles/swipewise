@@ -258,12 +258,13 @@ class CardProduct {
 
   /// The card's own currency ('USD' | 'CAD'). NULL reads as 'USD'.
   ///
-  /// Reward values are NOT converted between currencies: a CAD program is
-  /// valued in CAD cents and compared numerically against USD cents. That is
-  /// exact for a wallet held in one country, and the deliberate trade-off is a
-  /// mixed US+CA wallet, where the cross-border comparison is off by the FX
-  /// rate. Adding an FX rate would put a value that goes stale between
-  /// catalog publishes in front of every ranking.
+  /// Reward values are NOT converted between currencies, and don't need to be:
+  /// a CAD program is valued in CAD cents and earned per CAD dollar, so what is
+  /// compared is a percentage of the purchase, the same in either currency (2%
+  /// back is 2% back). What differs across the border is the foreign fee, which
+  /// `EngineRanker` charges per card. The exception is a program valued in the
+  /// other currency than its card's (Chase Aeroplan, the Canadian Marriott and
+  /// British Airways cards), which is off by the exchange rate.
   final String? currency;
 }
 

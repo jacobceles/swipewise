@@ -198,9 +198,13 @@ Within a tier the richest rate is tried first, and the engine handles:
 - **Spend caps** — a `cap_spend_amount_usd` rule blends the bonus rate up to the cap and the
   baseline rate beyond it (the cap-aware blended rate); an exhausted cap cascades.
 - **Point valuations & FX** — `effectiveCentsPerDollar` = `rate × point-system cent value`,
-  minus the card's `foreign_tx_fee_pct` when the user is abroad (travel mode: home country =
-  main bank-account currency, else the wallet's one card country, else the phone region;
-   current = an offline US/Canada polygon classification, or OS geocoding for uncertain points).
+  minus the card's `foreign_tx_fee_pct` when the card is from another country than the one the
+  user is in (an offline US/Canada polygon classification, or OS geocoding for uncertain points;
+  unknown: the country most of the wallet's cards are from, an even split going to the user's
+  home country). It is decided per card, so in a mixed wallet a Canadian card pays its fee at a
+  US store and none in Canada. Programs are valued in cents of their own currency, so rates
+  compare as percentages without conversion. (Four cards use a program valued in the other
+  currency and are off by the exchange rate; see `CardProduct.currency`.)
    Foreground recommendations do not wait for OS geocoding and refresh when it completes.
    The Advisor, Nearby, walk-in alerts and the catch-all card all
   apply it; an unknown fee docks nothing. This single
@@ -212,7 +216,8 @@ Within a tier the richest rate is tried first, and the engine handles:
 already consumed (best card per category, best card per brand, the catch-all card, and the
 reward-ranking sheet). It's the engine-side analogue of `RewardRepository`'s three ranking
 queries; cards are ranked on `effectiveCentsPerDollar` while each row's displayed `rate`
-stays the raw multiplier. Ties break preference order → name desc (as the SQL did). **Brand
+stays the raw multiplier. Ties break known foreign fee (a card at home has none) → preference
+order → name desc. **Brand
 beats category** when both apply (it sits higher in the resolution order). The catch-all
 card is the highest `baseline` effective rate. Each pick carries its display bucket
 (`USD` = any cash back, CAD included, shown as "%"; `POINTS` / `MILES` shown as "x"), from
