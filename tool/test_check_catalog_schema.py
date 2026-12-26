@@ -53,6 +53,16 @@ class CatalogSchemaTest(unittest.TestCase):
         self.assertFails(lambda c: c["card_products"][0].update(display_name=""), "must not be empty")
         self.assertFails(lambda c: c.update(point_systems=[]), "needs at least 1 item")
 
+    def test_fields_the_app_does_not_read_are_optional_but_typed(self):
+        def without(c):
+            c.pop("vocabSha256", None)
+            for p in c["point_systems"]:
+                p.pop("reviewed_at", None)
+        self.assertEqual(self.broken(without), [])
+        self.assertFails(lambda c: c.update(vocabSha256="abc"), "vocabSha256: 'abc' does not match")
+        self.assertFails(lambda c: c.update(vocabSha256=None), "vocabSha256: expected string")
+        self.assertFails(lambda c: c["point_systems"][0].update(reviewed_at=20260101), "reviewed_at: expected string")
+
     def test_a_card_without_art_is_allowed(self):
         # The producer emits image_url: null when it has no art; the app falls back to a gradient.
         self.assertEqual(self.broken(lambda c: c["card_products"][0].update(image_url=None)), [])
