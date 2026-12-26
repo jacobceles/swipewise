@@ -491,11 +491,11 @@ does this one when Android refuses the exact alarm.
 
 An exact alarm 25 s later takes one fresh look (8 s, a fix at most 3 s old and newer than the alert).
 A fix that ends the visit (see **Departure**) withdraws the alert unheard. One at car speed but too
-rough for that leaves it silent, for the next check at the stores to buzz. Anything else, including no
+rough for that leaves it silent, for the next verified check at the stores to buzz. Anything else, including no
 fix, posts the same alert again with its sound: same stores, displayed time, lifetime, cooldown and
 feedback, and one alert in the counts. It does not buzz when the alert was opened, dismissed, marked,
 replaced or expired, or its first store was muted; other muted stores are left out. If the alarm is
-late or lost, the next check that finds the phone still at the alert's stores buzzes instead. The
+late or lost, the next verified check at the alert's stores buzzes instead. The
 visit records the owed buzz and clears it before posting, so it buzzes at most once; a reboot, signing
 out or turning alerts off drops it. Accepted costs: someone who parks hears the alert 25-33 s after it
 appears, and a longer red light still buzzes.

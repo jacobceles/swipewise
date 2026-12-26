@@ -96,7 +96,8 @@ object AlertFeedback {
         val shown = raw != null && try {
             val entry = JSONObject(raw)
             entry.getLong("epoch") == GeofencePlugin.currentAccountEpoch(context) &&
-                NotificationHelper(context).postDwell(metaFrom(entry.getString("meta")), entry.getLong("sample"), token, silent = true)
+                NotificationHelper(context).postDwell(metaFrom(entry.getString("meta")), entry.getLong("sample"), token,
+                    silent = true, quiet = SilentFirst.waiting(context, token))
         } catch (_: Exception) {
             false
         }

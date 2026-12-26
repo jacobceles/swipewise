@@ -336,6 +336,60 @@ class SilentFirstTest {
         assertBuzzed()
     }
 
+    @Test fun `car speed another receiver saw during the look holds the buzz too`() {
+        alertAfterDriving()
+        location.holdCallback = true
+        fireBuzz { null }
+        transition(Geofence.GEOFENCE_TRANSITION_EXIT, fix(40.0, 12f, accuracy = 30f))
+        val look = location.heldSuccessCallback!!
+        location.holdCallback = false
+        SystemClock.sleep(9_000L)
+        look(null)
+        ShadowLooper.idleMainLooper()
+        assertFalse(visit.departed)
+        assertSilent()
+    }
+
+    @Test fun `an alert restored by Undo while waiting stays silent and off the watch`() {
+        alertAfterDriving()
+        val token = feedbackToken()
+        AlertFeedbackReceiver().onReceive(context, shadowOf(alert!!.actions[0].actionIntent).savedIntent)
+        AlertFeedback.undo(context, token)
+        assertSilent()
+        fireBuzz { fix() }
+        assertBuzzed()
+        AlertFeedbackReceiver().onReceive(context, shadowOf(alert!!.actions[0].actionIntent).savedIntent)
+        AlertFeedback.undo(context, token)
+        assertFalse("after the buzz as before", quiet)
+        assertEquals(1, loud.size)
+    }
+
+    @Test fun `with notifications off the armed alarm finds nothing to do`() {
+        shadowOf(nm).setNotificationsEnabled(false)
+        RecentMotionStore.observe(context, fix(-900.0, 12f).observation())
+        SystemClock.sleep(60_000L)
+        stopAt(3.0)
+        assertNull(VisitLock.read(context))
+        location.callCount = 0
+        fireBuzz { fix() }
+        assertEquals(0, location.callCount)
+        assertEquals(emptyList<String>(), loud)
+    }
+
+    /** Below Android 12 exact alarms need no permission; below 8 there are no channels. */
+    @Test @Config(sdk = [24, 30])
+    fun `older Android is silent first and buzzes too`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        alertAfterDriving()
+        assertEquals(emptyList<String>(), loud)
+        assertTrue(flag(Notification.FLAG_LOCAL_ONLY))
+        assertNull(alert!!.sound)
+        assertNull(alert!!.vibrate)
+        fireBuzz { fix() }
+        assertEquals(listOf("KM"), loud)
+        assertFalse(flag(Notification.FLAG_LOCAL_ONLY))
+    }
+
     @Test fun `a slow fix from before pulling away does not decide the buzz`() {
         alertAfterDriving()
         location.highAccuracyFix = { fix(60.0, 12f) }

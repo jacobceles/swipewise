@@ -64,9 +64,9 @@ internal object SilentFirst {
                 val now = owed(context, token)
                 WalkinLog.w("buzz alarm: end=${result.end} speed=${fix?.takeIf { it.hasSpeed() }?.speed} " +
                     "acc=${fix?.accuracy} owed=${now != null}")
-                // At car speed but too rough to end the visit: still owed, for [backstop].
-                val driving = fix != null && fix.elapsedRealtimeNanos > floor &&
-                    RecentMotionStore.latestCarSpeed(context) == fix.elapsedRealtimeNanos
+                // At car speed, by this look or any fix since, but too rough to end the visit: still
+                // owed, for [backstop].
+                val driving = RecentMotionStore.latestCarSpeed(context) > floor
                 if (now != null && !driving) buzz(context, now)
             } finally {
                 cts.cancel()
@@ -82,6 +82,10 @@ internal object SilentFirst {
         WalkinLog.w("buzz: backstop")
         buzz(context, visit)
     }
+
+    /// Whether alert [token] is still silent on purpose: an Undo must not bring it back louder.
+    fun waiting(context: Context, token: Long): Boolean =
+        VisitLock.read(context)?.let { it.attemptToken == token && it.buzzDueNanos > 0L } == true
 
     /// The visit whose alert [token] still waits for its buzz, on screen and not marked.
     private fun owed(context: Context, token: Long): VisitLock.Visit? = VisitLock.read(context)?.takeIf {
