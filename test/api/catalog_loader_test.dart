@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:firebase_core/firebase_core.dart';
@@ -238,13 +239,55 @@ void main() {
     return data;
   }
 
-  group('background refresh after a fresh install', () {
-    test('only a fresh install with no cache asks for one', () async {
+  group('background refresh after a start with nothing loaded', () {
+    test('a fresh install asks for one, the next start does not', () async {
       await seedUser('u1');
       final l = CatalogLoader(remote: _MissingCatalogService());
       await l.hydrateIfNeeded();
       expect(l.remoteRefreshDue, isTrue);
       await l.hydrateIfNeeded();
+      expect(l.remoteRefreshDue, isFalse);
+    });
+
+    test('a migration that reloads the saved copy asks for one', () async {
+      await seedUser('u1');
+      final l = CatalogLoader(remote: _DiskCatalogService());
+      await l.hydrateIfNeeded();
+      expect(await l.hydrateIfNeeded(), CatalogLoadResult.upToDate);
+      expect(l.remoteRefreshDue, isFalse);
+
+      await CatalogRepository(DatabaseHelper()).setLoadedDataVersion(0);
+      expect(await l.hydrateIfNeeded(), CatalogLoadResult.loaded);
+      expect(l.remoteRefreshDue, isTrue);
+    });
+
+    test('a saved copy newer than what is loaded does not', () async {
+      await seedUser('u1');
+      final remote = _DiskCatalogService();
+      final l = CatalogLoader(remote: remote);
+      await l.hydrateIfNeeded();
+      await CatalogRepository(
+        DatabaseHelper(),
+      ).setLoadedDataVersion(remote.version! - 1);
+      expect(await l.hydrateIfNeeded(), CatalogLoadResult.loaded);
+      expect(l.remoteRefreshDue, isFalse, reason: 'the server was just asked');
+    });
+
+    test(
+      'an unreadable saved copy, replaced by the floor, asks for one',
+      () async {
+        await seedUser('u1');
+        final l = CatalogLoader(remote: _InlineCatalogService('{broken'));
+        expect(await l.hydrateIfNeeded(), CatalogLoadResult.loaded);
+        expect(l.remoteRefreshDue, isTrue);
+      },
+    );
+
+    test('a saved copy that needs an app update does not', () async {
+      await seedUser('u1');
+      final data = newerThanFloor()..['schemaVersion'] = 2;
+      final l = CatalogLoader(remote: _InlineCatalogService(jsonEncode(data)));
+      expect(await l.hydrateIfNeeded(), CatalogLoadResult.needsAppUpdate);
       expect(l.remoteRefreshDue, isFalse);
     });
 
@@ -300,6 +343,162 @@ void main() {
         after.products[productId]?.versionNote,
         'Opened before Nov 18, 2026',
       );
+    });
+  });
+
+  group('cards after the background refresh', () {
+    /// A hand-added card of a product only the live catalog has.
+    const cardId = 'manual:x.live-only';
+
+    ProviderContainer start(CatalogLoader loader) {
+      final container = ProviderContainer(
+        overrides: [
+          authProvider.overrideWith(_Auth.new),
+          onboardingSeenProvider.overrideWith(_Onboarded.new),
+          catalogLoaderProvider.overrideWithValue(loader),
+        ],
+      );
+      addTearDown(container.dispose);
+      return container;
+    }
+
+    Future<Database> addCard() async {
+      await seedUser('u1');
+      final db = await DatabaseHelper().database;
+      await db.insert('cards', {
+        'id': cardId,
+        'user_id': 'u1',
+        'source': 'manual',
+        'provider': 'X',
+        'name': 'As Added',
+      });
+      return db;
+    }
+
+    Map<String, dynamic> liveCatalog() {
+      final data = newerThanFloor();
+      (data['card_products'] as List).add({
+        'card_product_id': 'x.live-only',
+        'issuer': 'X',
+        'display_name': 'Live Name',
+        'catalog_version': 'live',
+        'image_url': 'https://example.invalid/live.png',
+      });
+      return data;
+    }
+
+    Future<void> until(Future<bool> Function() done) async {
+      for (var i = 0; i < 200 && !await done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+
+    Future<String> storedName(Database db) async =>
+        (await db.query('cards')).single['name'] as String;
+
+    for (final migrated in [false, true]) {
+      test(
+        'are bound and read again after ${migrated ? 'a migration' : 'a fresh install'}',
+        () async {
+          await addCard();
+          final live = jsonEncode(liveCatalog());
+          if (migrated) {
+            await CatalogLoader(
+              remote: _DiskCatalogService(),
+            ).hydrateIfNeeded();
+            await CatalogRepository(DatabaseHelper()).setLoadedDataVersion(0);
+          }
+          final container = start(
+            CatalogLoader(
+              remote: migrated
+                  ? _SavedCopyCatalogService(live)
+                  : _RemoteCatalogService(live),
+            ),
+          );
+          final cards = container.listen(cardsProvider, (_, _) {});
+          final links = container.listen(cardLinksProvider, (_, _) {});
+          final snapshot = container.listen(catalogSnapshotProvider, (_, _) {});
+          addTearDown(cards.close);
+          addTearDown(links.close);
+          addTearDown(snapshot.close);
+          expect(
+            (await container.read(cardsProvider.future)).single.name,
+            'As Added',
+          );
+
+          await until(
+            () async => cards.read().value?.single.name == 'Live Name',
+          );
+          final card = (await container.read(cardsProvider.future)).single;
+          expect(card.name, 'Live Name');
+          expect(card.imageUrl, 'https://example.invalid/live.png');
+          expect(
+            (await container.read(
+              cardLinksProvider.future,
+            )).single.cardProductId,
+            'x.live-only',
+          );
+          expect(
+            (await container.read(catalogSnapshotProvider.future)).products,
+            contains('x.live-only'),
+          );
+        },
+      );
+    }
+
+    test(
+      'a failed binding is not thrown and the catalog still shows',
+      () async {
+        final db = await addCard();
+        await db.execute(
+          'CREATE TRIGGER no_update BEFORE UPDATE ON cards '
+          "BEGIN SELECT RAISE(ABORT, 'synthetic'); END",
+        );
+        final container = start(
+          CatalogLoader(
+            remote: _RemoteCatalogService(jsonEncode(liveCatalog())),
+          ),
+        );
+        final sub = container.listen(catalogSnapshotProvider, (_, _) {});
+        addTearDown(sub.close);
+        await until(
+          () async =>
+              sub.read().value?.products.containsKey('x.live-only') ?? false,
+        );
+        expect(sub.read().value?.products, contains('x.live-only'));
+        expect(await storedName(db), 'As Added');
+      },
+    );
+
+    test(
+      'a refresh that lands after the account is gone does nothing',
+      () async {
+        final db = await addCard();
+        final loader = _HeldRefresh(jsonEncode(liveCatalog()));
+        final container = start(loader);
+        await container.read(catalogReadyProvider.future);
+        await loader.applied.future;
+        container.dispose();
+        loader.release.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(await storedName(db), 'As Added');
+      },
+    );
+
+    test('the account may go while the cards are being bound', () async {
+      final db = await addCard();
+      final loader = _HeldRefresh(jsonEncode(liveCatalog()));
+      final container = start(loader);
+      await container.read(catalogReadyProvider.future);
+      await loader.applied.future;
+      loader.release.complete();
+      await pumpEventQueue(times: 1);
+      expect(await storedName(db), 'As Added', reason: 'still binding');
+      container.dispose();
+      await until(() async => await storedName(db) == 'Live Name');
+      // An unguarded ref would throw here, outside any caller.
+      await pumpEventQueue();
+      expect(await storedName(db), 'Live Name');
     });
   });
 
@@ -532,6 +731,34 @@ class _RemoteCatalogService extends RemoteAssetService {
   @override
   Future<String?> fetchIfUpdated(String key, String url) async =>
       key == 'catalog' ? raw : null;
+}
+
+/// A saved copy (the test fixture) with [raw] newer on R2.
+class _SavedCopyCatalogService extends _RemoteCatalogService {
+  _SavedCopyCatalogService(super.raw);
+
+  @override
+  Future<String?> readCached(String key) async =>
+      File(CatalogLoader.defaultAssetPath).readAsString();
+
+  @override
+  Future<void> saveCachedDataVersion(String key, int version) async {}
+}
+
+/// Applies [_RemoteCatalogService]'s catalog, then waits for [release] before
+/// saying so.
+class _HeldRefresh extends CatalogLoader {
+  _HeldRefresh(String raw) : super(remote: _RemoteCatalogService(raw));
+  final applied = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<bool> refreshFromRemote() async {
+    final result = await super.refreshFromRemote();
+    applied.complete();
+    await release.future;
+    return result;
+  }
 }
 
 class _Auth extends AuthNotifier {

@@ -118,6 +118,10 @@ flowchart LR
 - It **version-gates** on `dataVersion`: re-hydrates only when the build's `dataVersion`
   differs from the last-loaded one (stored per-user via `SettingsRepository`), so it's cheap
   to call every boot.
+- With **nothing loaded** (a fresh install, or a migration that resets the loaded version) it
+  loads the saved copy or the bundled floor at once, without waiting for the server. The live
+  catalog is fetched in the background; when a different one lands, the cards are bound to it
+  and the Cards page and rankings re-read it.
 - It **rejects a too-new `schemaVersion`** (returns `needsAppUpdate`, leaving the DB
   as-is).
 - On a real load it **column-projects** each JSON object down to exactly the table's

@@ -21,6 +21,7 @@ import '../api/types.dart';
 import '../api/travel.dart';
 import '../api/offline_country.dart';
 import '../nearby/location_service.dart';
+import '../util/logger.dart';
 
 final dataRepositoryProvider = Provider((ref) => DataRepository());
 
@@ -521,8 +522,8 @@ final merchantSummaryProvider =
 /// The loader [catalogReadyProvider] hydrates through; a seam for tests.
 final catalogLoaderProvider = Provider<CatalogLoader>((_) => CatalogLoader());
 
-/// Bumped when a catalog lands after boot (the fresh-install background
-/// refresh), so [catalogSnapshotProvider] re-reads it. A counter rather than
+/// Bumped when a catalog lands after boot (the background refresh), so
+/// [catalogSnapshotProvider] re-reads it. A counter rather than
 /// `ref.invalidate`: the snapshot depends on [catalogReadyProvider], and a
 /// provider may not invalidate its own dependent.
 class CatalogGenerationNotifier extends Notifier<int> {
@@ -559,21 +560,28 @@ final catalogReadyProvider = FutureProvider<CatalogLoadResult>((ref) async {
   }
   final loader = ref.read(catalogLoaderProvider);
   final result = await loader.hydrateIfNeeded();
-  if (loader.remoteRefreshDue) {
-    // A fresh install loaded the bundled floor; fetch the live catalog behind
-    // it. When that lands, re-read the snapshot so rankings use it now rather
-    // than after a restart.
-    unawaited(
-      loader.refreshFromRemote().then((applied) {
-        if (applied && ref.mounted) {
-          ref.read(catalogGenerationProvider.notifier).bump();
-        }
-      }),
-    );
-  }
   // Bind the user's existing cards now so the engine has data on app open,
   // not only after the next sync. Idempotent; never downgrades a confirmed link.
   await CardLinkService().seedLinks(auth.userId!);
+  if (loader.remoteRefreshDue) {
+    // The bundled floor or the saved copy was loaded; fetch the live catalog
+    // behind it. When that lands, bind the cards to it and re-read them and the
+    // snapshot, so the Cards page and rankings use it now rather than after a
+    // restart. Started after the binding above, so the two never overlap.
+    unawaited(
+      loader.refreshFromRemote().then((applied) async {
+        if (!applied || !ref.mounted) return;
+        try {
+          await CardLinkService().seedLinks(auth.userId!);
+        } catch (e) {
+          Log.w('catalog', 'binding cards to the refreshed catalog failed', e);
+        }
+        if (!ref.mounted) return;
+        ref.invalidate(cardsProvider);
+        ref.read(catalogGenerationProvider.notifier).bump();
+      }),
+    );
+  }
   // The import and the binding may have changed names, art and versions of
   // cards the Cards page read before them.
   if (ref.mounted) ref.invalidate(cardsProvider);

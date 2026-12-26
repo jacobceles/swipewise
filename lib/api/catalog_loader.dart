@@ -63,9 +63,11 @@ class CatalogLoader {
   final CatalogRepository _catalog;
   final RemoteAssetService? _remote;
 
-  /// True after a [hydrateIfNeeded] that loaded the bundled floor on a fresh
-  /// install without trying R2. The caller then runs [refreshFromRemote] in
-  /// the background, and refreshes whatever reads the catalog if it applies.
+  /// True after a [hydrateIfNeeded] that started with nothing loaded (a fresh
+  /// install, or a migration that forces a re-hydrate) and loaded the saved copy
+  /// or the bundled floor without trying R2. The caller then runs
+  /// [refreshFromRemote] in the background, and refreshes whatever reads the
+  /// catalog if it applies.
   bool get remoteRefreshDue => _remoteRefreshDue;
   bool _remoteRefreshDue = false;
 
@@ -206,6 +208,7 @@ class CatalogLoader {
     }
 
     await _applyCatalog(data);
+    _remoteRefreshDue = loaded == 0;
     return CatalogLoadResult.loaded;
   }
 
