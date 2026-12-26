@@ -236,6 +236,20 @@ class AlertFeedbackTest {
             second.getJSONObject("feedback").getString("attemptId"))
     }
 
+    @Test fun `a label waits with its attempt for the buzz of a silent alert`() {
+        attempt()
+        controller.observeBuzz(TOKEN, DiagnosticsReport.Buzz.PENDING)
+        post(single)
+        press()
+        SystemClock.sleep(10_000L)
+        assertTrue("due, but not without its attempt", reports().none { it.has("feedback") || it.getJSONArray("attempts").length() > 0 })
+        controller.observeBuzz(TOKEN, DiagnosticsReport.Buzz.NOT_BUZZED)
+        val report = reports().last()
+        val sent = report.getJSONArray("attempts").getJSONObject(0)
+        assertEquals("not_buzzed", sent.getString("buzz"))
+        assertEquals(sent.getString("attemptId"), report.getJSONObject("feedback").getString("attemptId"))
+    }
+
     // Gemini review: a label still in its Undo window lost its attempt to the report of a
     // label that came due first, then went up unlinked.
     @Test fun `a label in its Undo window keeps its attempt out of an earlier label's report`() {

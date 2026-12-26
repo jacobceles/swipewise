@@ -268,6 +268,7 @@ object VisitLock {
         val observation = fix.observation()
         val now = SystemClock.elapsedRealtimeNanos()
         val kind = departure(visit, observation, now) ?: return
+        ArrivalObserver.buzzWithdrawn(context, visit) // Reads the alert, so before it goes.
         write(context, visit.copy(departed = true, sightings = emptyList()))
         // Never coordinates: how it ended, when, and the fix's speed and accuracy.
         val afterS = if (visit.postedElapsedNanos > 0L) (now - visit.postedElapsedNanos) / 1_000_000_000L

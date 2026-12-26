@@ -13,9 +13,9 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
     File(context.noBackupFilesDir, "diagnostics-v1.db").absolutePath,
     null,
     // v1 (1.0.25–1.0.27), v2 (1.0.28), v3 (1.0.29–1.0.30), v4 (1.0.31–1.0.32), v5 (1.0.33), v6
-    // (1.0.34–1.0.43), v7 (1.0.44), v8 (1.0.45–1.0.46) and v9 (1.0.47–1.0.49) shipped;
-    // onUpgrade migrates them.
-    10,
+    // (1.0.34–1.0.43), v7 (1.0.44), v8 (1.0.45–1.0.46), v9 (1.0.47–1.0.49) and v10
+    // (1.0.50–1.0.56) shipped; onUpgrade migrates them.
+    11,
     { throw SQLiteException("Diagnostics database corrupt") },
 ) {
     internal val appContext = context.applicationContext
@@ -127,7 +127,7 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
                 dropped_events INTEGER NOT NULL DEFAULT 0, finished INTEGER NOT NULL DEFAULT 0,
                 boot INTEGER, deadline_elapsed INTEGER, posted_at INTEGER, departure TEXT, stay TEXT,
                 healed INTEGER, fence_key TEXT, unalerted_stay TEXT,
-                app_build INTEGER, policy_version INTEGER,
+                app_build INTEGER, policy_version INTEGER, buzz TEXT,
                 UNIQUE(token, generation)
             )""",
         )
@@ -168,6 +168,8 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
      * v9 → v10: adds attempts.app_build and policy_version, the version that recorded each
      * attempt. Existing rows don't say: they get the last build that recorded none (1.0.49),
      * so a report from build 64 or later is exact and an earlier one is "that build or older".
+     *
+     * v10 → v11: adds attempts.buzz (how a silent alert's buzz ended, DiagnosticsReport.Buzz).
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
@@ -232,6 +234,7 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
             db.execSQL("ALTER TABLE attempts ADD COLUMN policy_version INTEGER")
             db.execSQL("UPDATE attempts SET app_build=63, policy_version=13")
         }
+        if (oldVersion < 11) db.execSQL("ALTER TABLE attempts ADD COLUMN buzz TEXT")
     }
 
     companion object {

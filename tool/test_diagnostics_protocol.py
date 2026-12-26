@@ -369,6 +369,7 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         validate_body((PROTOCOL_V2 / "valid-health-check.json").read_bytes(), "reportRequest", SCHEMA_V2)
         validate_body((PROTOCOL_V2 / "valid-report-details.json").read_bytes(), "reportRequest", SCHEMA_V2)
         validate_body((PROTOCOL_V2 / "valid-report-policy4.json").read_bytes(), "reportRequest", SCHEMA_V2)
+        validate_body((PROTOCOL_V2 / "valid-report-policy16.json").read_bytes(), "reportRequest", SCHEMA_V2)
         for name in ("valid-report.json", "valid-feedback-only.json"):
             with self.subTest(name=name):
                 validate_body((PROTOCOL_V2 / name).read_bytes(), "reportRequest", SCHEMA_V2)
@@ -457,6 +458,7 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         for field in ("unalertedStayBucket", "healed"):  # arrival policy 12
             del mutant["attempt"]["properties"][field]
         del mutant["event"]["properties"]["visitBreak"]  # arrival policy 14
+        del mutant["attempt"]["properties"]["buzz"]  # arrival policy 16
         for bucket in ("m0_10", "m10_25"):
             mutant["event"]["properties"]["fixAccuracyBucket"]["enum"].remove(bucket)
         mutant["reportRequest"]["properties"]["schemaVersion"] = {"const": 1}
@@ -546,6 +548,19 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         value["content"]["attempts"][0]["events"][0]["fixAccuracyBucket"] = "over999"
         with self.assertRaises(ValueError):
             self.body(value)
+
+    def test_arrival_policy_16_buzz(self):
+        value = load("valid-report-policy16.json", PROTOCOL_V2)
+        attempt = value["content"]["attempts"][0]
+        for buzz in ("buzzed", "buzzed_late", "withdrawn", "not_buzzed", "pending"):
+            attempt["buzz"] = buzz
+            self.body(value)
+        for bad in ("lost", True, 25, None):
+            attempt["buzz"] = bad
+            with self.assertRaises(ValueError):
+                self.body(value)
+        del attempt["buzz"]  # Loud alerts and older builds.
+        self.body(value)
 
     def test_arrival_policy_14_visit_break(self):
         value = load("valid-report.json", PROTOCOL_V2)

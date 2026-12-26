@@ -708,6 +708,18 @@ internal class DiagnosticsController internal constructor(
     }
 
     /**
+     * The alert of attempt [token] was posted silently ([DiagnosticsReport.Buzz.PENDING]), or its
+     * buzz ended as [buzz]. Only the first ending counts, and only for an alert posted silently.
+     */
+    fun observeBuzz(token: Long, buzz: DiagnosticsReport.Buzz) {
+        enqueueObservation(DropKind.EVENT) { db, generation ->
+            val before = if (buzz == DiagnosticsReport.Buzz.PENDING) "buzz IS NULL" else "buzz='pending'"
+            db.execSQL("UPDATE attempts SET buzz=? WHERE token=? AND generation=? AND $before",
+                arrayOf<Any>(buzz.name.lowercase(java.util.Locale.ROOT), token, generation))
+        }
+    }
+
+    /**
      * A fresh, sharp fix sampled at [sampleWallMs] was reliably outside the store areas whose
      * hashed ids are [fenceKeys]: sets the stay of unalerted attempts started on them before it,
      * and forgets their keys. Only a bucket of the gap is kept.
@@ -829,7 +841,7 @@ internal class DiagnosticsController internal constructor(
         val labelled = AlertFeedback.labelledTokens(database.appContext)
         db.rawQuery(
             "SELECT id, captured_at, summary, outcome, notification, incomplete, dropped_events, posted_at, departure, token, stay, " +
-                "healed, fence_key, unalerted_stay, app_build, policy_version " +
+                "healed, fence_key, unalerted_stay, app_build, policy_version, buzz " +
                 "$SENDABLE_ATTEMPTS ORDER BY id LIMIT ${DiagnosticsReport.MAX_ATTEMPTS}",
             sendableArgs(auth.generation, now),
         ).use { c ->
@@ -846,6 +858,7 @@ internal class DiagnosticsController internal constructor(
                     (c.getString(8) ?: "none".takeIf { over })?.let { stored.put("departureBucket", it) }
                     (c.getString(10) ?: "none".takeIf { over })?.let { stored.put("stayBucket", it) }
                     (if (c.isNull(11)) false.takeIf { over } else c.getInt(11) != 0)?.let { stored.put("healed", it) }
+                    c.getString(16)?.let { stored.put("buzz", it) }
                 } else if (c.getString(4) != "submitted") {
                     // An unalerted attempt's stay: as seen, "none" once its window is over with its
                     // store area still watched, absent otherwise.
@@ -987,13 +1000,18 @@ internal class DiagnosticsController internal constructor(
         var committed = false
         // One feedback label per report, once its Undo window is over, linked to its attempt
         // when that attempt is still pending; otherwise it goes unlinked. freeze holds the
-        // attempts of the other labels for their own reports.
+        // attempts of the other labels for their own reports. A label waits with its attempt
+        // while that one still awaits its buzz.
         var label: Long? = null
         try {
             val auth = authorization(db)
             if (!state(db).effectiveCollection) return@synchronized null
             flushed = flushDrops(db, auth.generation)
-            val due = AlertFeedback.allDue(database.appContext, clock.elapsed(), clock.boot()).firstOrNull()
+            val due = AlertFeedback.allDue(database.appContext, clock.elapsed(), clock.boot()).firstOrNull {
+                db.rawQuery("SELECT 1 FROM attempts WHERE token=? AND generation=? AND $AWAITS_BUZZ",
+                    arrayOf(it.token.toString(), auth.generation.toString(), buzzWindowStart(clock.wall())))
+                    .use { c -> !c.moveToFirst() }
+            }
             val ref = due?.let {
                 db.rawQuery("SELECT id FROM attempts WHERE token=? AND generation=?",
                     arrayOf(it.token.toString(), auth.generation.toString())).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
@@ -1309,11 +1327,15 @@ internal class DiagnosticsController internal constructor(
         private const val ENVELOPE_BYTES = 2048
         private const val DISABLED = -1L
         // The attempts a freeze packages, and so the only ones counted as waiting.
-        // Unfinished attempts are sent once finished. Args from sendableArgs.
+        // Unfinished attempts are sent once finished, silent alerts once their buzz ended or
+        // can no longer come. Args from sendableArgs.
+        private const val AWAITS_BUZZ = "IFNULL(buzz='pending' AND posted_at>?,0)"
         private const val SENDABLE_ATTEMPTS =
-            "FROM attempts WHERE generation=? AND captured_at>=? AND captured_at<=? AND finished=1"
+            "FROM attempts WHERE generation=? AND captured_at>=? AND captured_at<=? AND finished=1 AND NOT $AWAITS_BUZZ"
         private fun sendableArgs(generation: Long, now: Long) =
-            arrayOf(generation.toString(), (now - RETENTION_MS).toString(), now.toString())
+            arrayOf(generation.toString(), (now - RETENTION_MS).toString(), now.toString(), buzzWindowStart(now))
+        /** An alert, and so its buzz, lives no longer than this. */
+        private fun buzzWindowStart(now: Long) = (now - NotificationHelper.ARRIVAL_TTL_MS).toString()
         private const val UNKNOWN = -2L
         // Shared by next() and canStartClaim; args from claimableArgs. One-shot reports
         // outlive a generation change (turning sharing on); automatic ones do not.

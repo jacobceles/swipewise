@@ -249,6 +249,55 @@ class DiagnosticsControllerTest {
         assertEquals(listOf("true", "false", "absent", "true", "false", "absent"), healed)
     }
 
+    // Policy 16: how the buzz of an alert posted silently ended.
+    private fun silentAlert(token: Long) {
+        controller.beginAttempt(token, start())
+        controller.observeBuzz(token, DiagnosticsReport.Buzz.PENDING)
+        controller.finishAttempt(token, DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.SUBMITTED)
+    }
+    private fun buzzes() = allReports().map { report ->
+        val attempts = report.getJSONArray("attempts")
+        (0 until attempts.length()).map { attempts.getJSONObject(it).optString("buzz", "absent") }
+    }
+
+    @Test fun `a buzz has one ending, and only an alert posted silently has any`() {
+        controller = DiagnosticsController(database, origin, writer) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        val endings = DiagnosticsReport.Buzz.entries - DiagnosticsReport.Buzz.PENDING
+        endings.forEachIndexed { i, first ->
+            silentAlert(i.toLong())
+            controller.observeBuzz(i.toLong(), first)
+            DiagnosticsReport.Buzz.entries.forEach { controller.observeBuzz(i.toLong(), it) }
+        }
+        controller.beginAttempt(90, start())
+        controller.finishAttempt(90, DiagnosticsReport.Outcome.VERIFIED, DiagnosticsReport.Notification.SUBMITTED)
+        endings.forEach { controller.observeBuzz(90, it) }
+        drain()
+        assertNotNull(freeze())
+        assertEquals(listOf(listOf("buzzed", "buzzed_late", "withdrawn", "not_buzzed", "absent")), buzzes())
+    }
+
+    @Test fun `a report waits for the buzz, up to the alert's lifetime`() {
+        val clock = FakeClaimClock()
+        controller = DiagnosticsController(database, origin, writer, clock) { header() }
+        configure(DiagnosticsController.DisclosureAction.CONTINUE_WITH)
+        silentAlert(1); silentAlert(2)
+        completeAttempt(3)
+        drain()
+        assertEquals("only what an upload sends", 1, controller.getState().pendingAttempts)
+        freeze()
+        clock.advance(60_000L)
+        controller.observeBuzz(1, DiagnosticsReport.Buzz.BUZZED)
+        drain()
+        freeze()
+        clock.advance(NotificationHelper.ARRIVAL_TTL_MS - 60_000L - 1L)
+        assertNull("the lost one still waits", freeze())
+        clock.advance(1L)
+        freeze()
+        assertEquals(listOf(listOf("absent"), listOf("buzzed"), listOf("pending")), buzzes())
+        assertEquals(0, count("attempts"))
+    }
+
     // Policy 12: how long the phone stayed in a store area that did not alert (a miss or a pass-by).
     @Test fun `an unalerted attempt's stay is the first reliable exit of its own store area`() {
         val clock = FakeClaimClock()

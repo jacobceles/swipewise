@@ -116,6 +116,9 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
 - **1.0.47 (arrival policy 12) changes nothing here.** Its two new report fields, whether an alert
   was withdrawn because the phone drove off and how long the phone stayed in a store area that did
   not alert, are coarse alert outcomes inside the same Diagnostics row; no answer changes.
+- **Arrival policy 16 (after 1.0.56) adds one report field**: how the delayed sound of an alert posted
+  silently ended, as one of five fixed words, never a time, a store or what the user did with the
+  alert. Same Diagnostics row, same purpose and same opt-out as the other alert outcomes.
 
 ### Security
 

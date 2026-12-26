@@ -295,6 +295,27 @@ class DiagnosticsReportTest {
             DiagnosticsReport.RegistrationHealth.fromStored(health.registrationHealth!!.json().toString()))
     }
 
+    @Test fun `every buzz ending serializes and reads back, an unknown one or an unposted alert's does not`() {
+        val fixture = fixture("valid-report-policy16.json").getJSONObject("content").getJSONArray("attempts").getJSONObject(0)
+        val id = fixture.getString("attemptId")
+        val attempt = DiagnosticsReport.attemptFromStored(fixture, id, 2400)
+        assertEquals(DiagnosticsReport.Buzz.BUZZED, attempt.buzz)
+        assertEquals(canonical(fixture), canonical(attempt.json()))
+        assertEquals(listOf("buzzed", "buzzed_late", "withdrawn", "not_buzzed", "pending"),
+            DiagnosticsReport.Buzz.entries.map { attempt.copy(buzz = it).json().getString("buzz") })
+        for (buzz in DiagnosticsReport.Buzz.entries + null) {
+            val one = attempt.copy(buzz = buzz)
+            assertEquals(one, DiagnosticsReport.attemptFromStored(one.json(), id, 2400))
+        }
+        assertFalse(attempt.copy(buzz = null).json().has("buzz"))
+        assertThrows(IllegalArgumentException::class.java) {
+            DiagnosticsReport.attemptFromStored(JSONObject(fixture.toString()).put("buzz", "lost"), id, 2400)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            attempt.copy(notification = DiagnosticsReport.Notification.NOT_ATTEMPTED, healed = null, stay = null, departure = null)
+        }
+    }
+
     @Test fun `arrival policy 4 buckets follow their boundaries`() {
         val minute = 60_000L
         assertEquals(listOf(DiagnosticsReport.ActivityAge.S0_60, DiagnosticsReport.ActivityAge.S0_60, DiagnosticsReport.ActivityAge.M1_5,

@@ -810,6 +810,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             done(context, attempt, meta, DwellOutcome.NOTIFICATIONS_OFF, fix, counted)
             return
         }
+        if (quiet) ArrivalObserver.buzz(context, attempt.token, DiagnosticsReport.Buzz.PENDING)
         if (previous != null && VisitLock.leftSpot(previous, observation)) cooldown.left(previous.merchantIds, now)
         VisitLock.write(context, VisitLock.anchored(observation, now, meta.geofenceId, meta.options,
             uncertain = meta.approximate, postedElapsedNanos = nowElapsedNanos, attemptToken = attempt.token)

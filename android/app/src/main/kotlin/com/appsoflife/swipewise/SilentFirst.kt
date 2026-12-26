@@ -18,6 +18,8 @@ internal object SilentFirst {
     const val BUZZ_DELAY_MS = 25_000L
     /// The look before the buzz wants to know about now: an older slow fix hides a car pulling away.
     private const val LOOK_MAX_AGE_NANOS = 3_000L * 1_000_000L
+    /// Reports only: an alarm this long after its time was late.
+    private const val LATE_NANOS = 10_000L * 1_000_000L
     const val ACTION = "com.appsoflife.swipewise.ALERT_BUZZ"
     const val EXTRA_TOKEN = "token"
     private const val REQ_BUZZ = 3003
@@ -46,9 +48,12 @@ internal object SilentFirst {
         val visit = owed(context, token)
         if (visit == null) {
             WalkinLog.w("buzz alarm: nothing owed")
+            ArrivalObserver.buzzUnwanted(context, token)
             pending?.finish()
             return
         }
+        val ending = if (SystemClock.elapsedRealtimeNanos() - visit.buzzDueNanos > LATE_NANOS)
+            DiagnosticsReport.Buzz.BUZZED_LATE else DiagnosticsReport.Buzz.BUZZED
         val epoch = GeofencePlugin.currentAccountEpoch(context)
         val floor = maxOf(visit.postedElapsedNanos, SystemClock.elapsedRealtimeNanos() - LOOK_MAX_AGE_NANOS)
         val cts = CancellationTokenSource()
@@ -67,7 +72,8 @@ internal object SilentFirst {
                 // At car speed, by this look or any fix since, but too rough to end the visit: still
                 // owed, for [backstop].
                 val driving = RecentMotionStore.latestCarSpeed(context) > floor
-                if (now != null && !driving) buzz(context, now)
+                if (now == null) ArrivalObserver.buzzUnwanted(context, token)
+                else if (!driving) buzz(context, now, ending)
             } finally {
                 cts.cancel()
                 pending?.finish()
@@ -77,10 +83,11 @@ internal object SilentFirst {
 
     /// A check still at the alert's stores after the alarm should have run: late or lost, buzz now.
     fun backstop(context: Context, token: Long) {
-        val visit = owed(context, token) ?: return
-        if (SystemClock.elapsedRealtimeNanos() < visit.buzzDueNanos) return
+        val due = VisitLock.read(context)?.buzzDueNanos ?: return
+        if (due == 0L || SystemClock.elapsedRealtimeNanos() < due) return
+        val visit = owed(context, token) ?: return ArrivalObserver.buzzUnwanted(context, token)
         WalkinLog.w("buzz: backstop")
-        buzz(context, visit)
+        buzz(context, visit, DiagnosticsReport.Buzz.BUZZED_LATE)
     }
 
     /// Whether alert [token] is still silent on purpose: an Undo must not bring it back louder.
@@ -88,13 +95,14 @@ internal object SilentFirst {
         VisitLock.read(context)?.let { it.attemptToken == token && it.buzzDueNanos > 0L } == true
 
     /// The visit whose alert [token] still waits for its buzz, on screen and not marked.
-    private fun owed(context: Context, token: Long): VisitLock.Visit? = VisitLock.read(context)?.takeIf {
+    internal fun owed(context: Context, token: Long): VisitLock.Visit? = VisitLock.read(context)?.takeIf {
         !it.departed && it.attemptToken == token && it.buzzDueNanos > 0L &&
             NotificationHelper.isShowing(context) && token !in AlertFeedback.labelledTokens(context)
     }
 
     /// The same alert again with its sound: same stores (less any muted since), time and lifetime.
-    private fun buzz(context: Context, visit: VisitLock.Visit) {
+    /// [ending]: what a report says when it posts.
+    private fun buzz(context: Context, visit: VisitLock.Visit, ending: DiagnosticsReport.Buzz) {
         val shown = visit.shown ?: return
         val sample = visit.shownSampleMillis ?: return
         val token = visit.attemptToken ?: return
@@ -105,6 +113,7 @@ internal object SilentFirst {
         VisitLock.write(context, visit.copy(shown = meta ?: shown, buzzDueNanos = 0L))
         val posted = meta != null && DwellCheckReceiver.notificationPoster.postDwell(context, meta, sample, token)
         WalkinLog.w("buzz: posted=$posted first_muted=${meta == null}")
+        ArrivalObserver.buzz(context, token, if (posted) ending else DiagnosticsReport.Buzz.NOT_BUZZED)
     }
 
     private fun pendingIntent(context: Context, token: Long): PendingIntent = PendingIntent.getBroadcast(context, REQ_BUZZ,
