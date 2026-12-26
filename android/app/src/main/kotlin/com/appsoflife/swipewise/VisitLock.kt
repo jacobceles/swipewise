@@ -62,6 +62,8 @@ object VisitLock {
     /// Owner, 2026-12-24: absorbs the burst while parking and walking in, lets coffee, then
     /// the supermarket 100 m on, alert twice.
     const val NEXT_STORE_WAIT_MS = 5L * 60L * 1000L
+    /// How long after its post a visible alert's list may still be corrected.
+    const val CORRECTION_MS = 5L * 60L * 1000L
     private const val MAX_SIGHTINGS = 3
     /// 1.5 takes Android's 68% accuracy radius to about 95%.
     private const val ACCURACY_MARGIN = 1.5
@@ -83,8 +85,9 @@ object VisitLock {
     data class Sighting(val storeIds: List<String>, val fix: FixObservation)
 
     /// The last alert's visit. The anchor ([lat], [lng], [accuracyM]) is where the phone was
-    /// measured, not a fence; its sample time [anchorNanos], [postedElapsedNanos] and the
-    /// [sightings] are only valid in the boot that wrote them (0 or empty otherwise).
+    /// measured, not a fence; its sample time [anchorNanos], [postedElapsedNanos], the
+    /// [sightings] and [shownSampleMillis] are only valid in the boot that wrote them (0, empty
+    /// or null otherwise).
     data class Visit(
         val lat: Double,
         val lng: Double,
@@ -103,6 +106,10 @@ object VisitLock {
         val sightings: List<Sighting> = emptyList(),
         /// The attempt whose alert this is (diagnostics: was it withdrawn).
         val attemptToken: Long? = null,
+        /// What the alert says now; [stores] stays what it first named. Null from 1.0.56 or older.
+        val shown: MerchantMeta? = null,
+        /// The sample its lifetime and displayed time count from ([anchorNanos] moves on).
+        val shownSampleMillis: Long? = null,
     ) {
         val merchantIds: List<String> get() = stores.map { it.id }
     }
@@ -206,6 +213,19 @@ object VisitLock {
         )
     }
 
+    /// What a visible alert should list after a verified check at its stores named [check], or null
+    /// to leave it. The [original] first store first: the check's list. Another first: it leads and
+    /// the rest follow, since indoor drift, however often, must not delete the right one. A store the
+    /// alert never named blocks it, and a usual store first ([usualFirst]) is never moved.
+    /// [showable]: known and not muted.
+    internal fun corrected(original: List<String>, shown: List<String>, check: List<String>, showable: Set<String>,
+        usualFirst: Boolean): List<String>? {
+        if (original.size < 2 || check.any { it !in original || it !in showable }) return null
+        if (usualFirst && (check.first() != shown.first() || check.size >= shown.size)) return null
+        val list = if (check.first() == original.first()) check else check + original.filter { it !in check && it in showable }
+        return list.takeIf { it != shown }
+    }
+
     /// An alert posted: a new visit anchored where [fix] measured the phone.
     fun anchored(fix: FixObservation, nowMillis: Long, fenceId: String, options: List<MerchantOption>, uncertain: Boolean,
         postedElapsedNanos: Long = 0L, attemptToken: Long? = null): Visit = Visit(
@@ -274,7 +294,7 @@ object VisitLock {
             if (o.getLong("epoch") != epoch) return null
             val visit = fromJson(o)
             if (sameBoot(o.getInt("boot"))) visit
-            else visit.copy(anchorNanos = 0L, postedElapsedNanos = 0L, sightings = emptyList())
+            else visit.copy(anchorNanos = 0L, postedElapsedNanos = 0L, sightings = emptyList(), shownSampleMillis = null)
         } catch (_: Exception) { null }
     }
 
@@ -300,6 +320,8 @@ object VisitLock {
             JSONObject().put("stores", JSONArray(it.storeIds)).put("fix", it.fix.json())
         }))
         v.attemptToken?.let { put("attemptToken", it) }
+        v.shown?.let { put("shown", AlertFeedback.metaJson(it)) }
+        v.shownSampleMillis?.let { put("shownSample", it) }
     }
 
     private fun <T> JSONArray.map(read: (Int) -> T) = (0 until length()).map(read)
@@ -318,6 +340,8 @@ object VisitLock {
             observationFromJson(s.getJSONObject("fix"))?.let { Sighting(ids.map(ids::getString), it) }
         },
         if (o.has("attemptToken")) o.getLong("attemptToken") else null,
+        if (o.has("shown")) AlertFeedback.metaFrom(o.getString("shown")) else null,
+        if (o.has("shownSample")) o.getLong("shownSample") else null,
     )
 
     /// A visit saved by 1.0.53 or older, so an update mid-visit doesn't alert again: its anchor

@@ -27,6 +27,9 @@ interface NotificationPoster {
     /** A dwell attempt's alert, which may offer feedback on that attempt. */
     fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long, attemptToken: Long): Boolean =
         postDwell(context, meta, sampleElapsedMillis)
+
+    /** Corrects the alert still showing, silently and in place; false when it is gone. */
+    fun updateDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long, attemptToken: Long): Boolean = false
 }
 
 object DefaultNotificationPoster : NotificationPoster {
@@ -35,6 +38,10 @@ object DefaultNotificationPoster : NotificationPoster {
 
     override fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long, attemptToken: Long): Boolean =
         NotificationHelper(context).postDwell(meta, sampleElapsedMillis, attemptToken)
+
+    override fun updateDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long, attemptToken: Long): Boolean =
+        NotificationHelper.isShowing(context) &&
+            NotificationHelper(context).postDwell(meta, sampleElapsedMillis, attemptToken, silent = true)
 }
 
 /// The checks one alarm runs together (2026-12-23: seven due at once ran one after another,
@@ -777,7 +784,9 @@ class DwellCheckReceiver : BroadcastReceiver() {
             }
             is VisitDecision.Held -> {
                 WalkinLog.w("visit ${attempt.geofenceId}: held ${decision.rule}")
-                decision.update?.let { VisitLock.write(context, it) }
+                // Same visit with nothing to confirm: a verified fix at the alert's own stores.
+                val atStores = decision.rule == HoldRule.SAME_VISIT && !decision.confirmNextDoor
+                decision.update?.let { VisitLock.write(context, if (atStores) correctAlert(context, it, meta, now) else it) }
                 DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
                 val sampleNanos = observation.elapsedRealtimeNanos
                 if (decision.confirmNextDoor) batch?.lookAgain(sampleNanos, secondLook(context, meta, sampleNanos))
@@ -801,7 +810,8 @@ class DwellCheckReceiver : BroadcastReceiver() {
         }
         if (previous != null && VisitLock.leftSpot(previous, observation)) cooldown.left(previous.merchantIds, now)
         VisitLock.write(context, VisitLock.anchored(observation, now, meta.geofenceId, meta.options,
-            uncertain = meta.approximate, postedElapsedNanos = nowElapsedNanos, attemptToken = attempt.token))
+            uncertain = meta.approximate, postedElapsedNanos = nowElapsedNanos, attemptToken = attempt.token)
+            .copy(shown = meta, shownSampleMillis = verifiedAt))
         val alerted = counted.copy(visitBreak = decision.ended)
         recordAlert(context, attempt, meta, observation, alerted)
         cooldown.markNotified(primary, now)
@@ -810,6 +820,31 @@ class DwellCheckReceiver : BroadcastReceiver() {
             attempt.geofenceId, attempt.token,
             outcome = if (meta.approximate) DwellOutcome.POSTED_APPROXIMATE else DwellOutcome.POSTED))
         done(context, attempt, meta, if (meta.approximate) DwellOutcome.POSTED_APPROXIMATE else DwellOutcome.POSTED, fix, alerted)
+    }
+
+    /**
+     * A list posted while parking is often better by the next check: updates the visible alert
+     * without a sound ([VisitLock.corrected] is the rule). Still the same alert: its stores, post
+     * time, lifetime and feedback stay. Returns the visit to keep.
+     */
+    private fun correctAlert(context: Context, visit: VisitLock.Visit, found: MerchantMeta, now: Long): VisitLock.Visit {
+        val shown = visit.shown ?: return visit
+        val sample = visit.shownSampleMillis ?: return visit
+        val token = visit.attemptToken ?: return visit
+        if (now - visit.postedAtMillis !in 0 until VisitLock.CORRECTION_MS ||
+            token in AlertFeedback.labelledTokens(context)) return visit
+        // Today's cards and mutes; a store no longer registered keeps what the alert said.
+        val options = (shown.options + GeofenceMetadataStore(context).readAll().flatMap { it.options })
+            .associateBy { it.merchantId }.filterValues { !it.muted }
+        val ids = VisitLock.corrected(visit.merchantIds, shown.options.map { it.merchantId },
+            found.options.map { it.merchantId }, options.keys, shown.usualFirst) ?: return visit
+        // A list shrunk to the usual store alone still has it first.
+        val meta = found.copy(options = ids.map(options::getValue), usualFirst = found.usualFirst || shown.usualFirst)
+        if (!notificationPoster.updateDwell(context, meta, sample, token)) return visit
+        val firstChanged = meta.primary.merchantId != shown.primary.merchantId
+        if (firstChanged) CooldownStore(context).markNotified(meta.primary, visit.postedAtMillis)
+        WalkinLog.w("alert corrected stores=${shown.options.size}->${meta.options.size} first_changed=$firstChanged")
+        return visit.copy(shown = meta)
     }
 
     private fun done(

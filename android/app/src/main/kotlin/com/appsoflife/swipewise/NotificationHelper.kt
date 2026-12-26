@@ -42,7 +42,7 @@ class NotificationHelper(private val context: Context) {
         meta: MerchantMeta,
         sampleElapsedMillis: Long = SystemClock.elapsedRealtime(),
         attemptToken: Long? = null,
-        // Undo: update the Marked notice in place without sound or vibration.
+        // Undo or a corrected list: update what is showing in place without sound or vibration.
         silent: Boolean = false,
     ): Boolean {
         val age = SystemClock.elapsedRealtime() - sampleElapsedMillis
@@ -203,6 +203,11 @@ class NotificationHelper(private val context: Context) {
         private const val PASSING_REQUEST_CODE = 3
         /** Wall clock for the displayed time only; tests step it. */
         internal var wallClock: () -> Long = System::currentTimeMillis
+
+        /** The alert (or its Marked notice) is still in the shade: not opened, dismissed or expired. */
+        fun isShowing(context: Context): Boolean =
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .activeNotifications.any { it.tag == ARRIVAL_TAG }
 
         fun cancelDwell(context: Context) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

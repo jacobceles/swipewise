@@ -474,6 +474,13 @@ an uncertain alert after its post), ends the visit and withdraws its alert when 
 When it was sampled decides what it shows, not when Android delivered it: on 2026-12-23 sharp
 car-speed fixes came 18–51 s late. A raw fence EXIT is not a departure; it is often drift.
 
+**Correcting the visible alert.** For 5 min after an alert that named several stores, a later verified
+check that is still *at* them and names no other store updates the visible notification in place,
+silently. Stores are only dropped while the one the alert named first still leads; when another
+comes first, the rest stay listed behind it. A usual store in front is never moved. It stays the same
+alert (stores, lifetime, displayed time, feedback, counts), and an opened, dismissed or marked one is
+left alone.
+
 Sample times and readings are dropped after a reboot, and the visit itself at an account change.
 A visit saved by 1.0.53 or older reads back with its stores, their positions from the live fences
 and its fix when it had one, so an update in the middle of a stay does not alert twice. Migration

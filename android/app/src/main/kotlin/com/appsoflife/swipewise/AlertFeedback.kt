@@ -51,7 +51,7 @@ object AlertFeedback {
         .put("usual_first", meta.usualFirst)
         .toString()
 
-    private fun metaFrom(raw: String): MerchantMeta {
+    internal fun metaFrom(raw: String): MerchantMeta {
         val o = JSONObject(raw)
         val options = o.getJSONArray("options")
         return MerchantMeta(

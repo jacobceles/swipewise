@@ -91,6 +91,44 @@ class VisitStateMachineTest {
         assertFalse(d.confirmNextDoor)
     }
 
+    // --- correcting the visible alert ---
+
+    private fun corrected(original: String, shown: String, check: String, hidden: String = "", usualFirst: Boolean = false): String? {
+        fun ids(s: String) = s.map { it.toString() }
+        return VisitLock.corrected(ids(original), ids(shown), ids(check), (ids("KMTW") - ids(hidden).toSet()).toSet(), usualFirst)
+            ?.joinToString("")
+    }
+
+    @Test fun `the alert's first store takes the check's list, another first never removes a store`() {
+        assertEquals("K", corrected("KM", "KM", "K"))
+        assertEquals("KTM", corrected("KMT", "KMT", "KTM"))
+        assertEquals("MK", corrected("KM", "KM", "M"))
+        assertNull("drifting twice still keeps K", corrected("KM", "MK", "M"))
+        assertEquals("K", corrected("KM", "MK", "K"))
+        assertEquals("TMK", corrected("KMT", "KMT", "TM"))
+        assertEquals("a store dropped earlier comes back", "MKT", corrected("KMT", "K", "M"))
+    }
+
+    @Test fun `an unknown store, a single-store alert or the same list changes nothing`() {
+        assertNull(corrected("KM", "KM", "MW"))
+        assertNull(corrected("KM", "KM", "KW"))
+        assertNull(corrected("K", "K", "K"))
+        assertNull(corrected("K", "K", "M"))
+        assertNull(corrected("KM", "KM", "KM"))
+    }
+
+    @Test fun `a muted store is never added back or named`() {
+        assertEquals("MK", corrected("KMT", "KMT", "M", hidden = "T"))
+        assertNull(corrected("KMT", "KMT", "MT", hidden = "T"))
+    }
+
+    @Test fun `a usual store first is never moved, only listed with fewer others`() {
+        assertNull(corrected("KMT", "KMT", "MK", usualFirst = true))
+        assertNull(corrected("KMT", "KMT", "KTM", usualFirst = true))
+        assertEquals("KT", corrected("KMT", "KMT", "KT", usualFirst = true))
+        assertNull(corrected("KMT", "K", "M", usualFirst = true))
+    }
+
     // --- seen again at the store ---
 
     @Test fun `seen again at the store clears sightings and moves the anchor only to a sharper fix`() {
