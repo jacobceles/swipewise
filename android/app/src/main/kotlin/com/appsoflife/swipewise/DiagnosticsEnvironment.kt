@@ -48,8 +48,11 @@ internal object DiagnosticsEnvironment {
      * pair of samples 25 s apart, or STILL with a fix 25 s after ENTER; a look that timed out may
      * complete the pair with a fix up to 120 s old. A mall's pin no longer makes a cluster a big
      * store. No new fields.
+     * 16: a verified alert at an ordinary store within 120 s of a car-speed fix is posted silently
+     * and buzzes 25 s later unless the phone drove off; a later check corrects the visible list.
+     * No new fields.
      */
-    private const val ARRIVAL_POLICY_VERSION = 15
+    private const val ARRIVAL_POLICY_VERSION = 16
 
     private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
         if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED

@@ -58,29 +58,42 @@ internal object ArrivalEvidence {
     }
 }
 
-/** One reported-speed boundary, not a route or an activity/car classifier. Main-looper callers only. */
+/**
+ * One reported-speed boundary, not a route or an activity/car classifier, and the time of the
+ * newest fix at car speed ([SilentFirst]). Main-looper callers only.
+ */
 internal object RecentMotionStore {
     private const val PREFS = "swipewise_recent_motion"
+    private const val CAR = "car_"
     private const val LOOKBACK_NANOS = 60_000_000_000L
 
     fun observe(context: Context, fix: FixObservation?, now: Long = SystemClock.elapsedRealtimeNanos()) {
-        if (fix == null || !ArrivalPolicy.isFresh(fix, now) ||
-            fix.speedMps == null || fix.speedMps <= ArrivalPolicy.MOVING_SPEED_MPS) return
-        val boot = BootIdentity.getBootCount(context)
-        if (boot == BootIdentity.UNKNOWN_BOOT_COUNT) return
-        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (latest(context) >= fix.elapsedRealtimeNanos) return
-        p.edit().putInt("boot", boot).putLong("epoch", GeofencePlugin.currentAccountEpoch(context))
-            .putLong("sample", fix.elapsedRealtimeNanos)
-            .putFloat("speed", fix.speedMps).putFloat("accuracy", fix.accuracyM).apply()
+        if (fix == null || ArrivalPolicy.isInvalidFix(fix) || fix.speedMps == null) return
+        // By its own time, however late it came: that is when the phone was in a car.
+        if (fix.speedMps >= ArrivalPolicy.CAR_SPEED_MPS && fix.accuracyM <= ArrivalPolicy.MAX_ACCURACY_M &&
+            fix.elapsedRealtimeNanos <= now) record(context, CAR, fix)
+        if (ArrivalPolicy.isFresh(fix, now) && fix.speedMps > ArrivalPolicy.MOVING_SPEED_MPS) record(context, "", fix)
     }
 
-    fun latest(context: Context): Long {
+    private fun record(context: Context, prefix: String, fix: FixObservation) {
+        val boot = BootIdentity.getBootCount(context)
+        if (boot == BootIdentity.UNKNOWN_BOOT_COUNT || sample(context, prefix) >= fix.elapsedRealtimeNanos) return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("${prefix}boot", boot)
+            .putLong("${prefix}epoch", GeofencePlugin.currentAccountEpoch(context))
+            .putLong("${prefix}sample", fix.elapsedRealtimeNanos).commit()
+    }
+
+    fun latest(context: Context): Long = sample(context, "")
+
+    /** When the phone was last measured at car speed (elapsed nanos); 0 when never in this boot and account. */
+    fun latestCarSpeed(context: Context): Long = sample(context, CAR)
+
+    private fun sample(context: Context, prefix: String): Long {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val boot = BootIdentity.getBootCount(context)
-        if (boot == BootIdentity.UNKNOWN_BOOT_COUNT || p.getInt("boot", -1) != boot ||
-            p.getLong("epoch", -1) != GeofencePlugin.currentAccountEpoch(context)) return 0L
-        return p.getLong("sample", 0L).takeIf { it in 1..SystemClock.elapsedRealtimeNanos() } ?: 0L
+        if (boot == BootIdentity.UNKNOWN_BOOT_COUNT || p.getInt("${prefix}boot", -1) != boot ||
+            p.getLong("${prefix}epoch", -1) != GeofencePlugin.currentAccountEpoch(context)) return 0L
+        return p.getLong("${prefix}sample", 0L).takeIf { it in 1..SystemClock.elapsedRealtimeNanos() } ?: 0L
     }
 
     fun boundary(context: Context, attempt: DwellAttempt): Long {

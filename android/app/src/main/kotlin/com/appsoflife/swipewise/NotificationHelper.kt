@@ -44,6 +44,8 @@ class NotificationHelper(private val context: Context) {
         attemptToken: Long? = null,
         // Undo or a corrected list: update what is showing in place without sound or vibration.
         silent: Boolean = false,
+        // No sound, pop-up or watch until SilentFirst posts it again.
+        quiet: Boolean = false,
     ): Boolean {
         val age = SystemClock.elapsedRealtime() - sampleElapsedMillis
         if (age !in 0 until ARRIVAL_TTL_MS) return false
@@ -98,6 +100,8 @@ class NotificationHelper(private val context: Context) {
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
             .setOnlyAlertOnce(silent)
+            .setSilent(quiet)
+            .setLocalOnly(quiet)
         // Feedback is diagnostics: only for a dwell attempt, and only while collection is on.
         if (attemptToken != null && AlertFeedback.collecting(context)) {
             fun mark(label: AlertFeedback.Label, title: String, requestCode: Int) {

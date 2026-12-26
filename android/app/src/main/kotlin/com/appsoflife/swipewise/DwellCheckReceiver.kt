@@ -24,24 +24,24 @@ private sealed class FallbackRefusal {
 interface NotificationPoster {
     fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long): Boolean
 
-    /** A dwell attempt's alert, which may offer feedback on that attempt. */
-    fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long, attemptToken: Long): Boolean =
+    /** A dwell attempt's alert, which may offer feedback on that attempt; [quiet]: see [SilentFirst]. */
+    fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long, attemptToken: Long, quiet: Boolean = false): Boolean =
         postDwell(context, meta, sampleElapsedMillis)
 
     /** Corrects the alert still showing, silently and in place; false when it is gone. */
-    fun updateDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long, attemptToken: Long): Boolean = false
+    fun updateDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long, attemptToken: Long, quiet: Boolean): Boolean = false
 }
 
 object DefaultNotificationPoster : NotificationPoster {
     override fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long): Boolean =
         NotificationHelper(context).postDwell(meta, sampleElapsedMillis)
 
-    override fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long, attemptToken: Long): Boolean =
-        NotificationHelper(context).postDwell(meta, sampleElapsedMillis, attemptToken)
+    override fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long, attemptToken: Long, quiet: Boolean): Boolean =
+        NotificationHelper(context).postDwell(meta, sampleElapsedMillis, attemptToken, quiet = quiet)
 
-    override fun updateDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long, attemptToken: Long): Boolean =
+    override fun updateDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long, attemptToken: Long, quiet: Boolean): Boolean =
         NotificationHelper.isShowing(context) &&
-            NotificationHelper(context).postDwell(meta, sampleElapsedMillis, attemptToken, silent = true)
+            NotificationHelper(context).postDwell(meta, sampleElapsedMillis, attemptToken, silent = true, quiet = quiet)
 }
 
 /// The checks one alarm runs together (2026-12-23: seven due at once ran one after another,
@@ -787,6 +787,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 // Same visit with nothing to confirm: a verified fix at the alert's own stores.
                 val atStores = decision.rule == HoldRule.SAME_VISIT && !decision.confirmNextDoor
                 decision.update?.let { VisitLock.write(context, if (atStores) correctAlert(context, it, meta, now) else it) }
+                if (atStores) decision.update?.attemptToken?.let { SilentFirst.backstop(context, it) }
                 DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
                 val sampleNanos = observation.elapsedRealtimeNanos
                 if (decision.confirmNextDoor) batch?.lookAgain(sampleNanos, secondLook(context, meta, sampleNanos))
@@ -801,7 +802,8 @@ class DwellCheckReceiver : BroadcastReceiver() {
         }
         val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
         val verifiedAt = (if (meta.approximate) nowElapsedNanos else minOf(observation.elapsedRealtimeNanos, nowElapsedNanos)) / 1_000_000L
-        val posted = notificationPoster.postDwell(context, meta, verifiedAt, attempt.token)
+        val quiet = SilentFirst.arm(context, meta, attempt.token, nowElapsedNanos)
+        val posted = notificationPoster.postDwell(context, meta, verifiedAt, attempt.token, quiet)
         ArrivalObserver.submitted(context, attempt, posted)
         if (!posted) {
             DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
@@ -811,7 +813,8 @@ class DwellCheckReceiver : BroadcastReceiver() {
         if (previous != null && VisitLock.leftSpot(previous, observation)) cooldown.left(previous.merchantIds, now)
         VisitLock.write(context, VisitLock.anchored(observation, now, meta.geofenceId, meta.options,
             uncertain = meta.approximate, postedElapsedNanos = nowElapsedNanos, attemptToken = attempt.token)
-            .copy(shown = meta, shownSampleMillis = verifiedAt))
+            .copy(shown = meta, shownSampleMillis = verifiedAt,
+                buzzDueNanos = if (quiet) nowElapsedNanos + SilentFirst.BUZZ_DELAY_MS * 1_000_000L else 0L))
         val alerted = counted.copy(visitBreak = decision.ended)
         recordAlert(context, attempt, meta, observation, alerted)
         cooldown.markNotified(primary, now)
@@ -840,7 +843,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             found.options.map { it.merchantId }, options.keys, shown.usualFirst) ?: return visit
         // A list shrunk to the usual store alone still has it first.
         val meta = found.copy(options = ids.map(options::getValue), usualFirst = found.usualFirst || shown.usualFirst)
-        if (!notificationPoster.updateDwell(context, meta, sample, token)) return visit
+        if (!notificationPoster.updateDwell(context, meta, sample, token, quiet = visit.buzzDueNanos > 0L)) return visit
         val firstChanged = meta.primary.merchantId != shown.primary.merchantId
         if (firstChanged) CooldownStore(context).markNotified(meta.primary, visit.postedAtMillis)
         WalkinLog.w("alert corrected stores=${shown.options.size}->${meta.options.size} first_changed=$firstChanged")

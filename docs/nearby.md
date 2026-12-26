@@ -178,7 +178,7 @@ Denied/blocked grants lead to explicit UI/Settings paths. Empty wallets neither 
 location nor register recommendation fences. Background paths never show permission dialogs.
 
 Exact-alarm permission controls scheduling precision, not correctness. Inexact alarms and
-WorkManager can run late. Battery exemption does not prove timely location or AR delivery.
+WorkManager can run late, so without it no alert is posted silently first (see **Silent first**). Battery exemption does not prove timely location or AR delivery.
 Activity subscriptions are reasserted on permission enablement and every successful
 registration, and on boot, app resume and worker startup while alerts are on (a registered
 boundary); they are removed on sign-out and when alerts are turned
@@ -479,7 +479,26 @@ check that is still *at* them and names no other store updates the visible notif
 silently. Stores are only dropped while the one the alert named first still leads; when another
 comes first, the rest stay listed behind it. A usual store in front is never moved. It stays the same
 alert (stores, lifetime, displayed time, feedback, counts), and an opened, dismissed or marked one is
-left alone.
+left alone. One still waiting for its buzz stays silent and off the watch.
+
+**Silent first** (policy 16, [`SilentFirst.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/SilentFirst.kt)).
+Many wrong alerts were cars at a red light, so soon after driving the sound waits while the alert does
+not. A verified alert at an ordinary (not dense) store area is posted silently, without a pop-up and
+not on a watch, when a fix of at least 8 m/s and at most 50 m accuracy was sampled in the 120 s before
+it. `RecentMotionStore` keeps that time from the fixes the arrival code receives, however late they
+came, with diagnostics on or off, for this boot and account. Every other alert buzzes at once, and so
+does this one when Android refuses the exact alarm.
+
+An exact alarm 25 s later takes one fresh look (8 s, a fix at most 3 s old and newer than the alert).
+A fix that ends the visit (see **Departure**) withdraws the alert unheard. One at car speed but too
+rough for that leaves it silent, for the next check at the stores to buzz. Anything else, including no
+fix, posts the same alert again with its sound: same stores, displayed time, lifetime, cooldown and
+feedback, and one alert in the counts. It does not buzz when the alert was opened, dismissed, marked,
+replaced or expired, or its first store was muted; other muted stores are left out. If the alarm is
+late or lost, the next check that finds the phone still at the alert's stores buzzes instead. The
+visit records the owed buzz and clears it before posting, so it buzzes at most once; a reboot, signing
+out or turning alerts off drops it. Accepted costs: someone who parks hears the alert 25-33 s after it
+appears, and a longer red light still buzzes.
 
 Sample times and readings are dropped after a reboot, and the visit itself at an account change.
 A visit saved by 1.0.53 or older reads back with its stores, their positions from the live fences

@@ -86,8 +86,8 @@ object VisitLock {
 
     /// The last alert's visit. The anchor ([lat], [lng], [accuracyM]) is where the phone was
     /// measured, not a fence; its sample time [anchorNanos], [postedElapsedNanos], the
-    /// [sightings] and [shownSampleMillis] are only valid in the boot that wrote them (0, empty
-    /// or null otherwise).
+    /// [sightings], [shownSampleMillis] and [buzzDueNanos] are only valid in the boot that wrote
+    /// them (0, empty or null otherwise).
     data class Visit(
         val lat: Double,
         val lng: Double,
@@ -110,6 +110,8 @@ object VisitLock {
         val shown: MerchantMeta? = null,
         /// The sample its lifetime and displayed time count from ([anchorNanos] moves on).
         val shownSampleMillis: Long? = null,
+        /// The alert was posted silently and still owes its buzz, due then ([SilentFirst]); 0: none.
+        val buzzDueNanos: Long = 0L,
     ) {
         val merchantIds: List<String> get() = stores.map { it.id }
     }
@@ -294,7 +296,8 @@ object VisitLock {
             if (o.getLong("epoch") != epoch) return null
             val visit = fromJson(o)
             if (sameBoot(o.getInt("boot"))) visit
-            else visit.copy(anchorNanos = 0L, postedElapsedNanos = 0L, sightings = emptyList(), shownSampleMillis = null)
+            else visit.copy(anchorNanos = 0L, postedElapsedNanos = 0L, sightings = emptyList(), shownSampleMillis = null,
+                buzzDueNanos = 0L)
         } catch (_: Exception) { null }
     }
 
@@ -322,6 +325,7 @@ object VisitLock {
         v.attemptToken?.let { put("attemptToken", it) }
         v.shown?.let { put("shown", AlertFeedback.metaJson(it)) }
         v.shownSampleMillis?.let { put("shownSample", it) }
+        put("buzzDue", v.buzzDueNanos)
     }
 
     private fun <T> JSONArray.map(read: (Int) -> T) = (0 until length()).map(read)
@@ -342,6 +346,7 @@ object VisitLock {
         if (o.has("attemptToken")) o.getLong("attemptToken") else null,
         if (o.has("shown")) AlertFeedback.metaFrom(o.getString("shown")) else null,
         if (o.has("shownSample")) o.getLong("shownSample") else null,
+        o.optLong("buzzDue", 0L),
     )
 
     /// A visit saved by 1.0.53 or older, so an update mid-visit doesn't alert again: its anchor
