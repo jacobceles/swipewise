@@ -9,7 +9,7 @@ class _TabLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     return Tab(
-      // Shrinks when large text leaves a third of the sheet too narrow.
+      // Only for what the tab bar leaves too narrow, like a three-digit count.
       child: FittedBox(
         fit: BoxFit.scaleDown,
         child: Row(

@@ -243,6 +243,89 @@ void main() {
       }
     });
   }
+
+  for (final (width, scale) in [
+    (360.0, 1.0),
+    (360.0, 1.3),
+    (320.0, 2.0),
+    (412.0, 2.0),
+  ]) {
+    testWidgets('tabs show full size at $width px and ${scale}x text', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            cardsProvider.overrideWith(
+              (ref) async => [
+                CardSummary(
+                  cardId: 'a',
+                  source: 'manual',
+                  provider: 'Amex',
+                  name: 'Gold',
+                  institutionId: 'manual:amex',
+                  accountType: 'CREDIT_CARD',
+                  txCount: 0,
+                  balance: 0,
+                ),
+              ],
+            ),
+            bankConnectionsByInstitutionIdProvider.overrideWith(
+              (ref) async => const {},
+            ),
+            cardLinksProvider.overrideWith((ref) async => const []),
+            cardPerksProvider.overrideWith((ref, _) async => const []),
+            cardProductProvider.overrideWith((ref, _) async => null),
+            cardRotatingScheduleProvider.overrideWith((ref, _) async => null),
+            cardRewardsByCardProvider.overrideWith(
+              (ref, _) async => [
+                for (var i = 0; i < 12; i++)
+                  WalletRewardRow(
+                    ruleId: 'r$i',
+                    label: 'Dining',
+                    categoryName: 'dining',
+                    brandId: null,
+                    isBaseline: false,
+                    amount: 4,
+                    currency: 'USD',
+                    iconId: null,
+                  ),
+              ],
+            ),
+            proEntitlementProvider.overrideWith(FreeUser.new),
+          ],
+          child: MaterialApp(
+            theme: darkTheme(),
+            home: const Scaffold(body: CardsScreen()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Gold').first);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.text('Rewards')).left, lessThan(60));
+      for (final label in ['Rewards', 'Credits', 'Benefits']) {
+        final tab = find.descendant(
+          of: find.byType(TabBar),
+          matching: find.text(label),
+        );
+        // getRect sees the FittedBox's shrinking, getSize doesn't.
+        expect(
+          tester.getRect(tab).height,
+          moreOrLessEquals(tester.getSize(tab).height, epsilon: 0.1),
+          reason: label,
+        );
+        await tester.ensureVisible(tab);
+        await tester.tap(tab);
+        await tester.pumpAndSettle();
+      }
+    });
+  }
 }
 
 class _Wallet extends Notifier<List<CardSummary>> {

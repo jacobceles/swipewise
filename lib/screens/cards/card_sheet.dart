@@ -80,6 +80,8 @@ class _CardDetailsSheet extends ConsumerWidget {
         card.creditAvailable ??
         (card.creditLimit != null ? card.creditLimit! - card.balance : null);
 
+    final largeText = MediaQuery.textScalerOf(context).scale(10) > 11;
+
     return DefaultTabController(
       length: 3,
       child: Padding(
@@ -144,6 +146,10 @@ class _CardDetailsSheet extends ConsumerWidget {
                 _LimitRow(card: card),
               const SizedBox(height: 12),
               TabBar(
+                // Large text needs more than a third of the sheet per tab.
+                isScrollable: largeText,
+                tabAlignment: largeText ? TabAlignment.start : null,
+                labelPadding: const EdgeInsets.symmetric(horizontal: 4),
                 labelColor: AppColors.foreground,
                 unselectedLabelColor: palette.muted,
                 indicatorColor: AppColors.primary,
