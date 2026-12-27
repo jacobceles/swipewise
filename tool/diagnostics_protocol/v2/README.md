@@ -460,6 +460,9 @@ evidence of arrival: steps, walking or having left the vehicle, or having stayed
 - `buzzed_late` is a buzz that came more than 10 s after staying alone was
   enough, whoever posted it.
 - `withdrawn` also covers slow traffic leaving the store area.
+- `not_buzzed` also covers a phone that kept driving, or stood outside the store
+  area, until the alert expired. `pending` is left for a lost alarm or an alert
+  that a new one replaced.
 - `motionRejectReason` `ar_driving` now means that evidence of driving, from
   speed or activity, was the newest.
 

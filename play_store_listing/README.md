@@ -220,9 +220,11 @@ when the user opens it and pulls to refresh.
 
 **How location is handled:**
 
-> Detection runs on the device. SwipeWise registers native Android geofences for nearby stores
-> and the operating system performs the dwell detection; the app is woken only when an arrival
-> fires. To find which stores are nearby, a latitude/longitude rounded to four decimal places
+> Detection runs on the device. SwipeWise registers native Android geofences for nearby stores.
+> Android wakes the app when the phone enters or leaves one. The app itself then decides on the
+> device, from a few short location readings, whether the user has stopped at the store. After the
+> phone has driven out of the area whose stores are registered, the app also takes a location
+> reading about once a minute until it slows down, to register the stores around it. To find which stores are nearby, a latitude/longitude rounded to four decimal places
 > (~11 m) is sent to a stateless SwipeWise lookup service, which forwards it to the Google
 > Places API and returns the results; that service exists so the Google API key is held on a
 > server rather than inside the app, and it stores and logs nothing it receives. No location

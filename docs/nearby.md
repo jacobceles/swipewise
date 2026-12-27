@@ -278,8 +278,9 @@ success; it does not depend on an AR transition or a look. WorkManager `KEEP` co
 and only one engine runs at a time; a worker never asks WorkManager to retry: a failed or stopped
 run stays owed to the fallback alarm. Late execution remains an OS limitation.
 
-A partial or failed search, and a failed worker, retry after 5, then 15, then 60 minutes, and
-nothing runs sooner. A healthy registration, a boundary EXIT or leaving a vehicle resets that
+A partial or failed search, and a failed worker, retry after 5, then 15, then 60 minutes, and no
+search runs sooner. Looks still register from the saved list meanwhile, which is free; settling on
+foot waits, since the failed run tried this place's saved stores too. A healthy registration, a boundary EXIT or leaving a vehicle resets that
 backoff, and an earlier deadline from a newer request is kept.
 
 **Two kinds of run.** A run that may search costs money, so receivers ask for one at most every
@@ -290,7 +291,7 @@ Where the saved stores don't cover the place it changes nothing: old fences, dea
 | State ([`Arrival`](#has-the-phone-arrived)) when a boundary is left or the fallback alarm fires | Registers |
 |---|---|
 | On wheels | nothing yet: a **look** every 60 s |
-| Paused | from the saved list, around the slow fix |
+| Paused | from the saved list, around the slow fix; a look decides about a search |
 | Arrived | with a search; from the saved list within 5 min of the last one |
 
 **Looks** ([`Looks.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/Looks.kt)) run
@@ -305,7 +306,12 @@ one delivered late, of a car that has parked since, is looked at soon.
   slow, was proven on foot, or has no fix any more (went indoors), and then around the slow fix.
 - A look at car speed forgets the slow fix, so a red light that turned green buys nothing.
 - They end when the stores are registered, after ten looks in a row without a car speed, or after
-  two hours; the fallback alarm still owes the stores and starts them again while on wheels.
+  two hours; the fallback alarm still owes the stores and starts them again until the phone has
+  arrived. It never searches without that proof: it may fire at a red light.
+- Under Battery Saver they are 2 min apart, unless battery use is unrestricted. Android then allows
+  72 alarms an hour and holds each further one back until an hour after the 72nd last, so on a long
+  drive about a minute each. A look a minute uses 60; the arrival at the end needs up to 9 (three
+  checks, six ticks). Every 2 min uses 30.
 - Activity recognition runs the same step earlier. It never stops the looks.
 
 A boundary EXIT on foot whose own fix is over 100 m can't show the phone left. It asks for a
@@ -550,8 +556,10 @@ A proof is any one of these; none is required:
 Everything counts by its own event time, however late it came. A sensor that is dead, missing or
 not allowed adds nothing: silence is never read as "still", "not driving" or "no steps". Where steps
 can't be read, wheels expire after 2 min and every stay is 40 s, because the early proof can't come.
-Steps are counted from the last wheels when no step was taken since, otherwise from the first
-reading after them; a count from before the drive never proves walking. The evidence belongs to one
+Steps are counted from the last wheels when no step was taken since, otherwise from the reading of
+the look that saw them (at most 10 s before its fix) or the first reading after them; an older count
+never proves walking. Fence ENTER, EXIT and boundary events read the steps as well, last, so the walk
+in counts from there; when such a reading fails, that says nothing about whether steps can be read. The evidence belongs to one
 boot and account, is on the phone only and holds times, never a place.
 
 **The quiet alert.** A verified alert at an ordinary (not dense) store area that finds the phone on
@@ -563,9 +571,9 @@ drive-throughs look the same for the first 40–60 s, so it waits instead of gue
 `Looks` then ticks every 10 s. Each tick reads the steps; every second one, and always the deciding
 one, takes a fresh fix (at most 3 s old; no fix is no reason to stay quiet). On a proof the same alert
 is posted again with its sound: same stores, displayed time, lifetime, cooldown and feedback, and one
-alert in the counts. A stay outside the store's area is no proof. The limits are elapsed time, so late
+alert in the counts. A stay outside the store's area is no proof while the last look says so. The limits are elapsed time, so late
 alarms do not add up, and every ENTER, check and activity event also buzzes an overdue one. Ticks end
-after 5 min. It does not buzz when the alert was opened, dismissed, marked, replaced or expired, or
+after 5 min, but for one when the alert expires that settles its report. It does not buzz when the alert was opened, dismissed, marked, replaced or expired, or
 its first store was muted; other muted stores are left out. The visit records that a buzz is owed and
 clears it before posting, so it buzzes at most once; a reboot, signing out or turning alerts off
 drops it.
@@ -645,7 +653,7 @@ Release builds write no text log files. Debug builds also append the `SW.walkin`
 `no_backup/walkin-debug.log` (512 KiB, one rotated copy, no coordinates, deleted on sign-out)
 so a field miss can be explained later; logcat alone keeps about a minute. Every arrival decision logs
 its state, proof and the age of its evidence (`arrival at=…`). For now debug builds also log each step
-reading: whether the counter answered, how fast, and the steps since the last wheels. For
+reading (`steps at=check`, `buzz`, `probe`, `enter`, `exit`, `boundary`): whether the counter answered, how fast, and the steps since the last wheels. For
 development, `adb shell dumpsys activity com.appsoflife.swipewise/.MainActivity
 --arrival-diagnostics` prints a sanitized view of the on-device diagnostic store, which is
 empty while diagnostics are off. `OUTCOME_POSTED*` means submitted to Android, not proof

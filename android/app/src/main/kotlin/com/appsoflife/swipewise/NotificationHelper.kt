@@ -35,7 +35,7 @@ class NotificationHelper(private val context: Context) {
         }
         if (nm.getNotificationChannel(QUIET_CHANNEL_ID) == null) {
             // No sound, pop-up or status bar icon: the alert only sits in the shade.
-            nm.createNotificationChannel(NotificationChannel(QUIET_CHANNEL_ID, "Checking if you've arrived",
+            nm.createNotificationChannel(NotificationChannel(QUIET_CHANNEL_ID, "Quiet store alerts",
                 NotificationManager.IMPORTANCE_MIN).apply {
                 description = "A card recommendation waits here quietly until it's clear you've stopped at the store."
                 setShowBadge(false)
