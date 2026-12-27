@@ -9,25 +9,29 @@ class _TabLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     return Tab(
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(label),
-          const SizedBox(width: 6),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-            decoration: BoxDecoration(
-              color: palette.secondary,
-              borderRadius: BorderRadius.circular(kRadiusPill),
+      // Shrinks when large text leaves a third of the sheet too narrow.
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label),
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: palette.secondary,
+                borderRadius: BorderRadius.circular(kRadiusPill),
+              ),
+              child: Text(
+                '$count',
+                style: AppText.monoXs(
+                  color: palette.muted,
+                ).copyWith(fontSize: 11, fontWeight: FontWeight.w600),
+              ),
             ),
-            child: Text(
-              '$count',
-              style: AppText.monoXs(
-                color: palette.muted,
-              ).copyWith(fontSize: 11, fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

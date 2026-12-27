@@ -15,9 +15,11 @@ import '../real_font.dart';
 import '../support/entitlement_fakes.dart';
 
 void main() {
-  setUpAll(() {
+  setUpAll(() async {
     GoogleFonts.config.allowRuntimeFetching = false;
     sqfliteFfiInit();
+    // Not inside a test: a font that loads there leaves a frame pending.
+    await loadRealFont();
   });
 
   setUp(() {
@@ -167,7 +169,6 @@ void main() {
       tester,
     ) async {
       // Narrow phone, large text.
-      await loadRealFont();
       tester.view.physicalSize = const Size(320, 900);
       tester.view.devicePixelRatio = 1;
       tester.platformDispatcher.textScaleFactorTestValue = 2;
@@ -232,8 +233,6 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Gold').first);
       await tester.pumpAndSettle();
-      // The tab labels above overflow at this text size; not checked here.
-      tester.takeException();
       await tester.ensureVisible(find.text(value));
       await tester.pumpAndSettle();
       final sheet = tester.getRect(find.byType(TabBarView));
