@@ -1,5 +1,6 @@
 package com.appsoflife.swipewise
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.os.SystemClock
 import com.google.android.gms.location.ActivityTransition
@@ -39,6 +40,8 @@ internal object Arrival {
     /// Rolled in: speeds of a parking lot, not of braking for a light, for this long.
     private const val ROLL_NANOS = 15 * SECOND
     private const val ROLL_LOOKBACK_NANOS = 120 * SECOND
+    /// A look or check reads the steps and then looks for its fix: this far apart they are one look.
+    private const val ONE_LOOK_NANOS = (Steps.LIMIT_MS + ArrivalPolicy.FIX_BUDGET_MS) * 1_000_000L
 
     enum class State { ON_WHEELS, PAUSED, ARRIVED }
 
@@ -64,8 +67,8 @@ internal object Arrival {
         val rolling: List<Long> = emptyList(),
         /// The newest "walking" or "left the vehicle".
         val onFoot: Long = 0L,
-        /// The count to measure walking from: at the last wheels, or the first reading after them.
-        /// Never one from before: steps in between may be from before the drive.
+        /// The count to measure walking from: at the last wheels, of the look that saw them, or the
+        /// first reading after them. Never an older one: steps in between may be from before the drive.
         val base: Counted? = null,
         val last: Counted? = null,
         /// Whether the last try to read steps got an answer.
@@ -80,7 +83,7 @@ internal object Arrival {
             if (ArrivalPolicy.isInvalidFix(fix) || at > nowNanos || fix.accuracyM > ArrivalPolicy.MAX_ACCURACY_M) return this
             val slower = if (speed < ArrivalPolicy.CAR_SPEED_MPS) copy(slowed = maxOf(slowed, at)) else this
             if (fix.accuracyM > SHARP_M) return slower
-            val moved = if (speed >= WHEELS_MPS) slower.onWheels(at) else slower
+            val moved = if (speed >= WHEELS_MPS) slower.onWheels(at, at - ONE_LOOK_NANOS) else slower
             return when {
                 speed >= ArrivalPolicy.CAR_SPEED_MPS -> moved.copy(car = maxOf(car, at))
                 speed >= ROLLING_MPS -> (rolling + at).distinct().sorted().let { all ->
@@ -101,8 +104,9 @@ internal object Arrival {
             }
         }
 
-        private fun onWheels(at: Long): Evidence =
-            if (at <= wheels) this else copy(wheels = at, base = last?.takeIf { it.atNanos >= at && noStepSince(it, at) })
+        /// [baseFrom]: the last reading is the baseline when it is no older.
+        private fun onWheels(at: Long, baseFrom: Long = at): Evidence =
+            if (at <= wheels) this else copy(wheels = at, base = last?.takeIf { it.atNanos >= baseFrom })
 
         fun read(reading: Steps.Reading): Evidence {
             if (reading !is Steps.Reading.Count) return copy(readable = false)
@@ -171,19 +175,28 @@ internal object Arrival {
         update(context) { it.copy(wheels = maxOf(it.wheels, atNanos), car = maxOf(it.car, atNanos)) }
 
     /// Reads the step counter into the evidence, then [done], at most [Steps.LIMIT_MS] later.
-    /// Receivers call it first: Android lets a background app read sensors only for a few seconds.
-    fun readSteps(context: Context, receiver: String, done: () -> Unit) {
+    /// Alarm receivers call it first: Android lets a background app read sensors only for a few
+    /// seconds. [alarm]: whether it is one. Android promises that to alarms only, so another
+    /// event's failed reading says nothing about whether this phone can read steps.
+    fun readSteps(context: Context, receiver: String, alarm: Boolean = true, done: () -> Unit) {
         val epoch = GeofencePlugin.currentAccountEpoch(context)
         val processMs = StepLog.processAgeMs()
         Steps.read(context) { reading ->
             // Signed out meanwhile: the count is the old account's.
             if (GeofencePlugin.currentAccountEpoch(context) == epoch) {
                 val before = evidence(context)
-                update(context) { it.read(reading) }
+                if (alarm || reading is Steps.Reading.Count) update(context) { it.read(reading) }
                 StepLog.write(context, receiver, reading, before, evidence(context), processMs)
             }
             done()
         }
+    }
+
+    /// The last thing a fence event does: the walk in from the car counts from here, not from the
+    /// check or look 10 to 60 s later.
+    fun readStepsLast(context: Context, event: String, receiver: BroadcastReceiver) {
+        val pending: BroadcastReceiver.PendingResult? = receiver.goAsync()
+        readSteps(context, event, alarm = false) { pending?.finish() }
     }
 
     fun onWheels(context: Context): Boolean =

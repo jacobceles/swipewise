@@ -16,7 +16,8 @@ internal object StepLog {
 
     /// [before], [after]: the evidence around [reading]; [processMs]: how old the process was when
     /// it started. `wheels_steps` counts from `wheels_gap_s` before the last wheels: 0 is the wheels
-    /// themselves, below 0 a reading after them, so steps in between are missing from it.
+    /// themselves, up to 10 the reading of the look that saw them, below 0 a reading after them, so
+    /// steps in between are missing from it.
     fun write(context: Context, receiver: String, reading: Steps.Reading, before: Arrival.Evidence, after: Arrival.Evidence,
         processMs: Long) {
         if (!WalkinLog.isActive) return

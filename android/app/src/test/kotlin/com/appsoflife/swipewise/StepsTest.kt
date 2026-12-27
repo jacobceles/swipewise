@@ -9,6 +9,7 @@ import android.hardware.SensorManager
 import android.location.Location
 import android.os.Process
 import android.os.SystemClock
+import com.google.android.gms.location.Geofence
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -204,11 +205,11 @@ class StepsTest {
     @Test fun `counting starts at the first reading after the wheels, never at one from before`() {
         measure(100)
         SystemClock.sleep(20_000)
-        RecentMotionStore.observe(context, fix(speed = 4f, accuracy = 25f, ageS = 10).observation())
+        RecentMotionStore.observe(context, fix(speed = 4f, accuracy = 25f, ageS = 9).observation())
         measure(112, lastStepS = 1)
-        assertEquals("10", field("wheels_age_s"))
+        assertEquals("9", field("wheels_age_s"))
         assertEquals("the 12 may be from before the drive", "0", field("wheels_steps"))
-        assertEquals("10 s of steps after the wheels are missing", "-10", field("wheels_gap_s"))
+        assertEquals("9 s of steps after the wheels are missing", "-9", field("wheels_gap_s"))
         assertEquals("12", field("prev_steps"))
         assertEquals("20", field("prev_age_s"))
         SystemClock.sleep(10_000)
@@ -326,6 +327,50 @@ class StepsTest {
             putExtra("token", attempt.token)
             putExtra("recheck_index", 0)
         })
+    }
+
+    private fun fence(transition: Int, at: Location) = Intent()
+        .putExtra("com.google.android.location.intent.extra.transition", transition)
+        .putExtra("com.google.android.location.intent.extra.geofence_list", ArrayList<ByteArray>())
+        .putExtra("com.google.android.location.intent.extra.triggering_location", at)
+
+    /** Each delivers a fence event, and the name its reading is logged under. */
+    private val fences = listOf<Triple<String, () -> BroadcastReceiver, Int>>(
+        Triple("enter", ::MerchantGeofenceReceiver, Geofence.GEOFENCE_TRANSITION_ENTER),
+        Triple("exit", ::MerchantGeofenceReceiver, Geofence.GEOFENCE_TRANSITION_EXIT),
+        Triple("boundary", ::BoundaryGeofenceReceiver, Geofence.GEOFENCE_TRANSITION_EXIT))
+
+    @Test fun `every fence event reads the steps after its own work, so the walk in counts from there`() {
+        for ((name, receiver, transition) in fences) {
+            resetArrivalPersistence(context)
+            sensor.delayMs = 700
+            sensor.count = 100
+            sensor.stepNanos = ago(1)
+            val ended = receiver().deliver(fence(transition, fix(speed = 5f, ageS = 3)))
+            assertTrue("$name: its fix is seen first", Arrival.evidence(context).wheels > 0L)
+            assertFalse(name, ended())
+            idle(700)
+            assertTrue(name, ended())
+            assertEquals(name, field("at"))
+            SystemClock.sleep(10_000)
+            sensor.delayMs = 0
+            measure(110, lastStepS = 1)
+            assertEquals(name, 10L, walked())
+        }
+    }
+
+    @Test fun `a fence event that gets no reading says nothing about the phone, and ends in 2 s`() {
+        for ((name, receiver, transition) in fences) {
+            resetArrivalPersistence(context)
+            sensor.delayMs = 0
+            measure()
+            sensor.delayMs = null
+            val ended = receiver().deliver(fence(transition, fix(speed = 12f)))
+            idle(Steps.LIMIT_MS)
+            assertTrue(name, ended())
+            assertEquals("timeout", field("read"))
+            assertTrue("$name: only alarms are sure to be allowed", Arrival.evidence(context).readable)
+        }
     }
 
     @Test fun `a check looks for its fix once the steps are read, 2 s later at most`() {

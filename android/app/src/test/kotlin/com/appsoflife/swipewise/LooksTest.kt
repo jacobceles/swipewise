@@ -229,6 +229,19 @@ class LooksTest {
         assertNull("the run finds the place itself", Looks.place(context))
     }
 
+    /** The look that still sees the car roll in, then the walk to the door. */
+    @Test fun `steps count from the reading of the look that last saw wheels`() {
+        steps.walked = 40 // before the drive
+        boundaryExit(fix(speed = 18f))
+        steps.walked += 3
+        val release = lookHeld()
+        SystemClock.sleep(4_000) // its fix comes after its reading
+        release(fix(speed = 9f))
+        steps.walked += 10
+        look(at = null)
+        assertEquals(listOf("search"), runs)
+    }
+
     @Test fun `without steps the wheels expire after 2 min, with them after 15`() {
         steps.readable = false
         boundaryExit(fix(speed = 18f))

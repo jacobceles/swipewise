@@ -47,6 +47,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
             triggeredGeofenceIds = event.triggeringGeofences?.map { it.requestId } ?: emptyList(),
             triggeringLocation = event.triggeringLocation,
         )
+        if (stage != null) Arrival.readStepsLast(context, stage.name.lowercase(java.util.Locale.ROOT), this)
     }
 
     fun handleTransition(

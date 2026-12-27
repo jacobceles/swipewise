@@ -94,7 +94,20 @@ class ArrivalTest {
         assertNull("nothing read since", before.fix(900, 12f).walked)
         val late = Evidence().steps(905, 500, 300).fix(900, 12f)
         assertEquals("a wheels fix that came after a reading without steps since it", 500L, late.base!!.count)
-        assertNull("with a step in between", Evidence().steps(905, 500, 903).fix(900, 12f).base)
+        assertEquals("with a step in between it is the first reading after them", 500L,
+            Evidence().steps(905, 500, 903).fix(900, 12f).base!!.count)
+    }
+
+    /** A look reads the steps, then takes up to 8 s for its fix: that reading is the wheels' own. */
+    @Test fun `the reading just before a wheels fix is its baseline, so the walk in counts from the first step`() {
+        val look = Evidence().fix(700, 12f).steps(890, 500, 885).fix(900, 5f)
+        assertEquals("nothing walked yet", 0L, look.walked)
+        val walkedIn = look.fix(960, 0f).steps(960, 510, 960)
+        assertEquals(arrived(Proof.STEPS), walkedIn.at(960))
+        assertEquals("no step since the wheels makes it exact", 0L, look.steps(910, 503, 899).walked)
+        assertNull("longer before it may be before the drive", Evidence().steps(889, 500, 885).fix(900, 5f).base)
+        assertNull("Android dates \"in vehicle\" itself, maybe while walking to the car",
+            Evidence().steps(890, 500, 885).enter(DetectedActivity.IN_VEHICLE, 900).base)
     }
 
     @Test fun `a restarted counter drops what was counted before`() {
