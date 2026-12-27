@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -238,7 +240,7 @@ class _TopBar extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text('Card Advisor', style: AppText.titleLg()),
+          Flexible(child: Text('Card Advisor', style: AppText.titleLg())),
           Row(
             children: [
               if (showTune)
@@ -275,53 +277,99 @@ class _ViewToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    // Large text needs more than a third of the screen per view.
+    final largeText = scaler.scale(10) > 11;
+    Widget segment(AdvisorView v) => _ToggleSeg(
+      label: advisorViewLabel(v),
+      selected: selected == v,
+      padding: largeText ? 12 : 0,
+      onTap: () => onChanged(v),
+    );
     return Container(
-      height: 40,
+      height: math.max(40, scaler.scale(20) + 14),
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: palette.secondary,
         borderRadius: BorderRadius.circular(kRadiusPill),
       ),
-      child: Row(
-        children: [
-          for (final v in AdvisorView.values)
-            Expanded(
-              child: _ToggleSeg(
-                label: advisorViewLabel(v),
-                selected: selected == v,
-                onTap: () => onChanged(v),
+      child: largeText
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(kRadiusPill),
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        for (final v in AdvisorView.values) segment(v),
+                      ],
+                    ),
+                  ),
+                ),
               ),
+            )
+          : Row(
+              children: [
+                for (final v in AdvisorView.values) Expanded(child: segment(v)),
+              ],
             ),
-        ],
-      ),
     );
   }
 }
 
-class _ToggleSeg extends StatelessWidget {
+class _ToggleSeg extends StatefulWidget {
   const _ToggleSeg({
     required this.label,
     required this.selected,
+    required this.padding,
     required this.onTap,
   });
 
   final String label;
   final bool selected;
+  final double padding;
   final VoidCallback onTap;
+
+  @override
+  State<_ToggleSeg> createState() => _ToggleSegState();
+}
+
+class _ToggleSegState extends State<_ToggleSeg> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.selected) _scrollIntoSight();
+  }
+
+  @override
+  void didUpdateWidget(_ToggleSeg old) {
+    super.didUpdateWidget(old);
+    if (widget.selected && !old.selected) _scrollIntoSight();
+  }
+
+  /// Only with large text does the switch scroll.
+  void _scrollIntoSight() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) Scrollable.ensureVisible(context, alignment: 0.5);
+  });
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final selected = widget.selected;
     return GestureDetector(
-      onTap: onTap,
+      onTap: widget.onTap,
       child: Container(
         alignment: Alignment.center,
+        padding: EdgeInsets.symmetric(horizontal: widget.padding),
         decoration: BoxDecoration(
           color: selected ? AppColors.foreground : Colors.transparent,
           borderRadius: BorderRadius.circular(kRadiusPill),
         ),
         child: Text(
-          label,
+          widget.label,
           style:
               AppText.bodyMd(
                 color: selected ? AppColors.background : palette.muted,
@@ -509,18 +557,24 @@ class _CategoryTile extends StatelessWidget {
                       color: AppColors.foreground,
                     ),
                   ),
-                  Text(
-                    unrated
-                        ? ''
-                        : cost != null
-                        ? '-${_rateText(cost, 'USD')}'
-                        : _rateText(tile.bestRate, tile.currency),
-                    style: AppText.titleLg(
-                      // Only a real bonus gets the accent colour. A
-                      // baseline fallback in primary would read as "5% at
-                      // grocery" when it is just the everyday rate.
-                      color: tile.wins ? AppColors.primary : palette.muted,
-                    ).copyWith(fontWeight: FontWeight.w800, fontSize: 22),
+                  // Only a long rate in large text shrinks: it can't wrap.
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        unrated
+                            ? ''
+                            : cost != null
+                            ? '-${_rateText(cost, 'USD')}'
+                            : _rateText(tile.bestRate, tile.currency),
+                        style: AppText.titleLg(
+                          // Only a real bonus gets the accent colour. A
+                          // baseline fallback in primary would read as "5% at
+                          // grocery" when it is just the everyday rate.
+                          color: tile.wins ? AppColors.primary : palette.muted,
+                        ).copyWith(fontWeight: FontWeight.w800, fontSize: 22),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -554,11 +608,14 @@ class _CategoryTile extends StatelessWidget {
               const SizedBox(height: 10),
               Row(
                 children: [
-                  Text(
-                    'Compare cards',
-                    style: AppText.bodySm(
-                      color: unpriced ? palette.muted : null,
-                    ).copyWith(fontSize: 11),
+                  // Large text wraps.
+                  Flexible(
+                    child: Text(
+                      'Compare cards',
+                      style: AppText.bodySm(
+                        color: unpriced ? palette.muted : null,
+                      ).copyWith(fontSize: 11),
+                    ),
                   ),
                   Icon(LucideIcons.arrowRight, size: 12, color: palette.muted),
                 ],
@@ -653,11 +710,13 @@ class _BrandBonusPill extends StatelessWidget {
         children: [
           const Icon(LucideIcons.sparkles, size: 10, color: AppColors.primary),
           const SizedBox(width: 4),
-          Text(
-            '$count Brand ${count == 1 ? 'Bonus' : 'Bonuses'}',
-            style: AppText.labelSm(
-              color: AppColors.primary,
-            ).copyWith(fontSize: 10),
+          Flexible(
+            child: Text(
+              '$count Brand ${count == 1 ? 'Bonus' : 'Bonuses'}',
+              style: AppText.labelSm(
+                color: AppColors.primary,
+              ).copyWith(fontSize: 10),
+            ),
           ),
         ],
       ),
