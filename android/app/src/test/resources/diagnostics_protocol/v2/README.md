@@ -449,6 +449,23 @@ after its alert, the alert's lifetime, and its feedback label waits with it. So
 only, never a time, a delay, a store or a coordinate. So `disclosureVersion`
 stays 2.
 
+## Arrival policy 17 details and privacy
+
+Reports with `arrivalPolicyVersion` 17 (after 1.0.59) come from a build that posts
+a verified alert at an ordinary store quietly whenever the phone's newest
+evidence is of driving, not only in the 120 s after car speed, and buzzes it on
+evidence of arrival: steps, walking or having left the vehicle, or having stayed
+40 to 60 s. `buzz` keeps its meaning, with these causes:
+
+- `buzzed_late` is a buzz that came more than 10 s after staying alone was
+  enough, whoever posted it.
+- `withdrawn` also covers slow traffic leaving the store area.
+- `motionRejectReason` `ar_driving` now means that evidence of driving, from
+  speed or activity, was the newest.
+
+No field is added, and step counts are never reported. The same privacy holds.
+So `disclosureVersion` stays 2.
+
 ## Daily health check and privacy
 
 Once a day, on a fixed schedule, the app sends a health check: whether the

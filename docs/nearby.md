@@ -102,7 +102,7 @@ collected under the old version is discarded.
 - **Collected:** alert timing, coarse location-quality buckets, motion-derived outcomes
   (including, as rough time ranges, how long before a check the phone last moved at vehicle
   speed and how soon after an alert it did, how long after an alert it stayed, whether an alert
-  was withdrawn because the phone drove off, how the delayed sound of an alert posted silently
+  was withdrawn because the phone drove off, how the delayed sound of an alert posted quietly
   ended, how long it stayed in a store area that did not alert, and whether it moved toward a
   store between two checks; never a raw speed or distance),
   Android capability states (notifications, permissions, battery/background restrictions),
@@ -201,7 +201,7 @@ Denied/blocked grants lead to explicit UI/Settings paths. Empty wallets neither 
 location nor register recommendation fences. Background paths never show permission dialogs.
 
 Exact-alarm permission controls scheduling precision, not correctness. Inexact alarms and
-WorkManager can run late, so without it no alert is posted silently first (see **Silent first**). Battery exemption does not prove timely location or AR delivery.
+WorkManager can run late, so without it no alert waits quietly (see **Has the phone arrived?**). Battery exemption does not prove timely location or AR delivery.
 Activity subscriptions are reasserted on permission enablement and every successful
 registration, and on boot, app resume and worker startup while alerts are on (a registered
 boundary); they are removed on sign-out and when alerts are turned
@@ -264,44 +264,51 @@ searches if needed, ranks merchants and calls native `registerSet`.
 
 ### Recovery deadlines
 
-Pending recovery has a persisted generation, boot identity, reason and monotonic deadline.
-Boundary deferral schedules the **remaining** five-minute foot cooldown; repeated requests
-preserve the earliest deadline. An older registration can satisfy only its own generation.
-The fallback leaves work owed while an engine runs and re-arms until success; it does not
-depend on an AR transition. WorkManager `KEEP` coalesces workers instead of accumulating or
-interrupting Flutter engines; a worker never asks WorkManager to retry: a failed or stopped
+Pending recovery has a persisted generation, boot identity and monotonic deadline.
+Repeated requests preserve the earliest deadline. An older registration can satisfy only its
+own generation. The fallback alarm leaves work owed while an engine runs and re-arms until
+success; it does not depend on an AR transition or a look. WorkManager `KEEP` coalesces workers
+and only one engine runs at a time; a worker never asks WorkManager to retry: a failed or stopped
 run stays owed to the fallback alarm. Late execution remains an OS limitation.
 
-A partial or failed search, and a failed worker, retry after 5, then 15, then 60 minutes. A
-healthy registration, a boundary EXIT or leaving a vehicle resets that backoff, and an
-earlier deadline from a newer request is kept. Leaving a vehicle (an `IN_VEHICLE` EXIT on its
-own counts) re-registers without the foot cooldown, but at most once a minute. A first failed
-driving, post-drive or OS-recovery run keeps that reason, so the next settle retries it
-without the foot cooldown; a later failure waits for the backoff.
+A partial or failed search, and a failed worker, retry after 5, then 15, then 60 minutes, and
+nothing runs sooner. A healthy registration, a boundary EXIT or leaving a vehicle resets that
+backoff, and an earlier deadline from a newer request is kept.
+
+**Two kinds of run.** A run that may search costs money, so receivers ask for one at most every
+5 min (`SearchLimit`; Dart reports whether it really searched, and gives the wait back when not).
+A run on the **saved list** never searches, needs no network and is free; runs are only 60 s apart.
+Where the saved stores don't cover the place it changes nothing: old fences, deadline and backoff stay.
+
+| State ([`Arrival`](#has-the-phone-arrived)) when a boundary is left or the fallback alarm fires | Registers |
+|---|---|
+| On wheels | nothing yet: a **look** every 60 s |
+| Paused | from the saved list, around the slow fix |
+| Arrived | with a search; from the saved list within 5 min of the last one |
+
+**Looks** ([`Looks.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/Looks.kt)) run
+whenever a boundary is left on wheels, whatever was searched before and whether or not activity
+recognition works. Each is an exact alarm that reads the step counter and takes one fresh fix
+(≤ 15 s, ≤ 50 m, newer than the last). The first look counts 60 s from when the EXIT fix was taken, so
+one delivered late, of a car that has parked since, is looked at soon.
+
+- The first look below 8 m/s registers the saved stores around it: a store is fenced while the car
+  turns in (on 2026-12-26 a stop at a saved store had none, because the search waited for a stop).
+- If they don't cover the place, the next look comes after 20 s and may search: the phone is still
+  slow, was proven on foot, or has no fix any more (went indoors), and then around the slow fix.
+- A look at car speed forgets the slow fix, so a red light that turned green buys nothing.
+- They end when the stores are registered, after ten looks in a row without a car speed, or after
+  two hours; the fallback alarm still owes the stores and starts them again while on wheels.
+- Activity recognition runs the same step earlier. It never stops the looks.
 
 A boundary EXIT on foot whose own fix is over 100 m can't show the phone left. It asks for a
-search in 60 s through the fallback alarm, without starting the foot cooldown or resetting the
-backoff; a search already owed keeps its deadline.
+search in 60 s through the fallback alarm, without resetting the backoff; one already owed keeps
+its deadline.
 
-A boundary EXIT is a drive when activity recognition says so, or (from 1.0.48) when its fix
-is fresh (≤ 15 s), sharp (≤ 25 m) and at car speed (≥ 8 m/s): on 2026-12-21 AR had been
-silent for days, an 18 m/s EXIT counted as on foot, and the search waited out the foot
-deferral. Without AR, [`SettleProbe`](../android/app/src/main/kotlin/com/appsoflife/swipewise/SettleProbe.kt)
-stands in for its settle: an exact alarm every 60 s, each taking one fresh fix
-(≤ 15 s, ≤ 50 m, newer than the last; a fix the acquisition did not accept says nothing).
-Stopped is at most 2 m/s, or no speed and within 50 m of the last fix. A probe whose chain
-changed while it waited for its fix does nothing; one without location permission ends it. The first stop runs the owed search like AR's
-settle (no foot cooldown). The chain ends when a search completes or ran since it started,
-AR reports driving (also checked after each fix), after ten probes in a row that did not
-measure the car moving, or two hours after it started; the fallback alarm still owes the search
-then. A moving probe starts the count of ten again, so a long drive keeps its probes (on
-2026-12-24 ten in all ended mid-drive and the next search came 7 min late). No chain starts
-within 5 min of a probe's own search (city stop-and-go would re-centre a 150 m boundary at
-every red light), and the fallback alarm waits while a probe saw the drive in the last
-2 min, as it does for AR's IN_VEHICLE; it is scoped to the boot and account and cleared on
-sign-out. Each probe's fix also feeds departure, motion and diagnostics like any other. The
-cost: one fix a minute while measurably driving without AR, and a probe at a long red light runs
-the search there, at most once per 5 min.
+Each look's fix also feeds departure, motion and diagnostics like any other. The state belongs to
+one boot and account and is cleared on sign-out. The cost: one fix a minute while driving away from
+the registered area.
+
 Partial empty results retain old fences and schedule recovery; complete empty results can
 register an empty merchant set **with a current boundary**, avoiding a stranded tripwire.
 
@@ -352,7 +359,7 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    drive-through queue) anywhere in reach. A big store (a footprint; a mall's own pin counts only
    when no store shares its area) may recheck once more, 15 s after that; nothing rechecks a third time. So a park-and-walk alert lands about 20 s
    after ENTER, a big store's by 35 s. The accepted cost: stopped 10 s within reach of a store
-   (a red light, creeping traffic) alerts; driving off withdraws it (see **Visit identity**).
+   (a red light, creeping traffic) alerts, quietly after a drive; driving off withdraws it (see **Has the phone arrived?**).
    Next door (from 1.0.48) the same, except the fix must be at most 15 s old and every check,
    recheck included, needs at most 2 m/s; **Visit identity** pairs it with the sample that
    named the store. A park-and-walk into the store next door was rejected on 2026-12-21 by the
@@ -362,7 +369,7 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    pair's first sample holds the alert back; a stable pair of samples after an older walk still
    posts.
 5. Missing, timed-out, stale or repeatedly coarse fixes can produce **uncertain fence advice**
-   when not known to be driving, or when slow support was sampled after the last movement. This deliberately restores the old fallback rather than
+   when not on wheels, or when slow support was sampled after the last movement. This deliberately restores the old fallback rather than
    silently dropping the arrival. Support of at most 50 m names the advice the way a precise fix
    would (item 6), on the fence that owns the nearest store; rougher support lists its fence's
    stores. The advice uses current registered options and says
@@ -429,7 +436,7 @@ silent; a third look that runs late can alert someone who stood there and has ju
 
 **Uncertain** ("location uncertain") advice is used only without a usable fix (none, timed
 out, stale as above, or coarse on the recheck). It is never used on dense fences or on
-next-door checks. Known driving, a motion recheck or recent motion refuse it only when the
+next-door checks. Being on wheels, a motion recheck or recent motion refuse it only when the
 support is not newer than the last movement (the newest fresh fix faster than 2 m/s, or the
 attempt's own): parking, walking in and losing the sky keeps the alert (policy 12). It needs
 support: a fix at most 60 s
@@ -494,6 +501,8 @@ needs both readings, so a short one may stay silent.
 EXIT, and every check's fix, used or not. A fix up to 120 s old, sampled after the anchor (and for
 an uncertain alert after its post), ends the visit and withdraws its alert when it is outside
 250 m plus its accuracy (at most 100 m) or at car speed (at least 8 m/s, at most 25 m accuracy).
+A quiet alert (below) also goes at 4 m/s once the fix is reliably outside its store area: slow traffic
+pulling away, but not a lap of the parking lot.
 When it was sampled decides what it shows, not when Android delivered it: on 2026-12-23 sharp
 car-speed fixes came 18–51 s late. A raw fence EXIT is not a departure; it is often drift.
 
@@ -502,32 +511,61 @@ check that is still *at* them and names no other store updates the visible notif
 silently. Stores are only dropped while the one the alert named first still leads; when another
 comes first, the rest stay listed behind it. A usual store in front is never moved. It stays the same
 alert (stores, lifetime, displayed time, feedback, counts), and an opened, dismissed or marked one is
-left alone. One still waiting for its buzz stays silent and off the watch.
-
-**Silent first** (policy 16, [`SilentFirst.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/SilentFirst.kt)).
-Many wrong alerts were cars at a red light, so soon after driving the sound waits while the alert does
-not. A verified alert at an ordinary (not dense) store area is posted silently, without a pop-up and
-not on a watch, when a fix of at least 8 m/s and at most 50 m accuracy was sampled in the 120 s before
-it. `RecentMotionStore` keeps that time from the fixes the arrival code receives, however late they
-came, with diagnostics on or off, for this boot and account. Every other alert buzzes at once, and so
-does this one when Android refuses the exact alarm.
-
-An exact alarm 25 s later takes one fresh look (8 s, a fix at most 3 s old and newer than the alert).
-A fix that ends the visit (see **Departure**) withdraws the alert unheard. One at car speed but too
-rough for that leaves it silent, for the next verified check at the stores to buzz. Anything else, including no
-fix, posts the same alert again with its sound: same stores, displayed time, lifetime, cooldown and
-feedback, and one alert in the counts. It does not buzz when the alert was opened, dismissed, marked,
-replaced or expired, or its first store was muted; other muted stores are left out. If the alarm is
-late or lost, the next verified check at the alert's stores buzzes instead. The
-visit records the owed buzz and clears it before posting, so it buzzes at most once; a reboot, signing
-out or turning alerts off drops it. Accepted costs: someone who parks hears the alert 25-33 s after it
-appears, and a longer red light still buzzes.
+left alone. One still waiting for its buzz stays quiet.
 
 Sample times and readings are dropped after a reboot, and the visit itself at an account change.
 A visit saved by 1.0.53 or older reads back with its stores, their positions from the live fences
 and its fix when it had one, so an update in the middle of a stay does not alert twice. Migration
 clears old frequency-based resident bans while preserving explicit mutes and remembered picks.
 Frequent legitimate visits are **not** evidence of residency.
+
+### Has the phone arrived?
+
+[`Arrival.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/Arrival.kt) (policy 17) answers
+one question for registering, alerting, buzzing and withdrawing: **since the phone last moved on
+wheels, what is the newest evidence?** The checks above decide *which store*; this decides *whether
+the phone has arrived*.
+
+| State | Evidence | Alert at an ordinary store |
+|---|---|---|
+| On wheels | a fix of at least 4 m/s and at most 25 m accuracy, or a newer "in vehicle" | withdrawn at 8 m/s |
+| Paused | slower since, and nothing proves an arrival | waits quietly |
+| Arrived | any one proof | buzzes |
+
+A proof is any one of these; none is required:
+
+1. **On foot**: at least 10 steps since the last wheels, or "walking" or "left the vehicle" newer than them.
+2. **Stayed**: still there 60 s after the quiet alert, or 40 s when the car *rolled in* (fixes of
+   1–8 m/s over at least 15 s, as in a parking lot; braking for a light takes 5–10 s). Moving on
+   wheels again starts the stay again.
+3. **No wheels** in the last 15 min: the person came on foot.
+
+Everything counts by its own event time, however late it came. A sensor that is dead, missing or
+not allowed adds nothing: silence is never read as "still", "not driving" or "no steps". Where steps
+can't be read, wheels expire after 2 min and every stay is 40 s, because the early proof can't come.
+Steps are counted from the last wheels when no step was taken since, otherwise from the first
+reading after them; a count from before the drive never proves walking. The evidence belongs to one
+boot and account, is on the phone only and holds times, never a place.
+
+**The quiet alert.** A verified alert at an ordinary (not dense) store area that finds the phone on
+wheels or paused goes to its own notification channel of minimum importance: in the shade only,
+without a sound, status bar icon, lock screen or watch. Every other alert buzzes at once, and so does
+this one when Android refuses exact alarms or the person turned that channel off. Red lights and
+drive-throughs look the same for the first 40–60 s, so it waits instead of guessing.
+
+`Looks` then ticks every 10 s. Each tick reads the steps; every second one, and always the deciding
+one, takes a fresh fix (at most 3 s old; no fix is no reason to stay quiet). On a proof the same alert
+is posted again with its sound: same stores, displayed time, lifetime, cooldown and feedback, and one
+alert in the counts. A stay outside the store's area is no proof. The limits are elapsed time, so late
+alarms do not add up, and every ENTER, check and activity event also buzzes an overdue one. Ticks end
+after 5 min. It does not buzz when the alert was opened, dismissed, marked, replaced or expired, or
+its first store was muted; other muted stores are left out. The visit records that a buzz is owed and
+clears it before posting, so it buzzes at most once; a reboot, signing out or turning alerts off
+drops it.
+
+Accepted costs: someone who stays in the car hears the alert 40–60 s after it appears; a red light
+longer than 60 s, or 40 s in rolling traffic, buzzes. Of 46 logged alerts replayed without any steps
+or activity, all 13 real stops buzz and 6 of 33 drive-offs do (`ArrivalTest`).
 
 ## Recommendation
 
@@ -586,10 +624,10 @@ logs, and its diagnostics `enter` event carries, how late Android delivered it
 Since arrival policy 8 (1.0.39, diagnostics only) acquisition results also bucket their fix's time
 after the ENTER (`fixPostEnterBucket`), approximate fallbacks the speed and time of the support they
 used, attempts say where their dense/sparse context came from (`contextSource`), and unaccepted
-fixes carry `displacementBucket`. Since policy 16 an alert posted silently first carries how its
+fixes carry `displacementBucket`. Since policy 16 an alert posted quietly first carries how its
 buzz ended (`buzz`: `buzzed`, `buzzed_late`, `withdrawn`, `not_buzzed`, or `pending` when it never came;
 the v2 README defines them). `not_buzzed` covers every reason there was nothing left to buzz, which
-are deliberately not told apart. `buzz` is written as `pending` with the silent post, and only
+are deliberately not told apart. `buzz` is written as `pending` with the quiet post, and only
 the first ending replaces it. Reports are built every 6 h or on **Send now**, so one could fall
 between the two: an attempt still `pending` is held back until its alert's 30 min are over, and goes
 with the next run. Activity events
@@ -598,10 +636,9 @@ an all-clear. Silence alone does not prove a transition subscription failed.
 
 Release builds write no text log files. Debug builds also append the `SW.walkin` lines to
 `no_backup/walkin-debug.log` (512 KiB, one rotated copy, no coordinates, deleted on sign-out)
-so a field miss can be explained later; logcat alone keeps about a minute. For now debug builds also
-read the phone's step counter once (at most 2 s) beside each store check, settle probe and buzz, and log
-whether it answered, how fast, and the steps since the last fix at 4 m/s or more. Nothing decides on it;
-the broadcast ends once both the decision and the reading are done. Release builds never read it. For
+so a field miss can be explained later; logcat alone keeps about a minute. Every arrival decision logs
+its state, proof and the age of its evidence (`arrival at=…`). For now debug builds also log each step
+reading: whether the counter answered, how fast, and the steps since the last wheels. For
 development, `adb shell dumpsys activity com.appsoflife.swipewise/.MainActivity
 --arrival-diagnostics` prints a sanitized view of the on-device diagnostic store, which is
 empty while diagnostics are off. `OUTCOME_POSTED*` means submitted to Android, not proof

@@ -155,28 +155,30 @@ non-health use gets explained.
 > visit apart from driving past one.
 >
 > The app subscribes to activity transitions for IN_VEHICLE, STILL and WALKING. When a
-> transition fires, the app records only the most recent activity type and its timestamp. A
-> recent IN_VEHICLE reading holds back an arrival notification that would rest only on an
-> approximate location, unless a slow location reading taken after the phone last moved
-> supports it; this stops alerts at a red light beside a shop the user is not visiting. In
-> busy shopping streets, and for a second shop during a visit, the reading is one of the
-> signals that must clear before a notification. At other stores a fresh, slow location
-> reading at the store decides on its own. The same signal is used to defer re-registering
-> geofences until the user has stopped driving, which avoids doing location work mid-journey.
+> transition fires, the app records only the most recent activity type and the times of the
+> latest driving, stopping and walking. When it checks whether the user has arrived, it also
+> reads the phone's step counter once, for at most two seconds. After a drive, a notification
+> first waits without a sound; walking, about ten steps since the drive, or having left the
+> vehicle shows that the user has arrived, and the notification then sounds. This stops alerts at a red light
+> beside a shop the user is not visiting. In busy shopping streets the activity is one of the signals
+> that must clear before a notification. The same signals are used to defer searching for stores
+> until the user has stopped driving, which avoids doing that work mid-journey.
 >
 > SwipeWise does not provide health or fitness features. The app explains this use and asks the
-> user to agree before requesting the permission. Only the single most recent reading is kept, in
-> local app storage, where the notification logic reads it back; there is no activity history. If
+> user to agree before requesting the permission. Only the most recent readings are kept, in
+> local app storage, where the notification logic reads them back; there is no activity or step
+> history, and step counts never leave the phone. If
 > the user shares store-alert reports, which is optional, each alert check in a report says
 > whether the latest reading was still, walking or in a vehicle and roughly how old it was, along
 > with coarse outcomes (for example that an alert was deferred because the user appeared to be
 > driving). Reports are not linked to the user. The permission is optional; declining it only
 > makes arrival notifications less accurate.
 
-Accurate against `ActivityState.kt`, `ActivityTransitionReceiver.kt`, `ArrivalPolicy.kt` and
-`DwellCheckReceiver.kt` (arrival policy 12, 1.0.47): the two-hour `isLikelyDriving` window, the
-fallback refusal that slower support newer than the last movement overrides, the dense and
-next-door rules, and SharedPreferences-only storage. **If that logic changes, change this.** The
+Accurate against `Arrival.kt`, `Steps.kt`, `Looks.kt`, `ActivityState.kt`,
+`ActivityTransitionReceiver.kt`, `ArrivalPolicy.kt` and `DwellCheckReceiver.kt` (arrival policy 17,
+after 1.0.59): the proofs of arrival, the quiet alert, the dense rules, and SharedPreferences-only
+storage. The in-app disclosure (`activityCollect`, `activityPoints`) and the privacy policy must name
+steps before this is pasted. **If that logic changes, change this.** The
 1.0.50 wording replaces a claim that the reading is never transmitted, which was wrong: reports carry
 it (`activityState`, `activityAgeBucket`). The owner pastes it into Play Console (App content →
 Health apps / Activity recognition declaration).
