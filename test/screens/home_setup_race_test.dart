@@ -22,6 +22,7 @@ import 'package:swipewise/providers/payment_reminder_provider.dart';
 import 'package:swipewise/providers/settings_provider.dart';
 import 'package:swipewise/screens/home_screen.dart';
 import 'package:swipewise/screens/onboarding/setup_flow.dart';
+import 'package:swipewise/screens/profile/diagnostics_page.dart';
 import 'package:swipewise/screens/widgets/nearby_stores_view.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
@@ -367,6 +368,104 @@ void main() {
     expect(container.read(permissionGateCompleteProvider), isTrue);
     expect(find.textContaining('Alert reports'), findsNothing);
     expect(find.textContaining('Improve store alerts'), findsNothing);
+  });
+
+  testWidgets("Profile shows setup's answer about alert reports at once", (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const channel = MethodChannel('com.appsoflife/geofence');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var sharing = true; // Android's default until the question is answered.
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (!call.method.startsWith('diagnostics.')) return null;
+      if (call.method == 'diagnostics.setSharing') {
+        sharing = call.arguments['enabled'] as bool;
+      }
+      return {
+        'sharingPreference': sharing,
+        'disclosureRequired': false,
+        'effectiveCollection': false,
+        'blockedReason': 'off',
+        'pendingAttempts': 0,
+        'pendingReports': 0,
+        'deletionReceipts': 0,
+        'deletionStatus': 'idle',
+        'lastUpload': {
+          'state': 'idle',
+          'finishedAt': null,
+          'failureReason': null,
+        },
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.runAsync(
+      () => SettingsRepository(DataRepository()).setSetupPending('u1', true),
+    );
+    final container = ProviderContainer(
+      overrides: [
+        authProvider.overrideWith(_Guest.new),
+        proEntitlementProvider.overrideWith(FreeUser.new),
+        backupSupportedProvider.overrideWithValue(false),
+        walletBackupControllerProvider.overrideWithValue(_NoBackup()),
+        paymentReminderControllerProvider.overrideWithValue(
+          _NoPaymentReminders(),
+        ),
+        activationReminderControllerProvider.overrideWithValue(
+          _NoActivationReminders(),
+        ),
+        catalogReadyProvider.overrideWith(
+          (_) async => CatalogLoadResult.upToDate,
+        ),
+        categoryTilesProvider.overrideWith((_) async => []),
+        brandTilesProvider.overrideWith((_) async => []),
+        nearbyMerchantsProvider.overrideWith((_) async => noStores),
+        alertChecksProvider.overrideWith((_) async => {}),
+        locationReducedAccuracyProvider.overrideWith((_) async => false),
+        cardsProvider.overrideWith((ref) async => []),
+      ],
+    );
+    addTearDown(container.dispose);
+    // As Profile's row does behind setup.
+    container.listen(diagnosticsSharingProvider, (_, _) {});
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(theme: darkTheme(), home: const HomeScreen()),
+      ),
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+    Future<void> settle(bool Function() done) async {
+      for (var i = 0; i < 60 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(done(), isTrue);
+    }
+
+    final no = find.text('Not now').hitTestable();
+    await settle(() => no.evaluate().isNotEmpty);
+    expect(container.read(diagnosticsSharingProvider).value, isTrue);
+    await tester.pump(const Duration(milliseconds: 400)); // the fade ends
+    await tester.tap(no); // cards
+    final look = find.text('Look around first').hitTestable();
+    await settle(() => look.evaluate().isNotEmpty);
+    await tester.tap(look);
+    final question = find.text('Share alert reports').hitTestable();
+    await settle(() => question.evaluate().isNotEmpty);
+    await tester.tap(no);
+    await settle(() => container.read(permissionGateCompleteProvider));
+    expect(sharing, isFalse);
+    await settle(
+      () => container.read(diagnosticsSharingProvider).value == false,
+    );
   });
 
   testWidgets('a failed sync offers Retry, which runs the sync again', (

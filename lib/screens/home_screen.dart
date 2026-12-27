@@ -90,6 +90,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       // alert reports are only ever raised in setup or on their own page
       // (which shows this failure when opened), so nothing is shown here.
       Log.w('home', 'diagnostics start failed', e);
+    } finally {
+      // Profile's row may have read it before setup's answer.
+      if (mounted) ref.invalidate(diagnosticsSharingProvider);
     }
   }
 

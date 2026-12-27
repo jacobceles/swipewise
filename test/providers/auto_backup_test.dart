@@ -13,6 +13,7 @@ import 'package:swipewise/providers/backup_provider.dart';
 import 'package:swipewise/providers/settings_provider.dart';
 import 'package:swipewise/sync/wallet_backup_client.dart';
 import 'package:swipewise/sync/wallet_snapshot.dart';
+import 'package:swipewise/screens/profile/diagnostics_page.dart';
 
 /// Automatic backup uploads only on a change, and never replaces a backup
 /// another phone wrote when that would remove cards this phone lacks.
@@ -516,7 +517,10 @@ void main() {
           .setMockMethodCallHandler(channel, null);
     });
 
-    Future<void> restore(Map<String, String> backed) async {
+    Future<void> restore(
+      Map<String, String> backed, {
+      ProviderContainer? into,
+    }) async {
       final base = _snapshot(['x']);
       client.stored = WalletSnapshot(
         schemaVersion: base.schemaVersion,
@@ -527,7 +531,9 @@ void main() {
         settings: backed,
       );
       expect(
-        await container().read(walletBackupControllerProvider).restoreNow(),
+        await (into ?? container())
+            .read(walletBackupControllerProvider)
+            .restoreNow(),
         RestoreOutcome.restored,
       );
     }
@@ -537,6 +543,18 @@ void main() {
       expect(calls.single.method, 'diagnostics.setSharing');
       expect(calls.single.arguments, {'enabled': false});
       expect(await settings.getDiagnosticsSharing(userId), isFalse);
+    });
+
+    test('Profile reads the restored choice again', () async {
+      final c = container()..listen(diagnosticsSharingProvider, (_, _) {});
+      expect(await c.read(diagnosticsSharingProvider.future), isTrue);
+      calls.clear();
+      await restore({'diagnostics_sharing': 'off'}, into: c);
+      await c.read(diagnosticsSharingProvider.future);
+      expect(calls.map((c) => c.method), [
+        'diagnostics.setSharing',
+        'diagnostics.configure',
+      ]);
     });
 
     test('on is switched on and confirmed', () async {
