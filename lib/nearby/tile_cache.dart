@@ -50,7 +50,8 @@ class TileCache {
               .subtract(const Duration(days: 7))
               .millisecondsSinceEpoch,
       ],
-      orderBy: 'fetched_at DESC',
+      // Newest first; written last wins within the same millisecond.
+      orderBy: 'fetched_at DESC, rowid DESC',
     );
   }
 
@@ -154,17 +155,35 @@ class TileCache {
       ),
   ];
 
+  /// The stores of [rows], newest list first. What a newer search says about a
+  /// place wins: a store of an older list counts only where no newer complete
+  /// search looked. So a store that closed is gone, and no list has to be
+  /// deleted for it, which other places still need offline.
   List<NearbyMerchant> _merchants(
     List<Map<String, Object?>> rows,
     double lat,
     double lng,
   ) {
     final byId = <String, NearbyMerchant>{};
+    final newer = <Map<String, Object?>>[];
     for (final r in rows) {
       for (final item in jsonDecode(r['merchants_json'] as String) as List) {
         final m = item as Map<String, dynamic>;
         final mlat = (m['lat'] as num).toDouble(),
             mlng = (m['lng'] as num).toDouble();
+        if (newer.any(
+          (n) =>
+              coverageLeftM(
+                centerLat: (n['center_lat'] as num).toDouble(),
+                centerLng: (n['center_lng'] as num).toDouble(),
+                coveredM: (n['covered_m'] as num).toDouble(),
+                lat: mlat,
+                lng: mlng,
+              ) >
+              0,
+        )) {
+          continue;
+        }
         byId.putIfAbsent(
           m['id'] as String,
           () => NearbyMerchant(
@@ -179,23 +198,21 @@ class TileCache {
           ),
         );
       }
+      if (r['partial'] == 0) newer.add(r);
     }
     return byId.values.toList()
       ..sort((a, b) => a.distanceMi.compareTo(b.distanceMi));
   }
 
-  /// With [replaceArea], [result] takes the place of every footprint that
-  /// [read] would merge with it here. Lists of other places stay: they are all
-  /// there is to show there offline.
-  ///
-  /// Dropped when [userId] has left this phone meanwhile.
+  /// Saves [result] beside the lists of other places, which stay: they are all
+  /// there is to show there offline. Dropped when [userId] has left this phone
+  /// meanwhile.
   Future<void> write({
     required String userId,
     required double lat,
     required double lng,
     required NearbySearchResult result,
     String queryKey = '',
-    bool replaceArea = false,
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     // A fresh provider footprint has one matching provenance row. Do not turn
@@ -214,15 +231,6 @@ class TileCache {
         : matching.first.fetchedAt.millisecondsSinceEpoch;
     final cell = cellIdFor(lat, lng);
     await DatabaseHelper().writeAs(userId, (txn) async {
-      if (replaceArea) {
-        final cells = neighborhoodCellIds(lat, lng);
-        await txn.delete(
-          _table,
-          where:
-              'cell_id IN (${List.filled(cells.length, '?').join(',')}) AND query_key = ?',
-          whereArgs: [...cells, queryKey],
-        );
-      }
       await txn.rawInsert(
         'INSERT OR REPLACE INTO $_table (cell_id, query_key, center_lat, '
         'center_lng, covered_m, partial, merchants_json, fetched_at, '

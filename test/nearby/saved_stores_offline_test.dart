@@ -206,6 +206,19 @@ void main() {
     expect(await saved(_ottawa), ['Rideau']);
   });
 
+  test('a pull keeps the list saved a mile away, also offline', () async {
+    await visit(_syracuse, ['Salina']);
+    const mileNorth = (43.0616, -76.1474);
+    android.fix = positionAt(mileNorth);
+    search.stores = ['Clinton'];
+    expect(await pull(), ['Clinton']);
+    // Back where that list is from, without a connection.
+    android.fix = positionAt(_syracuse);
+    search.fails = true;
+    container.invalidate(foundStoresProvider);
+    expect(await list(), ['Salina', 'Clinton']);
+  });
+
   test('a partial reply to a pull does not replace a complete list', () async {
     await visit(_syracuse, ['Salina', 'Clinton']);
     search

@@ -278,7 +278,6 @@ class FoundStoresNotifier extends AsyncNotifier<List<NearbyMerchant>> {
           lng: fix.lng,
           result: result,
           queryKey: queryKey,
-          replaceArea: again && !result.partial,
         );
       }
     } else if (kDebugMode) {

@@ -55,14 +55,14 @@ void main() {
         lat: 40,
         lng: -100,
         queryKey: 'dining',
-        result: area('one', 40),
+        result: area('one', 40, coverage: 200),
       );
       await cache.write(
         userId: 'u',
         lat: 40.002,
         lng: -100,
         queryKey: 'dining',
-        result: area('two', 40.002),
+        result: area('two', 40.002, coverage: 200),
       );
       expect(
         (await cache.read(
@@ -142,6 +142,73 @@ void main() {
       await db.query('merchant_search_cache'),
       hasLength(TileCache.maxFootprintsPerCell),
     );
+  });
+  group('a store of an older list, where a newer search looked,', () {
+    // Meters north of 40, -100.
+    double north(double m) => 40 + m / 111195;
+    NearbySearchResult found(
+      Map<String, double> stores, {
+      required double coverage,
+      bool partial = false,
+      double at = 0,
+    }) => NearbySearchResult(
+      centerLat: north(at),
+      centerLng: -100,
+      coveredM: coverage,
+      partial: partial,
+      merchants: [
+        for (final MapEntry(:key, :value) in stores.entries)
+          NearbyMerchant(
+            id: key,
+            name: key,
+            lat: north(value),
+            lng: -100,
+            distanceMi: 0,
+          ),
+      ],
+    );
+    final cache = TileCache();
+    Future<void> save(NearbySearchResult result) => cache.write(
+      userId: 'u',
+      lat: result.centerLat,
+      lng: -100,
+      result: result,
+    );
+    Future<List<String>> here() async => (await cache.read(
+      lat: 40,
+      lng: -100,
+    ))!.merchants.map((m) => m.id).toList();
+
+    setUp(
+      () => save(
+        found({'open': 100, 'closed': 200, 'far': 800}, coverage: 1000, at: 50),
+      ),
+    );
+
+    test('is gone unless that search returned it too', () async {
+      await save(found({'open': 100, 'new': 250}, coverage: 300));
+      // The older, wider list still tells what is beyond the newer one.
+      expect(await here(), ['open', 'new', 'far']);
+      expect(
+        (await cache.readFallback(
+          lat: 40,
+          lng: -100,
+        ))!.merchants.map((m) => m.id),
+        ['open', 'new', 'far'],
+      );
+      expect(await db.query('merchant_search_cache'), hasLength(2));
+    });
+
+    test('stays when that search was incomplete', () async {
+      await save(found({'open': 100}, coverage: 300, partial: true));
+      expect(await here(), ['open', 'closed', 'far']);
+    });
+
+    test('comes back with a later search that returns it', () async {
+      await save(found({'open': 100}, coverage: 300));
+      await save(found({'closed': 200}, coverage: 250, at: 10));
+      expect(await here(), ['closed', 'far']);
+    });
   });
   test('cached stores are ordered from the real position', () async {
     final cache = TileCache();

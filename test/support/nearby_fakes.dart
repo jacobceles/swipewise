@@ -102,7 +102,6 @@ class NoCache extends TileCache {
     required double lng,
     required NearbySearchResult result,
     String queryKey = '',
-    bool replaceArea = false,
   }) async {}
 }
 

@@ -35,16 +35,17 @@ service, including refinement centres, are rounded to four decimals (roughly 11 
   while stationary. Partial failures and short replies are not reused this way: a short reply
   may come back fuller.
 - Fresh matching snapshots in the 3×3 neighbourhood contribute known merchants, deduplicated
-  and sorted by current distance. Their union is never declared one complete circle.
+  and sorted by current distance. Their union is never declared one complete circle. The newest word
+  about a place wins: a store of an older list counts only where no newer complete search looked (its
+  covered circle), so a store that closed is gone without deleting any list.
 - Stale fallback returns nearby known merchants with **zero proven coverage**. Merchant
   distances cannot manufacture completeness. The old tile cache is disposable during the
   v21→v22 migration; wallets, mutes, picks and account settings are preserved.
 - A pull to refresh on Stores skips the list saved for here, and saved lists stay until its search
   succeeded. The pull is over once it was answered, also by a saved list; one that something newer
-  replaced is passed on, not lost. A complete result then replaces the footprints around here that would be merged
-  with it, so a store that closed doesn't come back. Lists of other places stay (until 1.0.58 a pull
-  erased them all, also offline): they are still valid, and all there is to show there offline.
-  A partial reply never replaces a complete list. Changing the kinds of places erases nothing.
+  replaced is passed on, not lost. No pull deletes a list (until 1.0.58 it erased them all, in 1.0.59
+  those up to about 2 km away): they are still valid, and all there is to show there offline. A partial
+  reply never replaces a complete list. Changing the kinds of places erases nothing.
 - Network failures leave the shared circuit breaker alone. Upstream failures feed its
   three-failure/five-minute backoff. Authentication enforcement is not disabled for recovery.
 
