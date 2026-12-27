@@ -411,6 +411,39 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
   });
 
+  testWidgets("the deletion question fits Android's largest text", (
+    tester,
+  ) async {
+    await pump(tester, textScale: 2);
+    await tester.binding.setSurfaceSize(const Size(400, 3000));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete account'));
+    await tester.pumpAndSettle();
+    // Only the question is judged here, on a small phone.
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    for (final answer in ['Delete account', 'Keep my account']) {
+      final label = find.descendant(
+        of: find.byType(Dialog),
+        matching: find.text(answer),
+      );
+      final button = find.ancestor(
+        of: label,
+        matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+      );
+      expect(label.hitTestable(), findsOneWidget, reason: answer);
+      final box = tester.getRect(button);
+      final text = tester.getRect(label);
+      final needed = tester
+          .renderObject<RenderParagraph>(
+            find.descendant(of: label, matching: find.byType(RichText)),
+          )
+          .getMaxIntrinsicHeight(text.width);
+      expect(box.height, greaterThanOrEqualTo(needed), reason: answer);
+    }
+  });
+
   testWidgets('a deleted account closes the page and says so', (tester) async {
     final auth = await pump(tester, nested: true);
     auth.finish.complete(null);
