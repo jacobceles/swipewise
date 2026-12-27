@@ -324,6 +324,58 @@ void main() {
     expect(find.text('Saved Store'), findsNothing);
   });
 
+  group('opened offline without a saved list', () {
+    Future<ProviderContainer> openOffline(WidgetTester tester) async {
+      android.live.complete(_at(3));
+      search.fails = true;
+      // As on a launch: the list is empty until the permission gate is done.
+      final container = await open(
+        tester,
+        home: const AdvisorScreen(),
+        gateDone: false,
+      );
+      container.read(permissionGateCompleteProvider.notifier).markComplete();
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      return container;
+    }
+
+    testWidgets('it says so, not that there are no stores', (tester) async {
+      await openOffline(tester);
+      expect(find.text('Could not load nearby stores'), findsOneWidget);
+      expect(find.text('No nearby stores found'), findsNothing);
+      expect(find.text('within 5 mi'), findsOneWidget, reason: 'not "0"');
+    });
+
+    testWidgets('Retry loads it, also after backing off', (tester) async {
+      await openOffline(tester);
+      search
+        ..fails = false
+        ..backsOff = true;
+      await tester.tap(find.text('Retry'));
+      await settle(tester);
+      expect(find.text('Found Store'), findsOneWidget);
+    });
+
+    testWidgets('coming back to the app loads it', (tester) async {
+      await openOffline(tester);
+      search.fails = false;
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await settle(tester);
+      expect(find.text('Found Store'), findsOneWidget);
+    });
+  });
+
   testWidgets('a pull searches again though this place has a saved list', (
     tester,
   ) async {
@@ -493,8 +545,11 @@ class _Search extends Fake implements MerchantSearchProvider {
   int calls = 0;
   bool fails = false;
 
+  /// The circuit breaker is open: only an explicit retry closes it.
+  bool backsOff = false;
+
   @override
-  Future<void> resetCircuitBreaker() async {}
+  Future<void> resetCircuitBreaker() async => backsOff = false;
 
   @override
   Future<NearbySearchResult> nearbyCovered({
@@ -504,7 +559,7 @@ class _Search extends Fake implements MerchantSearchProvider {
     Set<String>? categoryIds,
   }) async {
     calls++;
-    if (fails) throw Exception('offline');
+    if (fails || backsOff) throw Exception('offline');
     return _result(['Found Store'], lat);
   }
 }

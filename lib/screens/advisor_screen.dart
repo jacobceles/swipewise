@@ -335,9 +335,10 @@ class _StoresCaption extends ConsumerWidget {
     final radiusMi = ref.watch(nearbyRadiusProvider);
     final stores = ref.watch(nearbyMerchantsProvider);
     // Counts the list on screen: the saved one while the new one loads.
-    final waiting = stores.isLoading && (stores.value?.isEmpty ?? true);
+    final shown = storesToShow(stores);
+    final waiting = stores.isLoading && (shown?.isEmpty ?? true);
     final count =
-        (waiting ? ref.watch(savedStoresProvider) : stores).value?.length;
+        (waiting ? ref.watch(savedStoresProvider).value : shown)?.length;
     final caption = count == null
         ? 'within ${formatRadiusMi(radiusMi)}'
         : '$count within ${formatRadiusMi(radiusMi)}';

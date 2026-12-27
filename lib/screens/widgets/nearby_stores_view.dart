@@ -136,9 +136,7 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
         async.hasError &&
         (async.error is LocationDenied ||
             async.error is LocationServiceDisabled);
-    final merchants = async.hasValue && !locationError
-        ? async.requireValue
-        : null;
+    final merchants = locationError ? null : storesToShow(async);
     final showLoader =
         !gateDone ||
         (async.isLoading && (merchants == null || merchants.isEmpty));
@@ -194,7 +192,7 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
               ref.invalidate(foundStoresProvider);
             }
           },
-          _ => () => ref.invalidate(foundStoresProvider),
+          _ => _retry,
         },
       );
     }
@@ -206,6 +204,12 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
 
   Widget _storeList(List<NearbyMerchantWithReward> stores) =>
       Column(children: [for (final m in stores) _StoreRow(merchant: m)]);
+
+  /// Asked for by the user, so past the circuit breaker, like a pull.
+  Future<void> _retry() async {
+    await ref.read(merchantSearchProvider).resetCircuitBreaker();
+    if (mounted) ref.invalidate(foundStoresProvider);
+  }
 
   Future<void> _allowLocation() async {
     await NearbyPermissionGate.allowForegroundLocation(context);

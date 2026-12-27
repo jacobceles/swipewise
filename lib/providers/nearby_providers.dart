@@ -265,6 +265,13 @@ final nearbyMerchantsProvider = FutureProvider<List<NearbyMerchantWithReward>>((
   return _withBestCards(ref, auth.userId!, stores);
 }, retry: (_, _) => null);
 
+/// The stores to show, null when there are none to show yet. An error still
+/// carries the value from before it, on a launch the empty list from before the
+/// permission gate: that is not "no stores found".
+List<NearbyMerchantWithReward>? storesToShow(
+  AsyncValue<List<NearbyMerchantWithReward>> list,
+) => list.hasError && (list.value?.isEmpty ?? true) ? null : list.value;
+
 /// [stores] closest first, each with the user's best card there.
 Future<List<NearbyMerchantWithReward>> _withBestCards(
   Ref ref,

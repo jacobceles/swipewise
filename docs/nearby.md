@@ -174,6 +174,8 @@ While the Stores list waits for that fix it shows the saved stores around the la
 position (`savedStoresProvider`, at most five minutes old) in place of the loading circle. That
 only reads the cache; it never searches, so it costs no extra Places request. The new fix then
 replaces the list, or its error card does. An area with no saved list still shows the circle.
+A failed search shows the error card with **Retry**, never "No nearby stores found". Retry closes the
+circuit breaker first, as a pull does; coming back to the app searches again too. Nothing polls.
 
 The setup flow explains and asks notifications, foreground location and background
 location separately, then offers physical activity, exact alarms and unrestricted battery.
