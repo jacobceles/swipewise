@@ -823,12 +823,46 @@ void main() {
           ('o', true),
           ('p', false),
         ]);
+        expect(rows.any((e) => e.isBest), isFalse);
       });
 
       test('an unknown value never wins over a known one', () {
         expect(
           picks(wallet([plain('o', fee: null)], rules: rules, pref: ['o'])),
           {'p 1.0 1.5', 'p 2.0 0.5'},
+        );
+      });
+
+      test('the sheet lists it after every known value, never as best', () {
+        List<(String, bool)> rows(EngineRanker r, [String? brand]) => [
+          for (final e
+              in r
+                  .rewardRanking(RewardCategory.wholesale, brandFilter: brand)
+                  .general)
+            (e.cardId, e.isBest),
+        ];
+        // Its value counts as 0, so only its fee could rank it below a loser.
+        final unknown = plain('o', fee: null);
+        expect(rows(wallet([unknown], rules: rules)), [
+          ('p', false),
+          ('o', false),
+        ]);
+        expect(rows(wallet([unknown], rules: rules, withLosing: false)), [
+          ('o', false),
+        ]);
+        // The free card first, then known, unknown and refused ones.
+        expect(
+          rows(
+            wallet(
+              [unknown, plain('z'), plain('v', network: 'Visa', fee: 2.5)],
+              rules: [
+                ...rules,
+                rule('v', 'v', RewardRuleKind.baseline, rate: 2),
+              ],
+            ),
+            'costco',
+          ),
+          [('z', false), ('p', false), ('o', false), ('v', false)],
         );
       });
 

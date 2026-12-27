@@ -264,6 +264,11 @@ void main() {
         final lookup = r.bestCardByCategory();
         expect(lookup.byBrand[brand], isNull);
         expect(lookup.noCardByBrand[brand], reason);
+        final sheet = r.rewardRanking(
+          brandDefaultCategory(brand),
+          brandFilter: brand,
+        );
+        expect(sheet.general.any((e) => e.isBest), isFalse);
         expect(
           r.bestCardByBrand().map((p) => p.brandId),
           isNot(contains(brand)),

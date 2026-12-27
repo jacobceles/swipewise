@@ -224,7 +224,8 @@ beats category** when both apply (it sits higher in the resolution order). The c
 card is the highest `baseline` effective rate. Every pick goes through `_bestOf`: a known value beats
 an unknown one (`other`), and when the winner costs more than it earns, a linked card known to
 charge no foreign fee there is named instead, without a rate (not a store card without a network;
-several: preference order, then name). The sheet lists that card first, never as best. Each pick carries its display bucket
+several: preference order, then name). The sheet lists that card first, never as best; then
+known values, unknown ones, and cards the store refuses. Each pick carries its display bucket
 (`USD` = any cash back, CAD included, shown as "%"; `POINTS` / `MILES` shown as "x"), from
 the point system's catalog `unit` (`rewardCurrencyLabel`). A catalog without `unit` (the
 bundled floor until it is refreshed, an older cache) falls back to the id, which misses
@@ -235,7 +236,7 @@ merchant (the full `registeredBrands()` list, not just brands named in a rule) t
 best card, so a brand with no specific bonus still shows the card it falls back to. Rows
 whose resolved rate beats baseline ("wins") sort above the flat-rate tail — which all
 resolves to the same catch-all card. A bonus whose card costs more than it earns after its foreign
-fee (`costAfterFees`) is shown in that tail as the lowest cost, not as a win. A brand is dropped only when no linked card
+fee (`costAfterFees`) is shown in that tail as the lowest cost, not as a win; so is one of unknown value, without a rate. A brand is dropped only when no linked card
 it accepts has any applicable rule (the no-`baseline` store-card case).
 
 The reward-ranking sheet renders two sections — general ranking + brand bonuses within the

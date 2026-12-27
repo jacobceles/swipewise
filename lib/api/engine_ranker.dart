@@ -576,7 +576,6 @@ class EngineRanker {
         for (final c in linkedCards) _Scored(c, AppliedRate.none),
       ]);
     }
-    // Cards the store refuses go last, after every card it takes.
     final refused = <String, String>{
       for (final s in scored)
         s.card.cardId: ?_notAcceptedReason(s.card, storeBrand),
@@ -592,11 +591,16 @@ class EngineRanker {
     if (freeId != null && !scored.any((s) => s.card.cardId == freeId)) {
       scored.add(free!);
     }
+    // Known values first (that one's 0 beats every losing card), then unknown
+    // ones, then cards the store refuses.
+    int group(_Scored s) => refused.containsKey(s.card.cardId)
+        ? 2
+        : s.isValued || s.card.cardId == freeId
+        ? 0
+        : 1;
     scored.sort((a, b) {
-      final ra = refused.containsKey(a.card.cardId);
-      final rb = refused.containsKey(b.card.cardId);
-      if (ra != rb) return ra ? 1 : -1;
-      return _compare(a, b);
+      final byGroup = group(a).compareTo(group(b));
+      return byGroup != 0 ? byGroup : _compare(a, b);
     });
     final storeName = storeBrand == null
         ? null
@@ -615,8 +619,9 @@ class EngineRanker {
           earnedRecently: 0,
           isBest:
               i == 0 &&
-              !refused.containsKey(scored[i].card.cardId) &&
-              scored[i].card.cardId != freeId,
+              group(scored[i]) == 0 &&
+              scored[i].card.cardId != freeId &&
+              scored[i].cost == null,
           noForeignFee: scored[i].card.cardId == freeId,
           kind: RewardKind.of(scored[i].applied.pointSystemId),
           effectiveCentsPerDollar: scored[i].applied.effectiveCentsPerDollar,
