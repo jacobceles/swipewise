@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../api/settings_repository.dart';
@@ -80,9 +78,8 @@ class AppTabBar extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       child: Container(
-        // Taller only when large text needs it: 12 around the pill, 24 for the
-        // icon, then the label's line.
-        height: math.max(56, 36 + MediaQuery.textScalerOf(context).scale(14)),
+        // Taller only when large text needs it.
+        constraints: const BoxConstraints(minHeight: 56),
         // Horizontal only: the vertical 6 dp sits inside each segment, so
         // its touch target is the bar's full 56 dp while the pill stays 44.
         padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -97,19 +94,21 @@ class AppTabBar extends StatelessWidget {
             ),
           ],
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
-          children: [
-            for (final tab in tabs)
-              Expanded(
-                child: _Segment(
-                  active: tab == active,
-                  icon: _labels[tab]!.$1,
-                  label: _labels[tab]!.$2,
-                  onTap: () => onTap(tab),
+        child: IntrinsicHeight(
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              for (final tab in tabs)
+                Expanded(
+                  child: _Segment(
+                    active: tab == active,
+                    icon: _labels[tab]!.$1,
+                    label: _labels[tab]!.$2,
+                    onTap: () => onTap(tab),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
