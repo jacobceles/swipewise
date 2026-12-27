@@ -33,6 +33,7 @@ void main() {
     String currency = 'USD',
     bool rated = true,
     List<CategoryTileData>? tiles,
+    String? noCardReason,
   }) async {
     tester.view.physicalSize = const Size(360, 740);
     tester.view.devicePixelRatio = 1;
@@ -93,7 +94,8 @@ void main() {
                   lng: 0,
                   distanceMi: 0,
                 ),
-                bestCardName: 'Card',
+                bestCardName: noCardReason == null ? 'Card' : null,
+                noCardReason: noCardReason,
                 bestRate: rated ? 2 : null,
                 bestCurrency: currency,
                 bestCost: cost,
@@ -193,6 +195,18 @@ void main() {
       expect(find.textContaining('earns'), findsNothing);
     });
   }
+
+  testWidgets('search says why a store takes none of the cards', (
+    tester,
+  ) async {
+    const reason = 'Costco takes Mastercard only';
+    await open(tester, AdvisorView.categories, noCardReason: reason);
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'nearby');
+    await tester.pumpAndSettle();
+    expect(find.text(reason), findsOneWidget);
+  });
 
   testWidgets('a losing bonus tile sorts among the everyday ones', (
     tester,

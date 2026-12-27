@@ -533,7 +533,7 @@ class _StoreRow extends ConsumerWidget {
 
   String _bestCardLine(NearbyMerchantWithReward m) {
     if (m.bestCardName == null || m.bestCardName!.isEmpty) {
-      return 'No matched card';
+      return m.noCardReason ?? 'No matched card';
     }
     final rate = m.bestRate ?? 0;
     final r = rate % 1 == 0 ? rate.toInt().toString() : rate.toStringAsFixed(1);

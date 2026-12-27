@@ -516,6 +516,8 @@ When the top card's fee takes more than it earns (`costAfterFees`), the alert sa
 here, about 1.5% after fees" instead of naming its rate (`best_cost` in the payload, absent otherwise).
 If another linked card is known to charge no foreign fee there, it is named instead, with no rate and a
 `best_cost` of 0: "X has no foreign fee here". A card whose reward has no known value is named without a rate.
+Where a store takes none of the linked cards, no card is named: the alert gives the reason instead
+("Costco takes Visa only", `no_card_reason`), and so do the Stores list, search and the store picker.
 Geography/place type does not guarantee how the merchant ultimately codes a transaction.
 
 ## Notifications

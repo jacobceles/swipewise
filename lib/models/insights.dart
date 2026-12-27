@@ -307,11 +307,18 @@ class RewardRankingResult {
 ///     card (rows where `bonus_brand IS NULL`) per bucket.
 ///   - `byBrand` - keyed by lowercased brand string, holds the
 ///     brand-specific bonus card.
+///   - `noCardByBrand` - stores where no linked card can be named, with why
+///     ("Costco takes Visa only"). Never fall back to `byCategory` there.
 class BestCardLookup {
   final Map<RewardCategory, BestCardEntry> byCategory;
   final Map<String, BestCardEntry> byBrand;
+  final Map<String, String> noCardByBrand;
 
-  const BestCardLookup({required this.byCategory, required this.byBrand});
+  const BestCardLookup({
+    required this.byCategory,
+    required this.byBrand,
+    this.noCardByBrand = const {},
+  });
 
   static const empty = BestCardLookup(byCategory: {}, byBrand: {});
 }

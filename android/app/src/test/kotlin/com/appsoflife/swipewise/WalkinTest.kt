@@ -246,6 +246,10 @@ class WalkinTest {
         val losing = counter.copy(bestCurrency = "USD", bestCost = 0.5)
         assertEquals(listOf("counter", "main"), StoreResolver.foldSameAdvice(listOf(losing, main)).map { it.merchantId })
         assertEquals(listOf("main"), StoreResolver.foldSameAdvice(listOf(losing, main.copy(bestCost = 0.5))).map { it.merchantId })
+        val refused = main.copy(bestCardName = null, bestRate = null, noCardReason = "Costco takes Visa only")
+        val noCard = refused.copy(merchantId = "counter", mainStore = false)
+        assertEquals(listOf("main"), StoreResolver.foldSameAdvice(listOf(noCard, refused)).map { it.merchantId })
+        assertEquals(listOf("counter", "main"), StoreResolver.foldSameAdvice(listOf(noCard.copy(noCardReason = null), refused)).map { it.merchantId })
     }
 
     @Test

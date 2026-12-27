@@ -340,6 +340,17 @@ class EngineRanker {
         }
       }
     }
+    final noCardByBrand = <String, String>{};
+    void noCard(String brandId) {
+      byBrand.remove(brandId);
+      noCardByBrand[brandId] =
+          linkedCards
+              .map((c) => _notAcceptedReason(c, brandId))
+              .nonNulls
+              .firstOrNull ??
+          'No card earns rewards here';
+    }
+
     final handledBrands = <String>{};
     for (final b in registeredBrands()) {
       if (brandAcceptedNetworks(b.brandId, _storeCountry) == null &&
@@ -353,7 +364,7 @@ class EngineRanker {
         where: (c) => _notAcceptedReason(c, b.brandId) == null,
       );
       if (best == null) {
-        byBrand.remove(b.brandId);
+        noCard(b.brandId);
         continue;
       }
       byBrand[b.brandId] = BestCardEntry(
@@ -375,7 +386,7 @@ class EngineRanker {
         where: (c) => _notAcceptedReason(c, entry.key) == null,
       );
       if (best == null) {
-        byBrand.remove(entry.key);
+        noCard(entry.key);
         continue;
       }
       byBrand[entry.key] = BestCardEntry(
@@ -389,7 +400,11 @@ class EngineRanker {
       );
     }
 
-    return BestCardLookup(byCategory: byCategory, byBrand: byBrand);
+    return BestCardLookup(
+      byCategory: byCategory,
+      byBrand: byBrand,
+      noCardByBrand: noCardByBrand,
+    );
   }
 
   /// Best card for EVERY category — the Advisor "Categories" grid.
@@ -433,7 +448,7 @@ class EngineRanker {
   /// Best card for every registered brand — the Advisor "Brands" tab. Iterates
   /// the FULL brand registry (not just brands named in reward rules) and
   /// resolves each against the wallet (brand bonus → category → baseline). A
-  /// brand is dropped only when no linked card has any applicable rule (the
+  /// brand is dropped when no linked card it accepts has any applicable rule (the
   /// no-baseline store-card edge case → `AppliedRate.none`). Sorted wins-first:
   /// bonus before baseline-tail, then richest effective rate, then name — so
   /// merchant-specific deals surface above the flat-rate long tail.
@@ -486,6 +501,7 @@ class EngineRanker {
             r.kind != RewardRuleKind.rotating) {
           continue;
         }
+        if (_notAcceptedReason(c, r.brand) != null) continue;
         final cat = r.category ?? RewardCategory.other;
         if (!seen.add('${c.cardId}|${r.brand}|${cat.name}')) continue;
         counts[cat] = (counts[cat] ?? 0) + 1;
@@ -636,6 +652,7 @@ class EngineRanker {
           continue;
         }
         if (r.category != category) continue;
+        if (_notAcceptedReason(c, brand) != null) continue;
 
         final key = '${c.cardId}|$brand';
         if (!seen.add(key)) continue;

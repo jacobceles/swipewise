@@ -58,6 +58,9 @@ class NearbyMerchantWithReward {
   /// only for its missing foreign fee (`unratedLine`).
   final double? bestCost;
 
+  /// Why no card is named there ([BestCardLookup.noCardByBrand]).
+  final String? noCardReason;
+
   /// The free-form label the resolver tagged this merchant with
   /// ("Grocery", "Dining"). Kept around for display in the row.
   final String? resolvedLabel;
@@ -76,6 +79,7 @@ class NearbyMerchantWithReward {
     this.bestCardImage,
     this.bestCurrency,
     this.bestCost,
+    this.noCardReason,
     this.resolvedLabel,
     this.resolvedCategory,
     this.matchedBrand,

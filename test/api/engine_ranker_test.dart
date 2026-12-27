@@ -772,6 +772,25 @@ void main() {
       expect(sheet.general.map((e) => e.cardId), ['p']);
     });
 
+    test('never where the store refuses the losing card too', () {
+      final r = wallet(
+        [plain('q', fee: 2.5, network: 'Visa'), plain('z', network: 'Visa')],
+        rules: [rule('q', 'q', RewardRuleKind.baseline, rate: 1)],
+        withLosing: false,
+      );
+      expect(r.bestCatchAllCard()?.id, 'z');
+      expect(r.bestCardByCategory().byBrand['costco'], isNull);
+      expect(
+        r.bestCardByBrand().map((p) => p.brandId),
+        isNot(contains('costco')),
+      );
+      final sheet = r.rewardRanking(
+        RewardCategory.wholesale,
+        brandFilter: 'costco',
+      );
+      expect(sheet.general.any((e) => e.noForeignFee || e.isBest), isFalse);
+    });
+
     test('of several, the preferred one, else by name', () {
       final all = [plain('x'), plain('z'), plain('y')];
       expect(picks(wallet(all)), {'z null 0.0'});

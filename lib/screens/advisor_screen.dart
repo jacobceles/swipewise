@@ -1162,7 +1162,7 @@ class _GlobalSearchResults extends ConsumerWidget {
 
   String _storeSubtitle(NearbyMerchantWithReward m) {
     if (m.bestCardName == null || m.bestCardName!.isEmpty) {
-      return 'No matched card';
+      return m.noCardReason ?? 'No matched card';
     }
     final unrated = unratedLine(m.bestCardName!, m.bestRate, m.bestCost);
     if (unrated != null) return unrated;

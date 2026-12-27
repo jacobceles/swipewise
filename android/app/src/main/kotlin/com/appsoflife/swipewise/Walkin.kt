@@ -222,7 +222,8 @@ object StoreResolver {
             else unique.firstOrNull {
                 it.mainStore && it.brandId == option.brandId &&
                     it.bestCardName == option.bestCardName && it.bestRate == option.bestRate &&
-                    it.bestCurrency == option.bestCurrency && it.bestCost == option.bestCost
+                    it.bestCurrency == option.bestCurrency && it.bestCost == option.bestCost &&
+                    it.noCardReason == option.noCardReason
             } ?: option
         }.distinctBy { it.merchantId }
     }

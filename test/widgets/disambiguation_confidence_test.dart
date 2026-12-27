@@ -164,6 +164,40 @@ void main() {
     expect(find.text('Best: Card null · 4%'), findsOneWidget);
   });
 
+  testWidgets('a store that takes none of the cards says so', (tester) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final option = PendingMerchantOption.fromJson({
+      'merchant_id': 'm',
+      'name': 'Store',
+      'category': 'Wholesale',
+      'no_card_reason': 'Costco takes Mastercard only',
+    });
+    expect(
+      PendingMerchantOption.fromJson(option.toJson()).noCardReason,
+      'Costco takes Mastercard only',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: darkTheme(),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () =>
+                showDisambiguationSheet(context, options: [option]),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Wholesale · Costco takes Mastercard only'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('a card that costs more than it earns is not called best', (
     tester,
   ) async {

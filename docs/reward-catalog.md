@@ -235,8 +235,8 @@ merchant (the full `registeredBrands()` list, not just brands named in a rule) t
 best card, so a brand with no specific bonus still shows the card it falls back to. Rows
 whose resolved rate beats baseline ("wins") sort above the flat-rate tail — which all
 resolves to the same catch-all card. A bonus whose card costs more than it earns after its foreign
-fee (`costAfterFees`) is shown in that tail as the lowest cost, not as a win. A brand is dropped only when no linked card has any
-applicable rule (the no-`baseline` store-card case).
+fee (`costAfterFees`) is shown in that tail as the lowest cost, not as a win. A brand is dropped only when no linked card
+it accepts has any applicable rule (the no-`baseline` store-card case).
 
 The reward-ranking sheet renders two sections — general ranking + brand bonuses within the
 category — and flips their order by entry point (merchant tap or Brands-tab tap → brand-first;

@@ -223,6 +223,8 @@ class _OptionRow extends StatelessWidget {
         unratedLine(o.bestCardName!, o.bestRate, o.bestCost) ??
             'Best: ${o.bestCardName} · $r${o.bestCurrency == 'USD' ? '%' : 'x'}',
       );
+    } else if (o.noCardReason != null) {
+      parts.add(o.noCardReason!);
     }
     return parts.join(' · ');
   }

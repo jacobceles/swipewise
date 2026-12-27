@@ -169,7 +169,7 @@ class NotificationHelper(private val context: Context) {
     }
 
     private fun cardLine(opt: MerchantOption): String {
-        if (opt.bestCardName.isNullOrEmpty()) return "Open SwipeWise to see the best card here."
+        if (opt.bestCardName.isNullOrEmpty()) return opt.noCardReason ?: "Open SwipeWise to see the best card here."
         // The cheapest card here, but not one that earns.
         if (opt.bestCost == 0.0) return "${opt.bestCardName} has no foreign fee here"
         opt.bestCost?.let { return "${opt.bestCardName} costs least here, about ${formatRate(it, null)} after fees" }

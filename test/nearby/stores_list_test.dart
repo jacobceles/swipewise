@@ -75,6 +75,7 @@ void main() {
             2.0: ['Other Store'],
             4.0: [],
             5.0: ['Walmart'],
+            6.0: ['Costco'],
           }),
         ),
         merchantSearchProvider.overrideWithValue(search),
@@ -188,6 +189,39 @@ void main() {
       expect(find.text(line), findsOneWidget);
     });
   }
+
+  testWidgets('a store that takes none of the cards names none', (
+    tester,
+  ) async {
+    phoneSized(tester);
+    applyBrandsJson(File('assets/vocab/brands.json').readAsStringSync());
+    const refused = BestCardEntry(
+      id: 'c',
+      name: 'Card',
+      rate: 2,
+      category: RewardCategory.wholesale,
+    );
+    repo.lookup = const BestCardLookup(
+      byCategory: {RewardCategory.wholesale: refused},
+      byBrand: {},
+      noCardByBrand: {'costco': 'Costco takes Mastercard only'},
+    );
+    repo.catchAll = const CardPick(id: 'c', name: 'Card', rate: 1);
+    android.last = _at(6, age: recently);
+    await open(tester);
+    expect(find.text('Costco takes Mastercard only'), findsOneWidget);
+    expect(find.textContaining('Best:'), findsNothing);
+    // Nor its everyday card, when no card has a rule for the category.
+    repo.lookup = BestCardLookup(
+      byCategory: const {},
+      byBrand: const {},
+      noCardByBrand: repo.lookup.noCardByBrand,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await open(tester);
+    expect(find.text('Costco takes Mastercard only'), findsOneWidget);
+    expect(find.textContaining('Best:'), findsNothing);
+  });
 
   testWidgets('a store bonus of unknown value keeps its store', (tester) async {
     phoneSized(tester);

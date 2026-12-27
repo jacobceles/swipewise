@@ -254,6 +254,77 @@ void main() {
       expect(withCostcoCard.byBrand['costco']?.brand, 'costco');
     });
 
+    test('a wallet the store refuses gets the reason, never a card', () {
+      for (final (cards, country, brand, reason) in [
+        (['costcovisa'], 'CA', 'costco', 'Costco takes Mastercard only'),
+        (['dc', 'gold'], 'US', 'costco', 'Costco takes Visa only'),
+        (['gold'], 'CA', 'loblaws', "Loblaws doesn't take Amex"),
+      ]) {
+        final r = ranker(s, cards, currentCountry: country);
+        final lookup = r.bestCardByCategory();
+        expect(lookup.byBrand[brand], isNull);
+        expect(lookup.noCardByBrand[brand], reason);
+        expect(
+          r.bestCardByBrand().map((p) => p.brandId),
+          isNot(contains(brand)),
+        );
+      }
+      expect(
+        ranker(s, ['dc', 'costcovisa']).bestCardByCategory().noCardByBrand,
+        isEmpty,
+      );
+    });
+
+    test('a store no card earns at says so', () {
+      final lookup = ranker(
+        CatalogSnapshot(
+          products: s.products,
+          rulesByProduct: {
+            'dc': [
+              rule(
+                'dc',
+                'dc#d',
+                RewardRuleKind.category,
+                category: RewardCategory.departmentStores,
+                rate: 3,
+              ),
+            ],
+          },
+          exclusionsByRule: const {
+            'dc#d': {'walmart', 'not-in-the-registry'},
+          },
+          pointSystems: s.pointSystems,
+        ),
+        ['dc'],
+      ).bestCardByCategory();
+      expect(lookup.byCategory[RewardCategory.departmentStores]?.rate, 3);
+      expect(lookup.noCardByBrand, {
+        'costco': 'Costco takes Visa only',
+        'walmart': 'No card earns rewards here',
+        'not-in-the-registry': 'No card earns rewards here',
+      });
+    });
+
+    test('a store bonus is not listed where the store refuses the card', () {
+      for (final (country, brands) in [
+        ('US', ['Costco']),
+        ('CA', <String>[]),
+      ]) {
+        final r = ranker(s, ['costcovisa'], currentCountry: country);
+        expect(
+          r
+              .rewardRanking(RewardCategory.wholesale)
+              .brandBonuses
+              .map((b) => b.brand),
+          brands,
+        );
+        expect(
+          r.brandBonusCountsByCategory()[RewardCategory.wholesale] ?? 0,
+          brands.length,
+        );
+      }
+    });
+
     test('the Brands tab picks an accepted card', () {
       final picks = ranker(s, ['dc', 'gold', 'mystery']).bestCardByBrand();
       expect(

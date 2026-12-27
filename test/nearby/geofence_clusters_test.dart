@@ -289,6 +289,51 @@ void main() {
     expect(costs(null), isEmpty);
   });
 
+  test('the alert is told why a store takes none of the cards', () {
+    applyBrandsJson(File('assets/vocab/brands.json').readAsStringSync());
+    Map<Object?, Object?> option(String name, {required bool category}) =>
+        (buildPayloadForTest(
+                  merchants: [
+                    NearbyMerchant(
+                      id: name,
+                      name: name,
+                      placeType: 'warehouse_store',
+                      lat: 40,
+                      lng: -100,
+                      distanceMi: 0.05,
+                    ),
+                  ],
+                  lookup: BestCardLookup(
+                    byCategory: {
+                      if (category)
+                        RewardCategory.wholesale: const BestCardEntry(
+                          id: 'c',
+                          name: 'Card',
+                          rate: 2,
+                          category: RewardCategory.wholesale,
+                        ),
+                    },
+                    byBrand: const {},
+                    noCardByBrand: const {
+                      'costco': 'Costco takes Mastercard only',
+                    },
+                  ),
+                  catchAll: const CardPick(id: 'c', name: 'Card', rate: 1),
+                ).single['options']
+                as List)
+            .cast<Map>()
+            .single;
+    for (final category in [true, false]) {
+      final refused = option('Costco', category: category);
+      expect(refused['best_card_name'], isNull);
+      expect(refused['best_rate'], isNull);
+      expect(refused['no_card_reason'], 'Costco takes Mastercard only');
+      final other = option('Some Warehouse', category: category);
+      expect(other['best_card_name'], 'Card');
+      expect(other.containsKey('no_card_reason'), isFalse);
+    }
+  });
+
   // 2026-12-19: a dollar store 72 m away took the first of four slots ahead of the store
   // the owner was in, because "department stores" (a reward category that also holds dollar
   // stores, beauty and phone shops) gave it a big-box footprint. Size is physical: Google's

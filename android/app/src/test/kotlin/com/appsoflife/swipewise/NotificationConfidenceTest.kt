@@ -56,6 +56,17 @@ class NotificationConfidenceTest {
         assertEquals("Use Card", body(option.copy(bestCost = null)))
     }
 
+    @Test fun `a store that takes none of the cards says why, and promises no best card`() {
+        val sent = mapOf("merchant_id" to "m", "name" to "Costco")
+        val option = MerchantOption.fromChannelMap(sent + ("no_card_reason" to "Costco takes Mastercard only"))
+        assertEquals("Costco takes Mastercard only", body(option))
+        assertEquals(option, JSONObject(option.toJson().toString()).toMerchantOption())
+
+        val old = MerchantOption.fromChannelMap(sent)
+        assertFalse(old.toJson().has("no_card_reason"))
+        assertEquals("Open SwipeWise to see the best card here.", body(old))
+    }
+
     @Test fun `the cost survives registration, storage and the tap, and older data has none`() {
         val sent = mapOf("merchant_id" to "m", "name" to "Store", "best_card_name" to "Card", "best_rate" to 1.0)
         val option = MerchantOption.fromChannelMap(sent + ("best_cost" to 1.5))

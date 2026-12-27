@@ -719,6 +719,8 @@ class GeofenceManager {
         if (!plaza || onlyPlazas) {
           footprint = math.max(footprint, storeFootprint);
         }
+        // A store none of the cards can be used at: no other card instead.
+        final noCardReason = lookup.noCardByBrand[brandId];
         final categoryBest =
             lookup.byCategory[category] ??
             (category.isTravelSubcategory
@@ -733,12 +735,12 @@ class GeofenceManager {
           bestRate = brandHit.rate;
           bestCurrency = brandHit.currency;
           bestCost = brandHit.cost;
-        } else if (categoryBest != null) {
+        } else if (categoryBest != null && noCardReason == null) {
           bestName = categoryBest.name;
           bestRate = categoryBest.rate;
           bestCurrency = categoryBest.currency;
           bestCost = categoryBest.cost;
-        } else if (catchAll != null) {
+        } else if (catchAll != null && noCardReason == null) {
           bestName = catchAll.name;
           bestRate = catchAll.rate;
           bestCurrency = catchAll.currency;
@@ -778,6 +780,7 @@ class GeofenceManager {
           // Only when the card costs more than it earns there, or 0 when it is
           // named for its missing foreign fee.
           'best_cost': ?bestCost,
+          'no_card_reason': ?noCardReason,
         });
       }
       out.add({

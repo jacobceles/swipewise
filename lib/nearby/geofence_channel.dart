@@ -309,6 +309,9 @@ class PendingMerchantOption {
   /// for its missing foreign fee (`unratedLine`).
   final double? bestCost;
 
+  /// Why no card is named there ("Costco takes Visa only").
+  final String? noCardReason;
+
   const PendingMerchantOption({
     required this.merchantId,
     required this.name,
@@ -317,6 +320,7 @@ class PendingMerchantOption {
     this.bestRate,
     this.bestCurrency = 'USD',
     this.bestCost,
+    this.noCardReason,
   });
 
   Map<String, dynamic> toJson() => {
@@ -327,6 +331,7 @@ class PendingMerchantOption {
     if (bestRate != null) 'best_rate': bestRate,
     'best_currency': bestCurrency,
     if (bestCost != null) 'best_cost': bestCost,
+    'no_card_reason': ?noCardReason,
   };
 
   static PendingMerchantOption fromJson(Map<String, dynamic> j) =>
@@ -338,5 +343,6 @@ class PendingMerchantOption {
         bestRate: (j['best_rate'] as num?)?.toDouble(),
         bestCurrency: j['best_currency'] as String? ?? 'USD',
         bestCost: (j['best_cost'] as num?)?.toDouble(),
+        noCardReason: j['no_card_reason'] as String?,
       );
 }

@@ -42,6 +42,8 @@ data class MerchantOption(
     // earns; 0 when it is named only for its missing foreign fee, with no rate (Dart's
     // unratedLine). Null otherwise and from older builds.
     val bestCost: Double? = null,
+    // Why no card is named here ("Costco takes Visa only"). Null otherwise and from older builds.
+    val noCardReason: String? = null,
 ) {
     val walkinEligible: Boolean get() = isWalkinEligible(placeType, category)
     companion object {
@@ -68,6 +70,7 @@ data class MerchantOption(
             placeType = opt["place_type"] as String?,
             pickedAt = (opt["picked_at"] as? Number)?.toLong(),
             bestCost = (opt["best_cost"] as? Number)?.toDouble(),
+            noCardReason = opt["no_card_reason"] as String?,
         )
     }
 }
@@ -290,6 +293,7 @@ fun MerchantOption.toJson(): JSONObject = JSONObject().apply {
     if (placeType != null) put("place_type", placeType)
     if (pickedAt != null) put("picked_at", pickedAt)
     if (bestCost != null) put("best_cost", bestCost)
+    if (noCardReason != null) put("no_card_reason", noCardReason)
 }
 
 fun JSONObject.toMerchantOption(): MerchantOption = MerchantOption(
@@ -309,6 +313,7 @@ fun JSONObject.toMerchantOption(): MerchantOption = MerchantOption(
     placeType = nullableString("place_type"),
     pickedAt = if (has("picked_at") && !isNull("picked_at")) getLong("picked_at") else null,
     bestCost = if (has("best_cost") && !isNull("best_cost")) getDouble("best_cost") else null,
+    noCardReason = nullableString("no_card_reason"),
 )
 
 private fun JSONObject.nullableString(key: String): String? {
