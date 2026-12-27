@@ -24,16 +24,20 @@ class LocationServiceDisabled implements Exception {
   String toString() => 'Location services are turned off on this device.';
 }
 
+/// Where the phone was, how far off that may be in meters (0 when Android
+/// doesn't say), and when.
+typedef PhonePosition = ({
+  double lat,
+  double lng,
+  double accuracyM,
+  DateTime at,
+});
+
 class LocationService {
   LocationService({this.onFix});
 
   /// Told of every position [getOneShot] gets, with when it was measured.
-  final void Function({
-    required double lat,
-    required double lng,
-    required DateTime at,
-  })?
-  onFix;
+  final void Function(PhonePosition)? onFix;
 
   /// A last-known fix older than this is too stale to register area-level
   /// geofences around: a dense boundary is only 150 m, which a minute of
@@ -132,7 +136,12 @@ class LocationService {
 
   /// Android reports a missing accuracy as 0: unknown, so as rough as can be.
   ({double lat, double lng, double accuracyM}) _fix(Position p) {
-    onFix?.call(lat: p.latitude, lng: p.longitude, at: p.timestamp);
+    onFix?.call((
+      lat: p.latitude,
+      lng: p.longitude,
+      accuracyM: p.accuracy,
+      at: p.timestamp,
+    ));
     return (
       lat: p.latitude,
       lng: p.longitude,
@@ -143,14 +152,14 @@ class LocationService {
   /// Where the phone was up to [maxAge] ago, without waiting. Null when that
   /// is unknown, or when location is off or not allowed ([getOneShot] says
   /// which).
-  Future<({double lat, double lng})?> recent(Duration maxAge) async {
+  Future<PhonePosition?> recent(Duration maxAge) async {
     try {
       if (!await Geolocator.isLocationServiceEnabled()) return null;
       if (!isAtLeastWhileInUse(await currentPermission())) return null;
       final last = await lastKnown();
-      return last == null || last.age > maxAge
+      return last == null || DateTime.now().difference(last.at) > maxAge
           ? null
-          : (lat: last.lat, lng: last.lng);
+          : last;
     } catch (_) {
       return null;
     }
@@ -159,13 +168,14 @@ class LocationService {
   /// Raw OS last-known fix — no age bound, no fallback/retry logic. For
   /// diagnosis paths that need *some* position estimate even when
   /// [getOneShot] itself failed. Returns null when the OS has none.
-  Future<({double lat, double lng, Duration age})?> lastKnown() async {
+  Future<PhonePosition?> lastKnown() async {
     final p = await Geolocator.getLastKnownPosition();
     if (p == null) return null;
     return (
       lat: p.latitude,
       lng: p.longitude,
-      age: DateTime.now().difference(p.timestamp),
+      accuracyM: p.accuracy,
+      at: p.timestamp,
     );
   }
 

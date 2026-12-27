@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -277,9 +275,8 @@ class _ViewToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final scaler = MediaQuery.textScalerOf(context);
     // Large text needs more than a third of the screen per view.
-    final largeText = scaler.scale(10) > 11;
+    final largeText = MediaQuery.textScalerOf(context).scale(10) > 11;
     Widget segment(AdvisorView v) => _ToggleSeg(
       label: advisorViewLabel(v),
       selected: selected == v,
@@ -287,7 +284,6 @@ class _ViewToggle extends StatelessWidget {
       onTap: () => onChanged(v),
     );
     return Container(
-      height: math.max(40, scaler.scale(20) + 14),
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: palette.secondary,
@@ -363,7 +359,9 @@ class _ToggleSegState extends State<_ToggleSeg> {
       onTap: widget.onTap,
       child: Container(
         alignment: Alignment.center,
-        padding: EdgeInsets.symmetric(horizontal: widget.padding),
+        // Taller only when large text needs it.
+        constraints: const BoxConstraints(minHeight: 34),
+        padding: EdgeInsets.symmetric(horizontal: widget.padding, vertical: 4),
         decoration: BoxDecoration(
           color: selected ? AppColors.foreground : Colors.transparent,
           borderRadius: BorderRadius.circular(kRadiusPill),
@@ -390,7 +388,7 @@ class _StoresCaption extends ConsumerWidget {
     final radiusMi = ref.watch(nearbyRadiusProvider);
     final stores = ref.watch(nearbyMerchantsProvider);
     // Counts the list on screen: the saved one while the new one loads.
-    final shown = storesToShow(stores);
+    final shown = ref.watch(storesToShowProvider);
     final waiting = stores.isLoading && (shown?.isEmpty ?? true);
     final count =
         (waiting ? ref.watch(savedStoresProvider).value : shown)?.length;
@@ -485,9 +483,12 @@ class _CategoryGrid extends ConsumerWidget {
       if (a.earnsNothing != b.earnsNothing) return a.earnsNothing ? 1 : -1;
       return order[a.category]!.compareTo(order[b.category]!);
     });
+    // Very large text needs the whole width, as on Stores and Brands: half of
+    // it breaks words.
+    final perRow = MediaQuery.textScalerOf(context).scale(10) > 15 ? 1 : 2;
     return Column(
       children: [
-        for (var i = 0; i < matching.length; i += 2)
+        for (var i = 0; i < matching.length; i += perRow)
           Padding(
             padding: EdgeInsets.only(top: i == 0 ? 0 : 12),
             child: IntrinsicHeight(
@@ -495,12 +496,14 @@ class _CategoryGrid extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Expanded(child: _CategoryTile(tile: matching[i])),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: i + 1 < matching.length
-                        ? _CategoryTile(tile: matching[i + 1])
-                        : const SizedBox.shrink(),
-                  ),
+                  if (perRow == 2) ...[
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: i + 1 < matching.length
+                          ? _CategoryTile(tile: matching[i + 1])
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1137,12 +1140,10 @@ class _GlobalSearchResults extends ConsumerWidget {
           p,
     ];
 
-    // Only fold in nearby stores the user already loaded — never start location
-    // work from a text search.
+    // Looking for a store is using the list: it loads, as on the Stores view.
     final nearbyOn = ref.watch(nearbyEnabledProvider);
     final stores = nearbyOn
-        ? (storesToShow(ref.watch(nearbyMerchantsProvider)) ??
-              const <NearbyMerchantWithReward>[])
+        ? ref.watch(storesToShowProvider) ?? const <NearbyMerchantWithReward>[]
         : const <NearbyMerchantWithReward>[];
     final storeHits = [
       for (final m in stores)

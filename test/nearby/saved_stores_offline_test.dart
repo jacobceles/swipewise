@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:swipewise/api/database_helper.dart';
+import 'package:swipewise/nearby/location_service.dart';
 import 'package:swipewise/nearby/merchant_search_provider.dart';
 import 'package:swipewise/nearby/tile_cache.dart';
 import 'package:swipewise/providers/auth_provider.dart';
@@ -66,7 +67,9 @@ void main() {
   });
 
   Future<List<String>> list() async => [
-    for (final m in await container.read(nearbyMerchantsProvider.future))
+    for (final m in (await container.read(
+      nearbyMerchantsProvider.future,
+    )).stores)
       m.name,
   ];
 
@@ -157,6 +160,33 @@ void main() {
     expect(await saved(_syracuse), ['Salina', 'Clinton']);
   });
 
+  test('a move known only from minutes ago takes a new location', () async {
+    // The list is for where the app was nine minutes ago.
+    await visit(_syracuse, ['Salina']);
+    container.invalidate(ownFixProvider);
+    PhonePosition ago((double, double) place, int minutes) => (
+      lat: place.$1,
+      lng: place.$2,
+      accuracyM: 5,
+      at: DateTime.now().subtract(Duration(minutes: minutes)),
+    );
+    container.read(ownFixProvider.notifier).report(ago(_syracuse, 9));
+    android.pending = Future.error(Exception('no signal'))..ignore();
+    container.invalidate(foundStoresProvider);
+    expect(await list(), ['Salina']);
+    final requests = android.requests;
+
+    android
+      ..pending = null
+      ..last = positionAt(_ottawa, const Duration(minutes: 2))
+      ..fix = positionAt((_ottawa.$1 + 0.1, _ottawa.$2));
+    search.stores = ['Gatineau'];
+    container.read(walletGenerationProvider.notifier).bump();
+    await pumpEventQueue(times: 200);
+    expect(await list(), ['Gatineau']);
+    expect((android.requests, search.calls), (requests + 1, 2));
+  });
+
   group('offline', () {
     Future<void> goOffline((double, double) place) async {
       android.fix = positionAt(place);
@@ -170,9 +200,7 @@ void main() {
         await list();
       } catch (_) {}
       await pumpEventQueue();
-      return storesToShow(
-        container.read(nearbyMerchantsProvider),
-      )?.map((m) => m.name).toList();
+      return container.read(storesToShowProvider)?.map((m) => m.name).toList();
     }
 
     test('in a new city the old list goes: an error, not its stores', () async {
@@ -194,7 +222,11 @@ void main() {
       // 1.3 km north: past what the saved search covered.
       await goOffline((_syracuse.$1 + 0.012, _syracuse.$2));
       expect(await shown(), ['Salina']);
-      final store = container.read(nearbyMerchantsProvider).value!.single;
+      final store = container
+          .read(nearbyMerchantsProvider)
+          .value!
+          .stores
+          .single;
       expect(store.distanceMi, closeTo(0.83, 0.02));
       expect(
         container.read(foundStoresProvider.notifier).refreshFailed,
