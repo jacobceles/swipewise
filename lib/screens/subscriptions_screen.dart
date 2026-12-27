@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import '../models/insights.dart';
 import '../providers/data_providers.dart';
 import '../theme/app_theme.dart';
@@ -159,9 +160,8 @@ class _SectionHeader extends StatelessWidget {
           ),
           child: Text(
             '$count',
-            style: AppText.monoXs(
-              color: palette.muted,
-            ).copyWith(fontSize: 11, fontWeight: FontWeight.w600),
+            style: AppText.monoXs(color: palette.muted)
+                .copyWith(fontSize: 11, fontWeight: FontWeight.w600),
           ),
         ),
       ],
@@ -285,9 +285,8 @@ class _SubscriptionRow extends StatelessWidget {
                 ),
                 child: Text(
                   'Active',
-                  style: AppText.labelSm(
-                    color: palette.green,
-                  ).copyWith(fontSize: 10),
+                  style: AppText.labelSm(color: palette.green)
+                      .copyWith(fontSize: 10),
                 ),
               ),
             ],
@@ -322,9 +321,8 @@ class _SwitchTip extends StatelessWidget {
           Flexible(
             child: Text(
               'Switch to ${tip.cardName} (${tip.deltaLabel})',
-              style: AppText.labelSm(
-                color: palette.green,
-              ).copyWith(fontSize: 10),
+              style: AppText.labelSm(color: palette.green)
+                  .copyWith(fontSize: 10),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),

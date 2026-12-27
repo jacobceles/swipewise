@@ -8,9 +8,11 @@ String issuerKey(String s) =>
 
 /// What a card search compares: the query and each name both go through this,
 /// so "altitude connect" finds "Altitude® Connect". For comparing only.
-String cardSearchKey(String s) => stripDiacritics(
-  s.toLowerCase(),
-).replaceAll(RegExp('[®™℠*†]'), '').replaceAll(RegExp(r'\s+'), ' ').trim();
+String cardSearchKey(String s) =>
+    stripDiacritics(s.toLowerCase())
+        .replaceAll(RegExp('[®™℠*†]'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
 
 /// Listed by Capital One as well as Discover; the `discover.*` card is the
 /// real one. Holders keep it, but nobody is newly matched to it or offered it.

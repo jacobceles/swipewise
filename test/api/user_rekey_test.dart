@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -21,6 +22,7 @@ import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/backup_provider.dart';
 import 'package:swipewise/providers/bank_sync_provider.dart';
 import 'package:swipewise/sync/wallet_backup_client.dart';
+
 import '../support/auth_fakes.dart';
 
 /// Pins [DatabaseHelper.reassignUserId] — the free → Pro upgrade path.

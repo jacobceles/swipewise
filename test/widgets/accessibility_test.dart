@@ -15,6 +15,7 @@ import 'package:swipewise/screens/onboarding/onboarding_ui.dart';
 import 'package:swipewise/theme/app_theme.dart';
 import 'package:swipewise/widgets/app_tab_bar.dart';
 import 'package:swipewise/widgets/round_icon_button.dart';
+
 import '../support/entitlement_fakes.dart';
 
 /// Icon-only controls are named and big enough to hit; tabs say which one

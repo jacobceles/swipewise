@@ -219,16 +219,13 @@ void _staleReadTests() {
     expect(after.advanceLastSynced, isTrue);
   });
 
-  test(
-    'a never-synced member is ok even without a refresh — its link job is fresh',
-    () {
-      final after = BankSyncEngine.connectionStatusAfterRead(
-        refreshStarted: false,
-        neverSyncedBefore: true,
-      );
-      expect(after.status, 'ok');
-    },
-  );
+  test('a never-synced member is ok even without a refresh — its link job is fresh', () {
+    final after = BankSyncEngine.connectionStatusAfterRead(
+      refreshStarted: false,
+      neverSyncedBefore: true,
+    );
+    expect(after.status, 'ok');
+  });
 }
 
 /// A busy card's two-year first-sync history in one request outran the 20s

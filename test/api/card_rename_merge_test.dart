@@ -138,8 +138,7 @@ void main() {
     expect(
       orphaned,
       isEmpty,
-      reason:
-          'history stranded under the old id is exactly what rebuilds the phantom card',
+      reason: 'history stranded under the old id is exactly what rebuilds the phantom card',
     );
   });
 

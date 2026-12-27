@@ -252,9 +252,9 @@ class DatabaseHelper {
   /// `DROP TABLE users` deletes every user row first, and every user-scoped
   /// table cascades on that delete — the whole wallet.
   static Future<void> _dropUsersBankCustomerId(Database db) async {
-    final cols = (await db.rawQuery(
-      'PRAGMA table_info(users)',
-    )).map((r) => r['name'] as String).toList();
+    final cols = (await db.rawQuery('PRAGMA table_info(users)'))
+        .map((r) => r['name'] as String)
+        .toList();
     if (!cols.contains('bank_customer_id')) return;
     final fkOn = Sqflite.firstIntValue(
       await db.rawQuery('PRAGMA foreign_keys'),
@@ -383,9 +383,9 @@ class DatabaseHelper {
     // the Rewards tab. Guarded: a v1→v4 upgrade already gets the column from
     // `_createCatalogTables` (run in the v2 block above), so only add it when absent.
     if (oldVersion < 4) {
-      final ruleCols = (await db.rawQuery(
-        'PRAGMA table_info(reward_rules)',
-      )).map((r) => r['name'] as String).toSet();
+      final ruleCols = (await db.rawQuery('PRAGMA table_info(reward_rules)'))
+          .map((r) => r['name'] as String)
+          .toSet();
       if (!ruleCols.contains('earn_constraint')) {
         await db.execute(
           'ALTER TABLE reward_rules ADD COLUMN earn_constraint TEXT',
@@ -397,9 +397,9 @@ class DatabaseHelper {
     // transit). Guarded like v4: a fresh v<5 install already gets the column from
     // `_createCatalogTables`, so only add it when absent.
     if (oldVersion < 5) {
-      final ruleCols = (await db.rawQuery(
-        'PRAGMA table_info(reward_rules)',
-      )).map((r) => r['name'] as String).toSet();
+      final ruleCols = (await db.rawQuery('PRAGMA table_info(reward_rules)'))
+          .map((r) => r['name'] as String)
+          .toSet();
       if (!ruleCols.contains('excluded_categories')) {
         await db.execute(
           'ALTER TABLE reward_rules ADD COLUMN excluded_categories TEXT',
@@ -456,9 +456,9 @@ class DatabaseHelper {
         "SELECT name FROM sqlite_master WHERE type='table'",
       )).map((r) => r['name'] as String).toSet();
       if (tableNames.contains('cards')) {
-        final cardCols = (await db.rawQuery(
-          'PRAGMA table_info(cards)',
-        )).map((r) => r['name'] as String).toSet();
+        final cardCols = (await db.rawQuery('PRAGMA table_info(cards)'))
+            .map((r) => r['name'] as String)
+            .toSet();
         if (!cardCols.contains('originated_manual')) {
           await db.execute(
             'ALTER TABLE cards ADD COLUMN originated_manual INTEGER NOT NULL DEFAULT 0',
@@ -526,9 +526,9 @@ class DatabaseHelper {
           );
         }
       }
-      final psCols = (await db.rawQuery(
-        'PRAGMA table_info(point_systems)',
-      )).map((r) => r['name'] as String).toSet();
+      final psCols = (await db.rawQuery('PRAGMA table_info(point_systems)'))
+          .map((r) => r['name'] as String)
+          .toSet();
       if (psCols.isNotEmpty && !psCols.contains('currency')) {
         await db.execute('ALTER TABLE point_systems ADD COLUMN currency TEXT');
       }
@@ -573,9 +573,9 @@ class DatabaseHelper {
     // gained the column from `_createCatalogTables` in the v2 block, and a
     // migration test may present only a subset of tables.
     if (oldVersion < 17) {
-      final ruleCols = (await db.rawQuery(
-        'PRAGMA table_info(reward_rules)',
-      )).map((r) => r['name'] as String).toSet();
+      final ruleCols = (await db.rawQuery('PRAGMA table_info(reward_rules)'))
+          .map((r) => r['name'] as String)
+          .toSet();
       if (ruleCols.isNotEmpty && !ruleCols.contains('selection_group')) {
         await db.execute(
           'ALTER TABLE reward_rules ADD COLUMN selection_group TEXT',
@@ -629,9 +629,9 @@ class DatabaseHelper {
     // Nullable and filled by the next catalog import — the catalog that
     // carries it has a new dataVersion, so no forced re-hydrate is needed.
     if (oldVersion < 20) {
-      final psCols = (await db.rawQuery(
-        'PRAGMA table_info(point_systems)',
-      )).map((r) => r['name'] as String).toSet();
+      final psCols = (await db.rawQuery('PRAGMA table_info(point_systems)'))
+          .map((r) => r['name'] as String)
+          .toSet();
       if (psCols.isNotEmpty && !psCols.contains('unit')) {
         await db.execute('ALTER TABLE point_systems ADD COLUMN unit TEXT');
       }
@@ -655,9 +655,9 @@ class DatabaseHelper {
     // exactly one connection; elsewhere it stays NULL for the next sync to
     // claim rather than being guessed.
     if (oldVersion < 23) {
-      final cardCols = (await db.rawQuery(
-        'PRAGMA table_info(cards)',
-      )).map((r) => r['name'] as String).toSet();
+      final cardCols = (await db.rawQuery('PRAGMA table_info(cards)'))
+          .map((r) => r['name'] as String)
+          .toSet();
       if (cardCols.isNotEmpty && !cardCols.contains('member_id')) {
         await db.execute('ALTER TABLE cards ADD COLUMN member_id TEXT');
       }

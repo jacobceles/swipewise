@@ -626,9 +626,8 @@ class _ReportContentsSheet extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(
                 'Never included',
-                style: AppText.bodyMd(
-                  color: palette.muted,
-                ).copyWith(fontWeight: FontWeight.w500, fontSize: 12),
+                style: AppText.bodyMd(color: palette.muted)
+                    .copyWith(fontWeight: FontWeight.w500, fontSize: 12),
               ),
             ),
             for (final t in _never) item(LucideIcons.x, palette.red, t),

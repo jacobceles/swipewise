@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'auth_provider.dart';
 import 'settings_provider.dart';
 import '../models/transaction.dart';
@@ -479,9 +480,8 @@ class DismissedRecurringTipsNotifier extends Notifier<Set<String>> {
     if (auth.isLoggedIn) {
       Future.microtask(() async {
         final repo = ref.read(dataRepositoryProvider);
-        final loaded = await SettingsRepository(
-          repo,
-        ).getDismissedRecurringTips(auth.userId!);
+        final loaded = await SettingsRepository(repo)
+            .getDismissedRecurringTips(auth.userId!);
         if (!ref.mounted) return;
         if (state.length != loaded.length || !state.containsAll(loaded)) {
           state = loaded;
@@ -496,9 +496,8 @@ class DismissedRecurringTipsNotifier extends Notifier<Set<String>> {
     if (!auth.isLoggedIn) return;
     final next = {...state, paymentId};
     state = next;
-    await SettingsRepository(
-      ref.read(dataRepositoryProvider),
-    ).setDismissedRecurringTips(auth.userId!, next);
+    await SettingsRepository(ref.read(dataRepositoryProvider))
+        .setDismissedRecurringTips(auth.userId!, next);
   }
 }
 

@@ -1,5 +1,6 @@
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'entitlement_provider.dart';
 import 'auth_provider.dart';
 import 'data_providers.dart';

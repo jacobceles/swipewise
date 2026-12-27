@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import '../../models/insights.dart';
 import '../../nearby/geofence_channel.dart';
 import '../../nearby/location_service.dart';
@@ -309,9 +310,8 @@ class _BackgroundPermissionBanner extends ConsumerWidget {
             ),
             child: Text(
               'Open',
-              style: AppText.titleMd(
-                color: AppColors.primary,
-              ).copyWith(fontSize: 12),
+              style: AppText.titleMd(color: AppColors.primary)
+                  .copyWith(fontSize: 12),
             ),
           ),
         ],
@@ -380,9 +380,8 @@ class _ReliabilityBanner extends ConsumerWidget {
             ),
             child: Text(
               'Open',
-              style: AppText.titleMd(
-                color: AppColors.primary,
-              ).copyWith(fontSize: 12),
+              style: AppText.titleMd(color: AppColors.primary)
+                  .copyWith(fontSize: 12),
             ),
           ),
         ],

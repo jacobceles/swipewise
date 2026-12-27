@@ -66,57 +66,53 @@ void main() {
     await db.insert('users', {'id': 'u1', 'identifier': 'u1@test'});
   }
 
-  test(
-    'chargedCardId is the most-recent occurrence card (survives a mid-stream switch)',
-    () async {
-      await seedUser();
-      // Netflix moved from cardA to cardB partway through — the router should see
-      // the card it's billed to *now*.
+  test('chargedCardId is the most-recent occurrence card (survives a mid-stream switch)', () async {
+    await seedUser();
+    // Netflix moved from cardA to cardB partway through — the router should see
+    // the card it's billed to *now*.
+    await insertTx(
+      't1',
+      merchant: 'Netflix',
+      cardId: 'cardA',
+      postedAt: daysAgo(90),
+    );
+    await insertTx(
+      't2',
+      merchant: 'Netflix',
+      cardId: 'cardA',
+      postedAt: daysAgo(60),
+    );
+    await insertTx(
+      't3',
+      merchant: 'Netflix',
+      cardId: 'cardB',
+      postedAt: daysAgo(30),
+    );
+    await insertTx(
+      't4',
+      merchant: 'Netflix',
+      cardId: 'cardB',
+      postedAt: daysAgo(1),
+    );
+    final db = await DatabaseHelper().database;
+    await db.insert('users', {'id': 'u2', 'identifier': 'Other'});
+    // Same merchant and cadence, but the other owner's more recent card
+    // must never become the card billed to u1. Dates stay relative to now.
+    for (final day in [60, 30, 0]) {
       await insertTx(
-        't1',
+        'other-$day',
+        userId: 'u2',
         merchant: 'Netflix',
-        cardId: 'cardA',
-        postedAt: daysAgo(90),
+        cardId: 'foreign-card',
+        postedAt: daysAgo(day),
       );
-      await insertTx(
-        't2',
-        merchant: 'Netflix',
-        cardId: 'cardA',
-        postedAt: daysAgo(60),
-      );
-      await insertTx(
-        't3',
-        merchant: 'Netflix',
-        cardId: 'cardB',
-        postedAt: daysAgo(30),
-      );
-      await insertTx(
-        't4',
-        merchant: 'Netflix',
-        cardId: 'cardB',
-        postedAt: daysAgo(1),
-      );
-      final db = await DatabaseHelper().database;
-      await db.insert('users', {'id': 'u2', 'identifier': 'Other'});
-      // Same merchant and cadence, but the other owner's more recent card
-      // must never become the card billed to u1. Dates stay relative to now.
-      for (final day in [60, 30, 0]) {
-        await insertTx(
-          'other-$day',
-          userId: 'u2',
-          merchant: 'Netflix',
-          cardId: 'foreign-card',
-          postedAt: daysAgo(day),
-        );
-      }
+    }
 
-      final summary = await TransactionRepository(
-        DatabaseHelper(),
-      ).queryRecurringPayments('u1');
-      final netflix = summary.items.firstWhere((p) => p.merchant == 'Netflix');
-      expect(netflix.chargedCardId, 'cardB');
-    },
-  );
+    final summary = await TransactionRepository(DatabaseHelper())
+        .queryRecurringPayments('u1');
+    final netflix = summary.items.firstWhere((p) => p.merchant == 'Netflix');
+    expect(netflix.chargedCardId, 'cardB');
+  });
 
   test('a single-card recurring charge reports that card', () async {
     await seedUser();
@@ -142,9 +138,8 @@ void main() {
       postedAt: daysAgo(1),
     );
 
-    final summary = await TransactionRepository(
-      DatabaseHelper(),
-    ).queryRecurringPayments('u1');
+    final summary = await TransactionRepository(DatabaseHelper())
+        .queryRecurringPayments('u1');
     final spotify = summary.items.firstWhere((p) => p.merchant == 'Spotify');
     expect(spotify.chargedCardId, 'cardX');
   });

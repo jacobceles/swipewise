@@ -13,6 +13,7 @@ import 'package:swipewise/screens/profile/account_page.dart';
 import 'package:swipewise/screens/profile_screen.dart';
 import 'package:swipewise/sync/wallet_backup_client.dart';
 import 'package:swipewise/theme/app_theme.dart';
+
 import '../support/entitlement_fakes.dart';
 
 void main() {
@@ -51,9 +52,8 @@ void main() {
         child: MaterialApp(
           theme: darkTheme(),
           builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(
-              context,
-            ).copyWith(textScaler: TextScaler.linear(textScale)),
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(textScale)),
             child: child!,
           ),
           // `nested`: the page sits above a route it can pop back to, as in

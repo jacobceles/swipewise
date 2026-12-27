@@ -9,9 +9,8 @@ import 'package:swipewise/models/reward_category.dart';
 /// The shipped category vocabulary — the classifier's category pass is data
 /// now (assets/vocab/categories.json), so the logic tests load the real file
 /// (its integrity is guarded separately in categories_json_test).
-final _categoriesAsset = File(
-  'assets/vocab/categories.json',
-).readAsStringSync();
+final _categoriesAsset = File('assets/vocab/categories.json')
+    .readAsStringSync();
 
 void main() {
   // Controlled fixture — the classifier-logic tests assert against a small,

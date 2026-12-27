@@ -674,16 +674,14 @@ class _ConnectionMethodView extends StatelessWidget {
           _MethodOption(
             icon: LucideIcons.link,
             title: 'Automatic',
-            description:
-                "Securely link your bank login. We'll import your cards and balances for you.",
+            description: "Securely link your bank login. We'll import your cards and balances for you.",
             onTap: onAutomatic,
           ),
           const SizedBox(height: 12),
           _MethodOption(
             icon: LucideIcons.creditCard,
             title: 'Manual',
-            description:
-                'Add cards yourself. No bank login needed — enter details now or later.',
+            description: 'Add cards yourself. No bank login needed — enter details now or later.',
             onTap: onManual,
           ),
         ],
@@ -1584,9 +1582,8 @@ class _PopularBanksGrid extends StatelessWidget {
         children: [
           Text(
             'POPULAR BANKS',
-            style: AppText.labelSm(
-              color: palette.muted,
-            ).copyWith(fontWeight: FontWeight.w600, letterSpacing: 1.5),
+            style: AppText.labelSm(color: palette.muted)
+                .copyWith(fontWeight: FontWeight.w600, letterSpacing: 1.5),
           ),
           const SizedBox(height: 12),
           for (final row in rows) ...[

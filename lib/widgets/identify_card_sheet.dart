@@ -63,9 +63,9 @@ class _CardProductPickerState extends ConsumerState<_CardProductPicker> {
   /// it loosely, else the whole catalog (search narrows it).
   Future<List<CardProduct>> _loadProducts() async {
     final catalog = ref.read(dataRepositoryProvider).catalog;
-    final all = (await catalog.productsForIssuer(
-      null,
-    )).where((p) => !isDuplicateListing(p)).toList();
+    final all = (await catalog.productsForIssuer(null))
+        .where((p) => !isDuplicateListing(p))
+        .toList();
     final sameIssuer = all
         .where((p) => bankSellsProduct(widget.card.provider ?? '', p))
         .toList();
@@ -296,9 +296,8 @@ Widget? cardVersionLine(CardProduct product) => product.versionNote == null
     ? null
     : Text(
         product.versionNote!,
-        style: AppText.bodySm(
-          color: AppColors.foreground,
-        ).copyWith(fontWeight: FontWeight.w600),
+        style: AppText.bodySm(color: AppColors.foreground)
+            .copyWith(fontWeight: FontWeight.w600),
       );
 
 class _ProductRow extends StatelessWidget {
@@ -675,9 +674,8 @@ class IdentifyCardBanner extends ConsumerWidget {
               ),
               child: Text(
                 'Identify',
-                style: AppText.bodySm(
-                  color: AppColors.onPrimary,
-                ).copyWith(fontWeight: FontWeight.w600),
+                style: AppText.bodySm(color: AppColors.onPrimary)
+                    .copyWith(fontWeight: FontWeight.w600),
               ),
             ),
           ],

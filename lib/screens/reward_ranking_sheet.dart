@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import '../api/brand_resolver.dart';
 import '../api/reward_category_mapper.dart';
 import '../models/insights.dart';
@@ -550,9 +551,8 @@ class _KindFilter extends StatelessWidget {
                         const SizedBox(width: 5),
                         Text(
                           '${counts[k] ?? 0}',
-                          style: AppText.bodySm(
-                            color: palette.muted,
-                          ).copyWith(fontSize: 12),
+                          style: AppText.bodySm(color: palette.muted)
+                              .copyWith(fontSize: 12),
                         ),
                       ],
                     ),
@@ -585,9 +585,8 @@ class _RankHeader extends StatelessWidget {
               const SizedBox(width: 5),
               Text(
                 'How we rank',
-                style: AppText.bodySm(
-                  color: AppColors.primary,
-                ).copyWith(fontWeight: FontWeight.w600),
+                style: AppText.bodySm(color: AppColors.primary)
+                    .copyWith(fontWeight: FontWeight.w600),
               ),
             ],
           ),
@@ -801,9 +800,8 @@ class _RewardRow extends StatelessWidget {
                       ),
                     Text(
                       _bigNumber(e),
-                      style: AppText.monoMd(
-                        color: rateColor,
-                      ).copyWith(fontWeight: FontWeight.w700, fontSize: 18),
+                      style: AppText.monoMd(color: rateColor)
+                          .copyWith(fontWeight: FontWeight.w700, fontSize: 18),
                     ),
                   ],
                 ),
@@ -830,9 +828,8 @@ class _RewardRow extends StatelessWidget {
                   textAlign: TextAlign.end,
                   style: isOther
                       ? AppText.bodySm(color: palette.muted)
-                      : AppText.bodySm(
-                          color: AppColors.foreground,
-                        ).copyWith(fontWeight: FontWeight.w600),
+                      : AppText.bodySm(color: AppColors.foreground)
+                            .copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
             ],
@@ -864,9 +861,8 @@ class _Pill extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: AppText.bodySm(
-          color: color,
-        ).copyWith(fontSize: 11, fontWeight: FontWeight.w600),
+        style: AppText.bodySm(color: color)
+            .copyWith(fontSize: 11, fontWeight: FontWeight.w600),
       ),
     );
   }
@@ -900,9 +896,8 @@ class _KindPill extends StatelessWidget {
           const SizedBox(width: 4),
           Text(
             miles ? 'Miles' : _kindLabel(kind),
-            style: AppText.bodySm(
-              color: color,
-            ).copyWith(fontSize: 12, fontWeight: FontWeight.w600),
+            style: AppText.bodySm(color: color)
+                .copyWith(fontSize: 12, fontWeight: FontWeight.w600),
           ),
         ],
       ),
@@ -925,9 +920,8 @@ class _IssuerWordingFootnote extends StatelessWidget {
           Expanded(
             child: Text(
               'Wording in quotes comes straight from the card issuer.',
-              style: AppText.bodySm(
-                color: palette.muted,
-              ).copyWith(fontSize: 11),
+              style: AppText.bodySm(color: palette.muted)
+                  .copyWith(fontSize: 11),
             ),
           ),
         ],
@@ -977,9 +971,8 @@ class _HiddenBestCallout extends StatelessWidget {
             onTap: onShowAll,
             child: Text(
               'Show all',
-              style: AppText.bodyMd(
-                color: palette.green,
-              ).copyWith(fontWeight: FontWeight.w600),
+              style: AppText.bodyMd(color: palette.green)
+                  .copyWith(fontWeight: FontWeight.w600),
             ),
           ),
         ],
@@ -1127,9 +1120,8 @@ class _HowWeRankSheet extends StatelessWidget {
           ),
           Text(
             value,
-            style: AppText.bodyMd(
-              color: color,
-            ).copyWith(fontWeight: FontWeight.w600),
+            style: AppText.bodyMd(color: color)
+                .copyWith(fontWeight: FontWeight.w600),
           ),
         ],
       ),
@@ -1241,9 +1233,8 @@ class _HowWeRankSheet extends StatelessWidget {
               ),
               child: Text(
                 'Got it',
-                style: AppText.bodyMd(
-                  color: AppColors.background,
-                ).copyWith(fontWeight: FontWeight.w600, fontSize: 16),
+                style: AppText.bodyMd(color: AppColors.background)
+                    .copyWith(fontWeight: FontWeight.w600, fontSize: 16),
               ),
             ),
           ],

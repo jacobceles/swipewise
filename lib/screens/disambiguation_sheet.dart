@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import '../models/insights.dart';
 import '../nearby/geofence_channel.dart';
 import '../providers/auth_provider.dart';
@@ -92,9 +93,8 @@ class _DisambiguationSheet extends StatelessWidget {
               icon: Icon(LucideIcons.search, size: 16, color: palette.muted),
               label: Text(
                 'Not listed? See all nearby stores',
-                style: AppText.bodySm(
-                  color: palette.muted,
-                ).copyWith(fontWeight: FontWeight.w600, fontSize: 14),
+                style: AppText.bodySm(color: palette.muted)
+                    .copyWith(fontWeight: FontWeight.w600, fontSize: 14),
               ),
             ),
           ),
@@ -198,9 +198,8 @@ class _OptionRow extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       _subtitle(option),
-                      style: AppText.bodySm(
-                        color: subFg,
-                      ).copyWith(fontWeight: FontWeight.w500, fontSize: 12),
+                      style: AppText.bodySm(color: subFg)
+                          .copyWith(fontWeight: FontWeight.w500, fontSize: 12),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),

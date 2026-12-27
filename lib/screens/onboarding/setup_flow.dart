@@ -225,9 +225,8 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
   }
 
   Future<void> _addCards() => _run(() async {
-    await Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const AddCardsScreen()));
+    await Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const AddCardsScreen()));
     ref.invalidate(cardsProvider);
     final cards = await ref.read(cardsProvider.future);
     if (!mounted) return;
@@ -595,9 +594,8 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
                 children: [
                   TextSpan(
                     text: 'Never included:',
-                    style: AppText.bodyMd(
-                      color: AppColors.foreground,
-                    ).copyWith(fontWeight: FontWeight.w700),
+                    style: AppText.bodyMd(color: AppColors.foreground)
+                        .copyWith(fontWeight: FontWeight.w700),
                   ),
                   const TextSpan(
                     text:

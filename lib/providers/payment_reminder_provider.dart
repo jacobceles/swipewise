@@ -66,16 +66,14 @@ final paymentReminderControllerProvider = Provider<PaymentReminderController>(
 final paymentRemindersEnabledProvider = FutureProvider<bool>((ref) async {
   final userId = ref.watch(authProvider).userId;
   if (userId == null) return false;
-  return SettingsRepository(
-    ref.watch(dataRepositoryProvider),
-  ).getPaymentRemindersEnabled(userId);
+  return SettingsRepository(ref.watch(dataRepositoryProvider))
+      .getPaymentRemindersEnabled(userId);
 });
 
 /// Days before the due date to fire. Default 3.
 final paymentReminderLeadDaysProvider = FutureProvider<int>((ref) async {
   final userId = ref.watch(authProvider).userId;
   if (userId == null) return 3;
-  return SettingsRepository(
-    ref.watch(dataRepositoryProvider),
-  ).getPaymentReminderLeadDays(userId);
+  return SettingsRepository(ref.watch(dataRepositoryProvider))
+      .getPaymentReminderLeadDays(userId);
 });

@@ -69,9 +69,8 @@ void main() {
     test(
       'real upgrade from v$from lands on the fresh-install schema',
       () async {
-        final fixture = File(
-          'test/fixtures/schema_v$from.sql',
-        ).readAsStringSync();
+        final fixture = File('test/fixtures/schema_v$from.sql')
+            .readAsStringSync();
         final dir = Directory.systemTemp.createTempSync('swipewise_mig');
         addTearDown(() => dir.deleteSync(recursive: true));
         final old = await _openDatabase('${dir.path}/old.db');
@@ -273,15 +272,15 @@ void main() {
       await db.execute(
         'CREATE TABLE reward_rules (rule_id TEXT PRIMARY KEY, notes TEXT)', // pre-column shape
       );
-      var cols = (await db.rawQuery(
-        'PRAGMA table_info(reward_rules)',
-      )).map((r) => r['name'] as String).toSet();
+      var cols = (await db.rawQuery('PRAGMA table_info(reward_rules)'))
+          .map((r) => r['name'] as String)
+          .toSet();
       expect(cols.contains('earn_constraint'), isFalse);
 
       await DatabaseHelper.runUpgrade(db, 3, 4);
-      cols = (await db.rawQuery(
-        'PRAGMA table_info(reward_rules)',
-      )).map((r) => r['name'] as String).toSet();
+      cols = (await db.rawQuery('PRAGMA table_info(reward_rules)'))
+          .map((r) => r['name'] as String)
+          .toSet();
       expect(cols, contains('earn_constraint'));
       await db.close();
 
@@ -301,46 +300,43 @@ void main() {
     },
   );
 
-  test(
-    'onUpgrade(4→5) adds reward_rules.excluded_categories; fresh install has it',
-    () async {
-      // A DB at v4 (has earn_constraint, lacks excluded_categories). v5 must ALTER it in.
-      final db = await _openDatabase(
-        inMemoryDatabasePath,
-        options: OpenDatabaseOptions(
-          onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
-        ),
-      );
-      await db.execute(
-        'CREATE TABLE reward_rules (rule_id TEXT PRIMARY KEY, notes TEXT, earn_constraint TEXT)',
-      );
-      var cols = (await db.rawQuery(
-        'PRAGMA table_info(reward_rules)',
-      )).map((r) => r['name'] as String).toSet();
-      expect(cols.contains('excluded_categories'), isFalse);
+  test('onUpgrade(4→5) adds reward_rules.excluded_categories; fresh install has it', () async {
+    // A DB at v4 (has earn_constraint, lacks excluded_categories). v5 must ALTER it in.
+    final db = await _openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(
+        onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+      ),
+    );
+    await db.execute(
+      'CREATE TABLE reward_rules (rule_id TEXT PRIMARY KEY, notes TEXT, earn_constraint TEXT)',
+    );
+    var cols = (await db.rawQuery('PRAGMA table_info(reward_rules)'))
+        .map((r) => r['name'] as String)
+        .toSet();
+    expect(cols.contains('excluded_categories'), isFalse);
 
-      await DatabaseHelper.runUpgrade(db, 4, 5);
-      cols = (await db.rawQuery(
-        'PRAGMA table_info(reward_rules)',
-      )).map((r) => r['name'] as String).toSet();
-      expect(cols, contains('excluded_categories'));
-      await db.close();
+    await DatabaseHelper.runUpgrade(db, 4, 5);
+    cols = (await db.rawQuery('PRAGMA table_info(reward_rules)'))
+        .map((r) => r['name'] as String)
+        .toSet();
+    expect(cols, contains('excluded_categories'));
+    await db.close();
 
-      // Fresh install lands the column directly via _onCreate.
-      final fresh = await _openDatabase(
-        inMemoryDatabasePath,
-        options: OpenDatabaseOptions(
-          version: 1,
-          onCreate: (db, _) => DatabaseHelper.bootstrapSchema(db),
-        ),
-      );
-      final freshCols = (await fresh.rawQuery(
-        'PRAGMA table_info(reward_rules)',
-      )).map((r) => r['name'] as String).toSet();
-      expect(freshCols, contains('excluded_categories'));
-      await fresh.close();
-    },
-  );
+    // Fresh install lands the column directly via _onCreate.
+    final fresh = await _openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(
+        version: 1,
+        onCreate: (db, _) => DatabaseHelper.bootstrapSchema(db),
+      ),
+    );
+    final freshCols = (await fresh.rawQuery('PRAGMA table_info(reward_rules)'))
+        .map((r) => r['name'] as String)
+        .toSet();
+    expect(freshCols, contains('excluded_categories'));
+    await fresh.close();
+  });
 
   test(
     'onUpgrade(1→5) is guarded: the v2-created columns are not double-added',
@@ -361,9 +357,9 @@ void main() {
         1,
         5,
       ); // must not throw on the guarded ALTERs
-      final cols = (await db.rawQuery(
-        'PRAGMA table_info(reward_rules)',
-      )).map((r) => r['name'] as String).toSet();
+      final cols = (await db.rawQuery('PRAGMA table_info(reward_rules)'))
+          .map((r) => r['name'] as String)
+          .toSet();
       expect(cols, contains('earn_constraint'));
       expect(cols, contains('excluded_categories'));
       await db.close();
@@ -390,20 +386,18 @@ void main() {
   // which cascade-deletes user-scoped rows; this pins that contract AND that the
   // long-lived `institutions_cache` (no user FK, documented "never wiped")
   // survives, so orphan transactions keep their bank label after a re-login.
-  test(
-    'upgrade preserves institutions_cache but clears user-scoped rows (intentional)',
-    () async {
-      final db = await _openDatabase(
-        inMemoryDatabasePath,
-        options: OpenDatabaseOptions(
-          onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
-        ),
-      );
-      await db.execute(
-        'CREATE TABLE users (id TEXT PRIMARY KEY, identifier TEXT NOT NULL)',
-      );
-      // user-scoped table with the real cascade FK
-      await db.execute('''
+  test('upgrade preserves institutions_cache but clears user-scoped rows (intentional)', () async {
+    final db = await _openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(
+        onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+      ),
+    );
+    await db.execute(
+      'CREATE TABLE users (id TEXT PRIMARY KEY, identifier TEXT NOT NULL)',
+    );
+    // user-scoped table with the real cascade FK
+    await db.execute('''
       CREATE TABLE cards (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
@@ -412,58 +406,58 @@ void main() {
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
       )
     ''');
-      // long-lived cache with NO user FK — must survive every migration
-      await db.execute('''
+    // long-lived cache with NO user FK — must survive every migration
+    await db.execute('''
       CREATE TABLE institutions_cache (
         institution_id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         logo TEXT
       )
     ''');
-      await db.insert('users', {'id': 'u1', 'identifier': 'u1@test'});
-      await db.insert('cards', {
-        'id': 'bank:inst1:1234:slug',
-        'user_id': 'u1',
-        'source': 'bank',
-        'name': 'Test Card',
-      });
-      await db.insert('institutions_cache', {
-        'institution_id': 'inst1',
-        'name': 'Test Bank',
-        'logo': null,
-      });
+    await db.insert('users', {'id': 'u1', 'identifier': 'u1@test'});
+    await db.insert('cards', {
+      'id': 'bank:inst1:1234:slug',
+      'user_id': 'u1',
+      'source': 'bank',
+      'name': 'Test Card',
+    });
+    await db.insert('institutions_cache', {
+      'institution_id': 'inst1',
+      'name': 'Test Bank',
+      'logo': null,
+    });
 
-      await DatabaseHelper.runUpgrade(db, 1, 3);
+    await DatabaseHelper.runUpgrade(db, 1, 3);
 
-      final cache = await db.query('institutions_cache');
-      expect(
-        cache,
-        hasLength(1),
-        reason: 'institutions_cache must never be wiped by a migration',
-      );
-      expect(cache.first['name'], 'Test Bank');
+    final cache = await db.query('institutions_cache');
+    expect(
+      cache,
+      hasLength(1),
+      reason: 'institutions_cache must never be wiped by a migration',
+    );
+    expect(cache.first['name'], 'Test Bank');
 
-      expect(
-        await db.query('users'),
-        isEmpty,
-        reason: 'v3 intentionally clears users (forces re-login)',
-      );
-      expect(
-        await db.query('cards'),
-        isEmpty,
-        reason: 'user-scoped rows cascade-delete when v3 clears users',
-      );
+    expect(
+      await db.query('users'),
+      isEmpty,
+      reason: 'v3 intentionally clears users (forces re-login)',
+    );
+    expect(
+      await db.query('cards'),
+      isEmpty,
+      reason: 'user-scoped rows cascade-delete when v3 clears users',
+    );
 
-      await db.close();
-    },
-  );
+    await db.close();
+  });
 
   test(
     'onUpgrade(19→20) adds point_systems.unit; fresh install has it',
     () async {
-      Future<Set<String>> cols(Database d) async => (await d.rawQuery(
-        'PRAGMA table_info(point_systems)',
-      )).map((r) => r['name'] as String).toSet();
+      Future<Set<String>> cols(Database d) async =>
+          (await d.rawQuery('PRAGMA table_info(point_systems)'))
+              .map((r) => r['name'] as String)
+              .toSet();
       final db = await _openDatabase(inMemoryDatabasePath);
       await db.execute('''
       CREATE TABLE point_systems (
@@ -525,9 +519,10 @@ void main() {
       )
     ''');
     const added = {'center_lat', 'center_lng', 'covered_m'};
-    Future<Set<String>> cols(Database d) async => (await d.rawQuery(
-      'PRAGMA table_info(merchant_tile_cache)',
-    )).map((r) => r['name'] as String).toSet();
+    Future<Set<String>> cols(Database d) async =>
+        (await d.rawQuery('PRAGMA table_info(merchant_tile_cache)'))
+            .map((r) => r['name'] as String)
+            .toSet();
 
     await DatabaseHelper.runUpgrade(db, 17, 18);
     expect((await cols(db)).containsAll(added), isTrue);
@@ -559,31 +554,34 @@ void main() {
         PRIMARY KEY (cell_id, merchant_id)
       )
     ''');
-    var cols = (await db.rawQuery(
-      'PRAGMA table_info(merchant_tile_cache)',
-    )).map((r) => r['name'] as String).toSet();
+    var cols = (await db.rawQuery('PRAGMA table_info(merchant_tile_cache)'))
+        .map((r) => r['name'] as String)
+        .toSet();
     expect(cols.contains('business_status'), isFalse);
 
     await DatabaseHelper.runUpgrade(db, 8, 9);
-    cols = (await db.rawQuery(
-      'PRAGMA table_info(merchant_tile_cache)',
-    )).map((r) => r['name'] as String).toSet();
+    cols = (await db.rawQuery('PRAGMA table_info(merchant_tile_cache)'))
+        .map((r) => r['name'] as String)
+        .toSet();
     expect(cols, contains('business_status'));
     await db.close();
   });
 
-  test('onUpgrade(8→9) is guarded when merchant_tile_cache is absent', () async {
-    // A migration test with only a subset of tables must not crash on the ALTER —
-    // the cache is disposable, so a missing table just skips.
-    final db = await _openDatabase(
-      inMemoryDatabasePath,
-      options: OpenDatabaseOptions(
-        onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
-      ),
-    );
-    await DatabaseHelper.runUpgrade(db, 8, 9); // must not throw
-    await db.close();
-  });
+  test(
+    'onUpgrade(8→9) is guarded when merchant_tile_cache is absent',
+    () async {
+      // A migration test with only a subset of tables must not crash on the ALTER —
+      // the cache is disposable, so a missing table just skips.
+      final db = await _openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+        ),
+      );
+      await DatabaseHelper.runUpgrade(db, 8, 9); // must not throw
+      await db.close();
+    },
+  );
 
   test(
     'onUpgrade(10→11) adds cards.originated_manual; fresh install has it',
@@ -603,15 +601,15 @@ void main() {
         name TEXT NOT NULL
       )
     ''');
-      var cols = (await db.rawQuery(
-        'PRAGMA table_info(cards)',
-      )).map((r) => r['name'] as String).toSet();
+      var cols = (await db.rawQuery('PRAGMA table_info(cards)'))
+          .map((r) => r['name'] as String)
+          .toSet();
       expect(cols.contains('originated_manual'), isFalse);
 
       await DatabaseHelper.runUpgrade(db, 10, 11);
-      cols = (await db.rawQuery(
-        'PRAGMA table_info(cards)',
-      )).map((r) => r['name'] as String).toSet();
+      cols = (await db.rawQuery('PRAGMA table_info(cards)'))
+          .map((r) => r['name'] as String)
+          .toSet();
       expect(cols, contains('originated_manual'));
       await db.close();
 
@@ -623,9 +621,9 @@ void main() {
           onCreate: (db, _) => DatabaseHelper.bootstrapSchema(db),
         ),
       );
-      final freshCols = (await fresh.rawQuery(
-        'PRAGMA table_info(cards)',
-      )).map((r) => r['name'] as String).toSet();
+      final freshCols = (await fresh.rawQuery('PRAGMA table_info(cards)'))
+          .map((r) => r['name'] as String)
+          .toSet();
       expect(freshCols, contains('originated_manual'));
       await fresh.close();
     },
@@ -670,41 +668,38 @@ void main() {
     },
   );
 
-  test(
-    'onUpgrade(15→16) clears the catalog version so FX fees re-hydrate',
-    () async {
-      // Existing rows hold 0.0 for every fee the crawl never captured, which reads
-      // as "charges nothing". Nothing rewrites them until the catalog's dataVersion
-      // moves, so the migration drops the marker to force one re-import.
-      final db = await _openDatabase(
-        inMemoryDatabasePath,
-        options: OpenDatabaseOptions(
-          version: 1,
-          onCreate: (db, _) => DatabaseHelper.bootstrapSchema(db),
-        ),
-      );
-      await db.insert('settings', {
-        'user_id': 'u1',
-        'key': 'catalog_data_version',
-        'value': '123',
-      });
-      await db.insert('settings', {
-        'user_id': 'u1',
-        'key': 'default_screen',
-        'value': 'advisor',
-      });
+  test('onUpgrade(15→16) clears the catalog version so FX fees re-hydrate', () async {
+    // Existing rows hold 0.0 for every fee the crawl never captured, which reads
+    // as "charges nothing". Nothing rewrites them until the catalog's dataVersion
+    // moves, so the migration drops the marker to force one re-import.
+    final db = await _openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(
+        version: 1,
+        onCreate: (db, _) => DatabaseHelper.bootstrapSchema(db),
+      ),
+    );
+    await db.insert('settings', {
+      'user_id': 'u1',
+      'key': 'catalog_data_version',
+      'value': '123',
+    });
+    await db.insert('settings', {
+      'user_id': 'u1',
+      'key': 'default_screen',
+      'value': 'advisor',
+    });
 
-      await DatabaseHelper.runUpgrade(db, 15, 16);
+    await DatabaseHelper.runUpgrade(db, 15, 16);
 
-      final keys = (await db.query(
-        'settings',
-      )).map((r) => r['key'] as String).toSet();
-      expect(keys, isNot(contains('catalog_data_version')));
-      // Only that one key — an over-broad delete would drop the user's settings.
-      expect(keys, contains('default_screen'));
-      await db.close();
-    },
-  );
+    final keys = (await db.query('settings'))
+        .map((r) => r['key'] as String)
+        .toSet();
+    expect(keys, isNot(contains('catalog_data_version')));
+    // Only that one key — an over-broad delete would drop the user's settings.
+    expect(keys, contains('default_screen'));
+    await db.close();
+  });
 
   test(
     'onUpgrade(16→17) adds the selectable-bonus schema and is re-runnable',
@@ -752,9 +747,10 @@ void main() {
       Future<Set<String>> tables() async => (await db.rawQuery(
         "SELECT name FROM sqlite_master WHERE type='table'",
       )).map((r) => r['name'] as String).toSet();
-      Future<Set<String>> ruleCols() async => (await db.rawQuery(
-        'PRAGMA table_info(reward_rules)',
-      )).map((r) => r['name'] as String).toSet();
+      Future<Set<String>> ruleCols() async =>
+          (await db.rawQuery('PRAGMA table_info(reward_rules)'))
+              .map((r) => r['name'] as String)
+              .toSet();
 
       expect(await ruleCols(), isNot(contains('selection_group')));
 
@@ -770,9 +766,9 @@ void main() {
       );
       // Forces one catalog re-import so the new column/table actually fill —
       // and only that key, never the user's other settings.
-      final keys = (await db.query(
-        'settings',
-      )).map((r) => r['key'] as String).toSet();
+      final keys = (await db.query('settings'))
+          .map((r) => r['key'] as String)
+          .toSet();
       expect(keys, isNot(contains('catalog_data_version')));
       expect(keys, contains('default_screen'));
 
@@ -833,9 +829,9 @@ void main() {
       // v2 creates reward_rules WITH selection_group via _createCatalogTables,
       // so the v17 ALTER must skip rather than throw.
       await DatabaseHelper.runUpgrade(db, 1, 17);
-      final cols = (await db.rawQuery(
-        'PRAGMA table_info(reward_rules)',
-      )).map((r) => r['name'] as String).toSet();
+      final cols = (await db.rawQuery('PRAGMA table_info(reward_rules)'))
+          .map((r) => r['name'] as String)
+          .toSet();
       expect(cols, contains('selection_group'));
       await db.close();
     },
@@ -877,9 +873,9 @@ void main() {
       expect(await db.query('catalog_state'), [
         {'id': 1, 'data_version': 123},
       ]);
-      final keys = (await db.query(
-        'settings',
-      )).map((r) => r['key'] as String).toSet();
+      final keys = (await db.query('settings'))
+          .map((r) => r['key'] as String)
+          .toSet();
       expect(keys, {'default_screen'});
       final tables = (await db.rawQuery(
         "SELECT name FROM sqlite_master WHERE type='table'",
@@ -1106,9 +1102,8 @@ void main() {
     });
     await DatabaseHelper.runUpgrade(db, 25, 26);
     expect(await db.query('merchant_search_cache'), isEmpty);
-    final cols = (await db.rawQuery(
-      'PRAGMA table_info(merchant_search_cache)',
-    )).map((r) => r['name']);
+    final cols = (await db.rawQuery('PRAGMA table_info(merchant_search_cache)'))
+        .map((r) => r['name']);
     expect(cols, contains('cap_reach_m'));
     expect(cols, isNot(contains('saturated')));
   });
@@ -1160,9 +1155,8 @@ void main() {
     await db.execute('ALTER TABLE card_products DROP COLUMN version_note');
     await db.insert('catalog_state', {'id': 1, 'data_version': 7});
     await DatabaseHelper.runUpgrade(db, 26, 27);
-    final cols = (await db.rawQuery(
-      'PRAGMA table_info(card_products)',
-    )).map((r) => r['name']);
+    final cols = (await db.rawQuery('PRAGMA table_info(card_products)'))
+        .map((r) => r['name']);
     expect(cols, contains('version_note'));
     expect(await db.query('catalog_state'), isEmpty);
     await DatabaseHelper.runUpgrade(db, 26, 27); // re-runnable

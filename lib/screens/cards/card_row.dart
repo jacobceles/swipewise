@@ -44,9 +44,8 @@ class _MiniStat extends StatelessWidget {
               value,
               style: placeholder
                   ? AppText.bodySm(color: palette.muted)
-                  : AppText.monoMd(
-                      color: valueColor ?? AppColors.foreground,
-                    ).copyWith(fontWeight: FontWeight.w600),
+                  : AppText.monoMd(color: valueColor ?? AppColors.foreground)
+                        .copyWith(fontWeight: FontWeight.w600),
             ),
           ],
         ),
@@ -138,9 +137,8 @@ class _CardRow extends ConsumerWidget {
                                 ),
                                 child: Text(
                                   'unused 90d+',
-                                  style: AppText.labelSm(
-                                    color: palette.amber,
-                                  ).copyWith(letterSpacing: 0, fontSize: 10),
+                                  style: AppText.labelSm(color: palette.amber)
+                                      .copyWith(letterSpacing: 0, fontSize: 10),
                                 ),
                               ),
                             ],

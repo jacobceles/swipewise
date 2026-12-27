@@ -15,6 +15,7 @@ import 'package:swipewise/api/data_repository.dart';
 import 'package:swipewise/api/settings_repository.dart';
 import 'package:swipewise/sync/wallet_backup_client.dart';
 import 'package:swipewise/sync/wallet_snapshot.dart';
+
 import '../support/auth_fakes.dart';
 
 /// The `users` row says whose wallet this is; only Firebase knows whether that
@@ -188,9 +189,8 @@ void main() {
   test("leaving the app mid-way through the wrong account's sign-in sends "
       'that account nothing', () async {
     await savedAccount();
-    await SettingsRepository(
-      DataRepository(),
-    ).setBackupEnabled('uid-ada', true);
+    await SettingsRepository(DataRepository())
+        .setBackupEnabled('uid-ada', true);
     final c = await launch();
     final backup = c.read(walletBackupControllerProvider);
     google.pick = fakeUser('uid-bob', 'bob@example.com');

@@ -29,9 +29,8 @@ Future<void> _editLimit(
   if (saved == true) {
     ref.invalidate(cardsProvider);
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Limit updated')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Limit updated')));
     }
   }
 }
@@ -348,9 +347,8 @@ class _LimitRow extends ConsumerWidget {
               limit == null ? 'Add limit' : _money(limit),
               style: limit == null
                   ? AppText.bodySm(color: palette.muted)
-                  : AppText.monoMd(
-                      color: AppColors.foreground,
-                    ).copyWith(fontSize: 15, fontWeight: FontWeight.w700),
+                  : AppText.monoMd(color: AppColors.foreground)
+                        .copyWith(fontSize: 15, fontWeight: FontWeight.w700),
             ),
             if (editable) ...[
               const SizedBox(width: 8),
@@ -415,9 +413,8 @@ class _StatStrip extends StatelessWidget {
             fit: BoxFit.scaleDown,
             child: Text(
               value,
-              style: AppText.monoMd(
-                color: color ?? AppColors.foreground,
-              ).copyWith(fontSize: 15, fontWeight: FontWeight.w700),
+              style: AppText.monoMd(color: color ?? AppColors.foreground)
+                  .copyWith(fontSize: 15, fontWeight: FontWeight.w700),
             ),
           ),
         ],

@@ -158,9 +158,9 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
-      return (await container.read(
-        categoryTilesProvider.future,
-      )).first.bestCost;
+      return (await container.read(categoryTilesProvider.future))
+          .first
+          .bestCost;
     }
 
     expect(await cost('FR'), 1.5);

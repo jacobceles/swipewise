@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import '../models/insights.dart';
 import '../models/reward_category.dart';
 import '../nearby/merchant.dart';
@@ -486,9 +487,8 @@ class _CategoryGrid extends ConsumerWidget {
                 child: Text(
                   message,
                   textAlign: TextAlign.center,
-                  style: AppText.bodyMd(
-                    color: palette.muted,
-                  ).copyWith(fontSize: 16),
+                  style: AppText.bodyMd(color: palette.muted)
+                      .copyWith(fontSize: 16),
                 ),
               ),
               if (!hasCards) ...[
@@ -751,9 +751,8 @@ class _BrandBonusPill extends StatelessWidget {
           Flexible(
             child: Text(
               '$count Brand ${count == 1 ? 'Bonus' : 'Bonuses'}',
-              style: AppText.labelSm(
-                color: AppColors.primary,
-              ).copyWith(fontSize: 10),
+              style: AppText.labelSm(color: AppColors.primary)
+                  .copyWith(fontSize: 10),
             ),
           ),
         ],
@@ -1124,9 +1123,8 @@ class _BrandsEmpty extends StatelessWidget {
               child: Text(
                 message,
                 textAlign: TextAlign.center,
-                style: AppText.bodyMd(
-                  color: palette.muted,
-                ).copyWith(fontSize: 16),
+                style: AppText.bodyMd(color: palette.muted)
+                    .copyWith(fontSize: 16),
               ),
             ),
             if (!hasCards) ...[
@@ -1332,9 +1330,8 @@ class _ForeignTravelBanner extends ConsumerWidget {
                 children: [
                   Text(
                     "You're abroad — skip foreign fees",
-                    style: AppText.labelSm(
-                      color: palette.amber,
-                    ).copyWith(fontWeight: FontWeight.w700),
+                    style: AppText.labelSm(color: palette.amber)
+                        .copyWith(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 2),
                   Text(

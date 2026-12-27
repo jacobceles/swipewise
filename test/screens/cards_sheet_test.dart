@@ -11,6 +11,7 @@ import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/entitlement_provider.dart';
 import 'package:swipewise/screens/cards/cards_screen.dart';
 import 'package:swipewise/theme/app_theme.dart';
+
 import '../real_font.dart';
 import '../support/entitlement_fakes.dart';
 

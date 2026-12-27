@@ -25,9 +25,8 @@ class _TabLabel extends StatelessWidget {
               ),
               child: Text(
                 '$count',
-                style: AppText.monoXs(
-                  color: palette.muted,
-                ).copyWith(fontSize: 11, fontWeight: FontWeight.w600),
+                style: AppText.monoXs(color: palette.muted)
+                    .copyWith(fontSize: 11, fontWeight: FontWeight.w600),
               ),
             ),
           ],
@@ -198,9 +197,8 @@ class _RewardSectionHead extends StatelessWidget {
           if (dates != null)
             Text(
               dates!,
-              style: AppText.labelSm(
-                color: muted,
-              ).copyWith(fontWeight: FontWeight.w400, letterSpacing: 0),
+              style: AppText.labelSm(color: muted)
+                  .copyWith(fontWeight: FontWeight.w400, letterSpacing: 0),
             ),
         ],
       ),
@@ -366,9 +364,8 @@ class _NextQuarterPreview extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 _formatRate(rate.amount ?? 0, rate.currency ?? '%'),
-                style: AppText.monoMd(
-                  color: palette.muted,
-                ).copyWith(fontWeight: FontWeight.w600),
+                style: AppText.monoMd(color: palette.muted)
+                    .copyWith(fontWeight: FontWeight.w600),
               ),
             ],
           ),
@@ -565,9 +562,8 @@ Future<void> _openBonusPicker(
   if (saved == true) {
     ref.invalidate(bonusSelectionsProvider);
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Selection saved')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Selection saved')));
     }
   }
 }
@@ -632,9 +628,8 @@ class _CreditRow extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     'Last used ${_formatDate(perk.dateRedeemed)}',
-                    style: AppText.bodySm(
-                      color: palette.muted,
-                    ).copyWith(fontStyle: FontStyle.italic),
+                    style: AppText.bodySm(color: palette.muted)
+                        .copyWith(fontStyle: FontStyle.italic),
                   ),
                 ],
               ],
@@ -649,9 +644,8 @@ class _CreditRow extends StatelessWidget {
               ),
               child: Text(
                 freqLabel,
-                style: AppText.labelSm(
-                  color: palette.green,
-                ).copyWith(fontSize: 10),
+                style: AppText.labelSm(color: palette.green)
+                    .copyWith(fontSize: 10),
               ),
             ),
         ],

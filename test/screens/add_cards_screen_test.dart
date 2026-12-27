@@ -130,9 +130,9 @@ void main() {
     await tester.pump();
     final field = tester.state(find.byType(EditableText));
 
-    ProviderScope.containerOf(
-      tester.element(find.byType(AddCardsScreen)),
-    ).read(catalogGenerationProvider.notifier).bump();
+    ProviderScope.containerOf(tester.element(find.byType(AddCardsScreen)))
+        .read(catalogGenerationProvider.notifier)
+        .bump();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 10));
     expect(find.byType(CircularProgressIndicator), findsNothing);

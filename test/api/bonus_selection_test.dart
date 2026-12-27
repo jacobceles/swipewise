@@ -390,9 +390,8 @@ void main() {
     test('bonus_selections and selection_group land in the DB', () async {
       await seedUser('u1');
       expect(
-        await CatalogLoader(
-          remote: _InlineCatalog(_catalog()),
-        ).hydrateIfNeeded(),
+        await CatalogLoader(remote: _InlineCatalog(_catalog()))
+            .hydrateIfNeeded(),
         CatalogLoadResult.loaded,
       );
 
@@ -456,9 +455,8 @@ void main() {
       // choice they made.
       final republished = _catalog()..['dataVersion'] = 2;
       expect(
-        await CatalogLoader(
-          remote: _InlineCatalog(republished),
-        ).hydrateIfNeeded(),
+        await CatalogLoader(remote: _InlineCatalog(republished))
+            .hydrateIfNeeded(),
         CatalogLoadResult.loaded,
       );
 

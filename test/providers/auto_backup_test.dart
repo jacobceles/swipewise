@@ -222,35 +222,32 @@ void main() {
     },
   );
 
-  test(
-    'auto restore populates an empty wallet, enables backup, and records fingerprint',
-    () async {
-      await addCard('a');
-      await addCard('b');
-      client.stored = await WalletBackupRepository().capture(userId);
-      final db = await DatabaseHelper().database;
-      await db.delete('cards', where: 'user_id = ?', whereArgs: [userId]);
-      final c = container();
-      expect(
-        await c.read(walletBackupControllerProvider).maybeAutoRestore(),
-        RestoreOutcome.restored,
-      );
-      expect((await db.query('cards')).map((r) => r['id']), ['a', 'b']);
-      expect(await settings.getBackupEnabled(userId), isTrue);
-      expect(
-        await settings.getBackupFingerprint(userId),
-        client.stored!.fingerprint,
-      );
-      expect(await settings.getLastBackupAt(userId), isNull);
-      expect(client.pushes, 0);
-      expect(await run(c), AutoBackupOutcome.unchanged);
-      expect(
-        await c.read(walletBackupControllerProvider).maybeAutoRestore(),
-        RestoreOutcome.nothingToRestore,
-      );
-      expect(client.pulls, 1);
-    },
-  );
+  test('auto restore populates an empty wallet, enables backup, and records fingerprint', () async {
+    await addCard('a');
+    await addCard('b');
+    client.stored = await WalletBackupRepository().capture(userId);
+    final db = await DatabaseHelper().database;
+    await db.delete('cards', where: 'user_id = ?', whereArgs: [userId]);
+    final c = container();
+    expect(
+      await c.read(walletBackupControllerProvider).maybeAutoRestore(),
+      RestoreOutcome.restored,
+    );
+    expect((await db.query('cards')).map((r) => r['id']), ['a', 'b']);
+    expect(await settings.getBackupEnabled(userId), isTrue);
+    expect(
+      await settings.getBackupFingerprint(userId),
+      client.stored!.fingerprint,
+    );
+    expect(await settings.getLastBackupAt(userId), isNull);
+    expect(client.pushes, 0);
+    expect(await run(c), AutoBackupOutcome.unchanged);
+    expect(
+      await c.read(walletBackupControllerProvider).maybeAutoRestore(),
+      RestoreOutcome.nothingToRestore,
+    );
+    expect(client.pulls, 1);
+  });
 
   test('auto backup never overwrites a backup from a newer build', () async {
     await settings.setBackupEnabled(userId, true);

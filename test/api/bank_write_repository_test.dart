@@ -72,195 +72,174 @@ void main() {
     txsByAccountId: txs,
   );
 
-  test(
-    'rebuildInstitution is idempotent — re-syncing the same data never duplicates rows',
-    () async {
-      await seedUser('u1');
-      final repo = BankWriteRepository(DatabaseHelper());
-      final accounts = [acct('a1')];
-      final txs = {
-        'a1': [tx('Coffee', 4.50, DateTime.utc(2026, 1, 10))],
-      };
+  test('rebuildInstitution is idempotent — re-syncing the same data never duplicates rows', () async {
+    await seedUser('u1');
+    final repo = BankWriteRepository(DatabaseHelper());
+    final accounts = [acct('a1')];
+    final txs = {
+      'a1': [tx('Coffee', 4.50, DateTime.utc(2026, 1, 10))],
+    };
 
-      await rebuild(repo, institutionId: 'inst1', accounts: accounts, txs: txs);
-      await rebuild(repo, institutionId: 'inst1', accounts: accounts, txs: txs);
+    await rebuild(repo, institutionId: 'inst1', accounts: accounts, txs: txs);
+    await rebuild(repo, institutionId: 'inst1', accounts: accounts, txs: txs);
 
-      final db = await DatabaseHelper().database;
-      expect(
-        await db.query('cards'),
-        hasLength(1),
-        reason: 'stable card id + replace => no duplicate card',
-      );
-      expect(
-        await db.query('transactions'),
-        hasLength(1),
-        reason: 'stable transaction id => no duplicate transaction',
-      );
-    },
-  );
+    final db = await DatabaseHelper().database;
+    expect(
+      await db.query('cards'),
+      hasLength(1),
+      reason: 'stable card id + replace => no duplicate card',
+    );
+    expect(
+      await db.query('transactions'),
+      hasLength(1),
+      reason: 'stable transaction id => no duplicate transaction',
+    );
+  });
 
-  test(
-    'rebuildInstitution preserves transactions older than the returned scrape window',
-    () async {
-      await seedUser('u1');
-      final repo = BankWriteRepository(DatabaseHelper());
+  test('rebuildInstitution preserves transactions older than the returned scrape window', () async {
+    await seedUser('u1');
+    final repo = BankWriteRepository(DatabaseHelper());
 
-      // First sync brings an old + a recent transaction.
-      await rebuild(
-        repo,
-        institutionId: 'inst1',
-        accounts: [acct('a1')],
-        txs: {
-          'a1': [
-            tx('Old', 10, DateTime.utc(2025, 1, 1)),
-            tx('Recent', 20, DateTime.utc(2026, 1, 1)),
-          ],
-        },
-      );
-      // Second sync only returns the recent window (issuer served a short window).
-      await rebuild(
-        repo,
-        institutionId: 'inst1',
-        accounts: [acct('a1')],
-        txs: {
-          'a1': [tx('Recent', 20, DateTime.utc(2026, 1, 1))],
-        },
-      );
+    // First sync brings an old + a recent transaction.
+    await rebuild(
+      repo,
+      institutionId: 'inst1',
+      accounts: [acct('a1')],
+      txs: {
+        'a1': [
+          tx('Old', 10, DateTime.utc(2025, 1, 1)),
+          tx('Recent', 20, DateTime.utc(2026, 1, 1)),
+        ],
+      },
+    );
+    // Second sync only returns the recent window (issuer served a short window).
+    await rebuild(
+      repo,
+      institutionId: 'inst1',
+      accounts: [acct('a1')],
+      txs: {
+        'a1': [tx('Recent', 20, DateTime.utc(2026, 1, 1))],
+      },
+    );
 
-      final db = await DatabaseHelper().database;
-      final names = (await db.query('transactions')).map((t) => t['name']);
-      expect(
-        names,
-        containsAll(['Old', 'Recent']),
-        reason:
-            'the archived older transaction must survive a shorter scrape window',
-      );
-    },
-  );
+    final db = await DatabaseHelper().database;
+    final names = (await db.query('transactions')).map((t) => t['name']);
+    expect(
+      names,
+      containsAll(['Old', 'Recent']),
+      reason:
+          'the archived older transaction must survive a shorter scrape window',
+    );
+  });
 
-  test(
-    'rebuildInstitution isolates institutions — rebuilding one leaves another untouched',
-    () async {
-      await seedUser('u1');
-      final repo = BankWriteRepository(DatabaseHelper());
+  test('rebuildInstitution isolates institutions — rebuilding one leaves another untouched', () async {
+    await seedUser('u1');
+    final repo = BankWriteRepository(DatabaseHelper());
 
-      await rebuild(
-        repo,
-        institutionId: 'instA',
-        accounts: [acct('a1')],
-        txs: {
-          'a1': [tx('A-tx', 5, DateTime.utc(2026, 1, 1))],
-        },
-      );
-      await rebuild(
-        repo,
-        institutionId: 'instB',
-        accounts: [acct('b1')],
-        txs: {
-          'b1': [tx('B-tx', 6, DateTime.utc(2026, 1, 2))],
-        },
-      );
-      // Re-sync A — B's rows must remain.
-      await rebuild(
-        repo,
-        institutionId: 'instA',
-        accounts: [acct('a1')],
-        txs: {
-          'a1': [tx('A-tx', 5, DateTime.utc(2026, 1, 1))],
-        },
-      );
+    await rebuild(
+      repo,
+      institutionId: 'instA',
+      accounts: [acct('a1')],
+      txs: {
+        'a1': [tx('A-tx', 5, DateTime.utc(2026, 1, 1))],
+      },
+    );
+    await rebuild(
+      repo,
+      institutionId: 'instB',
+      accounts: [acct('b1')],
+      txs: {
+        'b1': [tx('B-tx', 6, DateTime.utc(2026, 1, 2))],
+      },
+    );
+    // Re-sync A — B's rows must remain.
+    await rebuild(
+      repo,
+      institutionId: 'instA',
+      accounts: [acct('a1')],
+      txs: {
+        'a1': [tx('A-tx', 5, DateTime.utc(2026, 1, 1))],
+      },
+    );
 
-      final db = await DatabaseHelper().database;
-      expect(
-        await db.query('cards', where: "institution_id = 'instB'"),
-        hasLength(1),
-        reason: 'rebuilding A must not wipe B cards',
-      );
-      expect(
-        await db.query('transactions', where: "card_id LIKE 'bank:instB:%'"),
-        hasLength(1),
-        reason: 'rebuilding A must not wipe B transactions',
-      );
-    },
-  );
+    final db = await DatabaseHelper().database;
+    expect(
+      await db.query('cards', where: "institution_id = 'instB'"),
+      hasLength(1),
+      reason: 'rebuilding A must not wipe B cards',
+    );
+    expect(
+      await db.query('transactions', where: "card_id LIKE 'bank:instB:%'"),
+      hasLength(1),
+      reason: 'rebuilding A must not wipe B transactions',
+    );
+  });
 
-  test(
-    'rebuildInstitution preserves card_overrides — user edits re-attach across a sync',
-    () async {
-      await seedUser('u1');
-      final repo = BankWriteRepository(DatabaseHelper());
-      await rebuild(
-        repo,
-        institutionId: 'inst1',
-        accounts: [acct('a1')],
-        txs: {'a1': const []},
-      );
+  test('rebuildInstitution preserves card_overrides — user edits re-attach across a sync', () async {
+    await seedUser('u1');
+    final repo = BankWriteRepository(DatabaseHelper());
+    await rebuild(
+      repo,
+      institutionId: 'inst1',
+      accounts: [acct('a1')],
+      txs: {'a1': const []},
+    );
 
-      final db = await DatabaseHelper().database;
-      final cardId = (await db.query('cards', limit: 1)).first['id'] as String;
-      // User sets a manual credit limit + rename on the synced card.
-      await db.insert('card_overrides', {
-        'card_id': cardId,
-        'user_id': 'u1',
-        'manual_credit_limit': 5000.0,
-        'custom_name': 'My Card',
-      });
+    final db = await DatabaseHelper().database;
+    final cardId = (await db.query('cards', limit: 1)).first['id'] as String;
+    // User sets a manual credit limit + rename on the synced card.
+    await db.insert('card_overrides', {
+      'card_id': cardId,
+      'user_id': 'u1',
+      'manual_credit_limit': 5000.0,
+      'custom_name': 'My Card',
+    });
 
-      // Next sync rebuilds the same card (same stable id).
-      await rebuild(
-        repo,
-        institutionId: 'inst1',
-        accounts: [acct('a1')],
-        txs: {'a1': const []},
-      );
+    // Next sync rebuilds the same card (same stable id).
+    await rebuild(
+      repo,
+      institutionId: 'inst1',
+      accounts: [acct('a1')],
+      txs: {'a1': const []},
+    );
 
-      final ov = await db.query(
-        'card_overrides',
-        where: 'card_id = ?',
-        whereArgs: [cardId],
-      );
-      expect(
-        ov,
-        hasLength(1),
-        reason: 'sync wipe must not drop user overrides',
-      );
-      expect(ov.first['custom_name'], 'My Card');
-      expect(ov.first['manual_credit_limit'], 5000.0);
-    },
-  );
+    final ov = await db.query(
+      'card_overrides',
+      where: 'card_id = ?',
+      whereArgs: [cardId],
+    );
+    expect(ov, hasLength(1), reason: 'sync wipe must not drop user overrides');
+    expect(ov.first['custom_name'], 'My Card');
+    expect(ov.first['manual_credit_limit'], 5000.0);
+  });
 
-  test(
-    'dropMissingInstitutions spares a freshly-linked connection inside the grace window',
-    () async {
-      await seedUser('u1');
-      final repo = BankWriteRepository(DatabaseHelper());
-      final now = DateTime.utc(2026, 1, 1, 12);
-      final db = await DatabaseHelper().database;
-      await db.insert('bank_connections', {
-        'user_institution_id': 'mem1',
-        'user_id': 'u1',
-        'institution_id': 'inst1',
-        'created_at': now
-            .subtract(const Duration(minutes: 1))
-            .toIso8601String(),
-      });
+  test('dropMissingInstitutions spares a freshly-linked connection inside the grace window', () async {
+    await seedUser('u1');
+    final repo = BankWriteRepository(DatabaseHelper());
+    final now = DateTime.utc(2026, 1, 1, 12);
+    final db = await DatabaseHelper().database;
+    await db.insert('bank_connections', {
+      'user_institution_id': 'mem1',
+      'user_id': 'u1',
+      'institution_id': 'inst1',
+      'created_at': now.subtract(const Duration(minutes: 1)).toIso8601String(),
+    });
 
-      // Sync says keep nothing, but the row is too young to drop.
-      await repo.dropMissingInstitutions(
-        userId: 'u1',
-        keepInstitutionIds: const {},
-        keepMemberIds: const {},
-        now: now,
-      );
+    // Sync says keep nothing, but the row is too young to drop.
+    await repo.dropMissingInstitutions(
+      userId: 'u1',
+      keepInstitutionIds: const {},
+      keepMemberIds: const {},
+      now: now,
+    );
 
-      expect(
-        await db.query('bank_connections'),
-        hasLength(1),
-        reason:
-            'a just-linked bank must not be wiped before its MemberID propagates',
-      );
-    },
-  );
+    expect(
+      await db.query('bank_connections'),
+      hasLength(1),
+      reason:
+          'a just-linked bank must not be wiped before its MemberID propagates',
+    );
+  });
 
   test('dropMissingInstitutions keeps an unparseable created_at', () async {
     await seedUser('u1');
@@ -511,76 +490,64 @@ void main() {
     );
   });
 
-  test(
-    'upsertConnection preserves created_at / last_synced_at / last_sync_status across re-syncs',
-    () async {
-      await seedUser('u1');
-      final repo = BankWriteRepository(DatabaseHelper());
-      final db = await DatabaseHelper().database;
+  test('upsertConnection preserves created_at / last_synced_at / last_sync_status across re-syncs', () async {
+    await seedUser('u1');
+    final repo = BankWriteRepository(DatabaseHelper());
+    final db = await DatabaseHelper().database;
 
-      // First link: stamps created_at, then a sync records a result on the row.
-      await repo.upsertConnection(
-        userId: 'u1',
-        userInstitutionId: 'mem1',
-        memberId: 'mem1',
-        institutionId: 'inst1',
-        institutionName: 'Old Name',
-        institutionLogo: null,
-      );
-      await repo.setConnectionLastSyncedAt('mem1', DateTime.utc(2026, 1, 1));
-      await repo.setConnectionSyncStatus(
-        'mem1',
-        status: 'failed',
-        error: 'boom',
-      );
+    // First link: stamps created_at, then a sync records a result on the row.
+    await repo.upsertConnection(
+      userId: 'u1',
+      userInstitutionId: 'mem1',
+      memberId: 'mem1',
+      institutionId: 'inst1',
+      institutionName: 'Old Name',
+      institutionLogo: null,
+    );
+    await repo.setConnectionLastSyncedAt('mem1', DateTime.utc(2026, 1, 1));
+    await repo.setConnectionSyncStatus('mem1', status: 'failed', error: 'boom');
 
-      final before = (await db.query(
-        'bank_connections',
-        where: 'user_institution_id = ?',
-        whereArgs: ['mem1'],
-      )).single;
-      final createdAt = before['created_at'];
-      expect(createdAt, isNotNull);
+    final before = (await db.query(
+      'bank_connections',
+      where: 'user_institution_id = ?',
+      whereArgs: ['mem1'],
+    )).single;
+    final createdAt = before['created_at'];
+    expect(createdAt, isNotNull);
 
-      // A later sync upserts the same member with refreshed institution metadata.
-      await repo.upsertConnection(
-        userId: 'u1',
-        userInstitutionId: 'mem1',
-        memberId: 'mem1',
-        institutionId: 'inst1',
-        institutionName: 'New Name',
-        institutionLogo: 'logo.png',
-      );
+    // A later sync upserts the same member with refreshed institution metadata.
+    await repo.upsertConnection(
+      userId: 'u1',
+      userInstitutionId: 'mem1',
+      memberId: 'mem1',
+      institutionId: 'inst1',
+      institutionName: 'New Name',
+      institutionLogo: 'logo.png',
+    );
 
-      final after = (await db.query(
-        'bank_connections',
-        where: 'user_institution_id = ?',
-        whereArgs: ['mem1'],
-      )).single;
-      expect(
-        after['institution_name'],
-        'New Name',
-        reason: 'metadata refreshes',
-      );
-      expect(after['institution_logo'], 'logo.png');
-      expect(
-        after['created_at'],
-        createdAt,
-        reason:
-            'created_at must NOT reset — the abandoned-link 2h gate reads it',
-      );
-      expect(
-        after['last_synced_at'],
-        DateTime.utc(2026, 1, 1).toIso8601String(),
-        reason: 'last_synced_at must survive — never-synced detection reads it',
-      );
-      expect(
-        after['last_sync_status'],
-        'failed',
-        reason: 'last_sync_status must survive — the circuit breaker reads it',
-      );
-    },
-  );
+    final after = (await db.query(
+      'bank_connections',
+      where: 'user_institution_id = ?',
+      whereArgs: ['mem1'],
+    )).single;
+    expect(after['institution_name'], 'New Name', reason: 'metadata refreshes');
+    expect(after['institution_logo'], 'logo.png');
+    expect(
+      after['created_at'],
+      createdAt,
+      reason: 'created_at must NOT reset — the abandoned-link 2h gate reads it',
+    );
+    expect(
+      after['last_synced_at'],
+      DateTime.utc(2026, 1, 1).toIso8601String(),
+      reason: 'last_synced_at must survive — never-synced detection reads it',
+    );
+    expect(
+      after['last_sync_status'],
+      'failed',
+      reason: 'last_sync_status must survive — the circuit breaker reads it',
+    );
+  });
 
   group('two logins at one institution', () {
     // Two Sophtron members (separate logins) at the same InstitutionID. Card

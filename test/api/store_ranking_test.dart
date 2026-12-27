@@ -440,83 +440,80 @@ void main() {
   });
 
   group('rewardRankingProvider applies storeCategory (R1)', () {
-    test(
-      'Walmart, Target, and Home Depot use their brand storeCategory over a grocery/other caller category',
-      () async {
-        final s = snap(
-          [
-            rule(
-              'bcp',
-              'bcp#g',
-              RewardRuleKind.category,
-              category: RewardCategory.grocery,
-              rate: 6,
-            ),
-            rule('bcp', 'bcp#b', RewardRuleKind.baseline, rate: 1),
-            rule('dc', 'dc#b', RewardRuleKind.baseline, rate: 2),
-            rule(
-              'hd',
-              'hd#hi',
-              RewardRuleKind.category,
-              category: RewardCategory.homeImprovement,
-              rate: 4,
-            ),
-            rule('hd', 'hd#b', RewardRuleKind.baseline, rate: 1),
-          ],
-          {
-            'bcp': ('American Express', 'US'),
-            'dc': ('Mastercard', 'US'),
-            'hd': ('Visa', 'US'),
-          },
-        );
-        final r = ranker(s, ['bcp', 'dc', 'hd']);
-        final container = ProviderContainer(
-          overrides: [
-            sessionProvider.overrideWithValue(
-              Session.from(AuthState(isLoggedIn: true, userId: 'u1')),
-            ),
-            engineRankerProvider.overrideWith((ref) async => r),
-          ],
-        );
-        addTearDown(container.dispose);
-
-        // Even when the caller passes grocery (e.g. Google typed Walmart/Target
-        // as a supermarket), rewardRankingProvider applies storeCategory ->
-        // departmentStores, so Double Cash 2% beats Blue Cash Preferred's 1%
-        // baseline (rather than falsely awarding 6% grocery).
-        final walmartRanking = await container.read(
-          rewardRankingProvider((
+    test('Walmart, Target, and Home Depot use their brand storeCategory over a grocery/other caller category', () async {
+      final s = snap(
+        [
+          rule(
+            'bcp',
+            'bcp#g',
+            RewardRuleKind.category,
             category: RewardCategory.grocery,
-            merchantName: 'Walmart Supercenter',
-            brandId: null,
-          )).future,
-        );
-        expect(walmartRanking.general.first.cardName, 'dc');
-        expect(walmartRanking.general.first.rate, 2);
+            rate: 6,
+          ),
+          rule('bcp', 'bcp#b', RewardRuleKind.baseline, rate: 1),
+          rule('dc', 'dc#b', RewardRuleKind.baseline, rate: 2),
+          rule(
+            'hd',
+            'hd#hi',
+            RewardRuleKind.category,
+            category: RewardCategory.homeImprovement,
+            rate: 4,
+          ),
+          rule('hd', 'hd#b', RewardRuleKind.baseline, rate: 1),
+        ],
+        {
+          'bcp': ('American Express', 'US'),
+          'dc': ('Mastercard', 'US'),
+          'hd': ('Visa', 'US'),
+        },
+      );
+      final r = ranker(s, ['bcp', 'dc', 'hd']);
+      final container = ProviderContainer(
+        overrides: [
+          sessionProvider.overrideWithValue(
+            Session.from(AuthState(isLoggedIn: true, userId: 'u1')),
+          ),
+          engineRankerProvider.overrideWith((ref) async => r),
+        ],
+      );
+      addTearDown(container.dispose);
 
-        final targetRanking = await container.read(
-          rewardRankingProvider((
-            category: RewardCategory.grocery,
-            merchantName: 'Target',
-            brandId: null,
-          )).future,
-        );
-        expect(targetRanking.general.first.cardName, 'dc');
-        expect(targetRanking.general.first.rate, 2);
+      // Even when the caller passes grocery (e.g. Google typed Walmart/Target
+      // as a supermarket), rewardRankingProvider applies storeCategory ->
+      // departmentStores, so Double Cash 2% beats Blue Cash Preferred's 1%
+      // baseline (rather than falsely awarding 6% grocery).
+      final walmartRanking = await container.read(
+        rewardRankingProvider((
+          category: RewardCategory.grocery,
+          merchantName: 'Walmart Supercenter',
+          brandId: null,
+        )).future,
+      );
+      expect(walmartRanking.general.first.cardName, 'dc');
+      expect(walmartRanking.general.first.rate, 2);
 
-        // Home Depot with a loose 'other' caller category resolves to
-        // homeImprovement via storeCategory, matching the 4% homeImprovement card.
-        final hdRanking = await container.read(
-          rewardRankingProvider((
-            category: RewardCategory.other,
-            merchantName: 'The Home Depot',
-            brandId: null,
-          )).future,
-        );
-        expect(hdRanking.general.first.cardName, 'hd');
-        expect(hdRanking.general.first.rate, 4);
-      },
-    );
+      final targetRanking = await container.read(
+        rewardRankingProvider((
+          category: RewardCategory.grocery,
+          merchantName: 'Target',
+          brandId: null,
+        )).future,
+      );
+      expect(targetRanking.general.first.cardName, 'dc');
+      expect(targetRanking.general.first.rate, 2);
+
+      // Home Depot with a loose 'other' caller category resolves to
+      // homeImprovement via storeCategory, matching the 4% homeImprovement card.
+      final hdRanking = await container.read(
+        rewardRankingProvider((
+          category: RewardCategory.other,
+          merchantName: 'The Home Depot',
+          brandId: null,
+        )).future,
+      );
+      expect(hdRanking.general.first.cardName, 'hd');
+      expect(hdRanking.general.first.rate, 4);
+    });
   });
 
   group('storeCategory: a known store keeps its own category', () {

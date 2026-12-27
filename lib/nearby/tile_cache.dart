@@ -1,5 +1,7 @@
 import 'dart:convert';
+
 import 'package:sqflite/sqflite.dart';
+
 import '../api/database_helper.dart';
 import 'merchant.dart';
 import 'merchant_search_provider.dart';

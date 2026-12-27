@@ -120,14 +120,14 @@ void main() {
 
       await DatabaseHelper.runUpgrade(db, 13, 14);
 
-      final cols = (await db.rawQuery(
-        'PRAGMA table_info(card_products)',
-      )).map((r) => r['name'] as String).toSet();
+      final cols = (await db.rawQuery('PRAGMA table_info(card_products)'))
+          .map((r) => r['name'] as String)
+          .toSet();
       expect(cols, containsAll(<String>['country', 'currency']));
 
-      final psCols = (await db.rawQuery(
-        'PRAGMA table_info(point_systems)',
-      )).map((r) => r['name'] as String).toSet();
+      final psCols = (await db.rawQuery('PRAGMA table_info(point_systems)'))
+          .map((r) => r['name'] as String)
+          .toSet();
       expect(psCols, contains('currency'));
 
       // The existing card survives and still reads as American.

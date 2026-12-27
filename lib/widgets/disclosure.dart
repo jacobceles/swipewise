@@ -119,9 +119,8 @@ class DisclosureDialog extends StatelessWidget {
             onPressed: () => Navigator.pop(context, true),
             child: Text(
               accept,
-              style: AppText.bodyMd(
-                color: AppColors.onPrimary,
-              ).copyWith(fontWeight: FontWeight.w600),
+              style: AppText.bodyMd(color: AppColors.onPrimary)
+                  .copyWith(fontWeight: FontWeight.w600),
             ),
           ),
           const SizedBox(height: 4),
@@ -129,9 +128,8 @@ class DisclosureDialog extends StatelessWidget {
             onPressed: () => Navigator.pop(context, false),
             child: Text(
               'Not now',
-              style: AppText.bodyMd(
-                color: AppColors.foreground,
-              ).copyWith(fontWeight: FontWeight.w600),
+              style: AppText.bodyMd(color: AppColors.foreground)
+                  .copyWith(fontWeight: FontWeight.w600),
             ),
           ),
         ],

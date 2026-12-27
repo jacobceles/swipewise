@@ -197,39 +197,36 @@ void main() {
     expect(left(0.0045), lessThan(0));
   });
 
-  test(
-    'travel subcategory falls back to travel card when specific category missing',
-    () {
-      applyCategoriesJson(
-        File('assets/vocab/categories.json').readAsStringSync(),
-      );
-      const travelPick = BestCardEntry(
-        id: 'card-1',
-        name: 'Venture X',
-        rate: 2.0,
-        currency: 'USD',
-        category: RewardCategory.travel,
-      );
-      final lookup = BestCardLookup(
-        byCategory: {RewardCategory.travel: travelPick},
-        byBrand: {},
-      );
-      const hotel = NearbyMerchant(
-        id: 'h1',
-        name: 'Grand Hotel',
-        placeType: 'hotel',
-        lat: 40,
-        lng: -74,
-        distanceMi: 0.1,
-      );
-      final payload = buildPayloadForTest(
-        merchants: const [hotel],
-        lookup: lookup,
-      );
-      final options = (payload.single['options'] as List).cast<Map>();
-      expect(options.single['best_card_name'], 'Venture X');
-    },
-  );
+  test('travel subcategory falls back to travel card when specific category missing', () {
+    applyCategoriesJson(
+      File('assets/vocab/categories.json').readAsStringSync(),
+    );
+    const travelPick = BestCardEntry(
+      id: 'card-1',
+      name: 'Venture X',
+      rate: 2.0,
+      currency: 'USD',
+      category: RewardCategory.travel,
+    );
+    final lookup = BestCardLookup(
+      byCategory: {RewardCategory.travel: travelPick},
+      byBrand: {},
+    );
+    const hotel = NearbyMerchant(
+      id: 'h1',
+      name: 'Grand Hotel',
+      placeType: 'hotel',
+      lat: 40,
+      lng: -74,
+      distanceMi: 0.1,
+    );
+    final payload = buildPayloadForTest(
+      merchants: const [hotel],
+      lookup: lookup,
+    );
+    final options = (payload.single['options'] as List).cast<Map>();
+    expect(options.single['best_card_name'], 'Venture X');
+  });
 
   test('the alert is told what a card costs, only when it costs', () {
     applyCategoriesJson(
@@ -386,11 +383,9 @@ void main() {
   });
 
   test('every big-format brand exists in the brand vocabulary', () {
-    final ids =
-        (jsonDecode(File('assets/vocab/brands.json').readAsStringSync())
-                as List)
-            .map((b) => (b as Map)['brandId'])
-            .toSet();
+    final ids = (jsonDecode(
+      File('assets/vocab/brands.json').readAsStringSync(),
+    ) as List).map((b) => (b as Map)['brandId']).toSet();
     expect(GeofenceManager.bigBoxBrandIds.difference(ids), isEmpty);
   });
 
