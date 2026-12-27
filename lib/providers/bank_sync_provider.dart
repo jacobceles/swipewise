@@ -173,6 +173,24 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
     void Function()? release;
     String? runId;
     final ownsLinkNotification = waitForMemberId != null;
+    Future<void> finishEarly(String outcome, {int errors = 0}) async {
+      final id = runId;
+      if (id == null) return;
+      try {
+        await _repo.finishSyncRun(
+          runId: id,
+          memberCount: 0,
+          cardCount: 0,
+          txCount: 0,
+          errorCount: errors,
+          outcome: outcome,
+        );
+      } catch (e) {
+        // Bookkeeping about a failure must not turn it into a second one.
+        Log.w('bank-sync', 'could not record the $outcome run', e);
+      }
+    }
+
     try {
       // Serializes this run against a reconnect's wipe of the same bank's
       // rows (see AddBankV2Screen). Another sync can't be holding it: runSync
@@ -212,6 +230,9 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
       // (not inside the engine) so the engine stays free of DB concerns.
       final firstSyncCompleted = await _repo.isFirstSyncCompleted(userId);
 
+      // The account may have left while this waited for the lock. The engine
+      // takes the session as it starts.
+      AccountApi.checkSession(session);
       final result = await _engine.run(
         userId: userId,
         firstSyncCompleted: firstSyncCompleted,
@@ -305,6 +326,9 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
         'completed in ${ms}ms: cards=${result.cardCount} '
             'txs=${result.txCount} errors=${result.errors.length}',
       );
+    } on SessionEnded {
+      Log.i('bank-sync', 'stopped: the account is leaving');
+      await finishEarly('cancelled');
     } catch (e, st) {
       Log.e('bank-sync', 'sync failed', e, st);
       // A protocol exception means Sophtron's response no longer matches what
@@ -324,20 +348,10 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
           reason: reason,
           fatal: false,
         );
-        if (runId != null) {
-          await _repo.finishSyncRun(
-            runId: runId,
-            memberCount: 0,
-            cardCount: 0,
-            txCount: 0,
-            errorCount: 1,
-            outcome: 'failed',
-          );
-        }
       } catch (reportError) {
-        // Bookkeeping about a failure must not turn it into a second one.
-        Log.w('bank-sync', 'could not record the failed run', reportError);
+        Log.w('bank-sync', 'could not report the failed run', reportError);
       }
+      await finishEarly('failed', errors: 1);
     } finally {
       release?.call();
       if (ownsLinkNotification) {

@@ -9,6 +9,11 @@ import 'package:http/http.dart' as http;
 import '../util/logger.dart';
 import 'app_check_service.dart';
 
+/// The session a piece of work began in has ended ([AccountApi.endedSessions]).
+/// Not a failure of anything: whoever catches errors lets this one through, and
+/// the work stops where it is.
+class SessionEnded implements Exception {}
+
 /// The account service: wallet backup, entitlement, account deletion and the
 /// aggregator proxy all live behind this one base URL, and every call proves
 /// who is asking the same way.
@@ -31,6 +36,12 @@ class AccountApi {
   /// request after another stops once this has changed: the next request would
   /// go out for an account that is leaving, or for the one after it.
   static int endedSessions = 0;
+
+  /// Throws [SessionEnded] unless [session] ([endedSessions] as the work began)
+  /// still runs.
+  static void checkSession(int session) {
+    if (session != endedSessions) throw SessionEnded();
+  }
 
   @visibleForTesting
   static Duration tokenLimit = const Duration(seconds: 15);

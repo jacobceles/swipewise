@@ -125,6 +125,8 @@ class BankSyncEngine {
     required DateTime now,
   }) => openedUntil != null && openedUntil > now.millisecondsSinceEpoch;
 
+  /// Throws [SessionEnded] when the account leaves meanwhile. Every bank is then
+  /// as it was, or done.
   Future<BankSyncResult> run({
     required String userId,
 
@@ -266,6 +268,8 @@ class BankSyncEngine {
           attempts++;
           try {
             members = await client.getMembersV2(customerId);
+          } on SessionEnded {
+            rethrow;
           } catch (e) {
             Log.w(
               'bank-sync',
@@ -346,6 +350,8 @@ class BankSyncEngine {
                 '(modified ${lastModified.toIso8601String()})',
           );
           cleanedUpMids.add(mid);
+        } on SessionEnded {
+          rethrow;
         } catch (e) {
           Log.w('bank-sync', 'orphan cleanup failed for $mid: $e');
         }
@@ -470,6 +476,8 @@ class BankSyncEngine {
             'bank-sync',
             'deduped re-linked member ${dup.mid} (institution ${dup.iid})',
           );
+        } on SessionEnded {
+          rethrow;
         } catch (e) {
           Log.w('bank-sync', 'dedupe deleteMember failed for ${dup.mid}: $e');
         }
@@ -610,6 +618,8 @@ class BankSyncEngine {
         customerId: customerId,
         memberId: memberId,
       );
+    } on SessionEnded {
+      rethrow;
     } catch (e) {
       Log.w('bank-sync', 'dedupe: accounts unreadable for $memberId: $e');
       return null;
@@ -757,14 +767,20 @@ class BankSyncEngine {
             'bank-sync',
             'retrying first job once for $memberId ($instName)',
           );
-          refreshOutcome = await _refreshMemberIfDue(
-            client: client,
-            customerId: customerId,
-            memberId: memberId,
-            userId: userId,
-            forceRefresh: true,
-            instName: instName,
-          );
+          try {
+            refreshOutcome = await _refreshMemberIfDue(
+              client: client,
+              customerId: customerId,
+              memberId: memberId,
+              userId: userId,
+              forceRefresh: true,
+              instName: instName,
+            );
+          } on SessionEnded {
+            // Not used up: the next sync decides about this bank.
+            await settings.clearMemberFirstJobRetried(userId, memberId);
+            rethrow;
+          }
         }
         if (refreshOutcome == _RefreshOutcome.jobFailed) {
           Log.w(
@@ -1115,6 +1131,8 @@ class BankSyncEngine {
         ),
       );
       return _MemberOutcome(cardCount: 0, txCount: 0, errors: errors);
+    } on SessionEnded {
+      rethrow;
     } catch (e, st) {
       // Non-Sophtron error (likely a local DB write failure). Treat as
       // a hard fail for this bank only.
@@ -1156,6 +1174,8 @@ class BankSyncEngine {
     );
     try {
       await client.deleteMember(customerId: customerId, memberId: memberId);
+    } on SessionEnded {
+      rethrow;
     } catch (e) {
       Log.w('bank-sync', 'deleteMember failed for abandoned $memberId: $e');
     }
@@ -1201,6 +1221,8 @@ class BankSyncEngine {
       Map<String, dynamic>? job;
       try {
         job = await client.getJobInfo(pendingJobId);
+      } on SessionEnded {
+        rethrow;
       } catch (e) {
         Log.w(
           'bank-sync',
@@ -1267,6 +1289,8 @@ class BankSyncEngine {
           jobType: 'aggregate',
         );
         jobId = (res['JobID'] ?? res['jobID'])?.toString();
+      } on SessionEnded {
+        rethrow;
       } catch (e) {
         Log.w('bank-sync', 'refresh trigger failed for $memberId: $e');
         return _RefreshOutcome.refreshFailed;
@@ -1291,6 +1315,8 @@ class BankSyncEngine {
       Map<String, dynamic> job;
       try {
         job = await client.getJobInfo(jobId);
+      } on SessionEnded {
+        rethrow;
       } catch (_) {
         continue;
       }

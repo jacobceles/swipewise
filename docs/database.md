@@ -108,7 +108,8 @@ sign-out. It returns whether it wrote, and only then may a screen say "saved".
 Sign-out and account deletion are one sequence (`AuthNotifier._leave`), one at a time. A sign-in waits for it.
 
 1. Nobody is signed in any more, so no new account work starts.
-2. Bank sync stops at its next request, and running work is waited for: 10 s at sign-out, 40 s at deletion.
+2. Bank sync stops at its next request (`SessionEnded`), with every bank as it was or done. Running work is
+   waited for: 10 s at sign-out, 40 s at deletion.
 3. Deletion only: the server's data, then the Firebase account.
 4. `wipeAccount` empties the wallet in one transaction.
 5. `checkStatus` finds no account, so it clears native alerts, reminders and the Google session (5 s each at

@@ -19,7 +19,6 @@ import 'package:swipewise/api/account_api.dart';
 import 'package:swipewise/api/account_delete_client.dart';
 import 'package:swipewise/api/bank_client.dart';
 import 'package:swipewise/api/database_helper.dart';
-import 'package:swipewise/api/sophtron_auth_service.dart';
 import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/backup_provider.dart';
 import 'package:swipewise/sync/wallet_backup_client.dart';
@@ -403,14 +402,14 @@ void main() {
       return null;
     }
 
-    expect(await ask(), isNot(isA<MissingSophtronCreds>()));
+    expect(await ask(), isNull);
     final before = requests;
     expect(before, greaterThan(0));
     final notifier = await open();
     await notifier.logout();
     // Someone else is signed in by now.
     firebase.user = fakeUser('next', 'n@example.com');
-    expect(await ask(), isA<MissingSophtronCreds>());
+    expect(await ask(), isA<SessionEnded>());
     expect(requests, before);
   });
 
