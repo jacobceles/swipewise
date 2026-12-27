@@ -10,6 +10,7 @@ import 'package:swipewise/models/card.dart';
 import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/entitlement_provider.dart';
+import 'package:swipewise/screens/add_cards_screen.dart';
 import 'package:swipewise/screens/cards/cards_screen.dart';
 import 'package:swipewise/screens/manual_card_flow_screen.dart';
 import 'package:swipewise/theme/app_theme.dart';
@@ -135,6 +136,33 @@ void main() {
 
     final List<CardSummary> cards = await DataRepository().queryAllCards('u1');
     expect(cards.single.versionNote, _older);
+  });
+
+  testWidgets('a name typed without its marks finds the bank and the card', (
+    tester,
+  ) async {
+    final db = await DatabaseHelper().database;
+    const altitude = 'Altitude® Connect Visa Signature® Card';
+    for (final (id, name) in [
+      ('usbank.altitude-connect', altitude),
+      ('usbank.shield', 'Shield® Visa® Card'),
+    ]) {
+      await db.insert('card_products', {
+        'card_product_id': id,
+        'issuer': 'Usbank',
+        'display_name': name,
+        'catalog_version': 't',
+      });
+    }
+    await pump(tester, const AddCardsScreen());
+    expect(find.text('Bank of America'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'altitude  connect visa');
+    await tester.pumpAndSettle();
+    expect(find.text('Bank of America'), findsNothing);
+    await tester.tap(find.text('U.S. Bank'));
+    await tester.pumpAndSettle();
+    expect(find.text(altitude), findsOneWidget, reason: 'the name as printed');
+    expect(find.text('Shield® Visa® Card'), findsNothing);
   });
 
   testWidgets('cards page: the version is shown, and the pencil changes it', (

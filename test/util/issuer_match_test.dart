@@ -56,4 +56,23 @@ void main() {
       'Capital One',
     );
   });
+
+  test('a card search ignores marks, accents, case and double spaces', () {
+    for (final (typed, name) in [
+      ('altitude connect', 'U.S. Bank Altitude® Connect Visa Signature® Card'),
+      ('Altitude®  Connect', 'U.S. Bank Altitude Connect'),
+      ('visa infinite', 'Aéroplan® Visa* Infinite† Card'),
+      ('aeroplan', 'Aéroplan® Visa* Infinite† Card'),
+      ('atmos rewards', 'Atmos™ Rewards℠ Summit'),
+      ('ion+', 'RBC ION+ Visa'),
+    ]) {
+      expect(
+        cardSearchKey(name),
+        contains(cardSearchKey(typed)),
+        reason: '$typed in $name',
+      );
+    }
+    expect(cardSearchKey('Sapphire'), isNot(contains(cardSearchKey('ion+'))));
+    expect(cardSearchKey(' ® '), isEmpty);
+  });
 }

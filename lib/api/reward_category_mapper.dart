@@ -496,10 +496,10 @@ void resetCategoryRegistry() {
 // ────── Tokenization ──────
 
 /// Lowercases, replaces non-alphanumeric runs with spaces, splits, and
-/// drops empty tokens. Diacritics are normalized via `_stripDiacritics`
+/// drops empty tokens. Diacritics are normalized via `stripDiacritics`
 /// so "café" matches "cafe".
 List<String> _normalize(String s) {
-  final stripped = _stripDiacritics(s.toLowerCase());
+  final stripped = stripDiacritics(s.toLowerCase());
   final cleaned = stripped.replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
   if (cleaned.isEmpty) return const [];
   return cleaned.split(' ');
@@ -527,7 +527,7 @@ bool _containsAllTokensContiguously(
 /// Maps the small set of Latin-1 supplemental + extended-A characters we
 /// see in US merchant names. Sufficient for "café", "Häagen-Dazs", etc.
 /// without dragging in a full ICU dependency.
-String _stripDiacritics(String s) {
+String stripDiacritics(String s) {
   const map = {
     'à': 'a',
     'á': 'a',

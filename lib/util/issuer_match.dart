@@ -1,9 +1,16 @@
+import '../api/reward_category_mapper.dart' show stripDiacritics;
 import '../api/reward_engine.dart' show CardProduct;
 
 /// Collapses a bank or issuer label so spacing, case and punctuation can't
 /// block a match: "U.S. Bank" and the catalog's "Usbank" both become "usbank".
 String issuerKey(String s) =>
     s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+/// What a card search compares: the query and each name both go through this,
+/// so "altitude connect" finds "Altitude® Connect". For comparing only.
+String cardSearchKey(String s) => stripDiacritics(
+  s.toLowerCase(),
+).replaceAll(RegExp('[®™℠*†]'), '').replaceAll(RegExp(r'\s+'), ' ').trim();
 
 /// Listed by Capital One as well as Discover; the `discover.*` card is the
 /// real one. Holders keep it, but nobody is newly matched to it or offered it.

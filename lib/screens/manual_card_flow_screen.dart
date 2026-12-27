@@ -297,7 +297,7 @@ class _SelectCardsState extends State<_SelectCards> {
 
   @override
   Widget build(BuildContext context) {
-    final q = _query.trim().toLowerCase();
+    final q = cardSearchKey(_query);
     // A NULL country is a catalog published before Canada: American.
     String countryOf(CardProduct p) => p.country ?? 'US';
     final multiCountry = widget.products.map(countryOf).toSet().length > 1;
@@ -307,7 +307,7 @@ class _SelectCardsState extends State<_SelectCards> {
     final visible = q.isEmpty
         ? inCountry
         : inCountry
-              .where((p) => p.displayName.toLowerCase().contains(q))
+              .where((p) => cardSearchKey(p.displayName).contains(q))
               .toList();
     // "Select all" only toggles the addable (not-yet-owned) cards among
     // what's currently visible — already-owned tiles aren't selectable.

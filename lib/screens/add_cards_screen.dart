@@ -14,7 +14,7 @@ import '../util/issuer_match.dart';
 import '../util/logger.dart';
 import '../widgets/error_state.dart';
 
-/// Lowercase card product names grouped by normalized issuer slug so typing a
+/// Card product names ([cardSearchKey]) grouped by normalized issuer slug so typing a
 /// card name ("Sapphire", "Cobalt") on the issuer screen filters to the
 /// issuer(s) that offer it.
 final catalogProductNamesByIssuerProvider =
@@ -27,7 +27,7 @@ final catalogProductNamesByIssuerProvider =
         for (final p in all) {
           if (isDuplicateListing(p)) continue;
           final key = issuerKey(p.issuer);
-          (byIssuer[key] ??= <String>[]).add(p.displayName.toLowerCase());
+          (byIssuer[key] ??= <String>[]).add(cardSearchKey(p.displayName));
         }
         return byIssuer;
       } catch (_) {
@@ -69,11 +69,11 @@ class _AddCardsScreenState extends ConsumerState<AddCardsScreen> {
   }
 
   void _openIssuer(CatalogIssuer issuer) {
-    final q = _query.trim();
+    final q = cardSearchKey(_query);
     final matchedIssuerName =
         q.isEmpty ||
-        issuer.displayName.toLowerCase().contains(q.toLowerCase()) ||
-        issuer.id.toLowerCase().contains(q.toLowerCase());
+        cardSearchKey(issuer.displayName).contains(q) ||
+        cardSearchKey(issuer.id).contains(q);
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ManualCardFlowScreen(
@@ -84,7 +84,7 @@ class _AddCardsScreenState extends ConsumerState<AddCardsScreen> {
           addAnotherLabel: 'Add cards from another issuer',
           appBarTitle: kAddCardsTitle,
           country: _country,
-          initialQuery: matchedIssuerName ? '' : q,
+          initialQuery: matchedIssuerName ? '' : _query.trim(),
         ),
       ),
     );
@@ -138,7 +138,7 @@ class _AddCardsScreenState extends ConsumerState<AddCardsScreen> {
     List<CatalogIssuer> all,
     Map<String, List<String>> productsByIssuer,
   ) {
-    final q = _query.trim().toLowerCase();
+    final q = cardSearchKey(_query);
     // Match the raw catalog value and card product names too, so typing "amex"
     // finds American Express and typing "sapphire" shows Chase.
     return all.where((i) {
@@ -146,8 +146,8 @@ class _AddCardsScreenState extends ConsumerState<AddCardsScreen> {
         return false;
       }
       if (q.isEmpty ||
-          i.displayName.toLowerCase().contains(q) ||
-          i.id.toLowerCase().contains(q)) {
+          cardSearchKey(i.displayName).contains(q) ||
+          cardSearchKey(i.id).contains(q)) {
         return true;
       }
       final key = issuerKey(i.id);
