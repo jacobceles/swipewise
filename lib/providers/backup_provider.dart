@@ -424,6 +424,7 @@ class WalletBackupController {
       paymentRemindersEnabledProvider,
       paymentReminderLeadDaysProvider,
       activationRemindersEnabledProvider,
+      diagnosticsSharingProvider,
     ]) {
       _ref.invalidate(p);
     }
