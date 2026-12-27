@@ -65,11 +65,12 @@ class QuietAlertTest {
 
     /** The real notification, and the names and visit of every post that makes a sound. */
     private val loud = mutableListOf<String>()
+    private var quietPosts = 0
     private val owedWhilePosting = mutableListOf<Boolean>()
     private val poster = object : NotificationPoster {
         override fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long) = error("not a dwell attempt")
         override fun postDwell(context: Context, meta: MerchantMeta, sampleElapsedMillis: Long, attemptToken: Long, quiet: Boolean): Boolean {
-            if (!quiet) owedWhilePosting += VisitLock.read(context)?.quiet == true
+            if (quiet) quietPosts++ else owedWhilePosting += VisitLock.read(context)?.quiet == true
             return DefaultNotificationPoster.postDwell(context, meta, sampleElapsedMillis, attemptToken, quiet).also {
                 if (it && !quiet) loud += meta.options.joinToString("") { o -> o.merchantId }
             }
@@ -118,6 +119,7 @@ class QuietAlertTest {
         resetArrivalPersistence(context)
         nm.cancelAll()
         loud.clear()
+        quietPosts = 0
         steps.readable = true
         location.shouldFail = false
         location.highAccuracyFix = null
@@ -236,6 +238,7 @@ class QuietAlertTest {
 
     private fun assertLoudAtOnce(why: String) {
         assertEquals(why, 1, loud.size)
+        assertEquals("$why: posted once", 0, quietPosts)
         assertFalse(why, quiet)
         assertNull(why, alarm())
         assertFalse(why, visit.quiet)
@@ -382,6 +385,15 @@ class QuietAlertTest {
         }
         assertEquals(listOf(20L, 40L, 60L), looks)
         assertEquals(60L, sincePostS())
+        assertBuzzed()
+    }
+
+    @Test fun `a stay that is enough soon after a look gets its own look, not the next in 20 s`() {
+        alertAfterDriving()
+        SystemClock.sleep(5_000)
+        RecentMotionStore.observe(context, fix(speed = 5f).observation())
+        waitOut { fix() }
+        assertEquals(65L, sincePostS())
         assertBuzzed()
     }
 
