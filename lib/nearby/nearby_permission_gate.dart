@@ -87,14 +87,30 @@ class Perms {
 }
 
 class NearbyPermissionGate {
-  static final _requests = <Permission, Future<PermissionStatus>>{};
+  static final _requests =
+      <Permission, ({Future<PermissionStatus> answer, DateTime at})>{};
 
-  /// Asks Android. A second tap while the request is running shares it:
-  /// permission_handler throws on a second request.
-  static Future<PermissionStatus> _request(Permission permission) =>
-      _requests[permission] ??= permission.request().whenComplete(() {
+  /// How long a second tap counts as a double tap. Not until the answer comes:
+  /// when Android cancels its dialog, permission_handler never answers, and the
+  /// row would stay dead until a restart.
+  @visibleForTesting
+  static Duration doubleTap = const Duration(seconds: 2);
+
+  /// Asks Android. A double tap shares the running request: permission_handler
+  /// throws on a second one.
+  static Future<PermissionStatus> _request(Permission permission) {
+    final running = _requests[permission];
+    if (running != null && DateTime.now().difference(running.at) < doubleTap) {
+      return running.answer;
+    }
+    final answer = permission.request();
+    _requests[permission] = (answer: answer, at: DateTime.now());
+    return answer.whenComplete(() {
+      if (identical(_requests[permission]?.answer, answer)) {
         _requests.remove(permission);
-      });
+      }
+    });
+  }
 
   /// Notifications (POST_NOTIFICATIONS, Android 13+). [AskResult.blocked]
   /// when Android won't show its dialog any more: Settings is the only way.

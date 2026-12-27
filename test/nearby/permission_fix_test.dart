@@ -77,6 +77,30 @@ void main() {
         await ask();
         expect(perms.requests, 2);
       });
+
+      test('$name: an unanswered request does not block later taps', () async {
+        final before = NearbyPermissionGate.doubleTap;
+        addTearDown(() => NearbyPermissionGate.doubleTap = before);
+        final unanswered = perms.answer = Completer();
+        unawaited(ask());
+        await pumpEventQueue();
+        NearbyPermissionGate.doubleTap = Duration.zero;
+        perms.answer = Completer();
+        final later = ask();
+        await pumpEventQueue();
+        expect(perms.requests, 2);
+        // The old one ending late leaves the running one shared.
+        NearbyPermissionGate.doubleTap = before;
+        unanswered.complete();
+        perms.status = PermissionStatus.denied;
+        await pumpEventQueue();
+        perms.status = PermissionStatus.denied;
+        final shared = ask();
+        await pumpEventQueue();
+        expect(perms.requests, 2);
+        perms.answer!.complete();
+        await Future.wait<Object>([later, shared]);
+      });
     }
 
     testWidgets('exact alarms: also with the Stores banner', (tester) async {
