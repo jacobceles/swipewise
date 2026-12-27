@@ -235,24 +235,18 @@ class ReregisterWorkerLifecycleTest {
     }
 
     @Test fun `each worker failure counts one failed registration`() {
-        val failures: List<() -> ControlledWorker?> = listOf(
+        val failures: List<() -> ControlledWorker> = listOf(
             { startWorker() }, // timeout
             { startWorker(prepareFailure = IllegalStateException("synthetic injector failure")) },
             { startWorker().also { it.engine.callback.error("dart_error", null, null) } },
             { startWorker(drainMain = false).also { it.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP) } },
-            {
-                ControlledWorker(context, parameters()).also {
-                    it.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP)
-                    assertEquals(Result.success(), it.doWork())
-                }
-                null
-            },
+            { startWorker(before = { it.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP) }) },
         )
         AuthorizedDiagnosticsFixture(context).use {
             failures.forEachIndexed { index, fail ->
                 context.getSharedPreferences("swipewise_reregister", Context.MODE_PRIVATE).edit().clear().commit()
                 val before = failedCount()
-                fail()?.let { worker -> assertEquals(Result.success(), finish(worker)) }
+                assertEquals(Result.success(), finish(fail()))
                 assertEquals("failure $index", 1, failedCount() - before)
                 assertTrue("failure $index stays owed", PendingReregister.isPending(context))
             }
@@ -442,14 +436,13 @@ class ReregisterWorkerLifecycleTest {
     }
 
     @Test fun `already stopped worker does not initialize or report success`() {
-        val worker = ControlledWorker(context, parameters())
-        worker.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP)
+        val worker = startWorker(before = { it.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP) })
 
-        assertEquals(Result.success(), worker.doWork())
+        assertEquals(Result.success(), finish(worker))
         assertOwedWithBackoff()
         assertEquals(0, worker.prepared)
         assertEquals(0, worker.created)
-        assertEquals(0 to 0, worker.engine.destroyCount to worker.completion.releases)
+        assertEquals(0 to 1, worker.engine.destroyCount to worker.completion.releases)
     }
 
     @Test fun `stop before main initialization cannot create a new engine`() {
@@ -467,16 +460,48 @@ class ReregisterWorkerLifecycleTest {
         PendingReregister.request(context, 0L, force = true)
         Arrival.sawActivity(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
             SystemClock.elapsedRealtimeNanos())
-        val worker = ControlledWorker(context, parameters())
+        SearchLimit.ran(context, SystemClock.elapsedRealtime(), reserve = true)
+        val worker = startWorker()
 
-        assertEquals(Result.success(), worker.doWork())
+        assertEquals(Result.success(), finish(worker))
         assertEquals(0, worker.prepared)
         assertEquals(0, worker.created)
         assertTrue(PendingReregister.isPending(context))
         assertTrue(PendingReregister.forceRecovery(context))
-        ShadowLooper.idleMainLooper()
+        assertEquals("the search it did not make is free again", 0L, SearchLimit.remaining(context))
         assertNotNull("and looks for the stop", shadowOf(context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager)
             .scheduledAlarms.singleOrNull { shadowOf(it.operation!!).savedIntent.component?.className == LookReceiver::class.java.name })
+    }
+
+    /** The receivers change it on the main thread, reading before they write: so must a run. */
+    @Test fun `what is owed changes on the main thread only`() {
+        fun prefs() = context.getSharedPreferences("swipewise_reregister", Context.MODE_PRIVATE).all.toString()
+        val before = prefs()
+        val failed = startWorker(drainMain = false)
+        failed.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP)
+        failed.releaseWait.countDown()
+        assertEquals(Result.success(), failed.future.get(5, TimeUnit.SECONDS))
+        assertEquals(before, prefs())
+        ShadowLooper.idleMainLooper()
+        assertOwedWithBackoff()
+
+        val owed = prefs()
+        Arrival.sawActivity(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+            SystemClock.elapsedRealtimeNanos())
+        val driving = startWorker(drainMain = false)
+        assertEquals(owed, prefs())
+        finish(driving)
+        assertNotEquals(owed, prefs())
+    }
+
+    @Test fun `the first run after an update knows of a drive 1_0_59 saw`() {
+        context.getSharedPreferences("swipewise_walkin_state", Context.MODE_PRIVATE).edit().putInt("version", 1).commit()
+        context.getSharedPreferences("swipewise_recent_motion", Context.MODE_PRIVATE).edit().putInt("car_boot", 1)
+            .putLong("car_epoch", GeofencePlugin.currentAccountEpoch(context))
+            .putLong("car_sample", SystemClock.elapsedRealtimeNanos()).commit()
+        val worker = startWorker()
+        assertEquals("no fences on the road", 0, worker.created)
+        finish(worker)
     }
 
     /** What Dart is told with "ready", and its "done" back. */
@@ -518,10 +543,9 @@ class ReregisterWorkerLifecycleTest {
     @Test fun `a run on the saved list starts nothing once the stores are registered`() {
         slowLook()
         PendingReregister.complete(context, PendingReregister.generation(context))
-        assertEquals(Result.success(), ControlledWorker(context, parameters(savedOnly = true)).also {
-            assertEquals(Result.success(), it.doWork())
-            assertEquals(0, it.created)
-        }.let { Result.success() })
+        val worker = startWorker(savedOnly = true)
+        assertEquals(Result.success(), finish(worker))
+        assertEquals(0, worker.created)
     }
 
     @Test fun `a run that was let search and did not gives the 5 min back`() {
@@ -579,7 +603,7 @@ class ReregisterWorkerLifecycleTest {
             ReregisterTrigger.note(context, DiagnosticsReport.RegistrationTrigger.VEHICLE_EXIT)
             Arrival.sawActivity(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
                 SystemClock.elapsedRealtimeNanos())
-            assertEquals(Result.success(), ControlledWorker(context, parameters(listOf(ReregisterTrigger.ONCE_TAG))).doWork())
+            assertEquals(Result.success(), finish(startWorker(listOf(ReregisterTrigger.ONCE_TAG))))
             val stored = DiagnosticsDatabase(context).use { db ->
                 db.readableDatabase.rawQuery("SELECT registration_detail FROM health_events", null)
                     .use { c -> c.moveToFirst(); c.getString(0) }
@@ -600,6 +624,7 @@ class ReregisterWorkerLifecycleTest {
         runReply: ((MethodChannel.Result) -> Unit)? = null,
         onCreate: ((ControlledWorker) -> Unit)? = null,
         onPrepare: ((ControlledWorker) -> Unit)? = null,
+        before: ((ControlledWorker) -> Unit)? = null,
     ): ControlledWorker {
         val worker = ControlledWorker(context, parameters(tags, savedOnly))
         worker.engine.runFailure = runFailure
@@ -609,6 +634,7 @@ class ReregisterWorkerLifecycleTest {
         worker.prepareFailure = prepareFailure
         worker.onCreate = onCreate
         worker.onPrepare = onPrepare
+        before?.invoke(worker)
         worker.future = FutureTask {
             val result = worker.doWork()
             worker.interruptedOnReturn = Thread.currentThread().isInterrupted

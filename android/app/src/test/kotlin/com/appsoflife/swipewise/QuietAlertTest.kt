@@ -1105,11 +1105,32 @@ class QuietAlertTest {
         assertNotNull(alert)
     }
 
-    @Test fun `the first fence after an update does the same as the update itself`() {
-        before60()
-        enter(3.0)
-        assertEquals(listOf("LookReceiver"), lookAlarms())
-        assertTrue(visit.quiet)
+    @Test fun `whatever comes first after an update does the same as the update itself`() {
+        for ((name, first) in mapOf(
+            "fence" to { enter(3.0) },
+            "fallback" to { ReregisterFallbackReceiver().onReceive(context, Intent()) },
+            "look" to { deliver() },
+            "feedback" to { mark() },
+        )) {
+            fresh()
+            before60()
+            first()
+            assertEquals(name, listOf("LookReceiver"), lookAlarms())
+            assertTrue(name, visit.quiet)
+        }
+    }
+
+    @Test fun `an update during a settle probe goes on looking, when its stores are still owed`() {
+        val prefs = context.getSharedPreferences("swipewise_reregister", Context.MODE_PRIVATE)
+        for ((owed, probing) in listOf(true to true, true to false, false to true)) {
+            fresh()
+            prefs.edit().clear().commit()
+            before60(waits = false)
+            if (probing) prefs.edit().putLong("probe_start", SystemClock.elapsedRealtime() - 90_000).putInt("probe_boot", 1).commit()
+            if (owed) PendingReregister.request(context, SearchLimit.COOLDOWN_MS)
+            WalkinState.migrate(context)
+            assertEquals("owed=$owed probing=$probing", if (owed && probing) listOf("LookReceiver") else emptyList(), lookAlarms())
+        }
     }
 
     private companion object {

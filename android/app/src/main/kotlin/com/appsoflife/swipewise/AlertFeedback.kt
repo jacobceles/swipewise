@@ -145,6 +145,7 @@ class AlertFeedbackReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         // A press can come after the process that posted the alert has died.
         WalkinLog.attach(context)
+        WalkinState.migrate(context)
         when (intent.action) {
             AlertFeedback.ACTION_MARK -> AlertFeedback.mark(context, intent)
             AlertFeedback.ACTION_UNDO -> AlertFeedback.undo(context, intent.getLongExtra(AlertFeedback.EXTRA_TOKEN, 0L))

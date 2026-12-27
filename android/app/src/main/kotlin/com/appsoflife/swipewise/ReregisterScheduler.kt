@@ -143,7 +143,7 @@ object SearchLimit {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
 
-/// Recovery stays owed until a registration for its generation succeeds.
+/// Recovery stays owed until a registration for its generation succeeds. Main looper only.
 object PendingReregister {
     private const val PREFS = "swipewise_reregister"
     private const val KEY_PENDING = "pending"

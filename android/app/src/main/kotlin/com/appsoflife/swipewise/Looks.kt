@@ -328,6 +328,7 @@ internal object Looks {
 class LookReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         WalkinLog.attach(context)
+        WalkinState.migrate(context)
         val pending: PendingResult? = goAsync()
         Looks.look(context) { pending?.finish() }
     }

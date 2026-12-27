@@ -253,13 +253,16 @@ object WalkinState {
     }
 
     /// 1.0.59 and older: a drive seen there still counts, a silent alert still gets its buzz, and
-    /// the settle probe's and buzz's alarms and state go. The stores they owed stay owed.
+    /// the settle probe's and buzz's alarms and state go. The stores they owed stay owed, and a
+    /// running probe goes on as looks.
     private fun toOneArrivalModel(context: Context) {
         val motion = context.getSharedPreferences("swipewise_recent_motion", Context.MODE_PRIVATE)
         val boot = BootIdentity.getBootCount(context)
         if (boot != BootIdentity.UNKNOWN_BOOT_COUNT && motion.getInt("car_boot", -1) == boot &&
             motion.getLong("car_epoch", Long.MIN_VALUE) == GeofencePlugin.currentAccountEpoch(context))
             Arrival.sawCarBeforeUpdate(context, motion.getLong("car_sample", 0L))
+        val recovery = context.getSharedPreferences("swipewise_reregister", Context.MODE_PRIVATE)
+        val probing = recovery.contains("probe_start") && recovery.getInt("probe_boot", -1) == boot
         fun drop(name: String, key: (String) -> Boolean) = context.getSharedPreferences(name, Context.MODE_PRIVATE).let { prefs ->
             prefs.edit().apply { prefs.all.keys.filter(key).forEach(::remove) }.commit()
         }
@@ -277,6 +280,7 @@ object WalkinState {
             }
         }
         Looks.startBuzz(context)
+        if (probing && PendingReregister.isPending(context)) Looks.startIfIdle(context)
     }
 }
 
