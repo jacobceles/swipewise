@@ -9,8 +9,14 @@ import 'package:firebase_core_platform_interface/test.dart';
 // ignore: depend_on_referenced_packages
 import 'package:firebase_auth_platform_interface/firebase_auth_platform_interface.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+// ignore: depend_on_referenced_packages
+import 'package:google_sign_in_platform_interface/google_sign_in_platform_interface.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:swipewise/api/data_repository.dart';
 import 'package:swipewise/api/database_helper.dart';
+import 'package:swipewise/models/reward_category.dart';
+import 'package:swipewise/nearby/merchant_search_provider.dart';
+import 'package:swipewise/nearby/tile_cache.dart';
 import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/backup_provider.dart';
 import 'package:swipewise/providers/bank_sync_provider.dart';
@@ -458,6 +464,121 @@ END
       expect(leftover, isEmpty, reason: '$table kept rows past sign-out');
     }
   });
+
+  test('work that ends after sign-out writes nothing into the next account '
+      '(tables without a user_id)', () async {
+    final db = await DatabaseHelper().database;
+    await db.insert('users', {'id': 'uid-bbbb', 'identifier': 'Account'});
+    final repo = DataRepository();
+    Future<void> write(String userId) async {
+      await TileCache().write(
+        userId: userId,
+        lat: 40,
+        lng: -100,
+        result: const NearbySearchResult(
+          merchants: [],
+          centerLat: 40,
+          centerLng: -100,
+          coveredM: 1000,
+        ),
+      );
+      await repo.muteMerchant(userId, 'm', 'Store');
+      await repo.recordStorePick(userId, 'm');
+      await repo.catalog.setBonusSelection(
+        userId: userId,
+        groupId: 'g',
+        cardProductId: 'p',
+        categories: [RewardCategory.dining],
+      );
+      await repo.upsertInstitutionCache(
+        userId: userId,
+        institutionId: 'i',
+        name: 'Bank',
+      );
+    }
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final auth = container.read(authProvider.notifier);
+    await auth.checkStatus();
+    await auth.logout();
+    final guest = container.read(authProvider).userId!;
+
+    // What sign-out wipes by name, except the cooldowns: nothing writes those.
+    const ownerless = [
+      'merchant_search_cache',
+      'muted_merchants',
+      'store_picks',
+      'user_bonus_selections',
+      'institutions_cache',
+    ];
+    await write('uid-bbbb');
+    for (final table in ownerless) {
+      expect(await db.query(table), isEmpty, reason: table);
+    }
+    await write(guest);
+    for (final table in ownerless) {
+      expect(await db.query(table), hasLength(1), reason: table);
+    }
+    await repo.unmuteMerchant('uid-bbbb', 'm');
+    expect(await db.query('muted_merchants'), hasLength(1));
+    await repo.unmuteMerchant(guest, 'm');
+    expect(await db.query('muted_merchants'), isEmpty);
+  });
+
+  test(
+    'sign-out ends the session, clears native, wipes, then starts the guest; '
+    'a sign-in meanwhile waits',
+    () async {
+      final db = await DatabaseHelper().database;
+      await db.insert('users', {
+        'id': 'uid-bbbb',
+        'identifier': 'Account',
+        'email': 'b@example.com',
+      });
+      firebase.user = fakeUser('uid-bbbb', 'b@example.com');
+      final google = FakeGoogle()..pick = fakeUser('uid-next', 'n@example.com');
+      final original = GoogleSignInPlatform.instance;
+      GoogleSignInPlatform.instance = google;
+      addTearDown(() => GoogleSignInPlatform.instance = original);
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final steps = <String>[];
+      final clearing = Completer<void>();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('com.appsoflife/geofence');
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method != 'clearAccountState' && call.method != 'syncUser') {
+          return null;
+        }
+        final users = await db.query('users');
+        final signedIn = container.read(authProvider).userId;
+        steps.add('${call.method} ${users.map((u) => u['id'])} $signedIn');
+        if (call.method == 'clearAccountState') await clearing.future;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final auth = container.read(authProvider.notifier);
+      await auth.checkStatus();
+      await pumpEventQueue();
+      steps.clear();
+
+      final logout = auth.logout();
+      final signIn = auth.signInWithGoogle();
+      await pumpEventQueue(times: 100);
+      expect(steps, ['clearAccountState (uid-bbbb) null']);
+      expect((await db.query('users')).single['id'], 'uid-bbbb');
+      clearing.complete();
+      await logout;
+      await signIn;
+      await pumpEventQueue();
+      expect(steps[1], startsWith('syncUser ($kLocalUserIdPrefix'));
+      expect(steps.last, startsWith('syncUser (uid-next)'));
+      expect(container.read(authProvider).userId, 'uid-next');
+      expect((await db.query('users')).single['id'], 'uid-next');
+    },
+  );
 
   test(
     'logout waits for a pending restore and discards its old response',

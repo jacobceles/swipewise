@@ -38,6 +38,8 @@ void main() {
         ),
       ),
     );
+    final db = await DatabaseHelper().database;
+    await db.insert('users', {'id': 'u', 'identifier': 'User'});
     final location = GeolocatorPlatform.instance;
     GeolocatorPlatform.instance = android = FakeAndroid();
     search = FakeSearch();
@@ -155,6 +157,21 @@ void main() {
       ..partial = true;
     expect(await pull(), ['Salina']);
     expect(await saved(_syracuse), ['Salina', 'Clinton']);
+  });
+
+  // Signing out happens on Profile, where the paused Advisor isn't rebuilt: its
+  // search still counts as current.
+  test('a search that ends after sign-out saves nothing', () async {
+    android.fix = positionAt(_syracuse);
+    final reply = search.hold = Completer<void>();
+    await pumpEventQueue(times: 200);
+    expect(search.calls, 1);
+    final db = await DatabaseHelper().database;
+    await db.delete('users');
+    await db.insert('users', {'id': 'local:next', 'identifier': 'You'});
+    reply.complete();
+    await list();
+    expect(await db.query('merchant_search_cache'), isEmpty);
   });
 
   group('offline', () {

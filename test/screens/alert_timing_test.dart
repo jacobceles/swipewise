@@ -11,16 +11,16 @@ import 'package:swipewise/providers/nearby_providers.dart';
 import 'package:swipewise/screens/profile/alert_timing_page.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
-class _SignedOut extends AuthNotifier {
+class _SignedIn extends AuthNotifier {
   @override
-  AuthState build() => AuthState();
+  AuthState build() => AuthState(isLoggedIn: true, userId: 'u');
 }
 
 class _FakeRepo implements DataRepository {
   final unmuted = <String>[];
   bool fail = false;
   @override
-  Future<void> unmuteMerchant(String merchantId) async {
+  Future<void> unmuteMerchant(String userId, String merchantId) async {
     if (fail) throw StateError('db locked');
     unmuted.add(merchantId);
   }
@@ -38,7 +38,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          authProvider.overrideWith(_SignedOut.new),
+          authProvider.overrideWith(_SignedIn.new),
           if (repo != null) dataRepositoryProvider.overrideWithValue(repo),
           mutedMerchantsListProvider.overrideWith(
             (_) async => muted
@@ -110,7 +110,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(repo.unmuted, ['shop']);
     expect(calls.map((c) => c.method), ['updateOption']);
-    expect(calls.single.arguments, {'merchant_id': 'shop', 'muted': false});
+    expect(calls.single.arguments, {
+      'user_id': 'u',
+      'merchant_id': 'shop',
+      'muted': false,
+    });
   });
 
   testWidgets('a failed unmute says so and keeps the store listed', (
@@ -132,7 +136,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          authProvider.overrideWith(_SignedOut.new),
+          authProvider.overrideWith(_SignedIn.new),
           mutedMerchantsListProvider.overrideWith((_) => never.future),
         ],
         child: MaterialApp(theme: darkTheme(), home: const AlertTimingPage()),

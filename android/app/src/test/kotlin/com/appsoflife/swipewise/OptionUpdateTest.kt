@@ -233,8 +233,12 @@ class OptionUpdateTest {
         assertFalse("Another user's registration is not overlaid", storedB().muted)
         assertNull(storedB().pickedAt)
 
-        // The same user syncing again (every app start) keeps them.
+        // Nor does a tap the previous user made just before leaving.
         update("b", "muted" to true)
+        assertFalse(storedB().muted)
+
+        // The same user syncing again (every app start) keeps them.
+        update("b", "muted" to true, user = "another-user")
         plugin.onMethodCall(MethodCall("syncUser", mapOf("user_id" to "another-user")), ChannelResult())
         ShadowLooper.idleMainLooper()
         register(revision = 0, user = "another-user")
@@ -298,9 +302,9 @@ class OptionUpdateTest {
 
     private fun storedB() = store.read("cluster")!!.options.single { it.merchantId == "b" }
 
-    private fun update(merchantId: String, vararg fields: Pair<String, Any?>) {
+    private fun update(merchantId: String, vararg fields: Pair<String, Any?>, user: String = "synthetic-user") {
         val result = ChannelResult()
-        plugin.onMethodCall(MethodCall("updateOption", mapOf("merchant_id" to merchantId) + fields), result)
+        plugin.onMethodCall(MethodCall("updateOption", mapOf("user_id" to user, "merchant_id" to merchantId) + fields), result)
         ShadowLooper.idleMainLooper()
         assertEquals(1, result.calls)
         assertNull(result.errorCode)

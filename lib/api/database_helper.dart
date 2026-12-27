@@ -903,6 +903,27 @@ class DatabaseHelper {
     });
   }
 
+  /// The one way to write account data into a table without a `user_id`
+  /// (store lists, mutes, picks, bonus choices, bank names). [write] runs only
+  /// while [userId] is still this phone's account, checked in the same
+  /// transaction, so work that outlives a sign-out leaves nothing behind for
+  /// the next account. Tables with a `user_id` get the same from their foreign
+  /// key. Returns whether it ran.
+  Future<bool> writeAs(
+    String userId,
+    Future<void> Function(Transaction txn) write,
+  ) async => (await database).transaction((txn) async {
+    final owner = await txn.query(
+      'users',
+      columns: ['id'],
+      where: 'id = ?',
+      whereArgs: [userId],
+    );
+    if (owner.isEmpty) return false;
+    await write(txn);
+    return true;
+  });
+
   Future _onCreate(Database db, int version) async {
     // Single-row users table: `id` is the local UUID or the Firebase UID,
     // `identifier` the display name. No aggregator credentials live here.

@@ -264,6 +264,7 @@ class GeofenceManager {
             categoryIds: categoryIds,
           );
           await cache.write(
+            userId: userId,
             lat: fix.lat,
             lng: fix.lng,
             result: area,

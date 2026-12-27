@@ -266,6 +266,7 @@ class FoundStoresNotifier extends AsyncNotifier<List<NearbyMerchant>> {
       // A partial reply must not take the place of a complete list.
       if (cached == null || !result.partial) {
         await cache.write(
+          userId: auth.userId!,
           lat: fix.lat,
           lng: fix.lng,
           result: result,

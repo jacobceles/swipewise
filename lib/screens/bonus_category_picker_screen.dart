@@ -6,6 +6,7 @@ import '../api/catalog_repository.dart';
 import '../api/reward_engine.dart';
 import '../models/card.dart';
 import '../models/reward_category.dart';
+import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
 import '../theme/app_theme.dart';
 import '../widgets/async_action_button.dart';
@@ -198,8 +199,11 @@ class _BonusCategoryPickerScreenState
 
   Future<void> _save(List<_GroupSection> sections, String productId) async {
     final repo = ref.read(dataRepositoryProvider).catalog;
+    final userId = ref.read(sessionProvider).userId;
+    if (userId == null) return;
     for (final s in sections) {
       await repo.setBonusSelection(
+        userId: userId,
         groupId: s.group.groupId,
         cardProductId: productId,
         categories: _selections[s.group.groupId] ?? const [],

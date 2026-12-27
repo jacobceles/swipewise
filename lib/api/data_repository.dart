@@ -354,10 +354,12 @@ class DataRepository {
   );
 
   Future<void> upsertInstitutionCache({
+    required String userId,
     required String institutionId,
     required String name,
     String? logo,
   }) => bank.upsertInstitutionCache(
+    userId: userId,
     institutionId: institutionId,
     name: name,
     logo: logo,
@@ -516,39 +518,42 @@ class DataRepository {
   // options, and a mute change is sent to native with `updateOption` (no
   // re-registration).
 
-  Future<void> muteMerchant(String merchantId, String name) async {
-    final db = await DatabaseHelper().database;
-    await db.insert('muted_merchants', {
-      'merchant_id': merchantId,
-      'name': name,
-      'muted_at': DateTime.now().millisecondsSinceEpoch,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-  }
+  Future<void> muteMerchant(String userId, String merchantId, String name) =>
+      DatabaseHelper().writeAs(
+        userId,
+        (txn) => txn.insert('muted_merchants', {
+          'merchant_id': merchantId,
+          'name': name,
+          'muted_at': DateTime.now().millisecondsSinceEpoch,
+        }, conflictAlgorithm: ConflictAlgorithm.replace),
+      );
 
-  Future<void> unmuteMerchant(String merchantId) async {
-    final db = await DatabaseHelper().database;
-    await db.delete(
-      'muted_merchants',
-      where: 'merchant_id = ?',
-      whereArgs: [merchantId],
-    );
-  }
+  Future<void> unmuteMerchant(String userId, String merchantId) =>
+      DatabaseHelper().writeAs(
+        userId,
+        (txn) => txn.delete(
+          'muted_merchants',
+          where: 'merchant_id = ?',
+          whereArgs: [merchantId],
+        ),
+      );
 
   /// Records that the user picked [merchantId] from a "one of these" list.
   /// Keeps the newest [_storePicksCap] picks, so the table stays tiny.
   /// Returns the recorded `picked_at`.
-  Future<int> recordStorePick(String merchantId) async {
-    final db = await DatabaseHelper().database;
+  Future<int> recordStorePick(String userId, String merchantId) async {
     final pickedAt = DateTime.now().millisecondsSinceEpoch;
-    await db.insert('store_picks', {
-      'merchant_id': merchantId,
-      'picked_at': pickedAt,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-    await db.rawDelete(
-      'DELETE FROM store_picks WHERE merchant_id NOT IN '
-      '(SELECT merchant_id FROM store_picks ORDER BY picked_at DESC LIMIT ?)',
-      [_storePicksCap],
-    );
+    await DatabaseHelper().writeAs(userId, (txn) async {
+      await txn.insert('store_picks', {
+        'merchant_id': merchantId,
+        'picked_at': pickedAt,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      await txn.rawDelete(
+        'DELETE FROM store_picks WHERE merchant_id NOT IN '
+        '(SELECT merchant_id FROM store_picks ORDER BY picked_at DESC LIMIT ?)',
+        [_storePicksCap],
+      );
+    });
     return pickedAt;
   }
 

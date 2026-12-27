@@ -600,6 +600,7 @@ class _Cache extends TileCache {
 
   @override
   Future<void> write({
+    required String userId,
     required double lat,
     required double lng,
     required NearbySearchResult result,

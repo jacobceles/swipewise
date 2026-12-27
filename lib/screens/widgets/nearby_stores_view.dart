@@ -9,6 +9,7 @@ import '../../nearby/location_service.dart';
 import '../../nearby/merchant.dart';
 import '../../nearby/merchant_search_provider.dart';
 import '../../nearby/nearby_permission_gate.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/data_providers.dart';
 import '../../providers/nearby_providers.dart';
 import '../../providers/settings_provider.dart';
@@ -505,16 +506,19 @@ class _StoreRow extends ConsumerWidget {
     final messenger = ScaffoldMessenger.of(context);
     final repo = ref.read(dataRepositoryProvider);
     final placeId = merchant.merchant.id;
+    final userId = ref.read(sessionProvider).userId;
+    if (userId == null) return;
     if (currentlyMuted) {
-      await repo.unmuteMerchant(placeId);
+      await repo.unmuteMerchant(userId, placeId);
     } else {
-      await repo.muteMerchant(placeId, merchant.name);
+      await repo.muteMerchant(userId, placeId, merchant.name);
     }
     ref.invalidate(mutedMerchantIdsProvider);
     // Committed above, so native updates the registered fences in place: no
     // search, fix or re-registration.
     // ignore: unawaited_futures
     GeofenceChannel.updateOption(
+      userId: userId,
       merchantId: placeId,
       muted: !currentlyMuted,
     ).catchError((Object e) => Log.w('nearby', 'mute update failed', e));

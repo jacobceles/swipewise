@@ -265,7 +265,15 @@ class AuthNotifier extends Notifier<AuthState> {
     });
   }
 
+  /// The sign-out or account deletion clearing this phone, if one is running.
+  Future<void>? _leaving;
+
+  Future<void> _leave(Future<void> Function() clear) =>
+      _leaving ??= clear().whenComplete(() => _leaving = null);
+
   Future<void> signInWithGoogle() async {
+    // An account that arrives while the last one is cleared would go with it.
+    await _leaving?.catchError((_) {});
     state = state.copyWith(isLoading: true, clearError: true);
     try {
       await _ensureGoogleInitialized();
@@ -445,7 +453,10 @@ class AuthNotifier extends Notifier<AuthState> {
 
     // Same device cleanup as sign-out: the wallet, native fences/visit state,
     // diagnostics consent and pending content, and scheduled notifications.
-    await _clearDeviceAccount();
+    await _leave(() async {
+      await _endSession();
+      await _clearDeviceAccount();
+    });
     return null;
   }
 
@@ -493,18 +504,23 @@ class AuthNotifier extends Notifier<AuthState> {
 
   /// Clears this device's wallet/account and creates a new empty guest.
   /// The remote account and its existing backup are not deleted.
-  Future<void> logout() async {
-    // If an initial or background check is currently querying the database,
-    // drain it first so its late completion cannot overwrite the logged-out state.
-    if (_pendingStatusCheck != null) {
-      await _pendingStatusCheck;
-    }
-    // Stop new account work immediately. Existing backup requests finish under
-    // the old Firebase identity, never the next account's credentials.
-    state = AuthState(isLoading: true);
-    await _drainAccountWork();
+  Future<void> logout() => _leave(_logout);
+
+  Future<void> _logout() async {
+    // Existing backup requests finish under the old Firebase identity, never
+    // the next account's credentials.
+    await _endSession();
     await _endGoogleSession();
     await _clearDeviceAccount();
+  }
+
+  /// Nobody is signed in from here on, so no new account work starts; what
+  /// already runs is waited for. A running status check goes first: its late
+  /// answer would bring the account back.
+  Future<void> _endSession() async {
+    await _pendingStatusCheck;
+    state = AuthState(isLoading: true);
+    await _drainAccountWork();
   }
 
   Future<void> _endGoogleSession() async {
@@ -533,26 +549,19 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 
   /// Clears this device's wallet/account state and creates a new empty guest.
-  /// Shared by sign-out and account deletion.
+  /// Shared by sign-out and account deletion, after [_endSession]. The order
+  /// matters:
+  ///
+  /// 1. Native: store alerts, diagnostics and notifications. Its account epoch
+  ///    moves on first, so a registration still running is refused there.
+  /// 2. The database. If the app dies before this, the account is still on
+  ///    the phone and signing out again repeats every step; the other way round
+  ///    a new guest would keep the old account's alerts.
+  /// 3. The new guest.
+  ///
+  /// Work that still finishes later writes nothing: native checks the epoch and
+  /// user, the database the owner (foreign keys, [DatabaseHelper.writeAs]).
   Future<void> _clearDeviceAccount() async {
-    final db = await _dbHelper.database;
-    await db.transaction((txn) async {
-      // Foreign-key cascades also fence out late bank-sync writes: the old
-      // owner no longer exists. Never re-key its wallet onto the guest.
-      await txn.delete('users');
-      for (final table in [
-        'muted_merchants',
-        'store_picks',
-        'user_bonus_selections',
-        'merchant_notification_cooldown',
-        'category_notification_cooldown',
-        // Where this account has been (nearby lookups) and its banks' names.
-        'merchant_search_cache',
-        'institutions_cache',
-      ]) {
-        await txn.delete(table);
-      }
-    });
     try {
       await GeofenceChannel.clearAccountState();
     } on MissingPluginException {
@@ -569,6 +578,23 @@ class AuthNotifier extends Notifier<AuthState> {
     } on PlatformException catch (e) {
       Log.w('auth', 'Scheduled notification cleanup failed: ${e.code}');
     }
+    final db = await _dbHelper.database;
+    await db.transaction((txn) async {
+      // Never re-key the old owner's wallet onto the guest.
+      await txn.delete('users');
+      for (final table in [
+        'muted_merchants',
+        'store_picks',
+        'user_bonus_selections',
+        'merchant_notification_cooldown',
+        'category_notification_cooldown',
+        // Where this account has been (nearby lookups) and its banks' names.
+        'merchant_search_cache',
+        'institutions_cache',
+      ]) {
+        await txn.delete(table);
+      }
+    });
     // Reset before re-reading. `copyWith` reads null as "unchanged", so
     // `checkStatus` on its own would carry the signed-out email straight back
     // into the state it just cleared.

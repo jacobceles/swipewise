@@ -131,26 +131,28 @@ class BankWriteRepository {
   /// successful member resolution. Never wiped, so orphan transactions
   /// keep their bank label after the live connection is removed.
   Future<void> upsertInstitutionCache({
+    required String userId,
     required String institutionId,
     required String name,
     String? logo,
   }) async {
-    final db = await _dbHelper.database;
-    final existing = await db.query(
-      'institutions_cache',
-      where: 'institution_id = ?',
-      whereArgs: [institutionId],
-      limit: 1,
-    );
-    final keepLogo = (logo == null || logo.isEmpty) && existing.isNotEmpty
-        ? existing.first['logo'] as String?
-        : logo;
-    await db.insert('institutions_cache', {
-      'institution_id': institutionId,
-      'name': name,
-      'logo': keepLogo,
-      'last_seen_at': DateTime.now().toIso8601String(),
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    await _dbHelper.writeAs(userId, (txn) async {
+      final existing = await txn.query(
+        'institutions_cache',
+        where: 'institution_id = ?',
+        whereArgs: [institutionId],
+        limit: 1,
+      );
+      final keepLogo = (logo == null || logo.isEmpty) && existing.isNotEmpty
+          ? existing.first['logo'] as String?
+          : logo;
+      await txn.insert('institutions_cache', {
+        'institution_id': institutionId,
+        'name': name,
+        'logo': keepLogo,
+        'last_seen_at': DateTime.now().toIso8601String(),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
   }
 
   Future<String?> lookupInstitutionName(String institutionId) async {

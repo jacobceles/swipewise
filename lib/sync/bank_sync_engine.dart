@@ -408,6 +408,7 @@ class BankSyncEngine {
         continue;
       }
       await _repo.upsertInstitutionCache(
+        userId: userId,
         institutionId: iid,
         name: name,
         logo: logo,

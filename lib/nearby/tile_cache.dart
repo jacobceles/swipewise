@@ -187,14 +187,16 @@ class TileCache {
   /// With [replaceArea], [result] takes the place of every footprint that
   /// [read] would merge with it here. Lists of other places stay: they are all
   /// there is to show there offline.
+  ///
+  /// Dropped when [userId] has left this phone meanwhile.
   Future<void> write({
+    required String userId,
     required double lat,
     required double lng,
     required NearbySearchResult result,
     String queryKey = '',
     bool replaceArea = false,
   }) async {
-    final db = await DatabaseHelper().database;
     final now = DateTime.now().millisecondsSinceEpoch;
     // A fresh provider footprint has one matching provenance row. Do not turn
     // re-persisting that result into a newer density observation.
@@ -211,7 +213,7 @@ class TileCache {
         ? now
         : matching.first.fetchedAt.millisecondsSinceEpoch;
     final cell = cellIdFor(lat, lng);
-    await db.transaction((txn) async {
+    await DatabaseHelper().writeAs(userId, (txn) async {
       if (replaceArea) {
         final cells = neighborhoodCellIds(lat, lng);
         await txn.delete(

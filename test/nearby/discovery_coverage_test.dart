@@ -23,6 +23,7 @@ void main() {
     db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
     await DatabaseHelper.bootstrapSchema(db);
     DatabaseHelper.setTestDatabaseFactory(() async => db);
+    await db.insert('users', {'id': 'u', 'identifier': 'User'});
   });
   tearDown(() async {
     await db.close();
@@ -50,12 +51,14 @@ void main() {
     () async {
       final cache = TileCache();
       await cache.write(
+        userId: 'u',
         lat: 40,
         lng: -100,
         queryKey: 'dining',
         result: area('one', 40),
       );
       await cache.write(
+        userId: 'u',
         lat: 40.002,
         lng: -100,
         queryKey: 'dining',
@@ -78,6 +81,7 @@ void main() {
     () async {
       final cache = TileCache();
       await cache.write(
+        userId: 'u',
         lat: 40,
         lng: -100,
         result: area('one', 40, coverage: 42, capReachM: 42),
@@ -95,6 +99,7 @@ void main() {
       expect(fallback.partial, isTrue);
       expect(fallback.coveredM, 0);
       await cache.write(
+        userId: 'u',
         lat: 40,
         lng: -100,
         result: area('partial', 40, partial: true),
@@ -110,6 +115,7 @@ void main() {
       () async {
         final cache = TileCache();
         await cache.write(
+          userId: 'u',
           lat: 40,
           lng: -100,
           result: area('short', 40, coverage: 42, capReachM: capReach),
@@ -125,6 +131,7 @@ void main() {
     final cache = TileCache();
     for (var i = 0; i < TileCache.maxFootprintsPerCell + 4; i++) {
       await cache.write(
+        userId: 'u',
         lat: 40,
         lng: -100,
         queryKey: '$i',
@@ -141,6 +148,7 @@ void main() {
     NearbyMerchant at(String id, double lat) =>
         NearbyMerchant(id: id, name: id, lat: lat, lng: -100, distanceMi: 0);
     await cache.write(
+      userId: 'u',
       lat: 40,
       lng: -100,
       result: NearbySearchResult(
@@ -161,6 +169,7 @@ void main() {
   test('degraded reuse matches the search point at four decimals', () async {
     final cache = TileCache();
     await cache.write(
+      userId: 'u',
       lat: 40.0001,
       lng: -100,
       result: area('one', 40.0001, coverage: 42, capReachM: 42),
@@ -186,6 +195,7 @@ void main() {
       for (var step = 0; step <= 33; step++) {
         final lng = double.parse((-100 + step * 0.0001).toStringAsFixed(4));
         await cache.write(
+          userId: 'u',
           lat: 40,
           lng: lng,
           result: NearbySearchResult(
@@ -212,7 +222,6 @@ void main() {
     'v21 upgrade creates cache without clearing wallet or user choices',
     () async {
       await db.execute('DROP TABLE merchant_search_cache');
-      await db.insert('users', {'id': 'u', 'identifier': 'User'});
       await db.insert('cards', {
         'id': 'c',
         'user_id': 'u',
@@ -570,7 +579,6 @@ void main() {
     'uncovered',
   ]) {
     test('$kind registration preserves explicit recovery contract', () async {
-      await db.insert('users', {'id': 'u', 'identifier': 'User'});
       await db.insert('cards', {
         'id': 'c',
         'user_id': 'u',
@@ -755,7 +763,6 @@ void main() {
   test(
     'walking 200 m in a saturated dense area leaves the 4-decimal boundary',
     () async {
-      await db.insert('users', {'id': 'u', 'identifier': 'User'});
       await db.insert('cards', {
         'id': 'c',
         'user_id': 'u',
@@ -819,7 +826,6 @@ void main() {
     late GeofenceManager manager;
 
     setUp(() async {
-      await db.insert('users', {'id': 'u', 'identifier': 'User'});
       await db.insert('cards', {
         'id': 'c',
         'user_id': 'u',
@@ -942,6 +948,7 @@ void main() {
 
       final cache = TileCache();
       await cache.write(
+        userId: 'u',
         lat: 40.0,
         lng: -100.0,
         result: NearbySearchResult(

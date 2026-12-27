@@ -127,12 +127,15 @@ class GeofenceChannel {
       await _channel.invokeMethod<int>('optionRevision') ?? 0;
 
   /// Applies a mute or a pick to the registered fences at once, with no
-  /// search or registration. Commit it to swipewise.db first.
+  /// search or registration. Commit it to swipewise.db first. Native drops it
+  /// once [userId] is no longer the phone's account.
   static Future<void> updateOption({
+    required String userId,
     required String merchantId,
     bool? muted,
     int? pickedAt,
   }) => _channel.invokeMethod('updateOption', {
+    'user_id': userId,
     'merchant_id': merchantId,
     'muted': ?muted,
     'picked_at': ?pickedAt,

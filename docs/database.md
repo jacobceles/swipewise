@@ -91,6 +91,15 @@ like `card_overrides` — they survive the per-institution wipe and re-attach wh
 the same stable id reappears. A user's card reaches its rewards/perks through its one
 `card_links` row.
 
+### Who may write account data
+
+Only the account that is on the phone. Tables with a `user_id` get this from their foreign key: after a
+sign-out SQLite refuses a late write. `merchant_search_cache`, `muted_merchants`, `store_picks`,
+`user_bonus_selections` and `institutions_cache` have none, so they are written only through
+`DatabaseHelper.writeAs(userId, …)`, which checks the owner in the write's own transaction. Native has
+its own gate: the account epoch and the mirrored user. The order of a sign-out is documented at
+`AuthNotifier._clearDeviceAccount`.
+
 ### Nearby / geofence
 | Table | Purpose |
 |---|---|

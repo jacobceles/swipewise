@@ -176,8 +176,8 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
     /// present change.
     private fun updateOption(args: Map<*, *>, result: MethodChannel.Result) {
         runSerialized(result) { done ->
-            // A tap from a session that has since signed out belongs to no current user.
-            if (AccountState.isSignedOut(context)) {
+            // A tap from an account that has since left, also when the next one is already in.
+            if (!AccountState.isCurrentUser(context, args["user_id"] as? String)) {
                 result.success(null)
                 done()
                 return@runSerialized
