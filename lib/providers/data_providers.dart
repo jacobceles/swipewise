@@ -545,6 +545,22 @@ class CatalogGenerationNotifier extends Notifier<int> {
   int build() => 0;
 
   void bump() => state++;
+
+  /// A catalog landed: binds the cards on this phone to it and has everything
+  /// read it. The fetch takes a while, so for whoever owns the phone by now: a
+  /// guest may have signed in meanwhile.
+  Future<void> landed() async {
+    if (!ref.mounted) return;
+    final userId = ref.read(sessionProvider).userId;
+    try {
+      if (userId != null) await CardLinkService().seedLinks(userId);
+    } catch (e) {
+      Log.w('catalog', 'binding cards to the refreshed catalog failed', e);
+    }
+    if (!ref.mounted) return;
+    ref.invalidate(cardsProvider);
+    bump();
+  }
 }
 
 // Doesn't watch walletGenerationProvider: the global catalog, not user sync data.
@@ -582,18 +598,11 @@ final catalogReadyProvider = FutureProvider<CatalogLoadResult>((ref) async {
     // behind it. When that lands, bind the cards to it and re-read them and the
     // snapshot, so the Cards page and rankings use it now rather than after a
     // restart. Started after the binding above, so the two never overlap.
+    final generation = ref.read(catalogGenerationProvider.notifier);
     unawaited(
-      loader.refreshFromRemote().then((applied) async {
-        if (!applied || !ref.mounted) return;
-        try {
-          await CardLinkService().seedLinks(auth.userId!);
-        } catch (e) {
-          Log.w('catalog', 'binding cards to the refreshed catalog failed', e);
-        }
-        if (!ref.mounted) return;
-        ref.invalidate(cardsProvider);
-        ref.read(catalogGenerationProvider.notifier).bump();
-      }),
+      loader.refreshFromRemote().then(
+        (applied) => applied ? generation.landed() : null,
+      ),
     );
   }
   // The import and the binding may have changed names, art and versions of
