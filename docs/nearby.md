@@ -73,7 +73,9 @@ other side. In airplane mode it is empty and the country stays unknown (home rat
 In the open app one position decides the country for everything (stores, tiles, brands, search,
 the ranking sheet, the travel banner): the newer of the app's own last fix (`ownFixProvider`, fed by
 every fix `locationServiceProvider` gets) and Android's last-known one. The own fix has no age limit,
-since the stores on screen are from there; a last-known one alone counts for five minutes. Finding
+since the stores on screen are from there; a last-known one alone counts for five minutes. How old a
+fix is comes from `LocationService.fixAge` alone: a time in the future (a phone clock that is behind or
+was set back) is no age, so such a last-known fix is not used and the app's own counts as measured now. Finding
 stores (`foundStoresProvider`) is separate from ranking them (`nearbyMerchantsProvider`), so a new
 country only ranks again: no second fix or search. Pulling to refresh Categories or Brands takes a
 new fix too when nearby stores are on and there is a card, without holding the rates for it.

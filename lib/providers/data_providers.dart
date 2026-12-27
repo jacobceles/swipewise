@@ -641,8 +641,11 @@ class OwnFixNotifier
     required DateTime at,
   }) {
     final known = state;
-    if (known == null || at.isAfter(known.at)) {
-      state = (lat: lat, lng: lng, at: at);
+    final knownAge = known == null ? null : LocationService.fixAge(known.at);
+    // It was measured just now, whatever its stamp says.
+    final age = LocationService.fixAge(at) ?? Duration.zero;
+    if (knownAge == null || age < knownAge) {
+      state = (lat: lat, lng: lng, at: DateTime.now().subtract(age));
     }
   }
 }
@@ -665,10 +668,10 @@ Future<({double lat, double lng})?> newestPosition(
   ({double lat, double lng, DateTime at})? own,
 ) async {
   final last = await LocationService().lastKnown().catchError((_) => null);
-  final limit = own == null
-      ? _travelMaxLastKnownAge
-      : DateTime.now().difference(own.at);
-  if (last != null && last.age < limit) return (lat: last.lat, lng: last.lng);
+  final ownAge = own == null ? null : LocationService.fixAge(own.at);
+  if (last != null && last.age < (ownAge ?? _travelMaxLastKnownAge)) {
+    return (lat: last.lat, lng: last.lng);
+  }
   return own == null ? null : (lat: own.lat, lng: own.lng);
 }
 

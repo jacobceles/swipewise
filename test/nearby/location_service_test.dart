@@ -182,6 +182,27 @@ void main() {
     expect(fake.currentCalls, 2);
   });
 
+  test(
+    'a last-known fix stamped in the future has no known age: not used',
+    () async {
+      final fake = _FakeGeolocator(
+        onGetCurrent: (accuracy) => accuracy == LocationAccuracy.high
+            ? Future.value(_pos(lat: 1, timestamp: DateTime.now()))
+            : Future.error(TimeoutException('cold')),
+        lastKnown: _pos(
+          lat: 2,
+          timestamp: DateTime.now().add(const Duration(hours: 1)),
+        ),
+      );
+      GeolocatorPlatform.instance = fake;
+      expect((await LocationService().getOneShot()).lat, 1);
+      expect(
+        await LocationService().recent(const Duration(minutes: 5)),
+        isNull,
+      );
+    },
+  );
+
   test('timeout + STALE last-known → retries once at high accuracy', () async {
     final stale = _pos(
       lat: 39.696,

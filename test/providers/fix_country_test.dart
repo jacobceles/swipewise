@@ -147,6 +147,52 @@ void main() {
     expect(await country(container), 'US');
   });
 
+  // A phone clock that is behind, or was set back.
+  group('a time in the future wins nothing:', () {
+    const ahead = Duration(hours: -1);
+
+    test('a fix of the app counts as measured now', () async {
+      android.fix = positionAt(_ottawa, ahead);
+      final container = openStores();
+      await container.read(nearbyMerchantsProvider.future);
+      expect(await country(container), 'CA');
+      // Newer than any position Android still has from before it.
+      android.last = positionAt(_syracuse, const Duration(minutes: 1));
+      container.invalidate(currentCountryProvider);
+      expect(await country(container), 'CA');
+      android.fix = positionAt(_syracuse);
+      container.invalidate(foundStoresProvider);
+      await container.read(nearbyMerchantsProvider.future);
+      expect(await country(container), 'US');
+    });
+
+    test(
+      'nor does a last-known one, with or without a fix of the app',
+      () async {
+        android.last = positionAt(_ottawa, ahead);
+        final container = openStores();
+        expect(await country(container), isNull);
+        container
+            .read(ownFixProvider.notifier)
+            .report(lat: _syracuse.$1, lng: _syracuse.$2, at: DateTime.now());
+        expect(await country(container), 'US');
+      },
+    );
+
+    test('nor does a fix from before the clock was set back', () async {
+      final before = (
+        lat: _ottawa.$1,
+        lng: _ottawa.$2,
+        at: DateTime.now().subtract(ahead),
+      );
+      android.last = positionAt(_syracuse, const Duration(minutes: 1));
+      expect((await newestPosition(before))!.lat, _syracuse.$1);
+      // It is still the best there is without another.
+      android.last = null;
+      expect((await newestPosition(before))!.lat, _ottawa.$1);
+    });
+  });
+
   test('a newer last-known position decides after a move', () async {
     android.fix = positionAt(_ottawa, const Duration(minutes: 20));
     final container = openStores();

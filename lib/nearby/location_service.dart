@@ -42,6 +42,15 @@ class LocationService {
   /// this is that bound.
   static const Duration maxLastKnownAge = Duration(seconds: 60);
 
+  /// How long ago a position was measured: the one place that decides whether
+  /// its time can be trusted. Null when it can't, because it lies in the
+  /// future (the phone's clock is behind, or was set back): read as newest, it
+  /// would win over every real fix until the clock catches up.
+  static Duration? fixAge(DateTime measuredAt) {
+    final age = DateTime.now().difference(measuredAt);
+    return age.isNegative ? null : age;
+  }
+
   /// How the last [getOneShot] got its fix, for the registration
   /// diagnostics only; null when that call never reached the GPS.
   DiagnosticsRegistrationFix? lastFix;
@@ -94,9 +103,7 @@ class LocationService {
       // isolate. A *recent* last-known position is good enough to register
       // area-level geofences, so fall back to it — but only if it is recent.
       final last = await Geolocator.getLastKnownPosition();
-      final age = last == null
-          ? null
-          : DateTime.now().difference(last.timestamp);
+      final age = last == null ? null : fixAge(last.timestamp);
       final fresh = last != null && age != null && age <= maxLastKnownAge;
       _reportFallback(fresh: fresh, age: age);
       if (fresh) {
@@ -156,17 +163,13 @@ class LocationService {
     }
   }
 
-  /// Raw OS last-known fix — no age bound, no fallback/retry logic. For
-  /// diagnosis paths that need *some* position estimate even when
-  /// [getOneShot] itself failed. Returns null when the OS has none.
+  /// Raw OS last-known fix — no age bound, no fallback/retry logic. Null when
+  /// the OS has none, or none of a known age ([fixAge]).
   Future<({double lat, double lng, Duration age})?> lastKnown() async {
     final p = await Geolocator.getLastKnownPosition();
-    if (p == null) return null;
-    return (
-      lat: p.latitude,
-      lng: p.longitude,
-      age: DateTime.now().difference(p.timestamp),
-    );
+    final age = p == null ? null : fixAge(p.timestamp);
+    if (p == null || age == null) return null;
+    return (lat: p.latitude, lng: p.longitude, age: age);
   }
 
   /// Logs whether the last-known fallback (RC1) was fresh or stale, so a
@@ -176,7 +179,7 @@ class LocationService {
         ? 'none'
         : (age.inSeconds / 60).toStringAsFixed(1);
     final label = age == null
-        ? 'no last-known fix'
+        ? 'no last-known fix of a known age'
         : fresh
         ? 'fix fresh age=${ageMin}m'
         : 'fix stale age=${ageMin}m';
