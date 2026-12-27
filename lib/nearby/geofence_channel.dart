@@ -196,6 +196,18 @@ class GeofenceChannel {
   static Future<void> openBatterySettings() =>
       _channel.invokeMethod('openBatterySettings');
 
+  /// ISO country of the mobile network the phone is on (or of a cell nearby),
+  /// also while its data is off. Null when Android has none: airplane mode, no
+  /// signal, no radio.
+  static Future<String?> networkCountry() async {
+    try {
+      final iso = await _channel.invokeMethod<String>('networkCountry');
+      return iso == null || iso.isEmpty ? null : iso.toUpperCase();
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<int> accountEpoch() async =>
       await _channel.invokeMethod<int>('accountEpoch') ?? 0;
 

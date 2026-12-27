@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import android.telephony.TelephonyManager
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.Geofence
@@ -134,6 +135,9 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 openBatterySettings(context)
                 result.success(null)
             }
+            // Needs no permission. Empty in airplane mode or without a radio.
+            "networkCountry" -> result.success(
+                context.getSystemService(TelephonyManager::class.java)?.networkCountryIso)
             "getRegisteredCount" -> result.success(store.count())
             "registeredBoundary" -> result.success(store.readBoundary()?.let {
                 mapOf("lat" to it.lat, "lng" to it.lng, "radius_m" to it.radiusM.toDouble())

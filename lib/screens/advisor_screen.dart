@@ -83,7 +83,7 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
   /// new country ranks them again. A new position only for someone who uses the
   /// Stores list; anyone else gets Android's last-known one.
   void _recheckCountry() {
-    ref.invalidate(currentCountryProvider);
+    recheckCountry(ref);
     if (!ref.read(nearbyEnabledProvider) ||
         !(ref.read(cardsProvider).value?.isNotEmpty ?? false)) {
       return;

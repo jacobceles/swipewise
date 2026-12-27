@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
@@ -23,6 +24,8 @@ import 'package:swipewise/providers/settings_provider.dart';
 import 'package:swipewise/screens/advisor_screen.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
+import '../real_font.dart';
+
 /// Crossing the border with the app open listed US stores with Canadian rates
 /// under "You're abroad" (emulator, 2026-12-26): the list took a new fix, the
 /// country an older one. City centres.
@@ -32,7 +35,10 @@ const _buffalo = (42.8864, -78.8784); // within 40 km of the border
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
+  setUpAll(() async {
+    GoogleFonts.config.allowRuntimeFetching = false;
+    await loadRealFont();
+  });
 
   late _Android android;
   late _Search search;
@@ -171,6 +177,79 @@ void main() {
     expect((android.requests, search.calls), (1, 1));
   });
 
+  group('offline near a border the mobile network ranks, until the geocoder '
+      'answers', () {
+    Future<ProviderContainer> offline(ProviderContainer container) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('com.appsoflife/geofence');
+      messenger.setMockMethodCallHandler(channel, (_) async => 'ca');
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      android.fix = android.last = _at(_buffalo);
+      geocoder.answer
+        ..future.ignore()
+        ..completeError(Exception('offline'));
+      return container;
+    }
+
+    // Back online, standing at the very same place.
+    void online() =>
+        geocoder.answer = Completer()
+          ..complete([const geo.Placemark(isoCountryCode: 'US')]);
+
+    for (final (name, recheck) in [
+      ('refresh', (ProviderContainer c) => c.invalidate(foundStoresProvider)),
+      (
+        'sync',
+        (ProviderContainer c) =>
+            c.read(walletGenerationProvider.notifier).bump(),
+      ),
+    ]) {
+      test('after a $name', () async {
+        final container = await offline(openStores());
+        await container.read(nearbyMerchantsProvider.future);
+        await pumpEventQueue();
+        expect(await country(container), 'CA');
+        online();
+        android.fix = _at(_buffalo);
+        recheck(container);
+        await pumpEventQueue();
+        expect(await country(container), 'US');
+      });
+    }
+
+    testWidgets('after a resume or a pull', (tester) async {
+      final container = await offline(open(stores: false));
+      late WidgetRef ref;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: Consumer(
+            builder: (_, r, _) {
+              ref = r;
+              r.watch(currentCountryProvider);
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      Future<void> settle() async {
+        for (var i = 0; i < 5; i++) {
+          await tester.runAsync(pumpEventQueue);
+          await tester.pump();
+        }
+      }
+
+      await settle();
+      expect(container.read(currentCountryProvider).value, 'CA');
+      online();
+      recheckCountry(ref);
+      await settle();
+      expect(container.read(currentCountryProvider).value, 'US');
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
   for (final (view, stores) in [
     (AdvisorView.categories, true),
     (AdvisorView.brands, true),
@@ -259,7 +338,7 @@ class _Android extends GeolocatorPlatform {
 }
 
 class _Geocoder extends geo.GeocodingPlatformFactory {
-  final answer = Completer<List<geo.Placemark>>();
+  var answer = Completer<List<geo.Placemark>>();
   @override
   geo.Geocoding createGeocoding(geo.GeocodingCreationParams params) =>
       _Lookup(params, this);

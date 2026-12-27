@@ -327,8 +327,8 @@ class GeofenceManager {
       final cappedClusters = merchantCapped
           ? clusters.sublist(0, merchantCap)
           : clusters;
-      // Rank with FX fees, as the Advisor does. The search point decides; a
-      // failed geocode reads as the wallet's own country.
+      // Rank with FX fees, as the Advisor does. The search point decides; an
+      // unknown country reads as the wallet's own.
       final currentCountry = await countryForCoordinate(fix.lat, fix.lng);
       final lookup = await repo.queryBestCardByCategory(
         userId,

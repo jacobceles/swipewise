@@ -685,8 +685,7 @@ final currentCountryProvider = FutureProvider<String?>((ref) async {
     if (!ref.mounted) return null;
     // Watching the value, not the future: local recommendations never wait
     // for a network-backed OS geocoder. Its completion rebuilds the ranker.
-    return offline ??
-        ref.watch(_geocodedCountryProvider((lat, lng))).asData?.value;
+    return offline ?? ref.watch(_lookedUpCountryProvider((lat, lng))).value;
   } catch (_) {
     return null;
   }
@@ -715,11 +714,21 @@ final travelIsForeignProvider = FutureProvider<bool>((ref) async {
   }
 });
 
-// Doesn't watch walletGenerationProvider: OS country lookup keyed by coordinate, not bank sync data.
-final _geocodedCountryProvider = FutureProvider.autoDispose
+/// Asks Android again at each moment [currentCountryProvider] looks again, also
+/// at the same place: the answer may have come from the mobile network, or not
+/// at all, for want of data.
+final _lookedUpCountryProvider = FutureProvider.autoDispose
     .family<String?, (double, double)>((ref, point) {
-      return geocodedCountryForCoordinate(point.$1, point.$2);
+      ref.watch(walletGenerationProvider);
+      ref.watch(ownFixProvider);
+      return lookUpCountry(point.$1, point.$2);
     });
+
+/// Looks again where the user is, from Android's last-known position.
+void recheckCountry(WidgetRef ref) {
+  ref.invalidate(_lookedUpCountryProvider);
+  ref.invalidate(currentCountryProvider);
+}
 
 /// The categories the user picked for each selectable-bonus group (N17),
 /// keyed by group id. Feeds [engineRankerProvider]: a "choose 1 of 9" bonus is
