@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 // ignore: depend_on_referenced_packages
@@ -29,6 +30,9 @@ class FakePermissions extends PermissionHandlerPlatform {
   /// Holds a request open until completed, as the user does. Null: at once.
   Completer<void>? answer;
 
+  /// Refuses a request while one is running, as Android's plugin does.
+  bool refuses = false;
+
   @override
   Future<PermissionStatus> checkPermissionStatus(Permission permission) async =>
       status;
@@ -37,6 +41,9 @@ class FakePermissions extends PermissionHandlerPlatform {
   Future<Map<Permission, PermissionStatus>> requestPermissions(
     List<Permission> permissions,
   ) async {
+    if (refuses) {
+      throw PlatformException(code: 'PermissionHandler.PermissionManager');
+    }
     requests++;
     await answer?.future;
     status = afterRequest;

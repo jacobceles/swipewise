@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -103,13 +104,24 @@ class NearbyPermissionGate {
     if (running != null && DateTime.now().difference(running.at) < doubleTap) {
       return running.answer;
     }
-    final answer = permission.request();
+    final answer = _ask(permission);
     _requests[permission] = (answer: answer, at: DateTime.now());
     return answer.whenComplete(() {
       if (identical(_requests[permission]?.answer, answer)) {
         _requests.remove(permission);
       }
     });
+  }
+
+  /// permission_handler also refuses while another permission's request runs
+  /// (two rows tapped at once): that tap changes nothing, and the next one asks.
+  static Future<PermissionStatus> _ask(Permission permission) async {
+    try {
+      return await permission.request();
+    } on PlatformException catch (e) {
+      Log.w('permissions', '$permission not asked', e);
+      return permission.status;
+    }
   }
 
   /// Notifications (POST_NOTIFICATIONS, Android 13+). [AskResult.blocked]
@@ -226,7 +238,7 @@ class NearbyPermissionGate {
         !(context.mounted && await _agreesToLocation(context))) {
       return false;
     }
-    final after = await Permission.locationAlways.request();
+    final after = await _request(Permission.locationAlways);
     Log.i('permissions', 'Background location: before=$before → after=$after');
     return after.isGranted;
   }
@@ -255,7 +267,7 @@ class NearbyPermissionGate {
       if (granted) unawaited(GeofenceChannel.startActivityUpdates());
       return granted;
     }
-    final after = await Permission.activityRecognition.request();
+    final after = await _request(Permission.activityRecognition);
     Log.i('permissions', 'Physical activity: before=$before → after=$after');
     if (after.isGranted) unawaited(GeofenceChannel.startActivityUpdates());
     return after.isGranted;

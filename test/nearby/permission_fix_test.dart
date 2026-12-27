@@ -116,6 +116,67 @@ void main() {
     });
   });
 
+  // permission_handler refuses a request while any other is running.
+  group('a tap while another row is asking', () {
+    late Future<bool> alarms;
+    late Completer<void> dialog;
+
+    setUp(() async {
+      dialog = perms.answer = Completer();
+      alarms = NearbyPermissionGate.askExactAlarms();
+      await pumpEventQueue();
+      perms.refuses = true;
+    });
+
+    // Or the next test shares this request.
+    tearDown(() async {
+      if (!dialog.isCompleted) dialog.complete();
+      await alarms;
+    });
+
+    // Android answers the first row, or cancels it and never does.
+    for (final answered in [true, false]) {
+      test('changes nothing, and works after (answered: $answered)', () async {
+        expect(await NearbyPermissionGate.askNotifications(), AskResult.denied);
+        expect(perms.requests, 1);
+
+        if (answered) {
+          dialog.complete();
+          expect(await alarms, isTrue);
+        }
+        perms.refuses = false;
+        perms.answer = null;
+        perms.status = PermissionStatus.denied;
+        expect(
+          await NearbyPermissionGate.askNotifications(),
+          AskResult.granted,
+        );
+        expect(perms.requests, 2);
+      });
+    }
+
+    testWidgets('physical activity too', (tester) async {
+      tester.view.physicalSize = const Size(360, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final done = await tester.tapping(NearbyPermissionGate.askActivity);
+      await tester.answer('Agree');
+      await done();
+      expect(perms.requests, 1);
+    });
+
+    testWidgets('and "all the time"', (tester) async {
+      tester.view.physicalSize = const Size(360, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      location.permission = LocationPermission.whileInUse;
+      final done = await tester.tapping(NearbyPermissionGate.askLocationAlways);
+      await tester.answer('Agree');
+      await done();
+      expect(perms.requests, 1);
+    });
+  });
+
   testWidgets('the Stores banner works again after an unanswered request', (
     tester,
   ) async {
