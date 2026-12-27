@@ -301,6 +301,10 @@ class PendingMerchantOption {
   final String? bestCardName;
   final double? bestRate;
 
+  /// 'USD' (any cash back, and alerts from older versions) | 'POINTS' |
+  /// 'MILES': "5%" vs "5x".
+  final String bestCurrency;
+
   /// Set when the card costs more than it earns there (`costAfterFees`).
   final double? bestCost;
 
@@ -310,6 +314,7 @@ class PendingMerchantOption {
     this.category,
     this.bestCardName,
     this.bestRate,
+    this.bestCurrency = 'USD',
     this.bestCost,
   });
 
@@ -319,6 +324,7 @@ class PendingMerchantOption {
     if (category != null) 'category': category,
     if (bestCardName != null) 'best_card_name': bestCardName,
     if (bestRate != null) 'best_rate': bestRate,
+    'best_currency': bestCurrency,
     if (bestCost != null) 'best_cost': bestCost,
   };
 
@@ -329,6 +335,7 @@ class PendingMerchantOption {
         category: j['category'] as String?,
         bestCardName: j['best_card_name'] as String?,
         bestRate: (j['best_rate'] as num?)?.toDouble(),
+        bestCurrency: j['best_currency'] as String? ?? 'USD',
         bestCost: (j['best_cost'] as num?)?.toDouble(),
       );
 }

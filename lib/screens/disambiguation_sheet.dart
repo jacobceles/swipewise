@@ -222,7 +222,9 @@ class _OptionRow extends StatelessWidget {
         final r = rate % 1 == 0
             ? rate.toInt().toString()
             : rate.toStringAsFixed(1);
-        parts.add('Best: ${o.bestCardName} · $r%');
+        parts.add(
+          'Best: ${o.bestCardName} · $r${o.bestCurrency == 'USD' ? '%' : 'x'}',
+        );
       } else {
         parts.add('Best: ${o.bestCardName}');
       }

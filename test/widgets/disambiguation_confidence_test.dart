@@ -131,6 +131,39 @@ void main() {
     expect(find.text('First choice'), findsNothing);
   });
 
+  testWidgets('points show as "x", cash and older alerts as "%"', (
+    tester,
+  ) async {
+    final fromAlert = [
+      for (final currency in ['POINTS', 'USD', null])
+        PendingMerchantOption.fromJson({
+          'merchant_id': '$currency',
+          'name': 'Store $currency',
+          'best_card_name': 'Card $currency',
+          'best_rate': 4.0,
+          'best_currency': ?currency,
+        }),
+    ];
+    expect(fromAlert.first.toJson()['best_currency'], 'POINTS');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: darkTheme(),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () =>
+                showDisambiguationSheet(context, options: fromAlert),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Best: Card POINTS · 4x'), findsOneWidget);
+    expect(find.text('Best: Card USD · 4%'), findsOneWidget);
+    expect(find.text('Best: Card null · 4%'), findsOneWidget);
+  });
+
   testWidgets('a card that costs more than it earns is not called best', (
     tester,
   ) async {

@@ -1114,7 +1114,12 @@ class _GlobalSearchResults extends ConsumerWidget {
             _ResultRow(
               icon: t.category.icon,
               title: t.category.label,
-              subtitle: _pickLine(t.bestCardName!, t.bestRate, t.bestCost),
+              subtitle: _pickLine(
+                t.bestCardName!,
+                t.bestRate,
+                t.bestCost,
+                currency: t.currency,
+              ),
               onTap: () =>
                   showRewardRankingSheet(context, category: t.category),
             ),
@@ -1153,7 +1158,7 @@ class _GlobalSearchResults extends ConsumerWidget {
       return 'No matched card';
     }
     if (m.bestCost != null) return lowestCostLine(m.bestCardName!, m.bestCost!);
-    final r = _formatRate(m.bestRate);
+    final r = _formatRate(m.bestRate, currency: m.bestCurrency ?? 'USD');
     return r == '-'
         ? 'Best: ${m.bestCardName}'
         : 'Best: ${m.bestCardName} · $r';

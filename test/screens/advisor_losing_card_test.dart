@@ -30,6 +30,7 @@ void main() {
     WidgetTester tester,
     AdvisorView view, {
     double? cost,
+    String currency = 'USD',
   }) async {
     tester.view.physicalSize = const Size(360, 740);
     tester.view.devicePixelRatio = 1;
@@ -41,7 +42,7 @@ void main() {
           cardId: 'c',
           cardName: 'Card',
           rate: rate,
-          currency: 'USD',
+          currency: currency,
           category: RewardCategory.dining,
           isBonus: isBonus,
           cost: cost,
@@ -61,6 +62,7 @@ void main() {
                 bestCardName: 'Card',
                 isBonus: true,
                 brandBonusCount: 0,
+                currency: currency,
                 bestCost: cost,
               ),
             ],
@@ -84,6 +86,7 @@ void main() {
                 ),
                 bestCardName: 'Card',
                 bestRate: 2,
+                bestCurrency: currency,
                 bestCost: cost,
               ),
             ],
@@ -185,17 +188,26 @@ void main() {
     expect(find.text('Your Card earns 1% everywhere else'), findsOneWidget);
   });
 
-  for (final (cost, category, brand, store) in const [
+  for (final (currency, cost, category, brand, store) in const [
     (
+      'USD',
       0.5,
       'Lowest cost: Card · 0.5% after fees',
       'Lowest cost: Card · 1.5% after fees',
       'Lowest cost: Card · 0.5% after fees',
     ),
-    (null, 'Card · 2%', 'Card · 1%', 'Best: Card · 2%'),
+    ('USD', null, 'Card · 2%', 'Card · 1%', 'Best: Card · 2%'),
+    ('POINTS', null, 'Card · 2x', 'Card · 1x', 'Best: Card · 2x'),
   ]) {
-    testWidgets('search says so in every section, cost $cost', (tester) async {
-      await open(tester, AdvisorView.categories, cost: cost);
+    testWidgets('search shows $currency with cost $cost in every section', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        AdvisorView.categories,
+        cost: cost,
+        currency: currency,
+      );
       await tester.tap(find.byTooltip('Search'));
       await tester.pumpAndSettle();
       for (final (query, line) in [
