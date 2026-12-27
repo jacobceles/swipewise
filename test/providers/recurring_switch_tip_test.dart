@@ -9,8 +9,8 @@ import 'package:swipewise/api/reward_engine.dart';
 import 'package:swipewise/models/insights.dart';
 import 'package:swipewise/providers/data_providers.dart';
 
-/// A subscription is paid from anywhere, so a card listed only for its missing
-/// foreign fee neither is a tip nor hides one. Nor does one of unknown value,
+/// A subscription is billed at home, wherever the user is. A card listed only for
+/// its missing foreign fee neither is a tip nor hides one. Nor does one of unknown value,
 /// or one the store refuses.
 void main() {
   /// The tip for a payment charged to `one`. [cards]: id → everyday rate (null:
@@ -98,6 +98,26 @@ void main() {
         'two': (2, 3, 'Visa', 'usd'),
         'free': (null, 0, 'Visa', 'usd'),
       }, country: 'FR'),
+      'two +1%',
+    );
+  });
+
+  test('a trip changes no tip: a subscription is billed at home', () async {
+    const cards = {
+      'one': (1.0, 0.0, 'Visa', 'usd'),
+      'two': (2.0, 3.0, 'Visa', 'usd'),
+    };
+    // Abroad two's fee would take more than it earns.
+    expect(await tip(cards, country: 'FR'), 'two +1%');
+    // Costco takes Mastercard in Canada, but this one is paid in the US.
+    applyBrandsJson(File('assets/vocab/brands.json').readAsStringSync());
+    addTearDown(resetBrandRegistry);
+    expect(
+      await tip(
+        {...cards, 'refused': (3.0, 0.0, 'Mastercard', 'usd')},
+        country: 'CA',
+        merchant: 'Costco',
+      ),
       'two +1%',
     );
   });

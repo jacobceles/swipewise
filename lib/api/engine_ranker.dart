@@ -28,6 +28,18 @@ class EngineRanker {
     this.homeCountry,
   });
 
+  /// The same wallet ranked at home, wherever the user is now.
+  EngineRanker get atHome => EngineRanker(
+    snapshot: snapshot,
+    linkedCards: linkedCards,
+    when: when,
+    activationsByCard: activationsByCard,
+    spendByCard: spendByCard,
+    cardPreferenceOrder: cardPreferenceOrder,
+    selectedBonusCategories: selectedBonusCategories,
+    homeCountry: homeCountry,
+  );
+
   final CatalogSnapshot snapshot;
   final List<LinkedCard> linkedCards;
   final DateTime when;

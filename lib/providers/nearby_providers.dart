@@ -263,7 +263,7 @@ Future<List<NearbyMerchantWithReward>> _withBestCards(
     // `whole-foods-market` lights up Prime Visa even though the place type
     // only says "Grocery."
     final brandHit = brandId == null ? null : lookup.byBrand[brandId];
-    // A store none of the cards can be used at: no other card instead.
+    // No card this store takes earns rewards: name no other card instead.
     final noCardReason = lookup.noCardByBrand[brandId];
     final categoryBest =
         lookup.byCategory[category] ??

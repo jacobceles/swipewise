@@ -719,7 +719,7 @@ class GeofenceManager {
         if (!plaza || onlyPlazas) {
           footprint = math.max(footprint, storeFootprint);
         }
-        // A store none of the cards can be used at: no other card instead.
+        // No card this store takes earns rewards: name no other card instead.
         final noCardReason = lookup.noCardByBrand[brandId];
         final categoryBest =
             lookup.byCategory[category] ??

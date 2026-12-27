@@ -405,7 +405,8 @@ class RecurringSwitchTip {
 final recurringSwitchTipsProvider =
     FutureProvider<Map<String, RecurringSwitchTip>>((ref) async {
       final summary = await ref.watch(recurringPaymentsProvider.future);
-      final ranker = await ref.watch(engineRankerProvider.future);
+      // A subscription is billed at home, also during a trip.
+      final ranker = (await ref.watch(engineRankerProvider.future))?.atHome;
       if (ranker == null) return const {};
       final tips = <String, RecurringSwitchTip>{};
       for (final p in summary.items) {
@@ -420,7 +421,7 @@ final recurringSwitchTipsProvider =
           category = classifyLooseLabel(p.category!);
         }
         // Only cards this store takes, for a reward of known value. Not one listed
-        // for its missing foreign fee: a subscription is paid from anywhere.
+        // for its missing foreign fee: that isn't a reward.
         final ranking = [
           for (final r
               in ranker
