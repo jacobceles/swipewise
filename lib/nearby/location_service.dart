@@ -25,6 +25,16 @@ class LocationServiceDisabled implements Exception {
 }
 
 class LocationService {
+  LocationService({this.onFix});
+
+  /// Told of every position [getOneShot] gets, with when it was measured.
+  final void Function({
+    required double lat,
+    required double lng,
+    required DateTime at,
+  })?
+  onFix;
+
   /// A last-known fix older than this is too stale to register area-level
   /// geofences around: a dense boundary is only 150 m, which a minute of
   /// driving crosses. RC1 froze a Nevada fix (39.696,-119.441) across five
@@ -121,11 +131,14 @@ class LocationService {
   }
 
   /// Android reports a missing accuracy as 0: unknown, so as rough as can be.
-  static ({double lat, double lng, double accuracyM}) _fix(Position p) => (
-    lat: p.latitude,
-    lng: p.longitude,
-    accuracyM: p.accuracy > 0 ? p.accuracy : double.infinity,
-  );
+  ({double lat, double lng, double accuracyM}) _fix(Position p) {
+    onFix?.call(lat: p.latitude, lng: p.longitude, at: p.timestamp);
+    return (
+      lat: p.latitude,
+      lng: p.longitude,
+      accuracyM: p.accuracy > 0 ? p.accuracy : double.infinity,
+    );
+  }
 
   /// Where the phone was up to [maxAge] ago, without waiting. Null when that
   /// is unknown, or when location is off or not allowed ([getOneShot] says

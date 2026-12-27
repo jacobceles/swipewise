@@ -23,8 +23,14 @@ final merchantSearchProvider = Provider<MerchantSearchProvider>(
 
 final tileCacheProvider = Provider<TileCache>((_) => TileCache());
 
+/// Every fix it gets also decides the country ([currentCountryProvider]).
 final locationServiceProvider = Provider<LocationService>(
-  (_) => LocationService(),
+  (ref) => LocationService(
+    onFix: ({required lat, required lng, required at}) {
+      if (!ref.mounted) return;
+      ref.read(ownFixProvider.notifier).report(lat: lat, lng: lng, at: at);
+    },
+  ),
 );
 
 final geofenceManagerProvider = Provider<GeofenceManager>(
@@ -134,8 +140,6 @@ final savedStoresProvider =
       return _withBestCards(ref, auth.userId!, saved.merchants);
     });
 
-/// Foreground discovery: one-shot location → tile cache → Google Places on miss
-/// → enrich with the user's best card per resolved category.
 /// No automatic retry while location is off or not allowed: it can't fix
 /// itself, and each retry re-reads permission every few seconds behind a
 /// spinner. The Stores view shows its "Allow location" card instead.
@@ -146,9 +150,10 @@ Duration? _retryUnlessLocationOff(int count, Object error) =>
     ? null
     : ProviderContainer.defaultRetry(count, error);
 
-final nearbyMerchantsProvider = FutureProvider<List<NearbyMerchantWithReward>>((
-  ref,
-) async {
+/// Foreground discovery: one-shot location → tile cache → Google Places on
+/// miss. Kept apart from the ranking ([nearbyMerchantsProvider]): invalidate
+/// this one to look again; a new country or card order only ranks again.
+final foundStoresProvider = FutureProvider<List<NearbyMerchant>>((ref) async {
   // Watch the stable `sessionProvider` (identity-only) rather than the raw
   // `authProvider` — the latter emits a new `AuthState` on every transient
   // `isLoading`/`error` flip (audit §F4), which would re-run this whole
@@ -213,8 +218,19 @@ final nearbyMerchantsProvider = FutureProvider<List<NearbyMerchantWithReward>>((
     // ignore: avoid_print
     print('[nearby] cache hit (${raw.length} merchants)');
   }
-  return _withBestCards(ref, auth.userId!, raw);
+  return raw;
 }, retry: _retryUnlessLocationOff);
+
+/// The stores found, each with the user's best card per resolved category. The
+/// search has done its own retries.
+final nearbyMerchantsProvider = FutureProvider<List<NearbyMerchantWithReward>>((
+  ref,
+) async {
+  final auth = ref.watch(sessionProvider);
+  final stores = await ref.watch(foundStoresProvider.future);
+  if (stores.isEmpty) return const [];
+  return _withBestCards(ref, auth.userId!, stores);
+}, retry: (_, _) => null);
 
 /// [stores] closest first, each with the user's best card there.
 Future<List<NearbyMerchantWithReward>> _withBestCards(
@@ -238,8 +254,9 @@ Future<List<NearbyMerchantWithReward>> _withBestCards(
     currentCountry: currentCountry,
   );
 
-  stores.sort((a, b) => a.distanceMi.compareTo(b.distanceMi));
-  return stores.map((m) {
+  final sorted = [...stores]
+    ..sort((a, b) => a.distanceMi.compareTo(b.distanceMi));
+  return sorted.map((m) {
     final label = CategoryLabelResolver.labelFor(
       categoryId: m.placeType,
       categoryName: m.category,

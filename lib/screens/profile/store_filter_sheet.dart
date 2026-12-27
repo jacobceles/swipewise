@@ -30,7 +30,7 @@ class _StoreFilterSheetState extends ConsumerState<StoreFilterSheet> {
   Future<void> _reloadStores() async {
     await ref.read(tileCacheProvider).clearAll();
     await ref.read(merchantSearchProvider).resetCircuitBreaker();
-    ref.invalidate(nearbyMerchantsProvider);
+    ref.invalidate(foundStoresProvider);
   }
 
   @override

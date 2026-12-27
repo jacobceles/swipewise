@@ -327,7 +327,7 @@ void main() {
   testWidgets('a refresh during the wait still searches once', (tester) async {
     android.last = _at(1, age: recently);
     final container = await open(tester);
-    container.invalidate(nearbyMerchantsProvider);
+    container.invalidate(foundStoresProvider);
     await settle(tester);
     android.live.complete(_at(3));
     await settle(tester);

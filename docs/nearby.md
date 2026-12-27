@@ -61,6 +61,14 @@ with a conservative 40 km edge-uncertainty margin. Uncertain points geocode in t
 background; foreground ranking does not wait for the OS geocoder. New searches still
 need location and network access.
 
+In the open app one position decides the country for everything (stores, tiles, brands, search,
+the ranking sheet, the travel banner): the newer of the app's own last fix (`ownFixProvider`, fed by
+every fix `locationServiceProvider` gets) and Android's last-known one. The own fix has no age limit,
+since the stores on screen are from there; a last-known one alone counts for five minutes. Finding
+stores (`foundStoresProvider`) is separate from ranking them (`nearbyMerchantsProvider`), so a new
+country only ranks again: no second fix or search. Pulling to refresh Categories or Brands takes a
+new fix too when nearby stores are on and there is a card, without holding the rates for it.
+
 ## Category labels
 
 [`category_label_resolver.dart`](../lib/nearby/category_label_resolver.dart) and

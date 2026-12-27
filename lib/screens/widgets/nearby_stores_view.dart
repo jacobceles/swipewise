@@ -65,7 +65,7 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
       _wasBackgrounded = false;
       ref.invalidate(locationPermissionProvider);
       ref.invalidate(reliabilityGrantsProvider);
-      ref.invalidate(nearbyMerchantsProvider);
+      ref.invalidate(foundStoresProvider);
     }
   }
 
@@ -191,10 +191,10 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
             await Geolocator.openLocationSettings();
             if (mounted) {
               ref.invalidate(locationPermissionProvider);
-              ref.invalidate(nearbyMerchantsProvider);
+              ref.invalidate(foundStoresProvider);
             }
           },
-          _ => () => ref.invalidate(nearbyMerchantsProvider),
+          _ => () => ref.invalidate(foundStoresProvider),
         },
       );
     }
@@ -211,7 +211,7 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
     await NearbyPermissionGate.allowForegroundLocation(context);
     if (!mounted) return;
     ref.invalidate(locationPermissionProvider);
-    ref.invalidate(nearbyMerchantsProvider);
+    ref.invalidate(foundStoresProvider);
   }
 
   IconData _iconForError(Object e) {

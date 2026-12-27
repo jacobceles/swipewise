@@ -56,6 +56,8 @@ void main() {
 
     // What the end of a bank sync does.
     container.read(walletGenerationProvider.notifier).bump();
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
     await tester.pumpAndSettle();
     expect(find.textContaining('Old Card'), findsNothing);
     expect(find.textContaining('New Card'), findsOneWidget);

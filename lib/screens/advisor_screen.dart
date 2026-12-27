@@ -61,20 +61,37 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
         await ref.read(merchantSearchProvider).resetCircuitBreaker();
         await ref.read(tileCacheProvider).clearAll();
         try {
-          final newFuture = ref.refresh(nearbyMerchantsProvider.future);
-          await newFuture;
+          ref.invalidate(foundStoresProvider);
+          await ref.read(nearbyMerchantsProvider.future);
         } catch (_) {}
       case AdvisorView.categories:
+        _recheckCountry();
         try {
           final newFuture = ref.refresh(categoryTilesProvider.future);
           await newFuture;
         } catch (_) {}
       case AdvisorView.brands:
+        _recheckCountry();
         try {
           final newFuture = ref.refresh(brandTilesProvider.future);
           await newFuture;
         } catch (_) {}
     }
+  }
+
+  /// Looks again where the user is. The rates on screen don't wait for it: a
+  /// new country ranks them again. A new position only for someone who uses the
+  /// Stores list; anyone else gets Android's last-known one.
+  void _recheckCountry() {
+    ref.invalidate(currentCountryProvider);
+    if (!ref.read(nearbyEnabledProvider) ||
+        !(ref.read(cardsProvider).value?.isNotEmpty ?? false)) {
+      return;
+    }
+    ref
+        .read(locationServiceProvider)
+        .getOneShot()
+        .then((_) {}, onError: (_) {});
   }
 
   @override
@@ -161,6 +178,9 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
                           padding: const EdgeInsets.fromLTRB(20, 0, 20, 120),
                           children: [
                             tilesAsync.when(
+                              // A new fix or a sync ranks again: keep the
+                              // tiles, and the scroll position, until then.
+                              skipLoadingOnReload: true,
                               loading: () => const Padding(
                                 padding: EdgeInsets.symmetric(vertical: 40),
                                 child: Center(
@@ -813,6 +833,7 @@ class _BrandsViewState extends ConsumerState<_BrandsView> {
     final picksAsync = ref.watch(brandTilesProvider);
 
     return picksAsync.when(
+      skipLoadingOnReload: true,
       loading: () => _scrollable(const [
         Padding(
           padding: EdgeInsets.symmetric(vertical: 40),

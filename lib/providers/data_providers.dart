@@ -628,31 +628,65 @@ final cardLinksProvider = FutureProvider<List<LinkedCard>>((ref) async {
   return repo.catalog.linkedCards(auth.userId!);
 });
 
+/// The newest position the open app measured itself: for the Stores list, for
+/// registering store alerts, or on a pull. Fed by `locationServiceProvider`.
+class OwnFixNotifier
+    extends Notifier<({double lat, double lng, DateTime at})?> {
+  @override
+  ({double lat, double lng, DateTime at})? build() => null;
+
+  void report({
+    required double lat,
+    required double lng,
+    required DateTime at,
+  }) {
+    final known = state;
+    if (known == null || at.isAfter(known.at)) {
+      state = (lat: lat, lng: lng, at: at);
+    }
+  }
+}
+
+// Doesn't watch walletGenerationProvider: a device position, not bank sync data.
+final ownFixProvider =
+    NotifierProvider<OwnFixNotifier, ({double lat, double lng, DateTime at})?>(
+      OwnFixNotifier.new,
+    );
+
 /// A country is the same minutes later: travel ranking accepts an older
 /// last-known fix than store-alert registration
 /// ([LocationService.maxLastKnownAge], 60 s).
 const _travelMaxLastKnownAge = Duration(minutes: 5);
 
-/// The country the user is in, or null when unknown: a recent last-known fix.
+/// The country the user is in, or null when unknown: from the app's own newest
+/// fix ([ownFixProvider], no age limit: the stores on screen are from there) or
+/// Android's last-known one, whichever is newer.
 /// Decides which cards pay a foreign-transaction fee here (N7). Rechecked on app
-/// resume (HomeScreen). Polygon interiors are offline; uncertain points refresh
-/// via the OS in the background. Never holds local recommendations behind a
-/// geocoder.
+/// resume (HomeScreen) and with every new fix. Polygon interiors are offline;
+/// uncertain points refresh via the OS in the background. Never holds local
+/// recommendations behind a geocoder.
 final currentCountryProvider = FutureProvider<String?>((ref) async {
   // Not wallet data, but a sync is a moment to look again where the phone is.
   ref.watch(walletGenerationProvider);
   if (!ref.watch(sessionProvider).isLoggedIn) return null;
+  final own = ref.watch(ownFixProvider);
   try {
-    final fix = await LocationService().lastKnown();
-    if (fix == null || fix.age > _travelMaxLastKnownAge || !ref.mounted) {
-      return null;
-    }
-    final offline = await OfflineCountry.countryAt(fix.lat, fix.lng);
+    final last = await LocationService().lastKnown().catchError((_) => null);
+    if (!ref.mounted) return null;
+    final useLast =
+        last != null &&
+        last.age <
+            (own == null
+                ? _travelMaxLastKnownAge
+                : DateTime.now().difference(own.at));
+    final (lat, lng) = useLast ? (last.lat, last.lng) : (own?.lat, own?.lng);
+    if (lat == null || lng == null) return null;
+    final offline = await OfflineCountry.countryAt(lat, lng);
     if (!ref.mounted) return null;
     // Watching the value, not the future: local recommendations never wait
     // for a network-backed OS geocoder. Its completion rebuilds the ranker.
     return offline ??
-        ref.watch(_geocodedCountryProvider((fix.lat, fix.lng))).asData?.value;
+        ref.watch(_geocodedCountryProvider((lat, lng))).asData?.value;
   } catch (_) {
     return null;
   }
