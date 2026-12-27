@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
@@ -743,6 +744,90 @@ void main() {
     }
     expect(result.centerLat, 40.1234);
     expect(result.centerLng, -100.1235);
+  });
+
+  group('searches that run at the same time', () {
+    late List<Completer<http.Response>> requests;
+    late GooglePlacesProvider provider;
+    setUp(() {
+      requests = [];
+      provider = GooglePlacesProvider(
+        proxyUrl: 'https://example.invalid/places/nearby',
+        client: MockClient((_) {
+          requests.add(Completer());
+          return requests.last.future;
+        }),
+      );
+    });
+    Future<NearbySearchResult> look(double lat, {int radiusMi = 1}) =>
+        provider.nearbyCovered(
+          lat: lat,
+          lng: -100,
+          radiusMi: radiusMi,
+          categoryIds: {'dining'},
+        );
+    // One store, [reach] m north of 40, -100: complete up to there.
+    void reply(int request, double reach) => requests[request].complete(
+      http.Response(
+        jsonEncode({
+          'places': [
+            {
+              'id': 'a',
+              'displayName': {'text': 'a'},
+              'location': {'latitude': 40 + reach / 111195, 'longitude': -100},
+            },
+          ],
+        }),
+        200,
+      ),
+    );
+
+    test('around the same place are one', () async {
+      // As the list and the registration measure it: 50 m apart.
+      final list = look(40), alerts = look(40.00045);
+      await pumpEventQueue();
+      expect(requests, hasLength(1));
+      reply(0, 900);
+      expect(ids(await list), ['a']);
+      expect(ids(await alerts), ['a']);
+      expect(requests, hasLength(1));
+      // Over with its reply: the next one asks again.
+      look(40).ignore();
+      await pumpEventQueue();
+      expect(requests, hasLength(2));
+    });
+
+    test('are two where the first reply falls short of the second', () async {
+      final list = look(40), alerts = look(40.00045), same = look(40.00001);
+      await pumpEventQueue();
+      reply(0, 160);
+      await list;
+      await same;
+      await pumpEventQueue();
+      expect(requests, hasLength(2));
+      reply(1, 900);
+      expect((await alerts).centerLat, 40.0005);
+    });
+
+    test('are two for another place or another selection', () async {
+      look(40).ignore();
+      look(40.01).ignore();
+      look(40, radiusMi: 5).ignore();
+      await pumpEventQueue();
+      expect(requests, hasLength(3));
+    });
+
+    test('fail together, and the next one asks again', () async {
+      final both = [look(40), look(40)];
+      await pumpEventQueue();
+      requests.single.completeError(http.ClientException('offline'));
+      for (final search in both) {
+        await expectLater(search, throwsA(isA<PlacesNetworkTransient>()));
+      }
+      look(40).ignore();
+      await pumpEventQueue();
+      expect(requests, hasLength(2));
+    });
   });
 
   test('a place closed for good is named as such, not as a store', () async {

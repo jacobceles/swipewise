@@ -11,6 +11,7 @@ import '../util/logger.dart';
 import 'merchant.dart';
 import 'merchant_search_provider.dart';
 import 'place_roots.dart';
+import 'tile_cache.dart';
 
 /// A *transient* network failure talking to Places — no connectivity, socket
 /// reset, or timeout (the classic dead-travel-cell shape). Deliberately
@@ -82,8 +83,70 @@ class GooglePlacesProvider extends MerchantSearchProvider {
   @override
   Future<void> resetCircuitBreaker() => _repo.resetCircuitBreaker(_serviceName);
 
+  /// The searches without a reply yet, with the rounded point they are for.
+  final _running =
+      <
+        ({String key, double lat, double lng, Future<NearbySearchResult> reply})
+      >[];
+
+  /// Privacy: 4 decimal places, ~11 m.
+  static double _coarse(double degrees) =>
+      double.parse(degrees.toStringAsFixed(4));
+
+  /// After a move the open list and the registration of store alerts look around
+  /// the same place at the same moment. Each reply is paid for, so the second
+  /// takes the first one's, unless that doesn't reach far enough around it (the
+  /// rule for a saved list, [TileCache.read]). Only within this isolate: the
+  /// background worker has its own.
   @override
   Future<NearbySearchResult> nearbyCovered({
+    required double lat,
+    required double lng,
+    required int radiusMi,
+    Set<String>? categoryIds,
+  }) async {
+    final key = nearbyQueryKey(categoryIds, radiusMi);
+    final cLat = _coarse(lat), cLng = _coarse(lng);
+    for (final other in [..._running]) {
+      if (other.key != key ||
+          distanceMeters(lat, lng, other.lat, other.lng) > TileCache.edgeM) {
+        continue;
+      }
+      final r = await other.reply;
+      final same = other.lat == cLat && other.lng == cLng;
+      if (same ||
+          !r.partial &&
+              TileCache.coverageLeftM(
+                    centerLat: r.centerLat,
+                    centerLng: r.centerLng,
+                    coveredM: r.coveredM,
+                    lat: lat,
+                    lng: lng,
+                  ) >=
+                  TileCache.edgeM) {
+        return r;
+      }
+    }
+    final running = (
+      key: key,
+      lat: cLat,
+      lng: cLng,
+      reply: _search(
+        lat: lat,
+        lng: lng,
+        radiusMi: radiusMi,
+        categoryIds: categoryIds,
+      ),
+    );
+    _running.add(running);
+    try {
+      return await running.reply;
+    } finally {
+      _running.remove(running);
+    }
+  }
+
+  Future<NearbySearchResult> _search({
     required double lat,
     required double lng,
     required int radiusMi,
@@ -141,9 +204,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
     Set<String>? rootIds,
   }) async {
     final radiusM = (radiusMi * 1609.34).clamp(0, 50000).toDouble();
-    // Privacy: coarsen to 4 decimal places (~11 m).
-    final coarseLat = double.parse(lat.toStringAsFixed(4));
-    final coarseLng = double.parse(lng.toStringAsFixed(4));
+    final coarseLat = _coarse(lat), coarseLng = _coarse(lng);
 
     final effectiveRootIds = (rootIds == null || rootIds.isEmpty)
         ? defaultEnabledPlaceRootIds

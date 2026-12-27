@@ -229,7 +229,7 @@ class TileCache {
         : matching.first.fetchedAt.millisecondsSinceEpoch;
     final oldest = _oldest();
     final point = {
-      'cell_id': cellIdFor(lat, lng),
+      'cell_id': cellIdFor(result.centerLat, result.centerLng),
       'query_key': queryKey,
       'center_lat': result.centerLat,
       'center_lng': result.centerLng,
