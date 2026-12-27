@@ -193,6 +193,23 @@ void main() {
           .ancestor(of: find.text(label), matching: find.byType(Container))
           .first,
     );
+    // A finger needs 48 dp; 4 dp above and below the switch count too.
+    final handle = tester.ensureSemantics();
+    for (final view in AdvisorView.values) {
+      final semantics = tester.getSemantics(find.text(advisorViewLabel(view)));
+      expect(
+        semantics,
+        isSemantics(
+          label: advisorViewLabel(view),
+          isButton: true,
+          hasSelectedState: true,
+          isSelected: view == AdvisorView.categories,
+          hasTapAction: true,
+        ),
+      );
+      expect(semantics.rect.height, 48);
+    }
+    handle.dispose();
     // Three equal segments in a 40 dp switch with 3 dp around them.
     for (final (i, label) in ['Stores', 'Categories', 'Brands'].indexed) {
       expect(pill(label).height, 34);

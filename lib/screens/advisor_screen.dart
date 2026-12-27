@@ -157,14 +157,14 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
                 ),
               ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+              padding: const EdgeInsets.fromLTRB(20, 12 - _targetMargin, 20, 0),
               child: _ViewToggle(
                 selected: view,
                 onChanged: (v) => setState(() => _viewOverride = v),
               ),
             ),
             const _ForeignTravelBanner(),
-            const SizedBox(height: 18),
+            const SizedBox(height: 18 - _targetMargin),
             Expanded(
               child: RefreshIndicator(
                 onRefresh: () => _onRefresh(view),
@@ -284,38 +284,59 @@ class _ViewToggle extends StatelessWidget {
       padding: largeText ? 12 : 0,
       onTap: () => onChanged(v),
     );
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: palette.secondary,
-        borderRadius: BorderRadius.circular(kRadiusPill),
-      ),
-      child: largeText
-          ? ClipRRect(
+    // Taps count up to [_targetMargin] above and below what is drawn.
+    return Stack(
+      children: [
+        Positioned.fill(
+          top: _targetMargin,
+          bottom: _targetMargin,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: palette.secondary,
               borderRadius: BorderRadius.circular(kRadiusPill),
-              child: LayoutBuilder(
-                builder: (context, constraints) => SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        for (final v in AdvisorView.values) segment(v),
-                      ],
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: _pillInset),
+          child: largeText
+              ? ClipRRect(
+                  borderRadius: BorderRadius.circular(kRadiusPill),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minWidth: constraints.maxWidth,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            for (final v in AdvisorView.values) segment(v),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
+                )
+              : Row(
+                  children: [
+                    for (final v in AdvisorView.values)
+                      Expanded(child: segment(v)),
+                  ],
                 ),
-              ),
-            )
-          : Row(
-              children: [
-                for (final v in AdvisorView.values) Expanded(child: segment(v)),
-              ],
-            ),
+        ),
+      ],
     );
   }
 }
+
+/// The switch is drawn 40 dp high; 48 dp is what a finger needs. Its
+/// neighbours leave these 4 dp out of their distance.
+const _targetMargin = 4.0;
+
+/// Between the switch's edge and its segments.
+const _pillInset = 3.0;
 
 class _ToggleSeg extends StatefulWidget {
   const _ToggleSeg({
@@ -356,26 +377,39 @@ class _ToggleSegState extends State<_ToggleSeg> {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final selected = widget.selected;
-    return GestureDetector(
-      onTap: widget.onTap,
-      child: Container(
-        alignment: Alignment.center,
-        // Taller only when large text needs it.
-        constraints: const BoxConstraints(minHeight: 34),
-        padding: EdgeInsets.symmetric(horizontal: widget.padding, vertical: 4),
-        decoration: BoxDecoration(
-          color: selected ? AppColors.foreground : Colors.transparent,
-          borderRadius: BorderRadius.circular(kRadiusPill),
-        ),
-        child: Text(
-          widget.label,
-          style:
-              AppText.bodyMd(
-                color: selected ? AppColors.background : palette.muted,
-              ).copyWith(
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                fontSize: 14,
-              ),
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            vertical: _pillInset + _targetMargin,
+          ),
+          child: Container(
+            alignment: Alignment.center,
+            // Taller only when large text needs it.
+            constraints: const BoxConstraints(minHeight: 34),
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.padding,
+              vertical: 4,
+            ),
+            decoration: BoxDecoration(
+              color: selected ? AppColors.foreground : Colors.transparent,
+              borderRadius: BorderRadius.circular(kRadiusPill),
+            ),
+            child: Text(
+              widget.label,
+              style:
+                  AppText.bodyMd(
+                    color: selected ? AppColors.background : palette.muted,
+                  ).copyWith(
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    fontSize: 14,
+                  ),
+            ),
+          ),
         ),
       ),
     );
@@ -1274,7 +1308,12 @@ class _ForeignTravelBanner extends ConsumerWidget {
     final palette = AppPalette.of(context);
     final names = cards.map((c) => c.cardName).join(' · ');
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+      padding: const EdgeInsets.fromLTRB(
+        20,
+        12 - _targetMargin,
+        20,
+        _targetMargin,
+      ),
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
