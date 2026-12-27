@@ -42,7 +42,7 @@ geofence delivery. No ENTER remains blocked, never silently injected or passed.
 
 ### CI executable contract
 
-- Entrypoint/args: the two commands above; Python 3.10+, JDK 17+, Flutter SDK from
+- Entrypoint/args: the two commands above; Python 3.10+, JDK 17+ (CI and the Mac use 25), Flutter SDK from
   this project's constraints, `adb` on PATH, `ANDROID_HOME`, `keytool`, `lsof`,
   cached pinned Gradle distribution and Maven/pub dependencies. Builds are offline
   and pass `android.builder.sdkDownload=false`; provision dependencies beforehand.
@@ -59,7 +59,7 @@ geofence delivery. No ENTER remains blocked, never silently injected or passed.
 - Supported host/image allowlist: local macOS/arm64 uses the **already-installed**
   `system-images;android-36.1;google_apis;arm64-v8a`; Ubuntu 24.04/x86_64/KVM selects
   `system-images;android-35;google_apis;x86_64`. CI provisioning can install its SDK; never install on the owner
-  Mac. Require compile SDK 37.0, build-tools 36.0.0 and Flutter's pinned NDK.
+  Mac. Require compile SDK 37.2, build-tools 36.0.0 and Flutter's pinned NDK.
 - Set `TMPDIR` to an existing private runner temp directory and create its
   `opencode/` subdirectory first. The launcher creates its own nonce/path/inode,
   PID/birth, port-pair, serial and transport binding there. Retain the executable

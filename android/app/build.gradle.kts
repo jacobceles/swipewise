@@ -55,11 +55,11 @@ android {
     // build a plugin against a higher SDK than the app.
     //
     // The minor is not decoration. From API 36 on, platforms ship as minor
-    // versions — the SDK has `android-37.0` and `android-37.1`, and no plain
+    // versions — the SDK has `android-37.0` to `android-37.2`, and no plain
     // `android-37` exists at all — so `compileSdk = 37` alone resolves to
     // nothing. AGP had to move to 8.13 to understand this split.
     compileSdk = 37
-    compileSdkMinor = 0
+    compileSdkMinor = 2
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -89,7 +89,7 @@ android {
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
-        targetSdk = 36
+        targetSdk = 37
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         // Custom framework Instrumentation: no new test dependency or shipping API.
@@ -188,13 +188,13 @@ kotlin {
 }
 
 dependencies {
-    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-common")
     implementation("com.google.firebase:firebase-appcheck")
     implementation("com.google.firebase:firebase-appcheck-playintegrity")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("com.google.android.gms:play-services-location:21.4.0")
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     // Backports java.time etc. to the minSdk. Paired with isCoreLibraryDesugaringEnabled
     // above; flutter_local_notifications declares this requirement in its AAR metadata.
