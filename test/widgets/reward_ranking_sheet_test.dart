@@ -26,6 +26,7 @@ void main() {
     bool isBest = false,
     String? currency,
     bool noForeignFee = false,
+    bool refused = false,
   }) => CategoryRewardRanking(
     cardId: id,
     cardName: name,
@@ -38,6 +39,7 @@ void main() {
     programName: kind == RewardKind.points ? 'Membership Rewards' : null,
     currency: currency,
     noForeignFee: noForeignFee,
+    notAcceptedReason: refused ? 'Shop takes Visa only' : null,
   );
 
   final result = RewardRankingResult(
@@ -126,6 +128,42 @@ void main() {
 
   RewardRankingResult ranked(List<CategoryRewardRanking> rows) =>
       RewardRankingResult(general: rows, brandBonuses: const []);
+
+  for (final (name, rows, title) in [
+    (
+      'a winner',
+      [row('g', 'Gold', RewardKind.points, 4, 8, isBest: true)],
+      'Best cards',
+    ),
+    (
+      'only losing cards',
+      [row('p', 'Points Card', RewardKind.points, 1, -1.6)],
+      'Your cards',
+    ),
+    (
+      'only unknown value',
+      [row('o', 'Odd Card', RewardKind.other, 1, 0)],
+      'Your cards',
+    ),
+    (
+      'a card named for its missing foreign fee',
+      [row('n', 'No Fee', RewardKind.cash, 0, 0, noForeignFee: true)],
+      'Your cards',
+    ),
+    (
+      'only refused cards',
+      [row('r', 'Refused', RewardKind.cash, 2, 2, refused: true)],
+      'Your cards',
+    ),
+  ]) {
+    testWidgets('with $name the title says "$title"', (tester) async {
+      await open(tester, ranking: ranked(rows));
+      expect(find.text('$title for Dining'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await open(tester, merchantName: 'Shop', ranking: ranked(rows));
+      expect(find.text('$title at Shop'), findsOneWidget);
+    });
+  }
 
   testWidgets('a card that costs more than it earns tops no filter', (
     tester,

@@ -110,9 +110,16 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
       )),
     );
     final mediaH = MediaQuery.of(context).size.height;
-    final cardCount = rankingAsync.asData?.value.isEmpty == false
-        ? _cardCount(_entriesOf(rankingAsync.asData!.value), null)
+    final result = rankingAsync.asData?.value;
+    final entries = result == null ? null : _entriesOf(result);
+    final cardCount = result?.isEmpty == false
+        ? _cardCount(entries!, null)
         : null;
+    // No card here may be best: all lose money, are refused or of unknown value.
+    final cards =
+        entries != null && _bestOf(entries.general, entries.brand).best == null
+        ? 'Your cards'
+        : 'Best cards';
     final rankingSubtitle = cardCount == null
         ? (merchantName != null ? category.label : 'Ranked by value per \$1')
         : [
@@ -152,8 +159,8 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
             widget.locationUncertain
                 ? 'Nearby card advice'
                 : merchantName != null
-                ? 'Best cards at $merchantName'
-                : 'Best cards for ${category.label}',
+                ? '$cards at $merchantName'
+                : '$cards for ${category.label}',
             style: AppText.titleLg(),
           ),
           const SizedBox(height: 4),
@@ -211,8 +218,10 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
     );
   }
 
-  Widget _buildRanking(BuildContext context, RewardRankingResult result) {
-    final (:general, :brand) = _entriesOf(result);
+  ({bool brandPrimary, _Entry? best}) _bestOf(
+    List<_Entry> general,
+    List<_Entry> brand,
+  ) {
     // Brand-first mode is only meaningful when *this* merchant
     // actually matches one of the brand bonuses. Otherwise the
     // top row would be a brand bonus for an unrelated merchant
@@ -235,6 +244,12 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
             (topEntry?.costs ?? false)
         ? null
         : topEntry;
+    return (brandPrimary: brandPrimary, best: best);
+  }
+
+  Widget _buildRanking(BuildContext context, RewardRankingResult result) {
+    final (:general, :brand) = _entriesOf(result);
+    final (:brandPrimary, :best) = _bestOf(general, brand);
 
     final filter = _filter;
     bool shown(_Entry e) => filter == null || e.tab == filter;
