@@ -598,7 +598,10 @@ an all-clear. Silence alone does not prove a transition subscription failed.
 
 Release builds write no text log files. Debug builds also append the `SW.walkin` lines to
 `no_backup/walkin-debug.log` (512 KiB, one rotated copy, no coordinates, deleted on sign-out)
-so a field miss can be explained later; logcat alone keeps about a minute. For
+so a field miss can be explained later; logcat alone keeps about a minute. For now debug builds also
+read the phone's step counter once (at most 2 s) beside each store check, settle probe and buzz, and log
+whether it answered, how fast, and the steps since the last fix at 4 m/s or more. Nothing decides on it;
+the broadcast ends once both the decision and the reading are done. Release builds never read it. For
 development, `adb shell dumpsys activity com.appsoflife.swipewise/.MainActivity
 --arrival-diagnostics` prints a sanitized view of the on-device diagnostic store, which is
 empty while diagnostics are off. `OUTCOME_POSTED*` means submitted to Android, not proof

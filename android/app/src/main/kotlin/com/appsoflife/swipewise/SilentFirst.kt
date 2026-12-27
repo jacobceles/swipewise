@@ -56,6 +56,7 @@ internal object SilentFirst {
             DiagnosticsReport.Buzz.BUZZED_LATE else DiagnosticsReport.Buzz.BUZZED
         val epoch = GeofencePlugin.currentAccountEpoch(context)
         val floor = maxOf(visit.postedElapsedNanos, SystemClock.elapsedRealtimeNanos() - LOOK_MAX_AGE_NANOS)
+        val finish = StepLog.beside(context, "buzz") { pending?.finish() }
         val cts = CancellationTokenSource()
         FreshLocationAcquisition.acquire(context, { floor }, ArrivalPolicy.MAX_FIX_AGE_MS, cts.token) { result ->
             try {
@@ -76,7 +77,7 @@ internal object SilentFirst {
                 else if (!driving) buzz(context, now, ending)
             } finally {
                 cts.cancel()
-                pending?.finish()
+                finish()
             }
         }
     }

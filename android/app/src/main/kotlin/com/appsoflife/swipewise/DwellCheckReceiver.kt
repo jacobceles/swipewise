@@ -104,7 +104,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         val others = DwellAlarms.due(context, nowNanos + EARLY_DELIVERY_TOLERANCE_NANOS)
             .mapNotNull { begin(context, it, nowNanos) }
         val pending = goAsync()
-        val batch = CheckBatch(1 + others.size) { pending?.finish() }
+        val batch = CheckBatch(1 + others.size, StepLog.beside(context, "check") { pending?.finish() })
         (listOf(own) + others).forEach { check(context, it, nowNanos, batch) }
         batch.leave()
     }
