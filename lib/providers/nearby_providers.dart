@@ -299,7 +299,7 @@ class FoundStoresNotifier extends AsyncNotifier<StoreList<NearbyMerchant>> {
           rethrow;
         }
         // No new position: the list stays unless Android knows of a move.
-        ref.invalidate(hereProvider);
+        ref.invalidate(hereProvider, asReload: true);
         final it = (await here())!;
         final saved = await savedAround(it.lat, it.lng);
         if (saved == null) rethrow;
@@ -380,7 +380,10 @@ final nearbyMerchantsProvider =
     }, retry: (_, _) => null);
 
 /// The stores to show, null when there are none to show: nothing is saved for
-/// here, or the list is another place's, kept until the new one is there. An
+/// here, or the list is another place's, kept until the new one is there. After
+/// coming back to the app the phone may be anywhere: no list counts until
+/// [hereProvider] has been read again, which takes milliseconds. (Invalidated,
+/// it is refreshing; one that follows a new fix or a sync is reloading.) An
 /// error still carries the value from before it: that other place's stores, or
 /// on a launch the empty list from before the permission gate, which is not
 /// "no stores found".
@@ -388,8 +391,9 @@ final storesToShowProvider = Provider<List<NearbyMerchantWithReward>?>((ref) {
   final list = ref.watch(nearbyMerchantsProvider);
   if (list.hasError || !list.hasValue) return null;
   final (:place, :stores) = list.requireValue;
-  final left = place != null && leftPlace(place, ref.watch(hereProvider).value);
-  return left ? null : stores;
+  if (place == null) return stores;
+  final here = ref.watch(hereProvider);
+  return here.isRefreshing || leftPlace(place, here.value) ? null : stores;
 });
 
 /// [stores] closest first, each with the user's best card there.

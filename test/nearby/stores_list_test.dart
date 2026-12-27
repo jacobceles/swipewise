@@ -103,6 +103,19 @@ void main() {
     return container;
   }
 
+  void leaveAndReturn(WidgetTester tester) {
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+  }
+
   final spinner = find.byType(CircularProgressIndicator);
   const recently = Duration(seconds: 30);
 
@@ -369,16 +382,7 @@ void main() {
     testWidgets('coming back to the app loads it', (tester) async {
       await openOffline(tester);
       search.fails = false;
-      for (final state in [
-        AppLifecycleState.inactive,
-        AppLifecycleState.hidden,
-        AppLifecycleState.paused,
-        AppLifecycleState.hidden,
-        AppLifecycleState.inactive,
-        AppLifecycleState.resumed,
-      ]) {
-        tester.binding.handleAppLifecycleStateChanged(state);
-      }
+      leaveAndReturn(tester);
       await settle(tester);
       expect(find.text('Found Store'), findsOneWidget);
     });
@@ -650,6 +654,62 @@ void main() {
     });
   }
 
+  group('back in the app', () {
+    // On screen and drawn, not only laid out.
+    Finder drawn(String text) => find.text(text).hitTestable();
+
+    testWidgets('after a move, the old city never shows', (tester) async {
+      android.live.complete(_at(1));
+      final container = await open(tester);
+      expect(drawn('Saved Store'), findsOneWidget);
+      final reading = android.slowLast = Completer<Position?>();
+      android.live = Completer();
+      leaveAndReturn(tester);
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(drawn('Saved Store'), findsNothing);
+        // Home's search and count read it here.
+        expect(container.read(storesToShowProvider), isNull);
+      }
+      expect(spinner, findsNothing);
+      reading.complete(_at(2));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(drawn('Saved Store'), findsNothing);
+      }
+      expect(drawn('Other Store'), findsOneWidget);
+    });
+
+    testWidgets('without one, the list is there as soon as Android says so, '
+        'with no spinner', (tester) async {
+      android.live.complete(_at(1));
+      await open(tester);
+      final reading = android.slowLast = Completer<Position?>();
+      // The new location itself takes seconds.
+      android.live = Completer();
+      leaveAndReturn(tester);
+      await tester.pump();
+      final place = tester.getRect(find.text('Saved Store'));
+      reading.complete(_at(1, age: const Duration(minutes: 20)));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(spinner, findsNothing);
+      }
+      expect(drawn('Saved Store'), findsOneWidget);
+      expect(tester.getRect(find.text('Saved Store')), place);
+      expect(search.calls, 0);
+    });
+
+    testWidgets('a sync while the list is open hides nothing', (tester) async {
+      android.live.complete(_at(1));
+      final container = await open(tester);
+      android.slowLast = Completer<Position?>();
+      container.read(walletGenerationProvider.notifier).bump();
+      await settle(tester);
+      expect(drawn('Saved Store'), findsOneWidget);
+    });
+  });
+
   group('the reliability banner', () {
     final banner = find.text('Make store alerts reliable');
 
@@ -720,6 +780,9 @@ class _Android extends GeolocatorPlatform {
   LocationPermission permission = LocationPermission.whileInUse;
   Future<LocationPermission>? pending;
   Position? last;
+
+  /// Holds the last-known position back until completed.
+  Completer<Position?>? slowLast;
   // Lazy: made inside the test's fake clock, or its answer never arrives.
   late var live = Completer<Position>();
 
@@ -732,7 +795,7 @@ class _Android extends GeolocatorPlatform {
   @override
   Future<Position?> getLastKnownPosition({
     bool forceLocationManager = false,
-  }) async => last;
+  }) async => slowLast == null ? last : await slowLast!.future;
 
   @override
   Future<Position> getCurrentPosition({LocationSettings? locationSettings}) {

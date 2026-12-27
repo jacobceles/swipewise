@@ -66,6 +66,7 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
       _wasBackgrounded = false;
       ref.invalidate(locationPermissionProvider);
       ref.invalidate(reliabilityGrantsProvider);
+      ref.invalidate(hereProvider);
       ref.read(foundStoresProvider.notifier).refresh();
     }
   }
@@ -135,6 +136,18 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
     final showLoader =
         !gateDone ||
         (async.isLoading && (merchants == null || merchants.isEmpty));
+    final before = async.value?.stores ?? const [];
+    if (gateDone && before.isNotEmpty && ref.watch(hereProvider).isRefreshing) {
+      // For the moment it takes to read where the phone is now: neither what may
+      // be another city's stores nor a spinner, and the page keeps its place.
+      return Visibility(
+        visible: false,
+        maintainState: true,
+        maintainAnimation: true,
+        maintainSize: true,
+        child: _storeList(before),
+      );
+    }
     if (showLoader) {
       final saved = gateDone ? ref.watch(savedStoresProvider).value : null;
       if (saved != null) return _storeList(saved);
