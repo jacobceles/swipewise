@@ -782,29 +782,35 @@ void main() {
       ),
     );
 
+    /// Waits for request [n], then expects no other.
+    Future<void> asked(int n) async {
+      for (var i = 0; i < 200 && requests.length < n; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await pumpEventQueue();
+      expect(requests, hasLength(n));
+    }
+
     test('around the same place are one', () async {
       // As the list and the registration measure it: 50 m apart.
       final list = look(40), alerts = look(40.00045);
-      await pumpEventQueue();
-      expect(requests, hasLength(1));
+      await asked(1);
       reply(0, 900);
       expect(ids(await list), ['a']);
       expect(ids(await alerts), ['a']);
       expect(requests, hasLength(1));
       // Over with its reply: the next one asks again.
       look(40).ignore();
-      await pumpEventQueue();
-      expect(requests, hasLength(2));
+      await asked(2);
     });
 
     test('are two where the first reply falls short of the second', () async {
       final list = look(40), alerts = look(40.00045), same = look(40.00001);
-      await pumpEventQueue();
+      await asked(1);
       reply(0, 160);
       await list;
       await same;
-      await pumpEventQueue();
-      expect(requests, hasLength(2));
+      await asked(2);
       reply(1, 900);
       expect((await alerts).centerLat, 40.0005);
     });
@@ -813,20 +819,18 @@ void main() {
       look(40).ignore();
       look(40.01).ignore();
       look(40, radiusMi: 5).ignore();
-      await pumpEventQueue();
-      expect(requests, hasLength(3));
+      await asked(3);
     });
 
     test('fail together, and the next one asks again', () async {
       final both = [look(40), look(40)];
-      await pumpEventQueue();
+      await asked(1);
       requests.single.completeError(http.ClientException('offline'));
       for (final search in both) {
         await expectLater(search, throwsA(isA<PlacesNetworkTransient>()));
       }
       look(40).ignore();
-      await pumpEventQueue();
-      expect(requests, hasLength(2));
+      await asked(2);
     });
   });
 
