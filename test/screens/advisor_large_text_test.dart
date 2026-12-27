@@ -44,7 +44,7 @@ void main() {
           cardsProvider.overrideWith((_) async => [FakeCard()]),
           travelIsForeignProvider.overrideWith((_) async => false),
           brandTilesProvider.overrideWith((_) async => []),
-          nearbyMerchantsProvider.overrideWith((_) async => []),
+          nearbyMerchantsProvider.overrideWith((_) async => noStores),
           categoryTilesProvider.overrideWith(
             (_) async => const [
               CategoryTileData(

@@ -69,10 +69,17 @@ the mobile network the phone is on decides (`TelephonyManager.getNetworkCountryI
 also in background registration). It comes last, because near a border the tower can stand on the
 other side. In airplane mode it is empty and the country stays unknown (home rates).
 
-In the open app one position decides the country for everything (stores, tiles, brands, search,
-the ranking sheet, the travel banner): the newer of the app's own last fix (`ownFixProvider`, fed by
-every fix `locationServiceProvider` gets) and Android's last-known one. The own fix has no age limit,
-since the stores on screen are from there; a last-known one alone counts for five minutes. Finding
+In the open app one position (`hereProvider`) decides the country for everything (stores, tiles,
+brands, search, the ranking sheet, the travel banner) and whether a store list still counts: the newer
+of the app's own last fix (`ownFixProvider`, fed by every fix `locationServiceProvider` gets) and
+Android's last-known one. The own fix has no age limit; a last-known one alone counts for five minutes.
+
+A store list carries the place it was found for (`StoreList.place`). Once a newer position lies more
+than 150 m plus its own inaccuracy from there (`leftPlace`), the list is no longer shown, not even
+while the new one loads (`storesToShowProvider`), and `foundStoresProvider` looks again around that
+position, without asking for another; one over a minute old only hides the list, and a new one is
+taken. A list saved there comes first, so a move costs at most one paid search, and only when Stores
+is on screen or the search box is used: until then nothing is looked up. Finding
 stores (`foundStoresProvider`) is separate from ranking them (`nearbyMerchantsProvider`), so a new
 country only ranks again: no second fix or search. Pulling to refresh Categories or Brands takes a
 new fix too when nearby stores are on and there is a card, without holding the rates for it.

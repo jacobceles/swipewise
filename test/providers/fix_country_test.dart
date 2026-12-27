@@ -9,6 +9,7 @@ import 'package:geocoding_platform_interface/geocoding_platform_interface.dart'
     as geo;
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:swipewise/nearby/location_service.dart';
 import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/nearby_providers.dart';
@@ -123,6 +124,9 @@ void main() {
     expect(await country(container), 'CA');
   });
 
+  PhonePosition at((double, double) place, DateTime time) =>
+      (lat: place.$1, lng: place.$2, accuracyM: 5, at: time);
+
   test('a slow last-known read never overwrites a newer fix', () async {
     final slow = Completer<Position?>();
     android.slowLast = slow.future;
@@ -132,7 +136,7 @@ void main() {
     android.last = positionAt(_ottawa, const Duration(minutes: 1));
     container
         .read(ownFixProvider.notifier)
-        .report(lat: _syracuse.$1, lng: _syracuse.$2, at: DateTime.now());
+        .report(at(_syracuse, DateTime.now()));
     slow.complete(android.last);
     await pumpEventQueue();
     expect(await country(container), 'US');
@@ -140,9 +144,7 @@ void main() {
     container
         .read(ownFixProvider.notifier)
         .report(
-          lat: _ottawa.$1,
-          lng: _ottawa.$2,
-          at: DateTime.now().subtract(const Duration(seconds: 30)),
+          at(_ottawa, DateTime.now().subtract(const Duration(seconds: 30))),
         );
     expect(await country(container), 'US');
   });
@@ -153,8 +155,11 @@ void main() {
     await container.read(nearbyMerchantsProvider.future);
     expect(await country(container), 'CA');
     android.last = positionAt(_syracuse, const Duration(minutes: 8));
-    container.invalidate(currentCountryProvider);
+    container.invalidate(hereProvider);
     expect(await country(container), 'US');
+    // The list was asked for after that: no new one, let alone a loop.
+    await pumpEventQueue();
+    expect((android.requests, search.calls), (1, 1));
   });
 
   test('near a border the list waits for no geocoder, whose answer only ranks '

@@ -14,6 +14,8 @@ import 'package:swipewise/screens/advisor_screen.dart';
 import 'package:swipewise/screens/widgets/nearby_stores_view.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
+import '../support/nearby_fakes.dart' show noStores;
+
 /// The Advisor stays mounted off-screen in Home's IndexedStack. A sync ends by
 /// bumping [walletGenerationProvider]; the category tiles depend on it, so the
 /// grid must re-read without the screen watching the sync state itself.
@@ -99,7 +101,7 @@ void main() {
             ),
           ],
         ),
-        nearbyMerchantsProvider.overrideWith((ref) async => []),
+        nearbyMerchantsProvider.overrideWith((ref) async => noStores),
         nearbyEnabledProvider.overrideWith(_Off.new),
         cardsProvider.overrideWith((ref) async => const <CardSummary>[]),
         travelIsForeignProvider.overrideWith((ref) async => false),

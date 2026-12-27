@@ -390,7 +390,7 @@ class _StoresCaption extends ConsumerWidget {
     final radiusMi = ref.watch(nearbyRadiusProvider);
     final stores = ref.watch(nearbyMerchantsProvider);
     // Counts the list on screen: the saved one while the new one loads.
-    final shown = storesToShow(stores);
+    final shown = ref.watch(storesToShowProvider);
     final waiting = stores.isLoading && (shown?.isEmpty ?? true);
     final count =
         (waiting ? ref.watch(savedStoresProvider).value : shown)?.length;
@@ -1137,12 +1137,10 @@ class _GlobalSearchResults extends ConsumerWidget {
           p,
     ];
 
-    // Only fold in nearby stores the user already loaded — never start location
-    // work from a text search.
+    // Looking for a store is using the list: it loads, as on the Stores view.
     final nearbyOn = ref.watch(nearbyEnabledProvider);
     final stores = nearbyOn
-        ? (storesToShow(ref.watch(nearbyMerchantsProvider)) ??
-              const <NearbyMerchantWithReward>[])
+        ? ref.watch(storesToShowProvider) ?? const <NearbyMerchantWithReward>[]
         : const <NearbyMerchantWithReward>[];
     final storeHits = [
       for (final m in stores)

@@ -120,7 +120,7 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
   }
 
   Widget _buildBody(
-    AsyncValue<List<NearbyMerchantWithReward>> async, {
+    AsyncValue<StoreList<NearbyMerchantWithReward>> async, {
     required bool gateDone,
   }) {
     // Pre-gate the data check: while the permission gate hasn't flipped
@@ -130,7 +130,7 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
     // where `nearbyMerchantsProvider` already settled to `[]` from the
     // pre-gate run and stays on the empty-state card until they pull to
     // refresh.
-    final merchants = storesToShow(async);
+    final merchants = ref.watch(storesToShowProvider);
     final showLoader =
         !gateDone ||
         (async.isLoading && (merchants == null || merchants.isEmpty));
