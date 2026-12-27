@@ -137,6 +137,7 @@ class CardPick {
     required this.name,
     required this.rate,
     this.currency = 'USD',
+    this.cost,
   });
   final String id;
   final String name;
@@ -144,4 +145,7 @@ class CardPick {
 
   /// 'USD' (any cash back) | 'POINTS' | 'MILES': "5%" vs "5x".
   final String currency;
+
+  /// Set when the card costs more than it earns here (`costAfterFees`).
+  final double? cost;
 }

@@ -727,22 +727,27 @@ class GeofenceManager {
         final String? bestName;
         final double? bestRate;
         final String? bestCurrency;
+        final double? bestCost;
         if (brandHit != null) {
           bestName = brandHit.name;
           bestRate = brandHit.rate;
           bestCurrency = brandHit.currency;
+          bestCost = brandHit.cost;
         } else if (categoryBest != null) {
           bestName = categoryBest.name;
           bestRate = categoryBest.rate;
           bestCurrency = categoryBest.currency;
+          bestCost = categoryBest.cost;
         } else if (catchAll != null) {
           bestName = catchAll.name;
           bestRate = catchAll.rate;
           bestCurrency = catchAll.currency;
+          bestCost = catchAll.cost;
         } else {
           bestName = null;
           bestRate = null;
           bestCurrency = null;
+          bestCost = null;
         }
         options.add({
           'merchant_id': m.id,
@@ -770,6 +775,8 @@ class GeofenceManager {
           'best_rate': bestRate,
           // 'USD' (any cash back) | 'POINTS' | 'MILES': "5%" vs "5x points".
           'best_currency': bestCurrency,
+          // Only when the card costs more than it earns there.
+          'best_cost': ?bestCost,
         });
       }
       out.add({

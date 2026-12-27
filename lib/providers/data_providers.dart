@@ -779,6 +779,7 @@ final categoryTilesProvider = FutureProvider<List<CategoryTileData>>((
         isBonus: picks[c]?.isBonus ?? false,
         brandBonusCount: brandCounts[c] ?? 0,
         currency: picks[c]?.currency ?? 'USD',
+        bestCost: picks[c]?.cost,
       ),
   ];
 });
@@ -797,6 +798,9 @@ class CategoryTileData {
   /// 'USD' (any cash back) | 'POINTS' | 'MILES': "5%" vs "5x".
   final String currency;
 
+  /// Set when the best card costs more than it earns here ([costAfterFees]).
+  final double? bestCost;
+
   /// No linked card earns anything here, so [bestRate] is 0 and there is no
   /// winning card to name. Not "unknown" — a secured / balance-transfer /
   /// credit-builder card genuinely pays nothing.
@@ -809,6 +813,7 @@ class CategoryTileData {
     required this.isBonus,
     required this.brandBonusCount,
     this.currency = 'USD',
+    this.bestCost,
   });
 }
 

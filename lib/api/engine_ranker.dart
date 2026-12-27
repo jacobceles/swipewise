@@ -262,6 +262,7 @@ class EngineRanker {
         category: cat,
         brand: null,
         currency: _currencyOf(best.applied.pointSystemId),
+        cost: best.cost,
       );
     }
 
@@ -293,6 +294,7 @@ class EngineRanker {
         category: cat,
         brand: null,
         currency: _currencyOf(best.applied.pointSystemId),
+        cost: best.cost,
       );
     }
 
@@ -314,6 +316,7 @@ class EngineRanker {
         category: entry.value,
         brand: brand,
         currency: _currencyOf(best.applied.pointSystemId),
+        cost: best.cost,
       );
     }
 
@@ -362,6 +365,7 @@ class EngineRanker {
         // as "· Costco bonus", which an everyday rate isn't.
         brand: _isBrandEarn(best.card, best.applied) ? b.brandId : null,
         currency: _currencyOf(best.applied.pointSystemId),
+        cost: best.cost,
       );
     }
     for (final entry in excludedBrands.entries) {
@@ -381,6 +385,7 @@ class EngineRanker {
         category: entry.value,
         brand: _isBrandEarn(best.card, best.applied) ? entry.key : null,
         currency: _currencyOf(best.applied.pointSystemId),
+        cost: best.cost,
       );
     }
 
@@ -418,6 +423,7 @@ class EngineRanker {
           currency: best == null
               ? 'USD'
               : _currencyOf(best.applied.pointSystemId),
+          cost: best?.cost,
         ),
       );
     }
@@ -448,6 +454,7 @@ class EngineRanker {
           cardName: best.card.cardName,
           rate: best.applied.rate,
           currency: _currencyOf(best.applied.pointSystemId),
+          cost: best.cost,
           category: cat,
           isBonus: best.applied.kind != RewardRuleKind.baseline,
         ),
@@ -518,6 +525,7 @@ class EngineRanker {
       name: best.card.cardName,
       rate: best.applied.rate,
       currency: _currencyOf(best.applied.pointSystemId),
+      cost: best.cost,
     );
   }
 
@@ -689,4 +697,9 @@ class _Scored {
   _Scored(this.card, this.applied);
   final LinkedCard card;
   final AppliedRate applied;
+
+  double? get cost => costAfterFees(
+    RewardKind.of(applied.pointSystemId),
+    applied.effectiveCentsPerDollar,
+  );
 }

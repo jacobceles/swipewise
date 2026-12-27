@@ -301,12 +301,16 @@ class PendingMerchantOption {
   final String? bestCardName;
   final double? bestRate;
 
+  /// Set when the card costs more than it earns there (`costAfterFees`).
+  final double? bestCost;
+
   const PendingMerchantOption({
     required this.merchantId,
     required this.name,
     this.category,
     this.bestCardName,
     this.bestRate,
+    this.bestCost,
   });
 
   Map<String, dynamic> toJson() => {
@@ -315,6 +319,7 @@ class PendingMerchantOption {
     if (category != null) 'category': category,
     if (bestCardName != null) 'best_card_name': bestCardName,
     if (bestRate != null) 'best_rate': bestRate,
+    if (bestCost != null) 'best_cost': bestCost,
   };
 
   static PendingMerchantOption fromJson(Map<String, dynamic> j) =>
@@ -324,5 +329,6 @@ class PendingMerchantOption {
         category: j['category'] as String?,
         bestCardName: j['best_card_name'] as String?,
         bestRate: (j['best_rate'] as num?)?.toDouble(),
+        bestCost: (j['best_cost'] as num?)?.toDouble(),
       );
 }

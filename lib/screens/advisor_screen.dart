@@ -447,6 +447,7 @@ class _CategoryTile extends StatelessWidget {
     // open — the sheet would be an empty list. Dimmed and inert rather than
     // hidden: the category still exists, the user just cannot earn on it.
     final unpriced = tile.earnsNothing;
+    final cost = tile.bestCost;
     return Material(
       color: AppColors.card,
       borderRadius: BorderRadius.circular(kRadiusM),
@@ -481,12 +482,16 @@ class _CategoryTile extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    _rateText(tile.bestRate, tile.currency),
+                    cost != null
+                        ? '-${_rateText(cost, 'USD')}'
+                        : _rateText(tile.bestRate, tile.currency),
                     style: AppText.titleLg(
                       // Only a real bonus gets the accent colour. A
                       // baseline fallback in primary would read as "5% at
                       // grocery" when it is just the everyday rate.
-                      color: tile.isBonus ? AppColors.primary : palette.muted,
+                      color: tile.isBonus && cost == null
+                          ? AppColors.primary
+                          : palette.muted,
                     ).copyWith(fontWeight: FontWeight.w800, fontSize: 22),
                   ),
                 ],
@@ -502,6 +507,8 @@ class _CategoryTile extends StatelessWidget {
               Text(
                 unpriced
                     ? 'No card earns rewards here'
+                    : cost != null
+                    ? 'Lowest cost: ${tile.bestCardName!}'
                     : tile.isBonus
                     ? tile.bestCardName!
                     : '${tile.bestCardName!} · everyday rate',
@@ -635,6 +642,16 @@ String _formatRate(double? rate, {String currency = 'USD'}) {
   return currency == 'USD' ? '$s%' : '${s}x';
 }
 
+/// "Card · 5%", or what it costs when its fee takes more than it earns.
+String _pickLine(
+  String cardName,
+  double? rate,
+  double? cost, {
+  String currency = 'USD',
+}) => cost != null
+    ? lowestCostLine(cardName, cost)
+    : '$cardName · ${_formatRate(rate, currency: currency)}';
+
 /// Uppercase muted section label shared by the Brands tab and global search.
 class _SectionLabel extends StatelessWidget {
   const _SectionLabel(this.label);
@@ -741,40 +758,36 @@ class _BrandItem {
     : kind = _BrandItemKind.header,
       pick = null,
       tailCount = 0,
-      tailCard = '',
-      tailRate = '',
+      tailLine = '',
       expanded = false;
   const _BrandItem.row(this.pick)
     : kind = _BrandItemKind.row,
       header = null,
       tailCount = 0,
-      tailCard = '',
-      tailRate = '',
+      tailLine = '',
       expanded = false;
   const _BrandItem.tailHeader({
     required int count,
-    required String cardName,
-    required String rate,
+    required String line,
     required this.expanded,
   }) : kind = _BrandItemKind.tailHeader,
        header = null,
        pick = null,
        tailCount = count,
-       tailCard = cardName,
-       tailRate = rate;
+       tailLine = line;
 
   final _BrandItemKind kind;
   final String? header;
   final BrandPick? pick;
   final int tailCount;
-  final String tailCard;
-  final String tailRate;
+  final String tailLine;
   final bool expanded;
 }
 
 /// Advisor "Brands" tab: every registered merchant resolved to the user's best
 /// card. Wins (rate above baseline) list on top; the flat-rate tail — which all
-/// resolves to the same catch-all card — sits behind a collapsed header. Uses a
+/// resolves to the same catch-all card — sits behind a collapsed header, with
+/// any bonus whose card costs more than it earns. Uses a
 /// lazy `ListView.builder` since the full registry is ~700 merchants.
 class _BrandsView extends ConsumerStatefulWidget {
   const _BrandsView();
@@ -820,11 +833,11 @@ class _BrandsViewState extends ConsumerState<_BrandsView> {
         }
         final wins = [
           for (final p in picks)
-            if (p.isBonus) p,
+            if (p.isBonus && p.cost == null) p,
         ];
         final tail = [
           for (final p in picks)
-            if (!p.isBonus) p,
+            if (!p.isBonus || p.cost != null) p,
         ];
 
         final items = <_BrandItem>[];
@@ -833,11 +846,18 @@ class _BrandsViewState extends ConsumerState<_BrandsView> {
           items.addAll(wins.map(_BrandItem.row));
         }
         if (tail.isNotEmpty) {
+          // The everyday card, past any bonus that costs more than it earns.
+          final p = tail.firstWhere(
+            (p) => !p.isBonus,
+            orElse: () => tail.first,
+          );
+          final rate = _formatRate(p.rate, currency: p.currency);
           items.add(
             _BrandItem.tailHeader(
               count: tail.length,
-              cardName: tail.first.cardName,
-              rate: _formatRate(tail.first.rate, currency: tail.first.currency),
+              line: p.cost != null
+                  ? lowestCostLine(p.cardName, p.cost!)
+                  : 'Your ${p.cardName} earns $rate everywhere else',
               expanded: _tailExpanded,
             ),
           );
@@ -866,15 +886,13 @@ class _BrandsViewState extends ConsumerState<_BrandsView> {
         return _ResultRow(
           icon: p.category.icon,
           title: p.displayName,
-          subtitle:
-              '${p.cardName} · ${_formatRate(p.rate, currency: p.currency)}',
+          subtitle: _pickLine(p.cardName, p.rate, p.cost, currency: p.currency),
           onTap: () => _openBrandSheet(context, p),
         );
       case _BrandItemKind.tailHeader:
         return _BrandTailHeader(
           count: item.tailCount,
-          cardName: item.tailCard,
-          rateText: item.tailRate,
+          line: item.tailLine,
           expanded: item.expanded,
           onTap: () => setState(() => _tailExpanded = !_tailExpanded),
         );
@@ -887,15 +905,13 @@ class _BrandsViewState extends ConsumerState<_BrandsView> {
 class _BrandTailHeader extends StatelessWidget {
   const _BrandTailHeader({
     required this.count,
-    required this.cardName,
-    required this.rateText,
+    required this.line,
     required this.expanded,
     required this.onTap,
   });
 
   final int count;
-  final String cardName;
-  final String rateText;
+  final String line;
   final bool expanded;
   final VoidCallback onTap;
 
@@ -928,7 +944,7 @@ class _BrandTailHeader extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Your $cardName earns $rateText everywhere else',
+                        line,
                         style: AppText.bodySm(color: palette.muted),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1098,7 +1114,7 @@ class _GlobalSearchResults extends ConsumerWidget {
             _ResultRow(
               icon: t.category.icon,
               title: t.category.label,
-              subtitle: '${t.bestCardName} · ${_formatRate(t.bestRate)}',
+              subtitle: _pickLine(t.bestCardName!, t.bestRate, t.bestCost),
               onTap: () =>
                   showRewardRankingSheet(context, category: t.category),
             ),
@@ -1111,8 +1127,12 @@ class _GlobalSearchResults extends ConsumerWidget {
             _ResultRow(
               icon: p.category.icon,
               title: p.displayName,
-              subtitle:
-                  '${p.cardName} · ${_formatRate(p.rate, currency: p.currency)}',
+              subtitle: _pickLine(
+                p.cardName,
+                p.rate,
+                p.cost,
+                currency: p.currency,
+              ),
               onTap: () => _openBrandSheet(context, p),
             ),
           if (brandHits.length > brandShown.length)
@@ -1132,6 +1152,7 @@ class _GlobalSearchResults extends ConsumerWidget {
     if (m.bestCardName == null || m.bestCardName!.isEmpty) {
       return 'No matched card';
     }
+    if (m.bestCost != null) return lowestCostLine(m.bestCardName!, m.bestCost!);
     final r = _formatRate(m.bestRate);
     return r == '-'
         ? 'Best: ${m.bestCardName}'

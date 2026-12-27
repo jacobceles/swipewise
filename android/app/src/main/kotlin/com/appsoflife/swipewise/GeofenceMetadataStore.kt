@@ -38,6 +38,9 @@ data class MerchantOption(
     // When the user last chose this store from a "one of these" list; Dart
     // sends it with each registration, so the last pick goes first.
     val pickedAt: Long? = null,
+    // What the best card costs here, in percent, when its fee takes more than it
+    // earns (Dart's costAfterFees); null otherwise and from older builds.
+    val bestCost: Double? = null,
 ) {
     val walkinEligible: Boolean get() = isWalkinEligible(placeType, category)
     companion object {
@@ -63,6 +66,7 @@ data class MerchantOption(
             muted = opt["muted"] == true,
             placeType = opt["place_type"] as String?,
             pickedAt = (opt["picked_at"] as? Number)?.toLong(),
+            bestCost = (opt["best_cost"] as? Number)?.toDouble(),
         )
     }
 }
@@ -284,6 +288,7 @@ fun MerchantOption.toJson(): JSONObject = JSONObject().apply {
     if (muted) put("muted", true)
     if (placeType != null) put("place_type", placeType)
     if (pickedAt != null) put("picked_at", pickedAt)
+    if (bestCost != null) put("best_cost", bestCost)
 }
 
 fun JSONObject.toMerchantOption(): MerchantOption = MerchantOption(
@@ -302,6 +307,7 @@ fun JSONObject.toMerchantOption(): MerchantOption = MerchantOption(
     muted = optBoolean("muted", false),
     placeType = nullableString("place_type"),
     pickedAt = if (has("picked_at") && !isNull("picked_at")) getLong("picked_at") else null,
+    bestCost = if (has("best_cost") && !isNull("best_cost")) getDouble("best_cost") else null,
 )
 
 private fun JSONObject.nullableString(key: String): String? {

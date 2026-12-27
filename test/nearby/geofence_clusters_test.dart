@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swipewise/api/reward_category_mapper.dart';
 import 'package:swipewise/api/settings_repository.dart';
+import 'package:swipewise/api/types.dart';
 import 'package:swipewise/models/insights.dart';
 import 'package:swipewise/models/reward_category.dart';
 import 'package:swipewise/nearby/geofence_manager.dart';
@@ -229,6 +230,64 @@ void main() {
       expect(options.single['best_card_name'], 'Venture X');
     },
   );
+
+  test('the alert is told what a card costs, only when it costs', () {
+    applyCategoriesJson(
+      File('assets/vocab/categories.json').readAsStringSync(),
+    );
+    applyBrandsJson(File('assets/vocab/brands.json').readAsStringSync());
+    NearbyMerchant store(String name, String type) => NearbyMerchant(
+      id: name,
+      name: name,
+      placeType: type,
+      lat: 40,
+      lng: -100,
+      distanceMi: 0.05,
+    );
+    Map<Object?, Object?> costs(double? cost) {
+      final payload = buildPayloadForTest(
+        merchants: [
+          store('Walmart', 'store'),
+          store('Some Diner', 'restaurant'),
+          store('Some Shop', 'store'),
+        ],
+        lookup: BestCardLookup(
+          byCategory: {
+            RewardCategory.dining: BestCardEntry(
+              id: 'c',
+              name: 'Card',
+              rate: 1,
+              category: RewardCategory.dining,
+              cost: cost,
+            ),
+          },
+          byBrand: {
+            'walmart': BestCardEntry(
+              id: 'c',
+              name: 'Card',
+              rate: 1,
+              category: RewardCategory.other,
+              cost: cost == null ? null : cost + 1,
+            ),
+          },
+        ),
+        catchAll: CardPick(
+          id: 'c',
+          name: 'Card',
+          rate: 1,
+          cost: cost == null ? null : cost + 2,
+        ),
+      );
+      return {
+        for (final z in payload)
+          for (final o in (z['options'] as List).cast<Map>())
+            if (o.containsKey('best_cost')) o['name']: o['best_cost'],
+      };
+    }
+
+    expect(costs(0.5), {'Walmart': 1.5, 'Some Diner': 0.5, 'Some Shop': 2.5});
+    expect(costs(null), isEmpty);
+  });
 
   // 2026-12-19: a dollar store 72 m away took the first of four slots ahead of the store
   // the owner was in, because "department stores" (a reward category that also holds dollar

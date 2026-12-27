@@ -176,6 +176,23 @@ enum RewardKind {
   };
 }
 
+/// What paying with a card costs per $1, in cents (so also in percent), when
+/// its fee takes more than it earns; null when it doesn't. Such a card is never
+/// "best" and its rate is never offered as a reason to use it.
+///
+/// Rounded to the one decimal shown, so a cost of 0 is never claimed. Null for
+/// [RewardKind.other] too: what it earns isn't known.
+double? costAfterFees(RewardKind kind, double effectiveCentsPerDollar) {
+  if (kind == RewardKind.other) return null;
+  final cents = double.parse(effectiveCentsPerDollar.toStringAsFixed(1));
+  return cents < 0 ? -cents : null;
+}
+
+/// How a top card with a [costAfterFees] is named: it is still the cheapest.
+String lowestCostLine(String cardName, double cost) =>
+    'Lowest cost: $cardName · '
+    '${cost.toStringAsFixed(cost % 1 == 0 ? 0 : 1)}% after fees';
+
 class CategoryRewardRanking {
   final String cardId;
   final String? cardName;
@@ -297,6 +314,9 @@ class BestCardEntry {
   /// 'USD' (any cash back) | 'POINTS' | 'MILES': "5%" vs "5x".
   final String currency;
 
+  /// Set when the card costs more than it earns here ([costAfterFees]).
+  final double? cost;
+
   const BestCardEntry({
     required this.id,
     required this.name,
@@ -304,6 +324,7 @@ class BestCardEntry {
     required this.category,
     this.brand,
     this.currency = 'USD',
+    this.cost,
   });
 }
 
@@ -322,6 +343,9 @@ class BrandPick {
   final RewardCategory category;
   final bool isBonus;
 
+  /// Set when the card costs more than it earns here ([costAfterFees]).
+  final double? cost;
+
   const BrandPick({
     required this.brandId,
     required this.displayName,
@@ -331,6 +355,7 @@ class BrandPick {
     required this.currency,
     required this.category,
     required this.isBonus,
+    this.cost,
   });
 }
 
@@ -353,6 +378,9 @@ class CategoryPick {
   /// 'USD' (any cash back) | 'POINTS' | 'MILES': "5%" vs "5x".
   final String currency;
 
+  /// Set when the card costs more than it earns here ([costAfterFees]).
+  final double? cost;
+
   const CategoryPick({
     required this.category,
     required this.cardId,
@@ -360,5 +388,6 @@ class CategoryPick {
     required this.rate,
     required this.isBonus,
     this.currency = 'USD',
+    this.cost,
   });
 }

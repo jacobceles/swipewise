@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swipewise/api/catalog_repository.dart';
 import 'package:swipewise/api/engine_ranker.dart';
@@ -484,6 +486,132 @@ void main() {
       );
       expect(r(abroad: false).bestCatchAllCard()?.id, 'cB');
       expect(r(abroad: true).bestCatchAllCard()?.id, 'cA');
+    });
+  });
+
+  group('a pick that costs more than it earns', () {
+    // One card: 1% everywhere, 2% dining, 4% at Chipotle, 2.5% fee abroad.
+    EngineRanker one({
+      String country = 'CA',
+      double? fee = 2.5,
+      String ps = 'usd',
+      double cent = 1,
+    }) => EngineRanker(
+      snapshot: CatalogSnapshot(
+        products: {
+          'p': CardProduct(
+            id: 'p',
+            issuer: 'x',
+            displayName: 'P',
+            catalogVersion: 't',
+            foreignTxFeePct: fee,
+          ),
+        },
+        rulesByProduct: {
+          'p': [
+            rule('p', 'base', RewardRuleKind.baseline, rate: 1, ps: ps),
+            rule(
+              'p',
+              'dining',
+              RewardRuleKind.category,
+              category: RewardCategory.dining,
+              rate: 2,
+              ps: ps,
+            ),
+            rule(
+              'p',
+              'brand',
+              RewardRuleKind.brand,
+              category: RewardCategory.dining,
+              brand: 'chipotle',
+              rate: 4,
+              ps: ps,
+            ),
+            rule(
+              'p',
+              'losing-brand',
+              RewardRuleKind.brand,
+              category: RewardCategory.dining,
+              brand: 'losing-diner',
+              rate: 2.2,
+              ps: ps,
+            ),
+          ],
+        },
+        exclusionsByRule: const {
+          'dining': {'unlisted-diner'},
+        },
+        pointSystems: {
+          ps: PointSystem(id: ps, displayName: ps, baselineCentValue: cent),
+        },
+      ),
+      linkedCards: [link('c', 'p', 'Card')],
+      when: when,
+      currentCountry: country,
+    );
+
+    setUp(
+      () =>
+          applyBrandsJson(File('assets/vocab/brands.json').readAsStringSync()),
+    );
+
+    tearDown(resetBrandRegistry);
+
+    test('every pick carries what it costs, and none when it earns', () {
+      final r = one();
+      final lookup = r.bestCardByCategory();
+      expect(lookup.byCategory[RewardCategory.dining]!.cost, 0.5);
+      expect(lookup.byCategory[RewardCategory.other]!.cost, 1.5);
+      expect(lookup.byBrand['chipotle']!.cost, isNull);
+      expect(lookup.byBrand['losing-diner']!.cost, 0.3);
+      expect(r.bestCatchAllCard()!.cost, 1.5);
+      final tiles = {for (final p in r.bestCardByCategoryAll()) p.category: p};
+      expect(tiles[RewardCategory.dining]!.cost, 0.5);
+      expect(tiles[RewardCategory.grocery]!.cost, 1.5);
+      final brands = {for (final p in r.bestCardByBrand()) p.brandId: p};
+      expect(brands['chipotle']!.cost, isNull);
+      expect(brands['walmart']!.cost, 1.5);
+      // Stores with their own network rules are resolved on their own path.
+      expect(lookup.byBrand['costco']!.cost, 1.5);
+      expect(lookup.byBrand['unlisted-diner']!.cost, 1.5);
+      // Coffee has no rule of its own: it earns the dining rate.
+      expect(lookup.byCategory[RewardCategory.coffee]!.cost, 0.5);
+      // The raw rate and the order are untouched.
+      expect(r.bestCatchAllCard()!.rate, 1);
+    });
+
+    test('nothing costs at home, with an unknown fee, or as `other`', () {
+      for (final r in [
+        one(country: 'US'),
+        one(fee: null),
+        one(ps: 'other', cent: 0),
+      ]) {
+        expect(r.bestCatchAllCard()!.cost, isNull);
+        final lookup = r.bestCardByCategory();
+        expect(
+          [
+            ...lookup.byCategory.values,
+            ...lookup.byBrand.values,
+          ].map((e) => e.cost),
+          everyElement(isNull),
+        );
+        expect(
+          r.bestCardByCategoryAll().map((p) => p.cost),
+          everyElement(isNull),
+        );
+        expect(r.bestCardByBrand().map((p) => p.cost), everyElement(isNull));
+      }
+    });
+
+    test('the rule rounds to the one decimal shown', () {
+      expect(costAfterFees(RewardKind.cash, -1.5), 1.5);
+      expect(costAfterFees(RewardKind.points, -1.56), 1.6);
+      expect(costAfterFees(RewardKind.cash, -0.04), isNull);
+      expect(costAfterFees(RewardKind.cash, 0), isNull);
+      expect(costAfterFees(RewardKind.cash, 2), isNull);
+      expect(costAfterFees(RewardKind.other, -3), isNull);
+      expect(lowestCostLine('X', 1.5), 'Lowest cost: X · 1.5% after fees');
+      expect(lowestCostLine('X', 2), 'Lowest cost: X · 2% after fees');
     });
   });
 

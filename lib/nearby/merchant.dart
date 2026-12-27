@@ -54,6 +54,9 @@ class NearbyMerchantWithReward {
   /// 'USD' (any cash back) | 'POINTS' | 'MILES' — drives "% vs x" formatting.
   final String? bestCurrency;
 
+  /// Set when the best card costs more than it earns there (`costAfterFees`).
+  final double? bestCost;
+
   /// The free-form label the resolver tagged this merchant with
   /// ("Grocery", "Dining"). Kept around for display in the row.
   final String? resolvedLabel;
@@ -71,6 +74,7 @@ class NearbyMerchantWithReward {
     this.bestRate,
     this.bestCardImage,
     this.bestCurrency,
+    this.bestCost,
     this.resolvedLabel,
     this.resolvedCategory,
     this.matchedBrand,

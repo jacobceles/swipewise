@@ -131,6 +131,42 @@ void main() {
     expect(find.text('First choice'), findsNothing);
   });
 
+  testWidgets('a card that costs more than it earns is not called best', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // As native sends them; an alert from an older version has no cost.
+    final fromAlert = [
+      for (final cost in [1.5, null])
+        PendingMerchantOption.fromJson({
+          'merchant_id': '$cost',
+          'name': 'Store $cost',
+          'best_card_name': 'Card',
+          'best_rate': 1.0,
+          'best_cost': ?cost,
+        }),
+    ];
+    expect(fromAlert.map((o) => o.toJson()['best_cost']), [1.5, null]);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: darkTheme(),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () =>
+                showDisambiguationSheet(context, options: fromAlert),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Lowest cost: Card · 1.5% after fees'), findsOneWidget);
+    expect(find.text('Best: Card · 1%'), findsOneWidget);
+  });
+
   for (final confidence in PendingMerchantConfidence.values) {
     testWidgets(
       'cluster sheet retains ${confidence.name} confidence without selecting a store',

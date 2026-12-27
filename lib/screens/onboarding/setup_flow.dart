@@ -765,7 +765,7 @@ typedef _Pick = ({String card, String rate});
 typedef _Win = ({RewardCategory category, String card, String rate});
 
 /// What the screens show of the user's own wallet, from the Categories tab's
-/// data.
+/// data. A card that costs more than it earns here is left out.
 class _Picks {
   const _Picks(this.drug, this.wins);
   final _Pick? drug;
@@ -777,7 +777,10 @@ class _Picks {
   static _Picks from(List<CategoryTileData> tiles) {
     _Pick? pick(RewardCategory c) {
       final t = tiles.where((t) => t.category == c).firstOrNull;
-      if (t == null || t.bestCardName == null || t.bestRate == null) {
+      if (t == null ||
+          t.bestCardName == null ||
+          t.bestRate == null ||
+          t.bestCost != null) {
         return null;
       }
       return (
@@ -788,7 +791,11 @@ class _Picks {
 
     final priced = [
       for (final t in tiles)
-        if (t.isBonus && t.bestCardName != null && t.bestRate != null) t,
+        if (t.isBonus &&
+            t.bestCardName != null &&
+            t.bestRate != null &&
+            t.bestCost == null)
+          t,
     ]..sort((a, b) => b.bestRate!.compareTo(a.bestRate!));
     final seen = <String>{};
     final wins = <_Win>[];

@@ -33,6 +33,35 @@ class NotificationConfidenceTest {
         return intent.getStringExtra(NotificationHelper.EXTRA_OPTIONS_JSON)!!
     }
 
+    private fun body(option: MerchantOption, vararg others: MerchantOption, usualFirst: Boolean = false): String {
+        assertTrue(NotificationHelper(context).postDwell(
+            MerchantMeta("fence", listOf(option) + others, usualFirst = usualFirst)))
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return manager.activeNotifications.single().notification.extras.getCharSequence("android.text").toString()
+    }
+
+    @Test fun `a card that costs more than it earns is named as costing least, never for its rate`() {
+        val option = MerchantOption("m", "Store", "Dining", "Card", 1.0)
+        assertEquals("Use Card for 1%", body(option))
+        assertEquals("Card costs least here, about 1.5% after fees", body(option.copy(bestCost = 1.5)))
+        assertEquals("Card costs least here, about 2% after fees", body(option.copy(bestCost = 2.0, bestCurrency = "POINTS")))
+        assertEquals("Card costs least here, about 1.5% after fees · or Other — tap to switch",
+            body(option.copy(bestCost = 1.5), option.copy(merchantId = "o", name = "Other"), usualFirst = true))
+    }
+
+    @Test fun `the cost survives registration, storage and the tap, and older data has none`() {
+        val sent = mapOf("merchant_id" to "m", "name" to "Store", "best_card_name" to "Card", "best_rate" to 1.0)
+        val option = MerchantOption.fromChannelMap(sent + ("best_cost" to 1.5))
+        assertEquals(1.5, option.bestCost!!, 0.0)
+        assertEquals(option, JSONObject(option.toJson().toString()).toMerchantOption())
+
+        val old = MerchantOption.fromChannelMap(sent)
+        assertNull(old.bestCost)
+        assertFalse(old.toJson().has("best_cost"))
+        assertEquals(old, JSONObject(old.toJson().toString()).toMerchantOption())
+        assertEquals("Use Card for 1%", body(old))
+    }
+
     @Test fun `approximate single and cluster taps retain uncertainty in a versioned envelope`() {
         val helper = NotificationHelper(context)
         for (count in listOf(1, 2)) {

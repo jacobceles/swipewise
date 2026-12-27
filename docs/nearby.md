@@ -512,6 +512,8 @@ Frequent legitimate visits are **not** evidence of residency.
 Payloads use the same brand/category/catch-all ranker as the Advisor: brand-specific advice
 wins when matched, otherwise category advice, otherwise catch-all. Foreign-location ranking
 includes FX-fee effects. Points and miles display `x points`/`x miles`, not cash-back `%`.
+When the top card's fee takes more than it earns (`costAfterFees`), the alert says it "costs least
+here, about 1.5% after fees" instead of naming its rate (`best_cost` in the payload, absent otherwise).
 Geography/place type does not guarantee how the merchant ultimately codes a transaction.
 
 ## Notifications

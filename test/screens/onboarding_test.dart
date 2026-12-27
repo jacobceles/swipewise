@@ -170,6 +170,7 @@ void main() {
     FlowStep start, {
     Perms perms = const Perms(),
     List<CardSummary>? wallet,
+    List<CategoryTileData>? wins,
     double textScale = 1,
     Size size = const Size(360, 740),
     Future<void> Function(bool share)? chooseDiagnostics,
@@ -185,7 +186,7 @@ void main() {
       ProviderScope(
         overrides: [
           cardsProvider.overrideWith((ref) async => wallet ?? cards),
-          categoryTilesProvider.overrideWith((ref) async => tiles),
+          categoryTilesProvider.overrideWith((ref) async => wins ?? tiles),
         ],
         child: MaterialApp(
           theme: darkTheme(),
@@ -257,6 +258,30 @@ void main() {
     expect(find.text("You're at Walgreens"), findsOneWidget);
     expect(find.text('Use Freedom Flex for'), findsOneWidget);
     expect(find.text('3%'), findsOneWidget);
+  });
+
+  testWidgets('a card that costs more than it earns wins nowhere', (
+    tester,
+  ) async {
+    final losing = [
+      for (final t in tiles)
+        CategoryTileData(
+          category: t.category,
+          bestRate: t.bestRate,
+          bestCardName: t.bestCardName,
+          isBonus: true,
+          brandBonusCount: 0,
+          bestCost: 0.5,
+        ),
+    ];
+    await pump(tester, FlowStep.cardsAdded, wins: losing);
+    expect(find.text('2 cards added'), findsOneWidget);
+    expect(find.text('WHERE EACH CARD WINS'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await pump(tester, FlowStep.notifications, wins: losing);
+    expect(find.text("You're at Walgreens"), findsOneWidget);
+    expect(find.textContaining('Use Freedom Flex'), findsNothing);
+    expect(find.text('3%'), findsNothing);
   });
 
   group('Play disclosure', () {

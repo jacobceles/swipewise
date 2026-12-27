@@ -387,7 +387,7 @@ class _Entry {
   final String? refusedReason;
 
   /// Its fee here is more than it gives back, by an amount the row can show.
-  bool get costs => double.parse(eff.toStringAsFixed(1)) < 0;
+  bool get costs => costAfterFees(kind, eff) != null;
 
   _Tab get tab => miles
       ? _Tab.miles

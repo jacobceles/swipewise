@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,9 +8,11 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:swipewise/api/data_repository.dart';
 import 'package:swipewise/api/brand_resolver.dart';
+import 'package:swipewise/api/reward_category_mapper.dart';
 import 'package:swipewise/api/types.dart';
 import 'package:swipewise/models/card.dart';
 import 'package:swipewise/models/insights.dart';
+import 'package:swipewise/models/reward_category.dart';
 import 'package:swipewise/nearby/merchant.dart';
 import 'package:swipewise/nearby/merchant_search_provider.dart';
 import 'package:swipewise/nearby/tile_cache.dart';
@@ -71,6 +74,7 @@ void main() {
             1.0: ['Saved Store'],
             2.0: ['Other Store'],
             4.0: [],
+            5.0: ['Walmart'],
           }),
         ),
         merchantSearchProvider.overrideWithValue(search),
@@ -93,6 +97,12 @@ void main() {
   final spinner = find.byType(CircularProgressIndicator);
   const recently = Duration(seconds: 30);
 
+  void phoneSized(WidgetTester tester) {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+  }
+
   testWidgets('saved stores show while Android looks for a location', (
     tester,
   ) async {
@@ -110,6 +120,70 @@ void main() {
     await open(tester);
     expect(repo.categoryCountries, {'CA'});
     expect(repo.catchAllCountries, {'CA'});
+  });
+
+  for (final (name, category, line) in [
+    // The saved store has no category: `other`, else the catch-all card.
+    ('category', true, 'Lowest cost: Card · 0.5% after fees'),
+    ('catch-all', false, 'Lowest cost: Card · 1.5% after fees'),
+  ]) {
+    testWidgets('a $name card that costs more than it earns is not best', (
+      tester,
+    ) async {
+      phoneSized(tester);
+      if (category) {
+        repo.lookup = const BestCardLookup(
+          byCategory: {
+            RewardCategory.other: BestCardEntry(
+              id: 'c',
+              name: 'Card',
+              rate: 2,
+              category: RewardCategory.other,
+              cost: 0.5,
+            ),
+          },
+          byBrand: {},
+        );
+      }
+      repo.catchAll = const CardPick(id: 'c', name: 'Card', rate: 1, cost: 1.5);
+      android.last = _at(1, age: recently);
+      await open(tester);
+      expect(find.text(line), findsOneWidget);
+      expect(find.textContaining('Best:'), findsNothing);
+    });
+  }
+
+  testWidgets('a store bonus that costs more than it earns is no bonus', (
+    tester,
+  ) async {
+    phoneSized(tester);
+    applyBrandsJson(File('assets/vocab/brands.json').readAsStringSync());
+    repo.lookup = const BestCardLookup(
+      byCategory: {},
+      byBrand: {
+        'walmart': BestCardEntry(
+          id: 'c',
+          name: 'Card',
+          rate: 2,
+          category: RewardCategory.other,
+          brand: 'walmart',
+          cost: 0.5,
+        ),
+      },
+    );
+    android.last = _at(5, age: recently);
+    await open(tester);
+    expect(find.text('Lowest cost: Card · 0.5% after fees'), findsOneWidget);
+  });
+
+  testWidgets('a card that still earns after its fee stays best', (
+    tester,
+  ) async {
+    phoneSized(tester);
+    repo.catchAll = const CardPick(id: 'c', name: 'Card', rate: 3);
+    android.last = _at(1, age: recently);
+    await open(tester);
+    expect(find.text('Best: Card · 3%'), findsOneWidget);
   });
 
   testWidgets('the new location then corrects the list', (tester) async {
@@ -362,6 +436,8 @@ NearbySearchResult _result(List<String> names, double lat) =>
 class _Repo extends Fake implements DataRepository {
   final categoryCountries = <String?>{};
   final catchAllCountries = <String?>{};
+  BestCardLookup lookup = BestCardLookup.empty;
+  CardPick? catchAll;
 
   @override
   BrandResolver loadBrandResolver() => BrandResolver.fromDefaultRegistry();
@@ -373,7 +449,7 @@ class _Repo extends Fake implements DataRepository {
     String? currentCountry,
   }) async {
     categoryCountries.add(currentCountry);
-    return BestCardLookup.empty;
+    return lookup;
   }
 
   @override
@@ -383,7 +459,7 @@ class _Repo extends Fake implements DataRepository {
     String? currentCountry,
   }) async {
     catchAllCountries.add(currentCountry);
-    return null;
+    return catchAll;
   }
 }
 

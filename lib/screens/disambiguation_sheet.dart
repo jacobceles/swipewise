@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../models/insights.dart';
 import '../nearby/geofence_channel.dart';
 import '../providers/data_providers.dart';
 import '../theme/app_theme.dart';
@@ -215,7 +216,9 @@ class _OptionRow extends StatelessWidget {
     if (o.category != null && o.category!.isNotEmpty) parts.add(o.category!);
     if (o.bestCardName != null && o.bestCardName!.isNotEmpty) {
       final rate = o.bestRate;
-      if (rate != null) {
+      if (o.bestCost != null) {
+        parts.add(lowestCostLine(o.bestCardName!, o.bestCost!));
+      } else if (rate != null) {
         final r = rate % 1 == 0
             ? rate.toInt().toString()
             : rate.toStringAsFixed(1);

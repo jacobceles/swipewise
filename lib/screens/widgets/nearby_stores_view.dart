@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../../models/insights.dart';
 import '../../nearby/geofence_channel.dart';
 import '../../nearby/location_service.dart';
 import '../../nearby/merchant.dart';
@@ -534,6 +535,7 @@ class _StoreRow extends ConsumerWidget {
     if (m.bestCardName == null || m.bestCardName!.isEmpty) {
       return 'No matched card';
     }
+    if (m.bestCost != null) return lowestCostLine(m.bestCardName!, m.bestCost!);
     final rate = m.bestRate;
     final r = rate == null
         ? null
