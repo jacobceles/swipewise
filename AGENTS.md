@@ -11,7 +11,12 @@ coding, keep changes simple and surgical, and verify before saying done.
 > repo, read that repo's agent file first** — a session started from the outer directory will not
 > necessarily have loaded it, and its rules win inside its own tree.
 
-* **Commits and pushes are allowed once the gates pass** (`./.claude/quality-check.sh`, `flutter test` on what changed, and the pre-commit hooks — never bypassed). Batch related work into a few meaningful Conventional Commits; don't mix unrelated changes or spam pushes and branches. After pushing, watch the CI run to the end (`gh run watch <id> --exit-status`) and fix forward if it fails. Stop and ask the owner only when something is wrong that you can't fix.
+* **Commits are allowed once the gates pass** (`./.claude/quality-check.sh`, `flutter test` on what changed, and the pre-commit hooks — never bypassed), **pushes once Gemini has approved too**. Batch related work into a few meaningful Conventional Commits; don't mix unrelated changes or spam pushes and branches. After pushing, watch the CI run to the end (`gh run watch <id> --exit-status`) and fix forward if it fails. Stop and ask the owner only when something is wrong that you can't fix.
+* **Gemini must approve every change before it is pushed, published or released**, however small, fix-forward commits
+  included (owner's rule). This is on top of any owner's OK that a rule asks for. Call the `ask_gemini` tool
+  without asking the owner: give it the exact final diff and ask for MUST FIX / SHOULD FIX points and a last line
+  "APPROVED" or "NOT APPROVED". Check each point; any later edit needs a new approval. Where you disagree, tell it why,
+  with evidence; if you can't agree, ask the owner. If it doesn't answer, don't ship, and tell the owner.
 * ⚠️ In some repos **a push IS a publish** (a workflow fires on push and rewrites live data). Check `on.push.paths` before pushing — see "Before a commit or publish" below.
 * Search with `rg` (ripgrep); use `ast-grep` (`sg`) for structural / AST-aware search and refactors.
 * Before committing, run `./.claude/quality-check.sh` — the auto-detected lint/analyze gate. Check only the files you changed where possible.
@@ -34,4 +39,4 @@ pre-publish review (the owner's `prepublish-review` skill, or `/ship-check`). In
 8. **Public-repo hygiene on added lines:** no secrets; no private repo or service names (use the public
    alias "backend engine" / "engine"); no debug leftovers or machine-local paths.
 9. **Report** what you fixed, what needs the owner's decision, and what you checked and cleared. If nothing
-   needs a decision, go ahead and commit and push.
+   needs a decision and Gemini has approved, go ahead and commit and push.
