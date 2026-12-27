@@ -279,6 +279,23 @@ class LooksTest {
         assertEquals(60L, nextInS())
     }
 
+    /** Battery Saver allows 72 alarms an hour, which the checks and the quiet alert need too. */
+    @Test fun `under Battery Saver it looks every 2 min, unless the battery use is unrestricted`() {
+        val power = shadowOf(context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+        power.setIsPowerSaveMode(true)
+        boundaryExit(fix(speed = 18f))
+        assertEquals(120L, nextInS())
+        look(at = fix(speed = 18f))
+        assertEquals(120L, nextInS())
+        look(at = null)
+        assertEquals(120L, nextInS())
+        look(at = fix(speed = 0f))
+        assertEquals("a slow one is still followed at once", 20L, nextInS())
+        power.setIgnoringBatteryOptimizations(context.packageName, true)
+        boundaryExit(fix(speed = 18f))
+        assertEquals(60L, nextInS())
+    }
+
     // --- activity recognition ---
 
     @Test fun `AR runs the same step earlier and never stops the looks`() {

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.content.edit
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -15,7 +16,7 @@ import org.json.JSONObject
 /// Looks again, by alarm, while something waits for the answer [Arrival] can't give yet. Two things
 /// can wait, each on its own, with one alarm for the earlier:
 ///
-/// **Stores to register** after leaving the fenced area on wheels: a look every [INTERVAL_MS]. The
+/// **Stores to register** after leaving the fenced area on wheels: a look every [intervalMs]. The
 /// first below car speed registers the saved stores around it, which is free. Where they don't cover
 /// the place, the next look comes [AGAIN_MS] later and may search: the phone is still slow or
 /// standing, was proven on foot, or lost the sky (went indoors), and then around the slow fix.
@@ -26,14 +27,19 @@ import org.json.JSONObject
 ///
 /// Not tracking: only the newest slow fix is kept, on the phone, until the stores are registered.
 internal object Looks {
-    const val INTERVAL_MS = 60_000L
+    private const val INTERVAL_MS = 60_000L
+    /// Battery Saver allows an app 72 alarms an hour, and holds the next one back until an hour after
+    /// the 72nd last. A look a minute would leave 12 for the checks and ticks (about 9) of the
+    /// arrival that ends a long drive; every 2 min leaves 42.
+    private const val SAVER_INTERVAL_MS = 120_000L
     const val AGAIN_MS = 20_000L
     /// Looks in a row that did not measure a car speed. One that did starts the count again.
     const val MAX_SLOW_LOOKS = 10
     /// No drive is followed longer than this; the fallback alarm still owes the stores.
     const val MAX_DRIVE_MS = 2 * 60 * 60_000L
     const val TICK_MS = 10_000L
-    /// Someone circling the parking lot gets no more fixes after this, only the other events' buzz.
+    /// Someone circling the parking lot gets no more fixes after this, only the other events' buzz,
+    /// and one last tick when the alert expires, to say in a report that it never came.
     const val MAX_TICKING_MS = 5 * 60_000L
     /// The look before a buzz wants to know about now: an older slow fix hides a car pulling away.
     private const val BUZZ_FIX_AGE_NANOS = 3_000L * 1_000_000L
@@ -61,11 +67,12 @@ internal object Looks {
     /// slow. Looks count from when it was taken: a late one may be of a car that has parked since.
     fun start(context: Context, exit: FixObservation?) {
         val now = SystemClock.elapsedRealtime()
+        val interval = intervalMs(context)
         val takenMs = exit?.takeIf { !ArrivalPolicy.isInvalidFix(it) }?.let { it.elapsedRealtimeNanos / 1_000_000L } ?: now
         save(context) {
             clearSearch()
             putLong(KEY_TOKEN, java.util.Random().nextLong()).putLong(KEY_START, now).putInt(KEY_COUNT, 0)
-            putLong(KEY_AT, (takenMs + INTERVAL_MS).coerceIn(now, now + INTERVAL_MS))
+            putLong(KEY_AT, (takenMs + interval).coerceIn(now, now + interval))
         }
         if (exit != null && (exit.speedMps ?: Float.MAX_VALUE) < ArrivalPolicy.CAR_SPEED_MPS &&
             ArrivalPolicy.isFresh(exit, SystemClock.elapsedRealtimeNanos())) seen(context, exit)
@@ -105,9 +112,11 @@ internal object Looks {
         val ticking = tickAt(context)?.let { now >= it - SLACK_MS } == true && stillQuiet(context)
         // The next ones already, in case the process dies during this one.
         save(context) {
-            if (searching) putLong(KEY_AT, now + INTERVAL_MS)
-            if (ticking) VisitLock.read(context)?.takeIf { nowNanos - it.postedElapsedNanos < MAX_TICKING_MS * 1_000_000L }
-                ?.let { putLong(KEY_TICK, nextTick(context, it, now)) } ?: remove(KEY_TICK)
+            if (searching) putLong(KEY_AT, now + intervalMs(context))
+            if (ticking) VisitLock.read(context)?.let {
+                val over = nowNanos - it.postedElapsedNanos >= MAX_TICKING_MS * 1_000_000L
+                putLong(KEY_TICK, if (over) expiresMs(it) else nextTick(context, it, now))
+            }
         }
         arm(context)
         if (!searching && !ticking) return finish()
@@ -120,13 +129,13 @@ internal object Looks {
             val wantsFix = waiting(context) != null && (decides || sinceFixMs >= 2 * TICK_MS - SLACK_MS)
             if (!searching && !(ticking && wantsFix)) return@readSteps finish()
             if (ticking) save(context) { putLong(KEY_FIX, now) }
-            val floor = maxOf(if (searching) search.seenNanos else 0L, if (tickAt(context) != null) nowNanos - BUZZ_FIX_AGE_NANOS else 0L)
+            val floor = maxOf(if (searching) search.seenNanos else 0L, if (waiting(context) != null) nowNanos - BUZZ_FIX_AGE_NANOS else 0L)
             val cts = CancellationTokenSource()
             FreshLocationAcquisition.acquire(context, { floor }, ArrivalPolicy.MAX_FIX_AGE_MS, cts.token) { result ->
                 try {
                     if (GeofencePlugin.currentAccountEpoch(context) == epoch) {
                         looked(context, search.takeIf { searching }, result)
-                        buzzIfArrived(context, result.fix?.observation(), nowNanos)
+                        buzzIfArrived(context, result.fix?.observation(), looked = true, sinceNanos = nowNanos)
                         arm(context)
                     }
                 } finally {
@@ -161,13 +170,13 @@ internal object Looks {
         if (speed != null && speed >= ArrivalPolicy.CAR_SPEED_MPS) {
             WalkinLog.w("look ${search.count + 1}: speed=$speed -> still driving")
             return save(context) {
-                putInt(KEY_COUNT, 0).putLong(KEY_AT, now + INTERVAL_MS).putLong(KEY_SEEN, fix.elapsedRealtimeNanos).remove(KEY_SLOW)
+                putInt(KEY_COUNT, 0).putLong(KEY_AT, now + intervalMs(context)).putLong(KEY_SEEN, fix.elapsedRealtimeNanos).remove(KEY_SLOW)
             }
         }
         val again = search.slow != null
         save(context) {
             putInt(KEY_COUNT, search.count + 1)
-            putLong(KEY_AT, now + if (speed != null && !again) AGAIN_MS else INTERVAL_MS)
+            putLong(KEY_AT, now + if (speed != null && !again) AGAIN_MS else intervalMs(context))
             if (speed != null) putLong(KEY_SEEN, fix.elapsedRealtimeNanos).putString(KEY_SLOW, fix.json().toString())
         }
         val asked = (speed != null || again || verdict.arrived) &&
@@ -201,14 +210,18 @@ internal object Looks {
         !it.departed && it.quiet && NotificationHelper.isShowing(context) && it.attemptToken !in AlertFeedback.labelledTokens(context)
     }
 
-    /// Buzzes the quiet alert when the phone has arrived. [fix] is one just seen; [sinceNanos]: when this was asked.
-    fun buzzIfArrived(context: Context, fix: FixObservation? = null, sinceNanos: Long = SystemClock.elapsedRealtimeNanos()) {
+    /// Buzzes the quiet alert when the phone has arrived. [fix] is one just seen; [looked]: for this
+    /// alert, so without one nothing says any more that the phone is elsewhere. [sinceNanos]: when
+    /// this was asked.
+    fun buzzIfArrived(context: Context, fix: FixObservation? = null, looked: Boolean = false,
+        sinceNanos: Long = SystemClock.elapsedRealtimeNanos()) {
         val visit = waiting(context) ?: return
         // Slow but out of the store's area is no stay there: only walking still counts.
-        if (fix != null && ArrivalPolicy.isFresh(fix, SystemClock.elapsedRealtimeNanos())) save(context) { putBoolean(KEY_AWAY, VisitLock.leftFence(context, visit, fix)) }
+        val seen = fix?.takeIf { ArrivalPolicy.isFresh(it, SystemClock.elapsedRealtimeNanos()) }
+        if (seen != null || looked) save(context) { putBoolean(KEY_AWAY, seen != null && VisitLock.leftFence(context, visit, seen)) }
         val verdict = Arrival.judge(context, "buzz", visit.postedElapsedNanos)
         if (!verdict.arrived) return
-        if (!verdict.onFoot && prefs(context)?.getBoolean(KEY_AWAY, false) == true) return stopTicks(context)
+        if (!verdict.onFoot && prefs(context)?.getBoolean(KEY_AWAY, false) == true) return
         val due = Arrival.evidence(context).stayedAt(visit.postedElapsedNanos)
         buzz(context, visit, if (sinceNanos - due > LATE_NANOS) DiagnosticsReport.Buzz.BUZZED_LATE else DiagnosticsReport.Buzz.BUZZED)
     }
@@ -235,8 +248,8 @@ internal object Looks {
     private fun stillQuiet(context: Context): Boolean {
         val token = prefs(context)?.getLong(KEY_BUZZ, 0L) ?: return false
         val visit = VisitLock.read(context)
-        if (visit != null && !visit.departed && visit.quiet && visit.attemptToken == token && NotificationHelper.isShowing(context))
-            return true
+        if (visit != null && !visit.departed && visit.quiet && visit.attemptToken == token &&
+            NotificationHelper.isShowing(context) && SystemClock.elapsedRealtime() < expiresMs(visit)) return true
         WalkinLog.w("buzz: nothing owed")
         save(context) { clearBuzz() }
         ArrivalObserver.buzzUnwanted(context, token)
@@ -251,12 +264,14 @@ internal object Looks {
 
     private fun tickAt(context: Context): Long? = prefs(context)?.takeIf { it.contains(KEY_TICK) }?.getLong(KEY_TICK, 0L)
 
-    private fun stopTicks(context: Context) {
-        save(context) { remove(KEY_TICK) }
-        arm(context)
-    }
+    private fun expiresMs(visit: VisitLock.Visit): Long = (visit.shownSampleMillis ?: 0L) + NotificationHelper.ARRIVAL_TTL_MS
 
     // --- This boot's and account's state, and its one alarm. Main looper only. ---
+
+    /// An app with unrestricted battery use has no such limit.
+    private fun intervalMs(context: Context): Long = (context.getSystemService(Context.POWER_SERVICE) as PowerManager).let {
+        if (it.isPowerSaveMode && !it.isIgnoringBatteryOptimizations(context.packageName)) SAVER_INTERVAL_MS else INTERVAL_MS
+    }
 
     private fun prefs(context: Context): SharedPreferences? = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).takeIf {
         val boot = BootIdentity.getBootCount(context)

@@ -180,6 +180,8 @@ class QuietAlertTest {
     private fun alarm() = shadowOf(alarms).scheduledAlarms.singleOrNull {
         shadowOf(it.operation!!).savedIntent.component?.className == LookReceiver::class.java.name
     }
+    /** When the next tick comes, since the check that posted the alert. */
+    private fun nextTickS() = (alarm()!!.triggerAtMs - visit.shownSampleMillis!! + 500) / 1000
     private fun loseAlarm() = alarms.cancel(alarm()!!.operation!!)
     private fun sincePostS() = (SystemClock.elapsedRealtimeNanos() - visit.postedElapsedNanos + 500_000_000L) / 1_000_000_000L
 
@@ -478,10 +480,9 @@ class QuietAlertTest {
 
     @Test fun `laps of the parking lot end the fixes after 5 min, and a later check still buzzes`() {
         alertAfterDriving()
-        var ticks = 0
-        while (alarm() != null) { tick { fix(20.0, 5f) }; ticks++ }
-        assertEquals(30, ticks)
+        repeat(30) { tick { fix(20.0, 5f) } }
         assertQuiet()
+        assertEquals("one more, when the alert expires", 30 * 60L, nextTickS())
         SystemClock.sleep(50_000L)
         stopAt(3.0)
         assertBuzzed()
@@ -530,17 +531,31 @@ class QuietAlertTest {
         alertAfterDriving()
         repeat(6) { tick { fix(130.0) } }
         assertQuiet()
-        assertNull("no more fixes", alarm())
         activity(DetectedActivity.STILL)
         assertQuiet("overdue, but not there")
         activity(DetectedActivity.WALKING)
         assertBuzzed()
 
-        fresh()
+        for ((name, back) in mapOf<String, () -> Unit>(
+            "ENTER" to { enter(3.0) },
+            "one drifted fix must not lose the alert" to { tick { fix(3.0) } },
+            "a look without a fix says nothing about where" to { tick { null } },
+        )) {
+            fresh()
+            alertAfterDriving()
+            repeat(9) { tick { fix(130.0) } }
+            assertQuiet(name)
+            back()
+            assertBuzzed()
+        }
+    }
+
+    @Test fun `the last tick decides on a fix as new as every other`() {
         alertAfterDriving()
-        repeat(6) { tick { fix(130.0) } }
-        enter(3.0)
-        assertBuzzed()
+        repeat(29) { tick { fix(130.0) } }
+        location.highAccuracyFix = { fix(60.0, 12f) }
+        tick { fix(ageMs = 5_000) }
+        assertWithdrawn()
     }
 
     @Test fun `an old fix from outside the store's area does not end the wait`() {
@@ -872,6 +887,14 @@ class QuietAlertTest {
             NotificationHelper.cancelDwell(context) // Android's timeout
             tick(lateMs = 30 * 60_000L) { fix() }
         })
+        for ((why, at) in mapOf("still driving" to { fix(20.0, 5f) }, "standing elsewhere" to { fix(130.0) }))
+            assertEquals(why, "not_buzzed", endingOf {
+                repeat(30) { tick(at = at) }
+                assertEquals("it may still come", emptyList<String>(), reported())
+                tick { fix() }
+                assertNull(alarm())
+                assertEquals(emptyList<String>(), loud)
+            })
         assertEquals("notifications off", "not_buzzed", endingOf {
             shadowOf(nm).setNotificationsEnabled(false)
             nm.cancelAll()
@@ -883,7 +906,6 @@ class QuietAlertTest {
 
     @Test fun `a report says pending for a buzz that never came`() {
         assertEquals("lost", "pending", endingOf { loseAlarm(); expireHold() })
-        assertEquals("still driving", "pending", endingOf { repeat(30) { tick { fix(20.0, 5f) } }; expireHold() })
     }
 
     /** The hold runs on the wall clock, which the test's sleeps do not move. */
