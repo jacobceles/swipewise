@@ -69,8 +69,7 @@ internal object RecentMotionStore {
 
     fun observe(context: Context, fix: FixObservation?, now: Long = SystemClock.elapsedRealtimeNanos()) {
         if (fix == null || ArrivalPolicy.isInvalidFix(fix) || fix.speedMps == null) return
-        // Only measured so far (see [StepLog]), so release builds keep nothing.
-        if (WalkinLog.isActive) Steps.sawFix(context, fix, now)
+        Arrival.sawFix(context, fix, now)
         // By its own time, however late it came: that is when the phone was in a car.
         if (fix.speedMps >= ArrivalPolicy.CAR_SPEED_MPS && fix.accuracyM <= ArrivalPolicy.MAX_ACCURACY_M &&
             fix.elapsedRealtimeNanos <= now) record(context, CAR, fix)

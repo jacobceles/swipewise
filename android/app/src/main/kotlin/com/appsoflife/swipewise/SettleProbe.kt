@@ -95,15 +95,16 @@ internal object SettleProbe {
             return
         }
         prefs(context).edit().putInt(KEY_COUNT, chain.count + 1).commit()
-        val finish = StepLog.beside(context, "probe") { pending?.finish() }
-        val cts = CancellationTokenSource()
-        FreshLocationAcquisition.acquire(context, { chain.last?.elapsedRealtimeNanos ?: 0L },
-            ArrivalPolicy.MAX_FIX_AGE_MS, cts.token) { result ->
-            try {
-                observed(context, chain.token, result)
-            } finally {
-                cts.cancel()
-                finish()
+        Arrival.readSteps(context, "probe") {
+            val cts = CancellationTokenSource()
+            FreshLocationAcquisition.acquire(context, { chain.last?.elapsedRealtimeNanos ?: 0L },
+                ArrivalPolicy.MAX_FIX_AGE_MS, cts.token) { result ->
+                try {
+                    observed(context, chain.token, result)
+                } finally {
+                    cts.cancel()
+                    pending?.finish()
+                }
             }
         }
     }

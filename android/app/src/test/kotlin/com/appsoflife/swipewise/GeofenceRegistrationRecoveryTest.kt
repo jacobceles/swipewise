@@ -641,7 +641,7 @@ class GeofenceRegistrationRecoveryTest {
             SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
         context.getSharedPreferences("swipewise_recent_motion", Context.MODE_PRIVATE).edit()
             .putLong("sample", 1L).commit()
-        context.getSharedPreferences("swipewise_steps", Context.MODE_PRIVATE).edit().putLong("wheels", 1L).commit()
+        context.getSharedPreferences("swipewise_arrival", Context.MODE_PRIVATE).edit().putLong("wheels", 1L).commit()
         val result = register(boundary = boundary + ("radius_m" to 1200.0))
         val signOut = ChannelResult()
         plugin.onMethodCall(MethodCall("clearAccountState", null), signOut)
@@ -653,7 +653,7 @@ class GeofenceRegistrationRecoveryTest {
         assertNull(shadowOf(context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager).nextScheduledAlarm)
         assertTrue(context.getSharedPreferences("swipewise_activity_state", Context.MODE_PRIVATE).all.isEmpty())
         assertTrue(context.getSharedPreferences("swipewise_recent_motion", Context.MODE_PRIVATE).all.isEmpty())
-        assertTrue(context.getSharedPreferences("swipewise_steps", Context.MODE_PRIVATE).all.isEmpty())
+        assertTrue(context.getSharedPreferences("swipewise_arrival", Context.MODE_PRIVATE).all.isEmpty())
     }
 
     @Test fun `account change while the add is in flight does not accept the registration`() {

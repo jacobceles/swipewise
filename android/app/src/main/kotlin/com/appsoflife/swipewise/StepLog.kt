@@ -2,62 +2,48 @@ package com.appsoflife.swipewise
 
 import android.app.ActivityManager
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 
-/// TEMPORARY, debug builds only: measures whether a receiver gets the step count, also in a process
-/// that has just started, before anything relies on it. One line per reading, no decision.
+/// TEMPORARY, debug builds only: one line per step reading, to measure on real phones whether a
+/// receiver gets the count, also in a process that has just started. No decision reads it.
 internal object StepLog {
     /// Starting an app for a broadcast takes it well under this; older means it was already running.
     private const val NEW_PROCESS_MS = 5_000L
 
-    /// Reads the step counter beside a receiver's decision; returns what the receiver calls instead of
-    /// [finish] once it has decided. The reading starts after the receiver's own work has, and the
-    /// broadcast ends when both are done: ending it with the decision would take away the few
-    /// seconds in which Android lets a background app read a sensor, and measure that instead.
-    /// Release builds read nothing and get [finish] back.
-    fun beside(context: Context, receiver: String, finish: () -> Unit): () -> Unit {
-        if (!WalkinLog.isActive) return finish
-        val processMs = SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()
-        val epoch = GeofencePlugin.currentAccountEpoch(context)
-        var open = 2
-        var decidedMs: Long? = null
-        fun leave() { if (--open == 0) finish() }
-        Handler(Looper.getMainLooper()).post {
-            val device = device(context)
-            Steps.read(context) { reading ->
-                try {
-                    val heldMs = decidedMs?.let { SystemClock.elapsedRealtime() - it } ?: 0L
-                    // Signed out meanwhile: the count and the log are the old account's.
-                    if (GeofencePlugin.currentAccountEpoch(context) == epoch) WalkinLog.w("steps at=$receiver " +
-                        "${describe(context, reading)} held_ms=$heldMs new_process=${processMs < NEW_PROCESS_MS} " +
-                        "process_age_ms=$processMs $device")
-                } catch (e: Exception) {
-                    WalkinLog.w("steps at=$receiver read=log_failed ${e.javaClass.simpleName}")
-                } finally {
-                    leave()
-                }
-            }
+    fun processAgeMs(): Long = SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()
+
+    /// [before], [after]: the evidence around [reading]; [processMs]: how old the process was when
+    /// it started. `wheels_steps` counts from `wheels_gap_s` before the last wheels: 0 is the wheels
+    /// themselves, below 0 a reading after them, so steps in between are missing from it.
+    fun write(context: Context, receiver: String, reading: Steps.Reading, before: Arrival.Evidence, after: Arrival.Evidence,
+        processMs: Long) {
+        if (!WalkinLog.isActive) return
+        try {
+            WalkinLog.w("steps at=$receiver ${describe(reading, before, after)} held_ms=0 " +
+                "new_process=${processMs < NEW_PROCESS_MS} process_age_ms=$processMs ${device(context)}")
+        } catch (e: Exception) {
+            WalkinLog.w("steps at=$receiver read=log_failed ${e.javaClass.simpleName}")
         }
-        return { decidedMs = SystemClock.elapsedRealtime(); leave() }
     }
 
-    private fun describe(context: Context, reading: Steps.Reading): String {
+    private fun describe(reading: Steps.Reading, before: Arrival.Evidence, after: Arrival.Evidence): String {
         val now = SystemClock.elapsedRealtimeNanos()
-        fun age(nanos: Long?) = nanos?.let { (now - it) / 1_000_000_000L }
+        fun seconds(nanos: Long?) = nanos?.let { it / 1_000_000_000L }
+        val wheels = after.wheels.takeIf { it > 0L }
+        val wheelsAge = seconds(wheels?.let { now - it })
         return when (reading) {
-            is Steps.Reading.None -> "read=${reading.why.name.lowercase()} ms=${reading.waitedMs} " +
-                "wheels_age_s=${age(Steps.wheels(context))}"
+            is Steps.Reading.None -> "read=${reading.why.name.lowercase()} ms=${reading.waitedMs} wheels_age_s=$wheelsAge"
             is Steps.Reading.Count -> {
-                val since = Steps.record(context, reading)
+                val previous = before.last
+                val since = previous?.let { reading.count - it.count }
                 "read=ok ms=${reading.waitedMs} " +
-                    "step_age_s=${age(reading.stepNanos.takeIf { it in 1..now })} " +
-                    "wheels_steps=${since.sinceWheels} wheels_age_s=${age(since.wheelsNanos)} " +
-                    "wheels_gap_s=${since.wheelsGapNanos?.div(1_000_000_000L)} " +
-                    "prev_steps=${if (since.wentBackwards) "backwards" else since.sincePrevious} prev_age_s=${age(since.previousNanos)}"
+                    "step_age_s=${seconds(reading.stepNanos.takeIf { it in 1..now }?.let { now - it })} " +
+                    "wheels_steps=${after.walked} wheels_age_s=$wheelsAge " +
+                    "wheels_gap_s=${seconds(after.base?.let { base -> wheels?.minus(base.atNanos) })} " +
+                    "prev_steps=${if (since != null && since < 0) "backwards" else since} " +
+                    "prev_age_s=${seconds(previous?.let { now - it.atNanos })}"
             }
         }
     }

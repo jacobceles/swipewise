@@ -1,6 +1,5 @@
 package com.appsoflife.swipewise
 
-import android.app.AlarmManager
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -34,8 +33,8 @@ import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /**
- * The step counter beside the store check, settle probe and buzz: what it reads, what it logs, and
- * that no decision or broadcast depends on it. Synthetic store, relative times only.
+ * The step counter: what it reads, keeps and logs, and that no receiver depends on an answer.
+ * Synthetic store, relative times only.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -75,7 +74,7 @@ class StepsTest {
         GeofencePlugin.accountEpoch = 1
         shadowOf(context as Application).grantPermissions("android.permission.ACCESS_COARSE_LOCATION",
             "android.permission.ACCESS_FINE_LOCATION", "android.permission.ACTIVITY_RECOGNITION")
-        for (name in listOf("swipewise_steps", "swipewise_recent_motion", "swipewise_reregister"))
+        for (name in listOf("swipewise_arrival", "swipewise_recent_motion", "swipewise_reregister"))
             context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
         DwellAlarms.clearAll(context)
         ActivityState.clear(context)
@@ -121,11 +120,11 @@ class StepsTest {
         return got.single()
     }
 
-    /** One log line, as a receiver whose decision ends at once. */
+    /** One log line, as a receiver reading before it decides. */
     private fun measure(count: Long = sensor.count, lastStepS: Long = 60): String {
         sensor.count = count
         sensor.stepNanos = ago(lastStepS)
-        StepLog.beside(context, "check") {}()
+        Arrival.readSteps(context, "check") {}
         idle()
         return lines().last()
     }
@@ -200,73 +199,44 @@ class StepsTest {
 
     // --- steps since the last wheels fix ---
 
-    @Test fun `the count starts again at a sharp fix of 4 mps or more, by its own time`() {
+    private fun walked() = Arrival.evidence(context).walked
+
+    @Test fun `counting starts at the first reading after the wheels, never at one from before`() {
         measure(100)
         SystemClock.sleep(20_000)
-        RecentMotionStore.observe(context, fix(speed = 3.9f).observation())
-        RecentMotionStore.observe(context, fix(speed = 12f, accuracy = 25.1f).observation())
-        RecentMotionStore.observe(context, fix(speed = 12f, ageS = -5).observation())
-        assertNull("too slow, too rough, in the future", Steps.wheels(context))
         RecentMotionStore.observe(context, fix(speed = 4f, accuracy = 25f, ageS = 10).observation())
-        RecentMotionStore.observe(context, fix(speed = 12f, ageS = 15).observation())
-        SystemClock.sleep(10_000)
         measure(112, lastStepS = 1)
-        assertEquals("20", field("wheels_age_s"))
-        assertEquals("12", field("wheels_steps"))
-        // Read 10 s before the fix, so up to 10 s of it may be from before the drive.
-        assertEquals("10", field("wheels_gap_s"))
-        assertEquals("1", field("step_age_s"))
+        assertEquals("10", field("wheels_age_s"))
+        assertEquals("the 12 may be from before the drive", "0", field("wheels_steps"))
+        assertEquals("10 s of steps after the wheels are missing", "-10", field("wheels_gap_s"))
         assertEquals("12", field("prev_steps"))
-        assertEquals("30", field("prev_age_s"))
+        assertEquals("20", field("prev_age_s"))
+        SystemClock.sleep(10_000)
+        measure(121, lastStepS = 1)
+        assertEquals("9", field("wheels_steps"))
+        assertEquals("1", field("step_age_s"))
     }
 
-    @Test fun `a reading without a step since the fix makes the count exact, and later ones add to it`() {
-        measure(100)
-        SystemClock.sleep(600_000)
+    @Test fun `a reading without a step since the wheels makes the count exact`() {
         RecentMotionStore.observe(context, fix(speed = 12f).observation())
         SystemClock.sleep(10_000)
         measure(480, lastStepS = 300) // walked to the car, then nothing
         assertEquals("0", field("wheels_steps"))
         assertEquals("0", field("wheels_gap_s"))
-        assertEquals("380", field("prev_steps"))
-        SystemClock.sleep(10_000)
         measure(494, lastStepS = 2)
         assertEquals("14", field("wheels_steps"))
-        assertEquals("0", field("wheels_gap_s"))
-        assertEquals("20", field("wheels_age_s"))
-    }
-
-    @Test fun `a fix older than the last reading uses it only when no step came between`() {
-        measure(100)
-        SystemClock.sleep(30_000)
-        measure(130, lastStepS = 20)
-        RecentMotionStore.observe(context, fix(speed = 12f, ageS = 10).observation())
-        measure(133, lastStepS = 1)
-        assertEquals("3", field("wheels_steps"))
-        assertEquals("0", field("wheels_gap_s"))
-        SystemClock.sleep(30_000)
-        measure(150, lastStepS = 2)
-        RecentMotionStore.observe(context, fix(speed = 12f, ageS = 10).observation())
-        measure(150, lastStepS = 2)
-        assertEquals("from the older count: an upper limit", "20", field("wheels_steps"))
-        assertEquals("30", field("wheels_gap_s"))
-    }
-
-    @Test fun `without a count from before the fix the steps since are unknown, not zero`() {
-        RecentMotionStore.observe(context, fix(speed = 12f, ageS = 30).observation())
-        measure(100, lastStepS = 5)
-        assertEquals("30", field("wheels_age_s"))
-        for (name in listOf("wheels_steps", "wheels_gap_s", "prev_steps", "prev_age_s")) assertEquals(name, "null", field(name))
     }
 
     @Test fun `a reboot, another account or an unknown boot starts from nothing`() {
         fun drive() {
-            measure(100)
             RecentMotionStore.observe(context, fix(speed = 12f).observation())
+            measure(100)
+            assertEquals(0L, walked())
         }
         fun assertNothingKnown(why: String) {
             measure(105, lastStepS = 1)
             for (name in listOf("wheels_steps", "wheels_age_s", "prev_steps")) assertEquals("$why $name", "null", field(name))
+            assertNull(why, walked())
         }
         drive()
         BootIdentity.testBootCount = 2
@@ -280,17 +250,12 @@ class StepsTest {
         assertNothingKnown("unknown boot, again")
     }
 
-    @Test fun `a count that falls within a boot voids the one before`() {
-        measure(500)
+    @Test fun `a count that falls within a boot is said to`() {
         RecentMotionStore.observe(context, fix(speed = 12f).observation())
-        SystemClock.sleep(10_000)
-        measure(3, lastStepS = 1)
+        measure(500)
+        measure(3, lastStepS = 0)
         assertEquals("backwards", field("prev_steps"))
-        assertEquals("null", field("wheels_steps"))
-        assertEquals("10", field("wheels_age_s"))
-        measure(8, lastStepS = 1)
-        assertEquals("5", field("prev_steps"))
-        assertEquals("null", field("wheels_steps"))
+        assertEquals("0", field("wheels_steps"))
     }
 
     // --- the line ---
@@ -325,13 +290,13 @@ class StepsTest {
     @Test fun `signed out during the reading, nothing is kept or logged`() {
         sensor.delayMs = 500
         var finished = 0
-        StepLog.beside(context, "check") { finished++ }()
+        Arrival.readSteps(context, "check") { finished++ }
         idle(100)
         GeofencePlugin.incrementAccountEpoch(context)
         idle(400)
         assertEquals(1, finished)
         assertTrue(lines().isEmpty())
-        assertTrue(context.getSharedPreferences("swipewise_steps", Context.MODE_PRIVATE).all.isEmpty())
+        assertTrue(context.getSharedPreferences("swipewise_arrival", Context.MODE_PRIVATE).all.isEmpty())
     }
 
     // --- the receivers ---
@@ -363,31 +328,18 @@ class StepsTest {
         })
     }
 
-    @Test fun `a check posts at once and its broadcast ends with the reading`() {
+    @Test fun `a check looks for its fix once the steps are read, 2 s later at most`() {
         sensor.delayMs = 900
         val ended = check()
-        assertEquals("the look for a fix comes first", 1 to 0, location.callCount to sensor.registered)
-        idle()
-        assertEquals("posted before the reading", 1, poster.postedMetas.size)
-        assertTrue(lines().isEmpty())
-        assertFalse("held for the reading", ended())
-        idle(900)
+        idle(899)
+        assertEquals("reading first", 1 to 0, sensor.registered to location.callCount)
+        assertFalse(ended())
+        idle(1)
+        assertEquals(1, poster.postedMetas.size)
         assertTrue(ended())
         assertEquals("check", field("at"))
         assertEquals("900", field("ms"))
-        assertEquals("900", field("held_ms"))
-    }
-
-    @Test fun `a broadcast that waits for its fix is not ended by the reading`() {
-        sensor.delayMs = 50
-        location.holdCallback = true
-        val ended = check()
-        idle(1_000)
         assertEquals("0", field("held_ms"))
-        assertFalse("the check still waits for its fix", ended())
-        location.heldSuccessCallback!!.invoke(fix())
-        assertTrue(ended())
-        assertEquals(1, poster.postedMetas.size)
     }
 
     @Test fun `whatever the sensor does, the check decides the same and its broadcast ends`() {
@@ -402,62 +354,22 @@ class StepsTest {
             arrange()
             poster.postedMetas.clear()
             val ended = check()
-            idle()
-            assertEquals("$outcome: posted at once", listOf("a"), poster.postedMetas.map { it.primary.merchantId })
             idle(Steps.LIMIT_MS)
+            assertEquals("$outcome: posted", listOf("a"), poster.postedMetas.map { it.primary.merchantId })
             assertTrue("$outcome: broadcast ended", ended())
             assertEquals(outcome, field("read"))
         }
     }
 
-    @Test fun `a probe settles at once and its broadcast ends with the reading`() {
-        sensor.delayMs = 900
-        SettleProbe.start(context, fix(speed = 12f, ageS = 1).observation())
-        SystemClock.sleep(SettleProbe.INTERVAL_MS)
-        location.nextFix = fix(speed = 0f)
-        var searches = 0
-        ReregisterScheduler.enqueueOverride = { searches++ }
-        val ended = SettleProbeReceiver().deliver(Intent(context, SettleProbeReceiver::class.java))
-        idle()
-        assertEquals(1, searches)
-        assertFalse(ended())
-        idle(900)
-        assertTrue(ended())
-        assertEquals("probe", field("at"))
-    }
-
-    @Test fun `a buzz comes at once and its broadcast ends with the reading`() {
-        DwellCheckReceiver.notificationPoster = DefaultNotificationPoster
-        RecentMotionStore.observe(context, fix(speed = 12f).observation())
-        SystemClock.sleep(30_000)
-        check()
-        idle(Steps.LIMIT_MS)
-        assertTrue("owed", VisitLock.read(context)!!.buzzDueNanos > 0L)
-        SystemClock.sleep(SilentFirst.BUZZ_DELAY_MS)
-        val alarm = shadowOf(context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).scheduledAlarms
-            .map { shadowOf(it.operation!!).savedIntent }.single { it.component?.className == BuzzReceiver::class.java.name }
-        sensor.delayMs = 900
-        location.nextFix = fix()
-        val ended = BuzzReceiver().deliver(alarm)
-        idle()
-        assertEquals("buzzed before the reading", 0L, VisitLock.read(context)!!.buzzDueNanos)
-        assertFalse(ended())
-        idle(900)
-        assertTrue(ended())
-        assertEquals("buzz", field("at"))
-    }
-
-    @Test fun `a release build reads, keeps and logs nothing, and ends the broadcast with the decision`() {
+    @Test fun `a release build reads and decides the same, and logs nothing`() {
         WalkinLog.enabled = false
         WalkinLog.fileEnabled = false
-        RecentMotionStore.observe(context, fix(speed = 12f, ageS = 200).observation())
         val ended = check()
         idle()
         assertEquals(1, poster.postedMetas.size)
         assertTrue(ended())
-        assertEquals(0, sensor.registered)
+        assertEquals(1, sensor.registered)
         assertTrue(lines().isEmpty())
-        assertTrue(context.getSharedPreferences("swipewise_steps", Context.MODE_PRIVATE).all.isEmpty())
     }
 
     @Test fun `lines carry no coordinates or store`() {
@@ -465,6 +377,6 @@ class StepsTest {
         check()
         idle(Steps.LIMIT_MS)
         assertTrue(Regex("steps at=check read=ok( [a-z_]+=(-?\\d+|null|true|false|backwards))+").matches(lines().single()))
-        assertFalse(context.getSharedPreferences("swipewise_steps", Context.MODE_PRIVATE).all.keys.any { "lat" in it || "lng" in it })
+        assertFalse(context.getSharedPreferences("swipewise_arrival", Context.MODE_PRIVATE).all.keys.any { "lat" in it || "lng" in it })
     }
 }

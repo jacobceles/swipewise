@@ -56,28 +56,29 @@ internal object SilentFirst {
             DiagnosticsReport.Buzz.BUZZED_LATE else DiagnosticsReport.Buzz.BUZZED
         val epoch = GeofencePlugin.currentAccountEpoch(context)
         val floor = maxOf(visit.postedElapsedNanos, SystemClock.elapsedRealtimeNanos() - LOOK_MAX_AGE_NANOS)
-        val finish = StepLog.beside(context, "buzz") { pending?.finish() }
-        val cts = CancellationTokenSource()
-        FreshLocationAcquisition.acquire(context, { floor }, ArrivalPolicy.MAX_FIX_AGE_MS, cts.token) { result ->
-            try {
-                val fix = result.fix
-                if (fix != null && GeofencePlugin.currentAccountEpoch(context) == epoch) {
-                    VisitLock.observeDeparture(context, fix)
-                    RecentMotionStore.observe(context, fix.observation())
-                    ArrivalObserver.sawFix(context, fix.observation())
+        Arrival.readSteps(context, "buzz") {
+            val cts = CancellationTokenSource()
+            FreshLocationAcquisition.acquire(context, { floor }, ArrivalPolicy.MAX_FIX_AGE_MS, cts.token) { result ->
+                try {
+                    val fix = result.fix
+                    if (fix != null && GeofencePlugin.currentAccountEpoch(context) == epoch) {
+                        VisitLock.observeDeparture(context, fix)
+                        RecentMotionStore.observe(context, fix.observation())
+                        ArrivalObserver.sawFix(context, fix.observation())
+                    }
+                    // The look took up to 8 s: the alert may be gone, marked, replaced or have buzzed.
+                    val now = owed(context, token)
+                    WalkinLog.w("buzz alarm: end=${result.end} speed=${fix?.takeIf { it.hasSpeed() }?.speed} " +
+                        "acc=${fix?.accuracy} owed=${now != null}")
+                    // At car speed, by this look or any fix since, but too rough to end the visit: still
+                    // owed, for [backstop].
+                    val driving = RecentMotionStore.latestCarSpeed(context) > floor
+                    if (now == null) ArrivalObserver.buzzUnwanted(context, token)
+                    else if (!driving) buzz(context, now, ending)
+                } finally {
+                    cts.cancel()
+                    pending?.finish()
                 }
-                // The look took up to 8 s: the alert may be gone, marked, replaced or have buzzed.
-                val now = owed(context, token)
-                WalkinLog.w("buzz alarm: end=${result.end} speed=${fix?.takeIf { it.hasSpeed() }?.speed} " +
-                    "acc=${fix?.accuracy} owed=${now != null}")
-                // At car speed, by this look or any fix since, but too rough to end the visit: still
-                // owed, for [backstop].
-                val driving = RecentMotionStore.latestCarSpeed(context) > floor
-                if (now == null) ArrivalObserver.buzzUnwanted(context, token)
-                else if (!driving) buzz(context, now, ending)
-            } finally {
-                cts.cancel()
-                finish()
             }
         }
     }

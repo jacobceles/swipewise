@@ -99,7 +99,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                     // explicit off choice survive. Disk I/O, so off the main thread.
                     DiagnosticsChannel.revokeForSignOut(context)
                     for (name in listOf("swipewise_visit_lock", "swipewise_resident", "swipewise_reregister",
-                        "swipewise_recent_motion", "swipewise_steps")) {
+                        "swipewise_recent_motion", "swipewise_arrival")) {
                         context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
                     }
                     optionPatches.clear()
