@@ -25,6 +25,7 @@ void main() {
   late FakeAndroid android;
   late FakeSearch search;
   late ProviderContainer container;
+  late ProviderSubscription<Object?> screen;
   final cache = TileCache();
   final key = nearbyQueryKey(const {}, 5);
 
@@ -58,7 +59,7 @@ void main() {
         merchantSearchProvider.overrideWithValue(search),
       ],
     );
-    container.listen(nearbyMerchantsProvider, (_, _) {});
+    screen = container.listen(nearbyMerchantsProvider, (_, _) {});
     addTearDown(() async {
       container.dispose();
       GeolocatorPlatform.instance = location;
@@ -136,6 +137,61 @@ void main() {
       ..stores = ['Clinton'];
     location.complete(fix);
     expect(await list(), ['Clinton']);
+  });
+
+  test('a pull without a location is over once it shows the saved list; the '
+      'next refresh buys no search', () async {
+    await visit(_syracuse, ['Salina']);
+    android.pending = Future.error(Exception('no signal'))..ignore();
+    expect(await pull(), ['Salina']);
+    // Coming back to the app, with a location again.
+    android.pending = null;
+    container.invalidate(foundStoresProvider);
+    expect(await list(), ['Salina']);
+    expect(search.calls, 1);
+  });
+
+  group('a pull that waits for its location is not lost', () {
+    late Completer<Position> first;
+    setUp(() async {
+      await visit(_syracuse, ['Salina']);
+      first = Completer<Position>();
+      android.pending = first.future;
+      container.read(foundStoresProvider.notifier).searchAgain();
+      await pumpEventQueue(times: 200);
+    });
+
+    Future<void> firstFails() async {
+      first.completeError(Exception('no signal'));
+      await pumpEventQueue(times: 200);
+    }
+
+    Future<void> stillSearches() async {
+      android.pending = null;
+      search.stores = ['Clinton'];
+      expect(await list(), ['Clinton']);
+      expect(search.calls, 2);
+    }
+
+    // Not pulls: a new card, the end of a sync, coming back to the app.
+    test('when refreshes replace it', () async {
+      android.pending = Completer<Position>().future;
+      container.invalidate(foundStoresProvider);
+      await pumpEventQueue(times: 200);
+      await firstFails();
+      android.pending = null;
+      container.invalidate(foundStoresProvider);
+      await stillSearches();
+    });
+
+    test('when a second one comes while the list is off screen', () async {
+      screen.pause();
+      container.read(foundStoresProvider.notifier).searchAgain();
+      await firstFails();
+      android.pending = null;
+      screen.resume();
+      await stillSearches();
+    });
   });
 
   test('a successful pull replaces what is saved around here only', () async {

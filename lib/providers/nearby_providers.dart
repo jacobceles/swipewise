@@ -154,15 +154,18 @@ Duration? _retryUnlessLocationOff(int count, Object error) =>
 /// miss. Kept apart from the ranking ([nearbyMerchantsProvider]): invalidate
 /// this one to look again; a new country or card order only ranks again.
 class FoundStoresNotifier extends AsyncNotifier<List<NearbyMerchant>> {
-  bool _again = false;
+  /// The pull waiting for its answer. It ends with the first build that answers
+  /// it, whether by a search, a saved list or an error; a build that something
+  /// newer replaced answers nothing, and the next one takes the pull over.
+  Object? _pull;
 
   /// The list is a saved one because looking for a new one failed.
   bool refreshFailed = false;
 
-  /// A pull: the next search skips the list saved for here. Every saved list
-  /// stays until that search succeeded.
+  /// A pull: searches though a list is saved for here. Every saved list stays
+  /// until that search succeeded.
   void searchAgain() {
-    _again = true;
+    _pull = Object();
     ref.invalidateSelf();
   }
 
@@ -171,7 +174,16 @@ class FoundStoresNotifier extends AsyncNotifier<List<NearbyMerchant>> {
     // This build's own: a later build ends it, so a location that comes after
     // that starts no second paid search.
     final ref = this.ref;
+    final pull = _pull;
     refreshFailed = false;
+    try {
+      return await _find(ref, again: pull != null);
+    } finally {
+      if (ref.mounted && identical(_pull, pull)) _pull = null;
+    }
+  }
+
+  Future<List<NearbyMerchant>> _find(Ref ref, {required bool again}) async {
     // Watch the stable `sessionProvider` (identity-only) rather than the raw
     // `authProvider` — the latter emits a new `AuthState` on every transient
     // `isLoading`/`error` flip (audit §F4), which would re-run this whole
@@ -233,7 +245,6 @@ class FoundStoresNotifier extends AsyncNotifier<List<NearbyMerchant>> {
       allowDegraded: true,
     );
     var raw = cached?.merchants ?? const <NearbyMerchant>[];
-    final again = _again;
     if (cached == null || again) {
       if (kDebugMode) {
         // ignore: avoid_print
@@ -253,10 +264,6 @@ class FoundStoresNotifier extends AsyncNotifier<List<NearbyMerchant>> {
         if (saved == null) rethrow;
         if (ref.mounted) refreshFailed = true;
         return saved;
-      } finally {
-        // Once: after a failure the retry may read the saved list. A search
-        // that a newer pull replaced leaves the pull's own turn alone.
-        if (ref.mounted) _again = false;
       }
       raw = result.merchants;
       if (kDebugMode) {
