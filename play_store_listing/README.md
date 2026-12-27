@@ -112,7 +112,8 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
   shared alert report carries the latest reading (still, walking or in a vehicle) with a rough age,
   plus motion-derived outcomes (for example "rejected as moving"). Optional: both the permission
   and *Share alert reports* can be declined. Never write that activity
-  information "never leaves the device".
+  information "never leaves the device". Step counts do stay on the phone (arrival policy 17 reads
+  the step counter, no report carries it), so they are not collected in the form's sense.
 - **1.0.47 (arrival policy 12) changes nothing here.** Its two new report fields, whether an alert
   was withdrawn because the phone drove off and how long the phone stayed in a store area that did
   not alert, are coarse alert outcomes inside the same Diagnostics row; no answer changes.
@@ -158,7 +159,7 @@ non-health use gets explained.
 > transition fires, the app records only the most recent activity type and the times of the
 > latest driving, stopping and walking. When it checks whether the user has arrived, it also
 > reads the phone's step counter once, for at most two seconds. After a drive, a notification
-> first waits without a sound; walking, about ten steps since the drive, or having left the
+> first waits without a sound; walking, steps since the drive, or having left the
 > vehicle shows that the user has arrived, and the notification then sounds. This stops alerts at a red light
 > beside a shop the user is not visiting. In busy shopping streets the activity is one of the signals
 > that must clear before a notification. The same signals are used to defer searching for stores
@@ -177,8 +178,8 @@ non-health use gets explained.
 Accurate against `Arrival.kt`, `Steps.kt`, `Looks.kt`, `ActivityState.kt`,
 `ActivityTransitionReceiver.kt`, `ArrivalPolicy.kt` and `DwellCheckReceiver.kt` (arrival policy 17,
 after 1.0.59): the proofs of arrival, the quiet alert, the dense rules, and SharedPreferences-only
-storage. The in-app disclosure (`activityCollect`, `activityPoints`) and the privacy policy must name
-steps before this is pasted. **If that logic changes, change this.** The
+storage. The in-app disclosure (`activityCollect`, `activityPoints`) and the privacy policy say the
+same about steps. **If that logic changes, change this.** The
 1.0.50 wording replaces a claim that the reading is never transmitted, which was wrong: reports carry
 it (`activityState`, `activityAgeBucket`). The owner pastes it into Play Console (App content →
 Health apps / Activity recognition declaration).

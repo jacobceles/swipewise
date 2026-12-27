@@ -195,7 +195,7 @@ asks Android for a permission, and it shows the disclosure first, every time: be
 using the app", before "Allow all the time", and before Settings when Android won't ask again.
 On setup's location screens the disclosure is the screen and **Agree** is the consent; everywhere
 else (Stores tab, Profile) it is a dialog. **Not now** and Back ask nothing. Physical activity
-is explained the same way. `test/nearby/permission_requests_test.dart` fails if another file
+and steps, which share one permission, are explained the same way. `test/nearby/permission_requests_test.dart` fails if another file
 asks or skips it. The wording must match the hosted privacy policy and the Data safety form.
 Denied/blocked grants lead to explicit UI/Settings paths. Empty wallets neither request
 location nor register recommendation fences. Background paths never show permission dialogs.
