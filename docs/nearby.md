@@ -289,6 +289,8 @@ searches if needed, ranks merchants and calls native `registerSet`.
   and clears only the signatures and the boundary.
   `GEOFENCE_NOT_AVAILABLE` forces OS registration recovery.
 - Disable/empty-wallet/logout paths invalidate in-flight work and cancel arrival advice.
+  Sign-out clears all native account state at once, also behind a running registration; only the
+  fence removal at Play services waits its turn, and without stored data those fences alert nobody.
   Account epochs reject older searches and callbacks finishing after those transitions; a
   registration re-checks the epoch before adding fences and when the add completes.
 

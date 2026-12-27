@@ -527,7 +527,7 @@ END
   });
 
   test(
-    'sign-out ends the session, clears native, wipes, then starts the guest; '
+    'sign-out ends the session, wipes, clears native, then starts the guest; '
     'a sign-in meanwhile waits',
     () async {
       final db = await DatabaseHelper().database;
@@ -567,8 +567,7 @@ END
       final logout = auth.logout();
       final signIn = auth.signInWithGoogle();
       await pumpEventQueue(times: 100);
-      expect(steps, ['clearAccountState (uid-bbbb) null']);
-      expect((await db.query('users')).single['id'], 'uid-bbbb');
+      expect(steps, ['clearAccountState () null']);
       clearing.complete();
       await logout;
       await signIn;

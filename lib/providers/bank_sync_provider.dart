@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'entitlement_provider.dart';
 import 'auth_provider.dart';
 import 'data_providers.dart';
+import '../api/account_api.dart';
 import '../api/bank_client.dart';
 import '../api/card_link_service.dart';
 import '../api/catalog_loader.dart';
@@ -74,9 +75,13 @@ class BankSyncState {
 class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
   Future<void>? _inFlight;
 
+  /// Forgets the running sync, which stops at its next request
+  /// ([AccountApi.endedSessions]) and shows nothing any more. Done when it is.
   Future<void> clearForLogout() async {
-    await _inFlight?.catchError((_) {});
-    if (ref.mounted) state = const AsyncValue.data(BankSyncState());
+    final running = _inFlight;
+    _inFlight = null;
+    state = const AsyncValue.data(BankSyncState());
+    await running?.catchError((_) {});
   }
 
   late final DataRepository _repo;
@@ -153,10 +158,14 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
       return;
     }
     final userId = auth.userId!;
+    final session = AccountApi.endedSessions;
+    void show(AsyncValue<BankSyncState> next) {
+      if (ref.mounted && session == AccountApi.endedSessions) state = next;
+    }
 
     // Flip to loading BEFORE the first await so the Cards-screen first-sync
     // UI appears immediately on the frame after the AddBank screen pops.
-    state = const AsyncValue.loading();
+    show(const AsyncValue.loading());
 
     // Everything after `loading` is inside the try: any throw below (the lock,
     // a settings read, starting the run record) must end in an error state and
@@ -220,12 +229,14 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
             memberCount = event.count;
           }
           final prev = state.hasValue ? state.value : null;
-          state = AsyncValue.data(
-            BankSyncState(
-              result: prev?.result,
-              lastProgress: event,
-              bankStatuses: Map.unmodifiable(bankStatuses),
-              memberCount: memberCount,
+          show(
+            AsyncValue.data(
+              BankSyncState(
+                result: prev?.result,
+                lastProgress: event,
+                bankStatuses: Map.unmodifiable(bankStatuses),
+                memberCount: memberCount,
+              ),
             ),
           );
         },
@@ -278,12 +289,14 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
         ref.invalidate(catalogSnapshotProvider);
       }
 
-      state = AsyncValue.data(
-        BankSyncState(
-          result: result,
-          lastProgress: SyncCompleted(result),
-          bankStatuses: Map.unmodifiable(bankStatuses),
-          memberCount: memberCount,
+      show(
+        AsyncValue.data(
+          BankSyncState(
+            result: result,
+            lastProgress: SyncCompleted(result),
+            bankStatuses: Map.unmodifiable(bankStatuses),
+            memberCount: memberCount,
+          ),
         ),
       );
       final ms = DateTime.now().difference(t0).inMilliseconds;
@@ -302,7 +315,7 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
       final reason = e is SophtronProtocolException
           ? 'sophtron_protocol_drift'
           : 'sync_failed';
-      state = AsyncValue.error(e, st);
+      show(AsyncValue.error(e, st));
       try {
         // ignore: unawaited_futures
         FirebaseCrashlytics.instance.recordError(

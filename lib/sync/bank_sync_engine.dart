@@ -6,6 +6,7 @@ import 'package:pool/pool.dart';
 import '../api/brand_resolver.dart';
 import '../api/data_repository.dart';
 import '../api/settings_repository.dart';
+import '../api/account_api.dart';
 import '../api/bank_client.dart';
 import '../api/bank_fdx_mapper.dart';
 import '../api/bank_write_repository.dart';
@@ -154,7 +155,7 @@ class BankSyncEngine {
     /// and therefore syncs fewer banks than the user expects.
     String? waitForMemberId,
   }) async {
-    final client = _client ?? BankClient();
+    final client = _client ?? BankClient(session: AccountApi.endedSessions);
     onProgress?.call(const SyncStarted());
 
     // Snapshot existing connections — used as fallback when v1

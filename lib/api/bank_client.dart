@@ -27,11 +27,14 @@ import 'sophtron_auth_service.dart';
 ///   actually consumes; mismatches throw [SophtronProtocolException]
 ///   instead of opaque `TypeError`s.
 class BankClient {
-  BankClient({http.Client? httpClient, SophtronSleep? sleep})
+  /// With [session] ([AccountApi.endedSessions] as the work began) no request
+  /// goes out once that session has ended.
+  BankClient({http.Client? httpClient, SophtronSleep? sleep, this.session})
     : _http = httpClient ?? http.Client(),
       _sleep = sleep ?? _defaultSleep;
 
   final http.Client _http;
+  final int? session;
   final SophtronSleep _sleep;
 
   static const Duration _kRequestTimeout = Duration(seconds: 20);
@@ -62,7 +65,10 @@ class BankClient {
         // ID token. Two proofs, no signature: the app says who it is and lets
         // the service decide.
         final auth = await AccountApi.authHeaders();
-        if (auth == null) throw MissingSophtronCreds();
+        if (auth == null ||
+            session != null && session != AccountApi.endedSessions) {
+          throw MissingSophtronCreds();
+        }
         final headers = {
           ...auth,
           if (body != null) 'Content-Type': 'application/json',

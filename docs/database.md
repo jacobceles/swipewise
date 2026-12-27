@@ -97,8 +97,28 @@ Only the account that is on the phone. Tables with a `user_id` get this from the
 sign-out SQLite refuses a late write. `merchant_search_cache`, `muted_merchants`, `store_picks`,
 `user_bonus_selections` and `institutions_cache` have none, so they are written only through
 `DatabaseHelper.writeAs(userId, …)`, which checks the owner in the write's own transaction. Native has
-its own gate: the account epoch and the mirrored user. The order of a sign-out is documented at
-`AuthNotifier._clearDeviceAccount`.
+its own gate: the account epoch and the mirrored user.
+
+### How an account leaves the phone
+
+Sign-out and account deletion are one sequence (`AuthNotifier._leave`), one at a time. A sign-in waits for it.
+
+1. Nobody is signed in any more, so no new account work starts.
+2. Bank sync stops at its next request, and running work is waited for: 10 s at sign-out, 40 s at deletion.
+3. Deletion only: the server's data, then the Firebase account.
+4. `wipeAccount` empties the wallet in one transaction.
+5. `checkStatus` finds no account, so it clears native alerts, reminders and the Google session (5 s each at
+   most, a failure is only logged), then creates a new guest.
+
+| It ends early | What is gone | On this phone | Trying again |
+|---|---|---|---|
+| Sign-out: work still runs after 10 s | – | goes on; late writes are refused | – |
+| The wipe fails at sign-out | nothing | the whole account, still signed in | does it all |
+| Killed before step 4 | nothing (deletion: maybe the online data) | the whole account | does it all |
+| Killed after step 4 | the wallet | the next start does step 5 | not needed |
+| Deletion: the fresh sign-in, running work or the server fails | nothing known | the whole account, still signed in | does it all |
+| Deletion: Firebase fails | the online data | the whole account, backup off | deletes the rest |
+| Deletion: the wipe fails, or killed just before it | everything online | the wallet, without a session | signing out clears it |
 
 ### Nearby / geofence
 | Table | Purpose |

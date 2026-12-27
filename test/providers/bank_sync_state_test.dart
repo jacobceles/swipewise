@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:swipewise/api/account_api.dart';
 import 'package:swipewise/api/database_helper.dart';
 import 'package:swipewise/api/sophtron_auth_service.dart';
 import 'package:swipewise/providers/auth_provider.dart';
@@ -106,6 +107,24 @@ void main() {
     final db = await DatabaseHelper().database;
     expect(await db.query('sync_runs'), isEmpty);
     expect(c.read(bankSyncProvider).hasValue, isTrue);
+  });
+
+  test('a sync that ends after its session shows nothing', () async {
+    final c = make();
+    final sub = c.listen(bankSyncProvider, (_, _) {});
+    addTearDown(sub.close);
+    final release = await c.read(bankDataLockProvider).acquire();
+    final notifier = c.read(bankSyncProvider.notifier);
+    notifier.runSync().ignore();
+    expect(c.read(bankSyncProvider).isLoading, isTrue);
+
+    AccountApi.endedSessions++;
+    final cleared = notifier.clearForLogout();
+    expect(c.read(bankSyncProvider).isLoading, isFalse, reason: 'at once');
+    release();
+    await cleared;
+    expect(c.read(bankSyncProvider).hasError, isFalse);
+    expect(c.read(bankSyncProvider).requireValue.lastProgress, isNull);
   });
 
   group('bankSyncJustSucceeded', () {

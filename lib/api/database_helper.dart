@@ -903,6 +903,27 @@ class DatabaseHelper {
     });
   }
 
+  /// Empties this phone of its account, all or nothing: the owner with every
+  /// table keyed on it, and what belongs to the owner without saying so.
+  Future<void> wipeAccount() async {
+    await (await database).transaction((txn) async {
+      // Never re-key the old owner's wallet onto the guest.
+      await txn.delete('users');
+      for (final table in [
+        'muted_merchants',
+        'store_picks',
+        'user_bonus_selections',
+        'merchant_notification_cooldown',
+        'category_notification_cooldown',
+        // Where this account has been (nearby lookups) and its banks' names.
+        'merchant_search_cache',
+        'institutions_cache',
+      ]) {
+        await txn.delete(table);
+      }
+    });
+  }
+
   /// The one way to write account data into a table without a `user_id`
   /// (store lists, mutes, picks, bonus choices, bank names). [write] runs only
   /// while [userId] is still this phone's account, checked in the same

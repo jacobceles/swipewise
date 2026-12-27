@@ -418,6 +418,16 @@ void main() {
       'For security, sign in again and then retry deleting.',
     ),
     (DeleteFailure.unavailable, 'Sign in first to delete your account.'),
+    (
+      DeleteFailure.accountLeft,
+      'Your online data is deleted, but not your account yet. Delete it again '
+          'to finish.',
+    ),
+    (
+      DeleteFailure.phoneNotCleared,
+      'Your account is deleted, but your wallet is still on this phone. Sign '
+          'out to clear it.',
+    ),
   ]) {
     testWidgets('a refused delete ($failure) stays on the page and says why', (
       tester,
@@ -449,6 +459,19 @@ void main() {
     await tapAndConfirm(tester, 'Sign out', 'Sign out');
     expect(auth.logouts, 1);
     expect(find.byType(AccountPage), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('a sign-out that failed says so', (tester) async {
+    final auth = await pump(tester, nested: true);
+    auth.signsOut = false;
+    await tapAndConfirm(tester, 'Sign out', 'Sign out');
+    expect(
+      find.text(
+        "Couldn't sign out. Your wallet is still on this phone. Try again.",
+      ),
+      findsOneWidget,
+    );
   });
 }
 
@@ -460,6 +483,7 @@ class _Auth extends AuthNotifier {
   int signIns = 0;
   int deletes = 0;
   int logouts = 0;
+  bool signsOut = true;
   final finish = Completer<DeleteFailure?>();
 
   @override
@@ -481,7 +505,10 @@ class _Auth extends AuthNotifier {
   }
 
   @override
-  Future<void> logout() async => logouts++;
+  Future<bool> logout() async {
+    logouts++;
+    return signsOut;
+  }
 
   @override
   Future<DeleteFailure?> deleteAccount() {
