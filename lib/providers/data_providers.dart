@@ -819,6 +819,9 @@ class CategoryTileData {
   /// credit-builder card genuinely pays nothing.
   bool get earnsNothing => (bestCardName ?? '').isEmpty;
 
+  /// Whether the card earns extra here: a bonus of known value, not a losing one.
+  bool get wins => isBonus && bestRate != null && bestCost == null;
+
   const CategoryTileData({
     required this.category,
     required this.bestRate,

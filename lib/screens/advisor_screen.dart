@@ -406,9 +406,7 @@ class _CategoryGrid extends ConsumerWidget {
       for (var i = 0; i < matching.length; i++) matching[i].category: i,
     };
     matching.sort((a, b) {
-      final aWins = a.isBonus && a.bestCost == null;
-      final bWins = b.isBonus && b.bestCost == null;
-      if (aWins != bWins) return aWins ? -1 : 1;
+      if (a.wins != b.wins) return a.wins ? -1 : 1;
       if (a.earnsNothing != b.earnsNothing) return a.earnsNothing ? 1 : -1;
       return order[a.category]!.compareTo(order[b.category]!);
     });
@@ -494,9 +492,7 @@ class _CategoryTile extends StatelessWidget {
                       // Only a real bonus gets the accent colour. A
                       // baseline fallback in primary would read as "5% at
                       // grocery" when it is just the everyday rate.
-                      color: tile.isBonus && cost == null
-                          ? AppColors.primary
-                          : palette.muted,
+                      color: tile.wins ? AppColors.primary : palette.muted,
                     ).copyWith(fontWeight: FontWeight.w800, fontSize: 22),
                   ),
                 ],
@@ -840,11 +836,11 @@ class _BrandsViewState extends ConsumerState<_BrandsView> {
         }
         final wins = [
           for (final p in picks)
-            if (p.isBonus && p.cost == null) p,
+            if (p.wins) p,
         ];
         final tail = [
           for (final p in picks)
-            if (!p.isBonus || p.cost != null) p,
+            if (!p.wins) p,
         ];
 
         final items = <_BrandItem>[];
@@ -853,7 +849,7 @@ class _BrandsViewState extends ConsumerState<_BrandsView> {
           items.addAll(wins.map(_BrandItem.row));
         }
         if (tail.isNotEmpty) {
-          // The everyday card, past any bonus that costs more than it earns.
+          // The everyday card, past any bonus that is no win.
           final p = tail.firstWhere(
             (p) => !p.isBonus,
             orElse: () => tail.first,

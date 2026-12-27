@@ -192,6 +192,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await open(tester, AdvisorView.brands, cost: cost, rated: false);
       expect(find.text(line), findsAtLeast(1));
+      expect(find.text('WHERE YOUR CARDS WIN'), findsNothing);
       expect(find.textContaining('earns'), findsNothing);
     });
   }
@@ -208,38 +209,47 @@ void main() {
     expect(find.text(reason), findsOneWidget);
   });
 
-  testWidgets('a losing bonus tile sorts among the everyday ones', (
-    tester,
-  ) async {
-    CategoryTileData tile(RewardCategory c, bool isBonus, double? cost) =>
-        CategoryTileData(
-          category: c,
-          bestRate: 2,
-          bestCardName: 'Card',
-          isBonus: isBonus,
-          brandBonusCount: 0,
-          bestCost: cost,
-        );
-    final (everyday, losing, winning) = (
-      RewardCategory.dining,
-      RewardCategory.grocery,
-      RewardCategory.gas,
-    );
-    await open(
+  for (final (name, rate, cost) in [
+    ('losing', 2.0, 0.5),
+    ('unrated', null, null),
+  ]) {
+    testWidgets('a $name bonus tile sorts among the everyday ones', (
       tester,
-      AdvisorView.categories,
-      tiles: [
-        tile(everyday, false, null),
-        tile(losing, true, 0.5),
-        tile(winning, true, null),
-      ],
-    );
-    // Two tiles a row.
-    Offset at(RewardCategory c) => tester.getTopLeft(find.text(c.label));
-    expect(at(winning).dy, at(everyday).dy);
-    expect(at(winning).dx, lessThan(at(everyday).dx));
-    expect(at(losing).dy, greaterThan(at(everyday).dy));
-  });
+    ) async {
+      CategoryTileData tile(
+        RewardCategory c,
+        bool isBonus, [
+        double? rate = 2,
+        double? cost,
+      ]) => CategoryTileData(
+        category: c,
+        bestRate: rate,
+        bestCardName: 'Card',
+        isBonus: isBonus,
+        brandBonusCount: 0,
+        bestCost: cost,
+      );
+      final (everyday, losing, winning) = (
+        RewardCategory.dining,
+        RewardCategory.grocery,
+        RewardCategory.gas,
+      );
+      await open(
+        tester,
+        AdvisorView.categories,
+        tiles: [
+          tile(everyday, false),
+          tile(losing, true, rate, cost),
+          tile(winning, true),
+        ],
+      );
+      // Two tiles a row.
+      Offset at(RewardCategory c) => tester.getTopLeft(find.text(c.label));
+      expect(at(winning).dy, at(everyday).dy);
+      expect(at(winning).dx, lessThan(at(everyday).dx));
+      expect(at(losing).dy, greaterThan(at(everyday).dy));
+    });
+  }
 
   testWidgets('a category tile that earns is unchanged', (tester) async {
     await open(tester, AdvisorView.categories);

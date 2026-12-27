@@ -791,11 +791,7 @@ class _Picks {
 
     final priced = [
       for (final t in tiles)
-        if (t.isBonus &&
-            t.bestCardName != null &&
-            t.bestRate != null &&
-            t.bestCost == null)
-          t,
+        if (t.wins && t.bestCardName != null) t,
     ]..sort((a, b) => b.bestRate!.compareTo(a.bestRate!));
     final seen = <String>{};
     final wins = <_Win>[];

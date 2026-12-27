@@ -367,6 +367,9 @@ class BrandPick {
   /// for its missing foreign fee ([unratedLine]).
   final double? cost;
 
+  /// Whether the card earns extra here: a bonus of known value, not a losing one.
+  bool get wins => isBonus && rate != null && cost == null;
+
   const BrandPick({
     required this.brandId,
     required this.displayName,
