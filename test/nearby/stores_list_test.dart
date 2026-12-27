@@ -24,10 +24,15 @@ import 'package:swipewise/screens/advisor_screen.dart';
 import 'package:swipewise/screens/widgets/nearby_stores_view.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
+import '../real_font.dart';
+
 /// Measured on a Pixel (2026-12-22): the saved list was on the phone, but every
 /// open waited 6-10 s for a new location before showing it.
 void main() {
-  setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
+  setUpAll(() async {
+    GoogleFonts.config.allowRuntimeFetching = false;
+    await loadRealFont();
+  });
 
   late _Android android;
   late _Search search;
@@ -376,6 +381,58 @@ void main() {
     });
   });
 
+  Future<void> pull(WidgetTester tester) async {
+    await tester.fling(
+      find.byType(RefreshIndicator),
+      const Offset(0, 400),
+      1000,
+    );
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+  }
+
+  testWidgets('a failed pull keeps the list here, and says it is not new', (
+    tester,
+  ) async {
+    phoneSized(tester);
+    android.live.complete(_at(1));
+    await open(tester, home: const AdvisorScreen());
+    search.fails = true;
+    await pull(tester);
+    expect(find.text('Saved Store'), findsOneWidget);
+    expect(find.text(_notNew), findsOneWidget);
+    // A pull that works says nothing.
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    search.fails = false;
+    await pull(tester);
+    expect(find.text('Found Store'), findsOneWidget);
+    expect(find.text(_notNew), findsNothing);
+  });
+
+  testWidgets('offline in another city the old stores are gone', (
+    tester,
+  ) async {
+    phoneSized(tester);
+    android.live.complete(_at(2));
+    await open(tester, home: const AdvisorScreen());
+    expect(find.text('Other Store'), findsOneWidget);
+    android.live = Completer()..complete(_at(3));
+    search.fails = true;
+    await pull(tester);
+    expect(find.text('Other Store'), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('within 5 mi'), findsOneWidget);
+    expect(find.text(_notNew), findsNothing, reason: 'the card says it');
+    // Nor does the search box find them.
+    await tester.tap(find.byTooltip('Search'));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField), 'other');
+    await settle(tester);
+    expect(find.text('Other Store'), findsNothing);
+  });
+
   testWidgets('a pull searches again though this place has a saved list', (
     tester,
   ) async {
@@ -473,6 +530,8 @@ void main() {
   });
 }
 
+const _notNew = "Couldn't refresh. Showing the saved stores.";
+
 /// Providers settle over several microtask turns; the live fix stays pending.
 Future<void> settle(WidgetTester tester) async {
   for (var i = 0; i < 10; i++) {
@@ -487,7 +546,7 @@ class _Android extends GeolocatorPlatform {
   Future<LocationPermission>? pending;
   Position? last;
   // Lazy: made inside the test's fake clock, or its answer never arrives.
-  late final live = Completer<Position>();
+  late var live = Completer<Position>();
 
   @override
   Future<bool> isLocationServiceEnabled() async => on;
@@ -530,6 +589,14 @@ class _Cache extends TileCache {
     String queryKey = '',
     bool allowDegraded = false,
   }) async => saved[lat] == null ? null : _result(saved[lat]!, lat);
+
+  @override
+  Future<NearbySearchResult?> readFallback({
+    required double lat,
+    required double lng,
+    String queryKey = '',
+    double maxDistanceM = 1000,
+  }) async => null;
 
   @override
   Future<void> write({

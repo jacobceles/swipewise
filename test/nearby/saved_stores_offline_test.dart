@@ -156,4 +156,69 @@ void main() {
     expect(await pull(), ['Salina']);
     expect(await saved(_syracuse), ['Salina', 'Clinton']);
   });
+
+  group('offline', () {
+    Future<void> goOffline((double, double) place) async {
+      android.fix = positionAt(place);
+      search.fails = true;
+      container.invalidate(foundStoresProvider);
+    }
+
+    /// What the screen shows; null is the error card.
+    Future<List<String>?> shown() async {
+      try {
+        await list();
+      } catch (_) {}
+      await pumpEventQueue();
+      return storesToShow(
+        container.read(nearbyMerchantsProvider),
+      )?.map((m) => m.name).toList();
+    }
+
+    test('in a new city the old list goes: an error, not its stores', () async {
+      await visit(_syracuse, ['Salina']);
+      await goOffline(_ottawa);
+      expect(await shown(), isNull);
+      expect(container.read(nearbyMerchantsProvider).hasError, isTrue);
+    });
+
+    test('in a city with a saved list, that list', () async {
+      await visit(_ottawa, ['Rideau']);
+      await visit(_syracuse, ['Salina']);
+      await goOffline(_ottawa);
+      expect(await shown(), ['Rideau']);
+    });
+
+    test('a short way off the list stays, with distances from here', () async {
+      await visit(_syracuse, ['Salina']);
+      // 1.3 km north: past what the saved search covered.
+      await goOffline((_syracuse.$1 + 0.012, _syracuse.$2));
+      expect(await shown(), ['Salina']);
+      final store = container.read(nearbyMerchantsProvider).value!.single;
+      expect(store.distanceMi, closeTo(0.83, 0.02));
+      expect(
+        container.read(foundStoresProvider.notifier).refreshFailed,
+        isTrue,
+      );
+    });
+
+    test('without a new fix the list of the last known place stays', () async {
+      await visit(_syracuse, ['Salina']);
+      android.pending = Future.error(Exception('no signal'))..ignore();
+      container.invalidate(foundStoresProvider);
+      expect(await shown(), ['Salina']);
+      expect(search.calls, 1, reason: 'no paid search at a guessed place');
+      // Android knows the phone was elsewhere since.
+      android.last = positionAt(_ottawa);
+      container.invalidate(foundStoresProvider);
+      expect(await shown(), isNull);
+    });
+
+    test('location switched off is never papered over', () async {
+      await visit(_syracuse, ['Salina']);
+      android.on = false;
+      container.invalidate(foundStoresProvider);
+      expect(await shown(), isNull);
+    });
+  });
 }

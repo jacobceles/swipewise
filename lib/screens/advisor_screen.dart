@@ -60,8 +60,15 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
         // bypass the circuit breaker so we genuinely hit Google Places again.
         await ref.read(merchantSearchProvider).resetCircuitBreaker();
         try {
-          ref.read(foundStoresProvider.notifier).searchAgain();
+          final found = ref.read(foundStoresProvider.notifier)..searchAgain();
           await ref.read(nearbyMerchantsProvider.future);
+          if (found.refreshFailed && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text("Couldn't refresh. Showing the saved stores."),
+              ),
+            );
+          }
         } catch (_) {}
       case AdvisorView.categories:
         _recheckCountry();
@@ -1075,7 +1082,7 @@ class _GlobalSearchResults extends ConsumerWidget {
     // work from a text search.
     final nearbyOn = ref.watch(nearbyEnabledProvider);
     final stores = nearbyOn
-        ? (ref.watch(nearbyMerchantsProvider).value ??
+        ? (storesToShow(ref.watch(nearbyMerchantsProvider)) ??
               const <NearbyMerchantWithReward>[])
         : const <NearbyMerchantWithReward>[];
     final storeHits = [

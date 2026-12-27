@@ -174,6 +174,10 @@ While the Stores list waits for that fix it shows the saved stores around the la
 position (`savedStoresProvider`, at most five minutes old) in place of the loading circle. That
 only reads the cache; it never searches, so it costs no extra Places request. The new fix then
 replaces the list, or its error card does. An area with no saved list still shows the circle.
+When the search fails, or no new fix comes, the stores saved for here stay on screen, whatever their
+age, with distances from here; after a pull a short message says they are not new. "Here" is the new
+fix, or without one the last known position. If nothing is saved for here, another place's list never
+stays: the error shows instead.
 A failed search shows the error card with **Retry**, never "No nearby stores found". Retry closes the
 circuit breaker first, as a pull does; coming back to the app searches again too. Nothing polls.
 

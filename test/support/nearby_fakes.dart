@@ -38,9 +38,10 @@ class FakeAndroid extends GeolocatorPlatform {
   Position? fix;
   Future<Position>? pending;
   int requests = 0;
+  bool on = true;
 
   @override
-  Future<bool> isLocationServiceEnabled() async => true;
+  Future<bool> isLocationServiceEnabled() async => on;
 
   @override
   Future<LocationPermission> checkPermission() async =>
@@ -84,6 +85,14 @@ class NoCache extends TileCache {
     required double lng,
     String queryKey = '',
     bool allowDegraded = false,
+  }) async => null;
+
+  @override
+  Future<NearbySearchResult?> readFallback({
+    required double lat,
+    required double lng,
+    String queryKey = '',
+    double maxDistanceM = 1000,
   }) async => null;
 
   @override

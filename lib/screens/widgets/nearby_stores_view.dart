@@ -130,13 +130,7 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
     // where `nearbyMerchantsProvider` already settled to `[]` from the
     // pre-gate run and stays on the empty-state card until they pull to
     // refresh.
-    // A location problem outranks any earlier (pre-gate) empty list the
-    // error still carries.
-    final locationError =
-        async.hasError &&
-        (async.error is LocationDenied ||
-            async.error is LocationServiceDisabled);
-    final merchants = locationError ? null : storesToShow(async);
+    final merchants = storesToShow(async);
     final showLoader =
         !gateDone ||
         (async.isLoading && (merchants == null || merchants.isEmpty));

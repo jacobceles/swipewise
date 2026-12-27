@@ -658,9 +658,21 @@ final ownFixProvider =
 /// ([LocationService.maxLastKnownAge], 60 s).
 const _travelMaxLastKnownAge = Duration(minutes: 5);
 
-/// The country the user is in, or null when unknown: from the app's own newest
-/// fix ([ownFixProvider], no age limit: the stores on screen are from there) or
-/// Android's last-known one, whichever is newer.
+/// Where the phone was last: at [own], the app's own newest fix (no age limit:
+/// the stores on screen are from there), or at Android's last-known position,
+/// whichever is newer. Null when only an old last-known position is known.
+Future<({double lat, double lng})?> newestPosition(
+  ({double lat, double lng, DateTime at})? own,
+) async {
+  final last = await LocationService().lastKnown().catchError((_) => null);
+  final limit = own == null
+      ? _travelMaxLastKnownAge
+      : DateTime.now().difference(own.at);
+  if (last != null && last.age < limit) return (lat: last.lat, lng: last.lng);
+  return own == null ? null : (lat: own.lat, lng: own.lng);
+}
+
+/// The country the user is in, or null when unknown ([newestPosition]).
 /// Decides which cards pay a foreign-transaction fee here (N7). Rechecked on app
 /// resume (HomeScreen) and with every new fix. Polygon interiors are offline;
 /// uncertain points refresh via the OS in the background. Never holds local
@@ -671,16 +683,9 @@ final currentCountryProvider = FutureProvider<String?>((ref) async {
   if (!ref.watch(sessionProvider).isLoggedIn) return null;
   final own = ref.watch(ownFixProvider);
   try {
-    final last = await LocationService().lastKnown().catchError((_) => null);
-    if (!ref.mounted) return null;
-    final useLast =
-        last != null &&
-        last.age <
-            (own == null
-                ? _travelMaxLastKnownAge
-                : DateTime.now().difference(own.at));
-    final (lat, lng) = useLast ? (last.lat, last.lng) : (own?.lat, own?.lng);
-    if (lat == null || lng == null) return null;
+    final here = await newestPosition(own);
+    if (here == null || !ref.mounted) return null;
+    final (:lat, :lng) = here;
     final offline = await OfflineCountry.countryAt(lat, lng);
     if (!ref.mounted) return null;
     // Watching the value, not the future: local recommendations never wait

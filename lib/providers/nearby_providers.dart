@@ -156,6 +156,9 @@ Duration? _retryUnlessLocationOff(int count, Object error) =>
 class FoundStoresNotifier extends AsyncNotifier<List<NearbyMerchant>> {
   bool _again = false;
 
+  /// The list is a saved one because looking for a new one failed.
+  bool refreshFailed = false;
+
   /// A pull: the next search skips the list saved for here. Every saved list
   /// stays until that search succeeded.
   void searchAgain() {
@@ -168,6 +171,7 @@ class FoundStoresNotifier extends AsyncNotifier<List<NearbyMerchant>> {
     // This build's own: a later build ends it, so a location that comes after
     // that starts no second paid search.
     final ref = this.ref;
+    refreshFailed = false;
     // Watch the stable `sessionProvider` (identity-only) rather than the raw
     // `authProvider` — the latter emits a new `AuthState` on every transient
     // `isLoading`/`error` flip (audit §F4), which would re-run this whole
@@ -190,14 +194,38 @@ class FoundStoresNotifier extends AsyncNotifier<List<NearbyMerchant>> {
       // ignore: avoid_print
       print('[nearby] requesting one-shot location…');
     }
-    final fix = await ref.read(locationServiceProvider).getOneShot();
+    final cache = ref.read(tileCacheProvider);
+    final queryKey = nearbyQueryKey(categoryIds, radiusMi);
+    // What to show where a search failed: any saved stores within the radius,
+    // with their distances from here.
+    Future<List<NearbyMerchant>?> savedAround(double lat, double lng) async =>
+        (await cache.readFallback(
+          lat: lat,
+          lng: lng,
+          queryKey: queryKey,
+          maxDistanceM: radiusMi * 1609.34,
+        ))?.merchants;
+
+    final ({double lat, double lng, double accuracyM}) fix;
+    try {
+      fix = await ref.read(locationServiceProvider).getOneShot();
+    } catch (e) {
+      final own = ref.read(ownFixProvider);
+      if (e is LocationDenied || e is LocationServiceDisabled || own == null) {
+        rethrow;
+      }
+      // No new position: the list stays unless Android knows of a move.
+      final here = (await newestPosition(own))!;
+      final saved = await savedAround(here.lat, here.lng);
+      if (saved == null) rethrow;
+      if (ref.mounted) refreshFailed = true;
+      return saved;
+    }
     if (kDebugMode) {
       // ignore: avoid_print
       print('[nearby] got fix lat=${fix.lat}, lng=${fix.lng}');
     }
-    final cache = ref.read(tileCacheProvider);
 
-    final queryKey = nearbyQueryKey(categoryIds, radiusMi);
     final cached = await cache.read(
       lat: fix.lat,
       lng: fix.lng,
@@ -220,6 +248,11 @@ class FoundStoresNotifier extends AsyncNotifier<List<NearbyMerchant>> {
           radiusMi: radiusMi,
           categoryIds: categoryIds,
         );
+      } catch (_) {
+        final saved = cached?.merchants ?? await savedAround(fix.lat, fix.lng);
+        if (saved == null) rethrow;
+        if (ref.mounted) refreshFailed = true;
+        return saved;
       } finally {
         // Once: after a failure the retry may read the saved list. A search
         // that a newer pull replaced leaves the pull's own turn alone.
@@ -265,12 +298,13 @@ final nearbyMerchantsProvider = FutureProvider<List<NearbyMerchantWithReward>>((
   return _withBestCards(ref, auth.userId!, stores);
 }, retry: (_, _) => null);
 
-/// The stores to show, null when there are none to show yet. An error still
-/// carries the value from before it, on a launch the empty list from before the
-/// permission gate: that is not "no stores found".
+/// The stores to show, null when there are none to show. An error means nothing
+/// is saved for here. It still carries the value from before it: another
+/// place's stores, or on a launch the empty list from before the permission
+/// gate, which is not "no stores found".
 List<NearbyMerchantWithReward>? storesToShow(
   AsyncValue<List<NearbyMerchantWithReward>> list,
-) => list.hasError && (list.value?.isEmpty ?? true) ? null : list.value;
+) => list.hasError ? null : list.value;
 
 /// [stores] closest first, each with the user's best card there.
 Future<List<NearbyMerchantWithReward>> _withBestCards(
