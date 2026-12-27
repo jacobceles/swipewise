@@ -33,7 +33,19 @@ class NotificationHelper(private val context: Context) {
             }
             nm.createNotificationChannel(channel)
         }
+        if (nm.getNotificationChannel(QUIET_CHANNEL_ID) == null) {
+            // No sound, pop-up or status bar icon: the alert only sits in the shade.
+            nm.createNotificationChannel(NotificationChannel(QUIET_CHANNEL_ID, "Checking if you've arrived",
+                NotificationManager.IMPORTANCE_MIN).apply {
+                description = "A card recommendation waits here quietly until it's clear you've stopped at the store."
+                setShowBadge(false)
+            })
+        }
     }
+
+    /// False when the person turned the quiet notifications off, but not the alerts themselves.
+    fun canPostQuiet(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || NotificationManagerCompat.from(context)
+        .getNotificationChannel(QUIET_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
 
     /// True means submitted to Android, not proof of presentation or audibility.
     /// [sampleElapsedMillis] is when the advice was verified, on the monotonic clock:
@@ -44,7 +56,7 @@ class NotificationHelper(private val context: Context) {
         attemptToken: Long? = null,
         // Undo or a corrected list: update what is showing in place without sound or vibration.
         silent: Boolean = false,
-        // No sound, pop-up or watch until SilentFirst posts it again.
+        // Only in the shade, not on the lock screen or a watch, until Looks posts it again.
         quiet: Boolean = false,
     ): Boolean {
         val age = SystemClock.elapsedRealtime() - sampleElapsedMillis
@@ -89,19 +101,16 @@ class NotificationHelper(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = builder(quiet)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setWhen(wallClock() - age) // Display only.
             .setTimeoutAfter(ARRIVAL_TTL_MS - age)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
             .setOnlyAlertOnce(silent)
-            .setSilent(quiet)
-            .setLocalOnly(quiet)
         // Feedback is diagnostics: only for a dwell attempt, and only while collection is on.
         if (attemptToken != null && AlertFeedback.collecting(context)) {
             fun mark(label: AlertFeedback.Label, title: String, requestCode: Int) {
@@ -128,7 +137,7 @@ class NotificationHelper(private val context: Context) {
             if (!silent) cancelDwell(context)
             nm.notify(ARRIVAL_TAG, 0, notification)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val channel = nm.getNotificationChannel(CHANNEL_ID)
+                val channel = nm.getNotificationChannel(if (quiet) QUIET_CHANNEL_ID else CHANNEL_ID)
                 WalkinLog.w("notification submitted age_ms=$age importance=${channel?.importance} " +
                     "sound=${channel?.sound != null} vibration=${channel?.shouldVibrate()}")
             } else {
@@ -141,13 +150,20 @@ class NotificationHelper(private val context: Context) {
         }
     }
 
+    private fun builder(quiet: Boolean) = NotificationCompat.Builder(context, if (quiet) QUIET_CHANNEL_ID else CHANNEL_ID)
+        // Before Android 8 this is all there is; after it the channel says the same.
+        .setPriority(if (quiet) NotificationCompat.PRIORITY_MIN else NotificationCompat.PRIORITY_HIGH)
+        .setVisibility(if (quiet) NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PRIVATE)
+        .setSilent(quiet)
+        .setLocalOnly(quiet)
+
     /** Replaces the alert after its feedback button; silent, and gone with its Undo after [AlertFeedback.UNDO_MS]. */
-    internal fun postMarked(cluster: Boolean, attemptToken: Long, label: AlertFeedback.Label) {
+    internal fun postMarked(cluster: Boolean, attemptToken: Long, label: AlertFeedback.Label, quiet: Boolean = false) {
         val undo = Intent(context, AlertFeedbackReceiver::class.java).apply {
             action = AlertFeedback.ACTION_UNDO
             putExtra(AlertFeedback.EXTRA_TOKEN, attemptToken)
         }
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = builder(quiet)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(when {
                 label == AlertFeedback.Label.PASSING -> "Marked as just passing"
@@ -201,6 +217,7 @@ class NotificationHelper(private val context: Context) {
 
     companion object {
         const val CHANNEL_ID = "swipewise_dwell"
+        const val QUIET_CHANNEL_ID = "swipewise_quiet"
         const val EXTRA_OPTIONS_JSON = "swipewise.options_json"
         const val ARRIVAL_TTL_MS = 30L * 60_000L
         private const val ARRIVAL_TAG = "swipewise.arrival"
@@ -225,7 +242,7 @@ class NotificationHelper(private val context: Context) {
             }
             // Channel IDs also identify older per-merchant-ID arrivals without
             // cancelling payment reminders or bank-link progress.
-            nm.activeNotifications.filter { it.notification.channelId == CHANNEL_ID }
+            nm.activeNotifications.filter { it.notification.channelId == CHANNEL_ID || it.notification.channelId == QUIET_CHANNEL_ID }
                 .forEach { nm.cancel(it.tag, it.id) }
         }
 

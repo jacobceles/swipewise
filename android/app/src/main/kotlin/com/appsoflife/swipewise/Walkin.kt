@@ -240,13 +240,43 @@ object StoreResolver {
     }
 }
 
-/// One-time retirement of frequency-based bans; user mutes and picks are untouched.
+/// What an update has to put right once, before a receiver reads any state.
 object WalkinState {
     fun migrate(context: Context) {
         val p = context.getSharedPreferences("swipewise_walkin_state", Context.MODE_PRIVATE)
-        if (p.getInt("version", 0) >= 1) return
-        context.getSharedPreferences("swipewise_resident", Context.MODE_PRIVATE).edit().clear().commit()
-        p.edit().putInt("version", 1).commit()
+        val version = p.getInt("version", 0)
+        if (version >= 2) return
+        // Frequency-based bans; user mutes and picks are untouched.
+        if (version < 1) context.getSharedPreferences("swipewise_resident", Context.MODE_PRIVATE).edit().clear().commit()
+        toOneArrivalModel(context)
+        p.edit().putInt("version", 2).commit()
+    }
+
+    /// 1.0.59 and older: a drive seen there still counts, a silent alert still gets its buzz, and
+    /// the settle probe's and buzz's alarms and state go. The stores they owed stay owed.
+    private fun toOneArrivalModel(context: Context) {
+        val motion = context.getSharedPreferences("swipewise_recent_motion", Context.MODE_PRIVATE)
+        val boot = BootIdentity.getBootCount(context)
+        if (boot != BootIdentity.UNKNOWN_BOOT_COUNT && motion.getInt("car_boot", -1) == boot &&
+            motion.getLong("car_epoch", Long.MIN_VALUE) == GeofencePlugin.currentAccountEpoch(context))
+            Arrival.sawCarBeforeUpdate(context, motion.getLong("car_sample", 0L))
+        fun drop(name: String, key: (String) -> Boolean) = context.getSharedPreferences(name, Context.MODE_PRIVATE).let { prefs ->
+            prefs.edit().apply { prefs.all.keys.filter(key).forEach(::remove) }.commit()
+        }
+        drop("swipewise_recent_motion") { it.startsWith("car_") }
+        drop("swipewise_reregister") { it.startsWith("probe_") || it.startsWith("foot_") || it == "reason" }
+        drop("swipewise_steps") { true }
+        val alarms = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+        for ((request, receiver, action) in listOf(Triple(3002, "SettleProbeReceiver", null),
+            Triple(3003, "BuzzReceiver", "com.appsoflife.swipewise.ALERT_BUZZ"))) {
+            val intent = android.content.Intent(action).setClassName(context, "com.appsoflife.swipewise.$receiver")
+            android.app.PendingIntent.getBroadcast(context, request, intent,
+                android.app.PendingIntent.FLAG_NO_CREATE or android.app.PendingIntent.FLAG_IMMUTABLE)?.let {
+                alarms.cancel(it)
+                it.cancel()
+            }
+        }
+        Looks.startBuzz(context)
     }
 }
 

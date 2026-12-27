@@ -103,6 +103,7 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
                 if (!verdict.arrived) Looks.startIfIdle(context)
             }
         }
+        Looks.buzzIfArrived(context)
         if (sawWalkingToStill && currentActivity == DetectedActivity.STILL) {
             armNextDoorCheck(context)
         }

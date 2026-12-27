@@ -12,12 +12,17 @@ import androidx.core.content.edit
 import com.google.android.gms.tasks.CancellationTokenSource
 import org.json.JSONObject
 
-/// Looks again, by alarm, while something waits for the answer [Arrival] can't give yet.
+/// Looks again, by alarm, while something waits for the answer [Arrival] can't give yet. Two things
+/// can wait, each on its own, with one alarm for the earlier:
 ///
 /// **Stores to register** after leaving the fenced area on wheels: a look every [INTERVAL_MS]. The
 /// first below car speed registers the saved stores around it, which is free. Where they don't cover
 /// the place, the next look comes [AGAIN_MS] later and may search: the phone is still slow or
 /// standing, was proven on foot, or lost the sky (went indoors), and then around the slow fix.
+///
+/// **A quiet alert to buzz** ([VisitLock.Visit.quiet]): every [TICK_MS] the steps, every second time
+/// and always before deciding also a fix. It buzzes when the phone has arrived; [VisitLock] withdraws
+/// it when it drove off. Alarms can be late or lost, so every ENTER, check and activity asks as well.
 ///
 /// Not tracking: only the newest slow fix is kept, on the phone, until the stores are registered.
 internal object Looks {
@@ -27,6 +32,13 @@ internal object Looks {
     const val MAX_SLOW_LOOKS = 10
     /// No drive is followed longer than this; the fallback alarm still owes the stores.
     const val MAX_DRIVE_MS = 2 * 60 * 60_000L
+    const val TICK_MS = 10_000L
+    /// Someone circling the parking lot gets no more fixes after this, only the other events' buzz.
+    const val MAX_TICKING_MS = 5 * 60_000L
+    /// The look before a buzz wants to know about now: an older slow fix hides a car pulling away.
+    private const val BUZZ_FIX_AGE_NANOS = 3_000L * 1_000_000L
+    /// Reports only: a buzz this long after its time was late.
+    private const val LATE_NANOS = 10_000L * 1_000_000L
     private const val SLACK_MS = 1_000L
 
     private const val PREFS = "swipewise_looks"
@@ -36,6 +48,10 @@ internal object Looks {
     private const val KEY_COUNT = "search_count"
     private const val KEY_SLOW = "search_slow"
     private const val KEY_SEEN = "search_seen"
+    private const val KEY_BUZZ = "buzz_token"
+    private const val KEY_TICK = "buzz_at"
+    private const val KEY_FIX = "buzz_fix"
+    private const val KEY_AWAY = "buzz_away"
     private const val REQ_LOOK = 3004
 
     private data class Search(val token: Long, val startMs: Long, val atMs: Long, val count: Int, val slow: FixObservation?,
@@ -71,29 +87,48 @@ internal object Looks {
         arm(context)
     }
 
+    /// Sign-out, or store alerts turned off.
     fun clear(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit(commit = true) { clear() }
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val token = if (prefs.contains(KEY_BUZZ)) prefs.getLong(KEY_BUZZ, 0L) else null
+        prefs.edit(commit = true) { clear() }
         arm(context)
+        token?.let { ArrivalObserver.buzzUnwanted(context, it) }
     }
 
     fun look(context: Context, finish: () -> Unit) {
         val now = SystemClock.elapsedRealtime()
+        val nowNanos = SystemClock.elapsedRealtimeNanos()
         val search = search(context)?.takeIf { now >= it.atMs - SLACK_MS }
         if (search != null && now - search.startMs >= MAX_DRIVE_MS) stopSearch(context)
         val searching = search != null && now - search.startMs < MAX_DRIVE_MS
-        if (!searching) {
-            arm(context)
-            return finish()
+        val ticking = tickAt(context)?.let { now >= it - SLACK_MS } == true && stillQuiet(context)
+        // The next ones already, in case the process dies during this one.
+        save(context) {
+            if (searching) putLong(KEY_AT, now + INTERVAL_MS)
+            if (ticking) VisitLock.read(context)?.takeIf { nowNanos - it.postedElapsedNanos < MAX_TICKING_MS * 1_000_000L }
+                ?.let { putLong(KEY_TICK, nextTick(context, it, now)) } ?: remove(KEY_TICK)
         }
-        // The next one already, in case the process dies during this one.
-        save(context) { putLong(KEY_AT, now + INTERVAL_MS) }
         arm(context)
+        if (!searching && !ticking) return finish()
         val epoch = GeofencePlugin.currentAccountEpoch(context)
-        Arrival.readSteps(context, "probe") {
+        Arrival.readSteps(context, if (ticking) "buzz" else "probe") {
+            // On foot needs no fix; staying does: the car may be pulling away right now.
+            val decides = ticking && waiting(context)?.let { Arrival.evidence(context).judge(nowNanos, it.postedElapsedNanos) }
+                ?.also { if (it.onFoot) buzzIfArrived(context, sinceNanos = nowNanos) }?.arrived == true
+            val sinceFixMs = now - (prefs(context)?.getLong(KEY_FIX, 0L) ?: 0L)
+            val wantsFix = waiting(context) != null && (decides || sinceFixMs >= 2 * TICK_MS - SLACK_MS)
+            if (!searching && !(ticking && wantsFix)) return@readSteps finish()
+            if (ticking) save(context) { putLong(KEY_FIX, now) }
+            val floor = maxOf(if (searching) search.seenNanos else 0L, if (tickAt(context) != null) nowNanos - BUZZ_FIX_AGE_NANOS else 0L)
             val cts = CancellationTokenSource()
-            FreshLocationAcquisition.acquire(context, { search!!.seenNanos }, ArrivalPolicy.MAX_FIX_AGE_MS, cts.token) { result ->
+            FreshLocationAcquisition.acquire(context, { floor }, ArrivalPolicy.MAX_FIX_AGE_MS, cts.token) { result ->
                 try {
-                    if (GeofencePlugin.currentAccountEpoch(context) == epoch) looked(context, search!!, result)
+                    if (GeofencePlugin.currentAccountEpoch(context) == epoch) {
+                        looked(context, search.takeIf { searching }, result)
+                        buzzIfArrived(context, result.fix?.observation(), nowNanos)
+                        arm(context)
+                    }
                 } finally {
                     cts.cancel()
                     finish()
@@ -102,7 +137,7 @@ internal object Looks {
         }
     }
 
-    private fun looked(context: Context, search: Search, result: AcquisitionResult) {
+    private fun looked(context: Context, search: Search?, result: AcquisitionResult) {
         result.fix?.let { fix ->
             VisitLock.observeDeparture(context, fix)
             RecentMotionStore.observe(context, fix.observation())
@@ -110,13 +145,11 @@ internal object Looks {
             ArrivalObserver.observeUnalertedStay(context, fix.observation())
         }
         // The look took up to 10 s: a registration, a new drive or a sign-out may have ended this one.
-        if (search(context)?.token == search.token) {
-            if (result.end == AcquisitionEnd.SECURITY) stopSearch(context)
-            // Only a fix the acquisition accepted (fresh, sharp, newer than the last) says where the
-            // phone is now: on a timeout it reports its latest, which may be the last one again.
-            else seen(context, if (result.accepted) result.fix?.observation() else null)
-        }
-        arm(context)
+        if (search == null || search(context)?.token != search.token) return
+        if (result.end == AcquisitionEnd.SECURITY) stopSearch(context)
+        // Only a fix the acquisition accepted (fresh, sharp, newer than the last) says where the
+        // phone is now: on a timeout it reports its latest, which may be the last one again.
+        else seen(context, if (result.accepted) result.fix?.observation() else null)
     }
 
     /// One look at the search: register, search or look again.
@@ -143,6 +176,86 @@ internal object Looks {
         if (search.count + 1 >= MAX_SLOW_LOOKS) stopSearch(context)
     }
 
+    // --- The quiet alert ---
+
+    /// Whether an alert may wait quietly here. Without exact alarms its buzz could come minutes late,
+    /// and where the person blocked the quiet notifications it would not even show: then it buzzes at once.
+    fun canWait(context: Context): Boolean = canBeExact(context) && NotificationHelper(context).canPostQuiet()
+
+    /// The visit's alert was posted quietly.
+    fun startBuzz(context: Context) {
+        val visit = VisitLock.read(context)?.takeIf { it.quiet } ?: return
+        val now = SystemClock.elapsedRealtime()
+        save(context) {
+            clearBuzz()
+            putLong(KEY_BUZZ, visit.attemptToken ?: 0L).putLong(KEY_TICK, nextTick(context, visit, now)).putLong(KEY_FIX, now)
+        }
+        if (!arm(context)) buzz(context, visit, DiagnosticsReport.Buzz.BUZZED)
+    }
+
+    /// Whether [token]'s alert is still quiet on purpose: marking it or an Undo must not make it louder.
+    fun isQuiet(context: Context, token: Long): Boolean = VisitLock.read(context)?.let { it.attemptToken == token && it.quiet } == true
+
+    /// The visit whose alert still waits for its buzz, on screen and not marked.
+    fun waiting(context: Context): VisitLock.Visit? = VisitLock.read(context)?.takeIf {
+        !it.departed && it.quiet && NotificationHelper.isShowing(context) && it.attemptToken !in AlertFeedback.labelledTokens(context)
+    }
+
+    /// Buzzes the quiet alert when the phone has arrived. [fix] is one just seen; [sinceNanos]: when this was asked.
+    fun buzzIfArrived(context: Context, fix: FixObservation? = null, sinceNanos: Long = SystemClock.elapsedRealtimeNanos()) {
+        val visit = waiting(context) ?: return
+        // Slow but out of the store's area is no stay there: only walking still counts.
+        if (fix != null && ArrivalPolicy.isFresh(fix, SystemClock.elapsedRealtimeNanos())) save(context) { putBoolean(KEY_AWAY, VisitLock.leftFence(context, visit, fix)) }
+        val verdict = Arrival.judge(context, "buzz", visit.postedElapsedNanos)
+        if (!verdict.arrived) return
+        if (!verdict.onFoot && prefs(context)?.getBoolean(KEY_AWAY, false) == true) return stopTicks(context)
+        val due = Arrival.evidence(context).stayedAt(visit.postedElapsedNanos)
+        buzz(context, visit, if (sinceNanos - due > LATE_NANOS) DiagnosticsReport.Buzz.BUZZED_LATE else DiagnosticsReport.Buzz.BUZZED)
+    }
+
+    /// The same alert again with its sound: same stores (less any muted since), time and lifetime.
+    /// [ending]: what a report says when it posts.
+    private fun buzz(context: Context, visit: VisitLock.Visit, ending: DiagnosticsReport.Buzz) {
+        val shown = visit.shown ?: return
+        val sample = visit.shownSampleMillis ?: return
+        val token = visit.attemptToken ?: return
+        val muted = GeofenceMetadataStore(context).readAll().flatMap { it.options }.filter { it.muted }.map { it.merchantId }.toSet()
+        val options = shown.options.filter { it.merchantId !in muted }
+        val meta = shown.copy(options = options).takeIf { options.firstOrNull() == shown.primary }
+        // Before posting, so no second path can buzz again.
+        VisitLock.write(context, visit.copy(shown = meta ?: shown, quiet = false))
+        save(context) { clearBuzz() }
+        arm(context)
+        val posted = meta != null && DwellCheckReceiver.notificationPoster.postDwell(context, meta, sample, token)
+        WalkinLog.w("buzz: posted=$posted first_muted=${meta == null}")
+        ArrivalObserver.buzz(context, token, if (posted) ending else DiagnosticsReport.Buzz.NOT_BUZZED)
+    }
+
+    /// False once the alert was withdrawn, opened, dismissed, replaced or timed out; then its ticks end.
+    private fun stillQuiet(context: Context): Boolean {
+        val token = prefs(context)?.getLong(KEY_BUZZ, 0L) ?: return false
+        val visit = VisitLock.read(context)
+        if (visit != null && !visit.departed && visit.quiet && visit.attemptToken == token && NotificationHelper.isShowing(context))
+            return true
+        WalkinLog.w("buzz: nothing owed")
+        save(context) { clearBuzz() }
+        ArrivalObserver.buzzUnwanted(context, token)
+        return false
+    }
+
+    /// In [TICK_MS], or when staying will have proved the arrival if that is sooner.
+    private fun nextTick(context: Context, visit: VisitLock.Visit, nowMs: Long): Long {
+        val stayedMs = Arrival.evidence(context).stayedAt(visit.postedElapsedNanos) / 1_000_000L + 1
+        return if (stayedMs > nowMs + SLACK_MS) minOf(nowMs + TICK_MS, stayedMs) else nowMs + TICK_MS
+    }
+
+    private fun tickAt(context: Context): Long? = prefs(context)?.takeIf { it.contains(KEY_TICK) }?.getLong(KEY_TICK, 0L)
+
+    private fun stopTicks(context: Context) {
+        save(context) { remove(KEY_TICK) }
+        arm(context)
+    }
+
     // --- This boot's and account's state, and its one alarm. Main looper only. ---
 
     private fun prefs(context: Context): SharedPreferences? = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).takeIf {
@@ -166,23 +279,34 @@ internal object Looks {
         for (key in listOf(KEY_TOKEN, KEY_START, KEY_AT, KEY_COUNT, KEY_SLOW, KEY_SEEN)) remove(key)
     }
 
+    private fun SharedPreferences.Editor.clearBuzz() {
+        for (key in listOf(KEY_BUZZ, KEY_TICK, KEY_FIX, KEY_AWAY)) remove(key)
+    }
+
     private fun search(context: Context): Search? = prefs(context)?.takeIf { it.contains(KEY_TOKEN) }?.let { p ->
         Search(p.getLong(KEY_TOKEN, 0L), p.getLong(KEY_START, 0L), p.getLong(KEY_AT, 0L), p.getInt(KEY_COUNT, 0),
             p.getString(KEY_SLOW, null)?.let { observationFromJson(JSONObject(it)) }, p.getLong(KEY_SEEN, 0L))
     }
 
-    private fun arm(context: Context) {
+    private fun canBeExact(context: Context): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+        (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
+
+    /// The one alarm, for whatever comes first. False when it could not be set exactly.
+    private fun arm(context: Context): Boolean {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pi = PendingIntent.getBroadcast(context, REQ_LOOK, Intent(context, LookReceiver::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val at = search(context)?.atMs ?: return am.cancel(pi)
-        val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+        val at = listOfNotNull(search(context)?.atMs, tickAt(context)).minOrNull() ?: return true.also { am.cancel(pi) }
         try {
-            if (exact) return am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+            if (canBeExact(context)) {
+                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+                return true
+            }
         } catch (_: SecurityException) {
             // Taken away since the question.
         }
         am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+        return false
     }
 }
 

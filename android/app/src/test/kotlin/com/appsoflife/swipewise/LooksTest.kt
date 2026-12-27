@@ -30,6 +30,7 @@ import org.robolectric.shadows.ShadowLooper
 class LooksTest {
     private val context: Context get() = RuntimeEnvironment.getApplication()
     private val location = FakeLocationProvider()
+    private val steps by lazy { FakeSteps(context) }
     /** The runs asked for: "saved" is free, "search" may pay. */
     private val runs = mutableListOf<String>()
     private val originalEnqueue = ReregisterScheduler.enqueueUniqueWork
@@ -52,33 +53,16 @@ class LooksTest {
             assertEquals(if (saved) ReregisterScheduler.SAVED_WORK else ReregisterScheduler.UNIQUE_WORK, name)
             runs += if (saved) "saved" else "search"
         }
-        steps(readable = true)
+        steps.install()
         location.install()
     }
 
     @After fun tearDown() {
         location.uninstall()
         ReregisterScheduler.enqueueUniqueWork = originalEnqueue
-        Steps.source = Steps.StepCounter
+        steps.uninstall()
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
         BootIdentity.testBootCount = null
-    }
-
-    private var walked = 0L
-    /** A counter that answers at once with [walked], the last step taken now when it grew. */
-    private fun steps(readable: Boolean) {
-        shadowOf(context as android.app.Application).grantPermissions("android.permission.ACTIVITY_RECOGNITION")
-        var last = 0L
-        var stepNanos = 1L
-        Steps.source = object : Steps.Source {
-            override fun listen(context: Context, event: (Long, Long) -> Unit): (() -> Unit)? {
-                if (!readable) return null
-                if (walked != last) stepNanos = SystemClock.elapsedRealtimeNanos()
-                last = walked
-                android.os.Handler(android.os.Looper.getMainLooper()).post { event(100 + walked, stepNanos) }
-                return {}
-            }
-        }
     }
 
     private fun fix(speed: Float? = null, accuracy: Float = 8f, ageMs: Long = 0L, dLat: Double = 0.0) = Location("fused").apply {
@@ -236,17 +220,17 @@ class LooksTest {
         look(at = fix(speed = 15f))
         look(at = null)
         assertEquals("indoors at once, without a slow look", emptyList<String>(), runs)
-        walked += 9
+        steps.walked += 9
         look(at = null)
         assertEquals(emptyList<String>(), runs)
-        walked += 1
+        steps.walked += 1
         look(at = null)
         assertEquals(listOf("search"), runs)
         assertNull("the run finds the place itself", Looks.place(context))
     }
 
     @Test fun `without steps the wheels expire after 2 min, with them after 15`() {
-        steps(readable = false)
+        steps.readable = false
         boundaryExit(fix(speed = 18f))
         look(at = null)
         assertEquals("about a minute", emptyList<String>(), runs)

@@ -33,6 +33,7 @@ object DefaultBootWorkScheduler : BootWorkScheduler {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         WalkinLog.attach(context)
+        WalkinState.migrate(context)
         if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             // After an update Play services may hold none of our fences (seen on a Pixel,
             // Dec 2026), so an unchanged payload must still re-add them, as after a boot.

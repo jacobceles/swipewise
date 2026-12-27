@@ -74,7 +74,7 @@ object AlertFeedback {
         if (prefs(context).contains(token.toString())) return
         val meta = try { metaFrom(raw) } catch (_: Exception) { NotificationHelper.cancelDwell(context); return }
         val label = Label.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_LABEL) } ?: Label.WRONG_STORE
-        NotificationHelper(context).postMarked(meta.isCluster, token, label)
+        NotificationHelper(context).postMarked(meta.isCluster, token, label, quiet = Looks.isQuiet(context, token))
         WalkinLog.alert(listOf("feedback token=$token label=${label.name}"))
         // After the Marked notice, so its 10 s timeout ends before the label is due.
         prefs(context).edit().putString(token.toString(), JSONObject()
@@ -97,7 +97,7 @@ object AlertFeedback {
             val entry = JSONObject(raw)
             entry.getLong("epoch") == GeofencePlugin.currentAccountEpoch(context) &&
                 NotificationHelper(context).postDwell(metaFrom(entry.getString("meta")), entry.getLong("sample"), token,
-                    silent = true, quiet = SilentFirst.waiting(context, token))
+                    silent = true, quiet = Looks.isQuiet(context, token))
         } catch (_: Exception) {
             false
         }

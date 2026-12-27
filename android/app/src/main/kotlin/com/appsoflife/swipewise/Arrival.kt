@@ -46,6 +46,7 @@ internal object Arrival {
 
     data class Verdict(val state: State, val proof: Proof? = null) {
         val arrived get() = state == State.ARRIVED
+        val onFoot get() = proof == Proof.STEPS || proof == Proof.ACTIVITY
     }
 
     /// The step counter said [count] at [atNanos], the last step taken at [stepNanos].

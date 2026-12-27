@@ -104,6 +104,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
                         triggeringLocation = triggeringLocation,
                     )
                 }
+                Looks.buzzIfArrived(context, observation)
             }
             Geofence.GEOFENCE_TRANSITION_EXIT -> {
                 VisitLock.observeDeparture(context, triggeringLocation)

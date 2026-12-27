@@ -22,6 +22,7 @@ class BoundaryGeofenceReceiver : BroadcastReceiver() {
             return
         }
         if (event.geofenceTransition != Geofence.GEOFENCE_TRANSITION_EXIT) return
+        WalkinState.migrate(context)
         DiagnosticsController.count(context, DiagnosticsController.RegistrationCount.BOUNDARY_EXIT)
         VisitLock.observeDeparture(context, event.triggeringLocation)
         RecentMotionStore.observe(context, event.triggeringLocation?.observation())
