@@ -56,12 +56,11 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
   Future<void> _onRefresh(AdvisorView view) async {
     switch (view) {
       case AdvisorView.stores:
-        // Pull-to-refresh is an explicit user retry - bust the cache and
+        // Pull-to-refresh is an explicit user retry - skip the saved list and
         // bypass the circuit breaker so we genuinely hit Google Places again.
         await ref.read(merchantSearchProvider).resetCircuitBreaker();
-        await ref.read(tileCacheProvider).clearAll();
         try {
-          ref.invalidate(foundStoresProvider);
+          ref.read(foundStoresProvider.notifier).searchAgain();
           await ref.read(nearbyMerchantsProvider.future);
         } catch (_) {}
       case AdvisorView.categories:

@@ -184,11 +184,15 @@ class TileCache {
       ..sort((a, b) => a.distanceMi.compareTo(b.distanceMi));
   }
 
+  /// With [replaceArea], [result] takes the place of every footprint that
+  /// [read] would merge with it here. Lists of other places stay: they are all
+  /// there is to show there offline.
   Future<void> write({
     required double lat,
     required double lng,
     required NearbySearchResult result,
     String queryKey = '',
+    bool replaceArea = false,
   }) async {
     final db = await DatabaseHelper().database;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -208,6 +212,15 @@ class TileCache {
         : matching.first.fetchedAt.millisecondsSinceEpoch;
     final cell = cellIdFor(lat, lng);
     await db.transaction((txn) async {
+      if (replaceArea) {
+        final cells = neighborhoodCellIds(lat, lng);
+        await txn.delete(
+          _table,
+          where:
+              'cell_id IN (${List.filled(cells.length, '?').join(',')}) AND query_key = ?',
+          whereArgs: [...cells, queryKey],
+        );
+      }
       await txn.rawInsert(
         'INSERT OR REPLACE INTO $_table (cell_id, query_key, center_lat, '
         'center_lng, covered_m, partial, merchants_json, fetched_at, '
@@ -243,9 +256,6 @@ class TileCache {
     });
     await evictTo(maxCells);
   }
-
-  Future<void> clearAll() async =>
-      (await DatabaseHelper().database).delete(_table);
 
   Future<void> evictTo(int keepCells) async {
     final db = await DatabaseHelper().database;

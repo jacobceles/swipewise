@@ -39,6 +39,11 @@ service, including refinement centres, are rounded to four decimals (roughly 11 
 - Stale fallback returns nearby known merchants with **zero proven coverage**. Merchant
   distances cannot manufacture completeness. The old tile cache is disposable during the
   v21→v22 migration; wallets, mutes, picks and account settings are preserved.
+- A pull to refresh on Stores skips the list saved for here, once, and saved lists stay until its
+  search succeeded. A complete result then replaces the footprints around here that would be merged
+  with it, so a store that closed doesn't come back. Lists of other places stay (until 1.0.58 a pull
+  erased them all, also offline): they are still valid, and all there is to show there offline.
+  A partial reply never replaces a complete list. Changing the kinds of places erases nothing.
 - Network failures leave the shared circuit breaker alone. Upstream failures feed its
   three-failure/five-minute backoff. Authentication enforcement is not disabled for recovery.
 

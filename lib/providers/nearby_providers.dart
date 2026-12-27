@@ -153,73 +153,106 @@ Duration? _retryUnlessLocationOff(int count, Object error) =>
 /// Foreground discovery: one-shot location → tile cache → Google Places on
 /// miss. Kept apart from the ranking ([nearbyMerchantsProvider]): invalidate
 /// this one to look again; a new country or card order only ranks again.
-final foundStoresProvider = FutureProvider<List<NearbyMerchant>>((ref) async {
-  // Watch the stable `sessionProvider` (identity-only) rather than the raw
-  // `authProvider` — the latter emits a new `AuthState` on every transient
-  // `isLoading`/`error` flip (audit §F4), which would re-run this whole
-  // location+Places pipeline for no reason.
-  final auth = ref.watch(sessionProvider);
-  if (auth.userId == null) return const [];
-  if (!ref.watch(nearbyEnabledProvider)) return const [];
-  // Block until the up-front permission gate has finished. Without this,
-  // the Stores tab's Geolocator request races permission_handler's bulk
-  // request inside the gate and silently nullifies the other dialogs.
-  if (!ref.watch(permissionGateCompleteProvider)) return const [];
-  // No cards, nothing to rank, and no location asked for on its behalf: the
-  // first-run promise to someone who skipped adding cards is that nothing
-  // has been asked yet. The Stores view says to add a card instead.
-  if ((await ref.watch(cardsProvider.future)).isEmpty) return const [];
+class FoundStoresNotifier extends AsyncNotifier<List<NearbyMerchant>> {
+  bool _again = false;
 
-  final radiusMi = ref.watch(nearbyRadiusProvider);
-  final categoryIds = ref.watch(nearbyPlaceTypesProvider);
-  if (kDebugMode) {
-    // ignore: avoid_print
-    print('[nearby] requesting one-shot location…');
+  /// A pull: the next search skips the list saved for here. Every saved list
+  /// stays until that search succeeded.
+  void searchAgain() {
+    _again = true;
+    ref.invalidateSelf();
   }
-  final fix = await ref.read(locationServiceProvider).getOneShot();
-  if (kDebugMode) {
-    // ignore: avoid_print
-    print('[nearby] got fix lat=${fix.lat}, lng=${fix.lng}');
-  }
-  final cache = ref.read(tileCacheProvider);
 
-  final queryKey = nearbyQueryKey(categoryIds, radiusMi);
-  final cached = await cache.read(
-    lat: fix.lat,
-    lng: fix.lng,
-    queryKey: queryKey,
-    allowDegraded: true,
-  );
-  var raw = cached?.merchants ?? const <NearbyMerchant>[];
-  if (cached == null) {
+  @override
+  Future<List<NearbyMerchant>> build() async {
+    // This build's own: a later build ends it, so a location that comes after
+    // that starts no second paid search.
+    final ref = this.ref;
+    // Watch the stable `sessionProvider` (identity-only) rather than the raw
+    // `authProvider` — the latter emits a new `AuthState` on every transient
+    // `isLoading`/`error` flip (audit §F4), which would re-run this whole
+    // location+Places pipeline for no reason.
+    final auth = ref.watch(sessionProvider);
+    if (auth.userId == null) return const [];
+    if (!ref.watch(nearbyEnabledProvider)) return const [];
+    // Block until the up-front permission gate has finished. Without this,
+    // the Stores tab's Geolocator request races permission_handler's bulk
+    // request inside the gate and silently nullifies the other dialogs.
+    if (!ref.watch(permissionGateCompleteProvider)) return const [];
+    // No cards, nothing to rank, and no location asked for on its behalf: the
+    // first-run promise to someone who skipped adding cards is that nothing
+    // has been asked yet. The Stores view says to add a card instead.
+    if ((await ref.watch(cardsProvider.future)).isEmpty) return const [];
+
+    final radiusMi = ref.watch(nearbyRadiusProvider);
+    final categoryIds = ref.watch(nearbyPlaceTypesProvider);
     if (kDebugMode) {
       // ignore: avoid_print
-      print('[nearby] cache miss, calling Google Places…');
+      print('[nearby] requesting one-shot location…');
     }
-    final search = ref.read(merchantSearchProvider);
-    final result = await search.nearbyCovered(
-      lat: fix.lat,
-      lng: fix.lng,
-      radiusMi: radiusMi,
-      categoryIds: categoryIds,
-    );
-    raw = result.merchants;
+    final fix = await ref.read(locationServiceProvider).getOneShot();
     if (kDebugMode) {
       // ignore: avoid_print
-      print('[nearby] Google Places returned ${raw.length} merchants');
+      print('[nearby] got fix lat=${fix.lat}, lng=${fix.lng}');
     }
-    await cache.write(
+    final cache = ref.read(tileCacheProvider);
+
+    final queryKey = nearbyQueryKey(categoryIds, radiusMi);
+    final cached = await cache.read(
       lat: fix.lat,
       lng: fix.lng,
-      result: result,
       queryKey: queryKey,
+      allowDegraded: true,
     );
-  } else if (kDebugMode) {
-    // ignore: avoid_print
-    print('[nearby] cache hit (${raw.length} merchants)');
+    var raw = cached?.merchants ?? const <NearbyMerchant>[];
+    final again = _again;
+    if (cached == null || again) {
+      if (kDebugMode) {
+        // ignore: avoid_print
+        print('[nearby] cache miss, calling Google Places…');
+      }
+      final search = ref.read(merchantSearchProvider);
+      final NearbySearchResult result;
+      try {
+        result = await search.nearbyCovered(
+          lat: fix.lat,
+          lng: fix.lng,
+          radiusMi: radiusMi,
+          categoryIds: categoryIds,
+        );
+      } finally {
+        // Once: after a failure the retry may read the saved list. A search
+        // that a newer pull replaced leaves the pull's own turn alone.
+        if (ref.mounted) _again = false;
+      }
+      raw = result.merchants;
+      if (kDebugMode) {
+        // ignore: avoid_print
+        print('[nearby] Google Places returned ${raw.length} merchants');
+      }
+      // A partial reply must not take the place of a complete list.
+      if (cached == null || !result.partial) {
+        await cache.write(
+          lat: fix.lat,
+          lng: fix.lng,
+          result: result,
+          queryKey: queryKey,
+          replaceArea: again && !result.partial,
+        );
+      }
+    } else if (kDebugMode) {
+      // ignore: avoid_print
+      print('[nearby] cache hit (${raw.length} merchants)');
+    }
+    return raw;
   }
-  return raw;
-}, retry: _retryUnlessLocationOff);
+}
+
+final foundStoresProvider =
+    AsyncNotifierProvider<FoundStoresNotifier, List<NearbyMerchant>>(
+      FoundStoresNotifier.new,
+      retry: _retryUnlessLocationOff,
+    );
 
 /// The stores found, each with the user's best card per resolved category. The
 /// search has done its own retries.

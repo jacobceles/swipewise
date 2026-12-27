@@ -324,6 +324,22 @@ void main() {
     expect(find.text('Saved Store'), findsNothing);
   });
 
+  testWidgets('a pull searches again though this place has a saved list', (
+    tester,
+  ) async {
+    android.last = _at(1, age: recently);
+    android.live.complete(_at(1));
+    await open(tester, home: const AdvisorScreen());
+    expect(find.text('Saved Store'), findsOneWidget);
+    expect(search.calls, 0);
+    await tester.fling(find.text('Saved Store'), const Offset(0, 400), 1000);
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    expect(find.text('Found Store'), findsOneWidget);
+    expect(search.calls, 1);
+  });
+
   testWidgets('a refresh during the wait still searches once', (tester) async {
     android.last = _at(1, age: recently);
     final container = await open(tester);
@@ -469,12 +485,16 @@ class _Cache extends TileCache {
     required double lng,
     required NearbySearchResult result,
     String queryKey = '',
+    bool replaceArea = false,
   }) async {}
 }
 
 class _Search extends Fake implements MerchantSearchProvider {
   int calls = 0;
   bool fails = false;
+
+  @override
+  Future<void> resetCircuitBreaker() async {}
 
   @override
   Future<NearbySearchResult> nearbyCovered({

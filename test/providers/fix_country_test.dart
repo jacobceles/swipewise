@@ -9,14 +9,6 @@ import 'package:geocoding_platform_interface/geocoding_platform_interface.dart'
     as geo;
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:swipewise/api/brand_resolver.dart';
-import 'package:swipewise/api/data_repository.dart';
-import 'package:swipewise/api/types.dart';
-import 'package:swipewise/models/card.dart';
-import 'package:swipewise/models/insights.dart';
-import 'package:swipewise/nearby/merchant.dart';
-import 'package:swipewise/nearby/merchant_search_provider.dart';
-import 'package:swipewise/nearby/tile_cache.dart';
 import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/nearby_providers.dart';
@@ -25,6 +17,7 @@ import 'package:swipewise/screens/advisor_screen.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
 import '../real_font.dart';
+import '../support/nearby_fakes.dart';
 
 /// Crossing the border with the app open listed US stores with Canadian rates
 /// under "You're abroad" (emulator, 2026-12-26): the list took a new fix, the
@@ -40,16 +33,16 @@ void main() {
     await loadRealFont();
   });
 
-  late _Android android;
-  late _Search search;
-  late _Repo repo;
-  late _Geocoder geocoder;
+  late FakeAndroid android;
+  late FakeSearch search;
+  late FakeRepo repo;
+  late FakeGeocoder geocoder;
 
   setUp(() {
-    android = _Android();
-    search = _Search();
-    repo = _Repo();
-    geocoder = _Geocoder();
+    android = FakeAndroid();
+    search = FakeSearch();
+    repo = FakeRepo();
+    geocoder = FakeGeocoder();
     final location = GeolocatorPlatform.instance;
     final geocoding = geo.GeocodingPlatformFactory.instance;
     GeolocatorPlatform.instance = android;
@@ -66,14 +59,16 @@ void main() {
         sessionProvider.overrideWithValue(
           Session.from(AuthState(isLoggedIn: true, userId: 'u')),
         ),
-        nearbyEnabledProvider.overrideWith(stores ? _On.new : _Off.new),
-        permissionGateCompleteProvider.overrideWith(_Gate.new),
-        cardsProvider.overrideWith((_) async => [_CardFake()]),
-        nearbyRadiusProvider.overrideWith(_Radius.new),
-        nearbyPlaceTypesProvider.overrideWith(_Types.new),
-        cardPreferenceOrderProvider.overrideWith(_Order.new),
+        nearbyEnabledProvider.overrideWith(
+          stores ? NearbyOn.new : NearbyOff.new,
+        ),
+        permissionGateCompleteProvider.overrideWith(GateDone.new),
+        cardsProvider.overrideWith((_) async => [FakeCard()]),
+        nearbyRadiusProvider.overrideWith(FixedRadius.new),
+        nearbyPlaceTypesProvider.overrideWith(NoTypes.new),
+        cardPreferenceOrderProvider.overrideWith(NoOrder.new),
         dataRepositoryProvider.overrideWithValue(repo),
-        tileCacheProvider.overrideWithValue(_NoCache()),
+        tileCacheProvider.overrideWithValue(NoCache()),
         merchantSearchProvider.overrideWithValue(search),
         ...also.cast(),
       ],
@@ -94,15 +89,15 @@ void main() {
       c.read(currentCountryProvider.future);
 
   test('a refresh after crossing the border ranks for the new fix', () async {
-    android.last = _at(_ottawa, const Duration(minutes: 1));
-    android.fix = _at(_ottawa);
+    android.last = positionAt(_ottawa, const Duration(minutes: 1));
+    android.fix = positionAt(_ottawa);
     final container = openStores();
     await container.read(nearbyMerchantsProvider.future);
     expect(repo.countries.last, 'CA');
     expect(await container.read(travelIsForeignProvider.future), isTrue);
 
     // Android's last-known position still says Ottawa.
-    android.fix = _at(_syracuse);
+    android.fix = positionAt(_syracuse);
     repo.countries.clear();
     container.invalidate(foundStoresProvider);
     await container.read(nearbyMerchantsProvider.future);
@@ -115,8 +110,8 @@ void main() {
   });
 
   test('a last-known fix too old at open gives way to the new one', () async {
-    android.last = _at(_syracuse, const Duration(hours: 2));
-    android.fix = _at(_ottawa);
+    android.last = positionAt(_syracuse, const Duration(hours: 2));
+    android.fix = positionAt(_ottawa);
     final container = openStores();
     expect(await country(container), isNull);
     await container.read(nearbyMerchantsProvider.future);
@@ -134,7 +129,7 @@ void main() {
     final container = openStores();
     await pumpEventQueue();
     android.slowLast = null;
-    android.last = _at(_ottawa, const Duration(minutes: 1));
+    android.last = positionAt(_ottawa, const Duration(minutes: 1));
     container
         .read(ownFixProvider.notifier)
         .report(lat: _syracuse.$1, lng: _syracuse.$2, at: DateTime.now());
@@ -153,18 +148,18 @@ void main() {
   });
 
   test('a newer last-known position decides after a move', () async {
-    android.fix = _at(_ottawa, const Duration(minutes: 20));
+    android.fix = positionAt(_ottawa, const Duration(minutes: 20));
     final container = openStores();
     await container.read(nearbyMerchantsProvider.future);
     expect(await country(container), 'CA');
-    android.last = _at(_syracuse, const Duration(minutes: 8));
+    android.last = positionAt(_syracuse, const Duration(minutes: 8));
     container.invalidate(currentCountryProvider);
     expect(await country(container), 'US');
   });
 
   test('near a border the list waits for no geocoder, whose answer only ranks '
       'it again', () async {
-    android.fix = _at(_buffalo);
+    android.fix = positionAt(_buffalo);
     final container = openStores();
     await container
         .read(nearbyMerchantsProvider.future)
@@ -185,7 +180,7 @@ void main() {
       const channel = MethodChannel('com.appsoflife/geofence');
       messenger.setMockMethodCallHandler(channel, (_) async => 'ca');
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      android.fix = android.last = _at(_buffalo);
+      android.fix = android.last = positionAt(_buffalo);
       geocoder.answer
         ..future.ignore()
         ..completeError(Exception('offline'));
@@ -211,7 +206,7 @@ void main() {
         await pumpEventQueue();
         expect(await country(container), 'CA');
         online();
-        android.fix = _at(_buffalo);
+        android.fix = positionAt(_buffalo);
         recheck(container);
         await pumpEventQueue();
         expect(await country(container), 'US');
@@ -258,11 +253,11 @@ void main() {
   ]) {
     testWidgets('pulling ${view.name} rechecks the country'
         '${stores ? '' : ', stores off'}', (tester) async {
-      android.last = _at(_ottawa, const Duration(minutes: 1));
+      android.last = positionAt(_ottawa, const Duration(minutes: 1));
       final container = open(
         stores: stores,
         also: [
-          advisorViewProvider.overrideWith(() => _View(view)),
+          advisorViewProvider.overrideWith(() => FixedView(view)),
           categoryTilesProvider.overrideWith((_) async => []),
           brandTilesProvider.overrideWith((_) async => []),
           noForeignFeeCardsProvider.overrideWith((_) async => []),
@@ -284,8 +279,8 @@ void main() {
       );
       expect(await now(), 'CA');
       stores
-          ? android.fix = _at(_syracuse)
-          : android.last = _at(_syracuse, const Duration(seconds: 5));
+          ? android.fix = positionAt(_syracuse)
+          : android.last = positionAt(_syracuse, const Duration(seconds: 5));
       await tester.fling(
         find.byType(Scrollable).last,
         const Offset(0, 400),
@@ -296,168 +291,4 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
-}
-
-Position _at((double, double) place, [Duration age = Duration.zero]) =>
-    Position(
-      latitude: place.$1,
-      longitude: place.$2,
-      timestamp: DateTime.now().subtract(age),
-      accuracy: 5,
-      altitude: 0,
-      altitudeAccuracy: 0,
-      heading: 0,
-      headingAccuracy: 0,
-      speed: 0,
-      speedAccuracy: 0,
-    );
-
-class _Android extends GeolocatorPlatform {
-  Position? last;
-  Future<Position?>? slowLast;
-  Position? fix;
-  int requests = 0;
-
-  @override
-  Future<bool> isLocationServiceEnabled() async => true;
-
-  @override
-  Future<LocationPermission> checkPermission() async =>
-      LocationPermission.whileInUse;
-
-  @override
-  Future<Position?> getLastKnownPosition({
-    bool forceLocationManager = false,
-  }) async => slowLast ?? last;
-
-  @override
-  Future<Position> getCurrentPosition({LocationSettings? locationSettings}) {
-    requests++;
-    return fix == null ? Completer<Position>().future : Future.value(fix);
-  }
-}
-
-class _Geocoder extends geo.GeocodingPlatformFactory {
-  var answer = Completer<List<geo.Placemark>>();
-  @override
-  geo.Geocoding createGeocoding(geo.GeocodingCreationParams params) =>
-      _Lookup(params, this);
-}
-
-class _Lookup extends geo.Geocoding {
-  _Lookup(super.params, this.owner) : super.implementation();
-  final _Geocoder owner;
-  @override
-  Future<List<geo.Placemark>> placemarkFromCoordinates(
-    double latitude,
-    double longitude, {
-    Locale? locale,
-  }) => owner.answer.future;
-}
-
-class _NoCache extends TileCache {
-  @override
-  Future<NearbySearchResult?> read({
-    required double lat,
-    required double lng,
-    String queryKey = '',
-    bool allowDegraded = false,
-  }) async => null;
-
-  @override
-  Future<void> write({
-    required double lat,
-    required double lng,
-    required NearbySearchResult result,
-    String queryKey = '',
-  }) async {}
-}
-
-class _Search extends Fake implements MerchantSearchProvider {
-  int calls = 0;
-
-  @override
-  Future<NearbySearchResult> nearbyCovered({
-    required double lat,
-    required double lng,
-    required int radiusMi,
-    Set<String>? categoryIds,
-  }) async {
-    calls++;
-    return NearbySearchResult(
-      merchants: [
-        NearbyMerchant(id: 's', name: 'S', lat: lat, lng: lng, distanceMi: 0),
-      ],
-      centerLat: lat,
-      centerLng: lng,
-      coveredM: 1000,
-    );
-  }
-}
-
-class _Repo extends Fake implements DataRepository {
-  final countries = <String?>[];
-
-  @override
-  BrandResolver loadBrandResolver() => BrandResolver.fromDefaultRegistry();
-
-  @override
-  Future<String?> homeCountry(String userId) async => 'US';
-
-  @override
-  Future<BestCardLookup> queryBestCardByCategory(
-    String userId, {
-    List<String> cardPreferenceOrder = const [],
-    String? currentCountry,
-  }) async {
-    countries.add(currentCountry);
-    return BestCardLookup.empty;
-  }
-
-  @override
-  Future<CardPick?> queryBestCatchAllCard(
-    String userId, {
-    List<String> cardPreferenceOrder = const [],
-    String? currentCountry,
-  }) async => null;
-}
-
-class _CardFake extends Fake implements CardSummary {}
-
-class _On extends NearbyEnabledNotifier {
-  @override
-  bool build() => true;
-}
-
-class _Off extends NearbyEnabledNotifier {
-  @override
-  bool build() => false;
-}
-
-class _Gate extends PermissionGateCompleteNotifier {
-  @override
-  bool build() => true;
-}
-
-class _View extends AdvisorViewNotifier {
-  _View(this.view);
-  final AdvisorView view;
-
-  @override
-  AdvisorView build() => view;
-}
-
-class _Radius extends NearbyRadiusNotifier {
-  @override
-  int build() => 5;
-}
-
-class _Types extends NearbyPlaceTypesNotifier {
-  @override
-  Set<String> build() => const {};
-}
-
-class _Order extends CardPreferenceOrderNotifier {
-  @override
-  Future<List<String>> build() async => const [];
 }

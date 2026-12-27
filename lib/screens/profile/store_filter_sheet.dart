@@ -27,8 +27,8 @@ class _StoreFilterSheetState extends ConsumerState<StoreFilterSheet> {
 
   bool _allShown = false;
 
+  // Lists are saved per selection of kinds, so none has to go.
   Future<void> _reloadStores() async {
-    await ref.read(tileCacheProvider).clearAll();
     await ref.read(merchantSearchProvider).resetCircuitBreaker();
     ref.invalidate(foundStoresProvider);
   }
