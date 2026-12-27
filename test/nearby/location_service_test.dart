@@ -28,6 +28,9 @@ class _FakeGeolocator extends GeolocatorPlatform {
   final Future<Position> Function(LocationAccuracy accuracy) onGetCurrent;
   Position? lastKnown;
 
+  /// Android never answers [getLastKnownPosition].
+  bool lastKnownHangs = false;
+
   int currentCalls = 0;
   final List<LocationAccuracy> requestedAccuracies = [];
   final List<Duration?> requestedTimeLimits = [];
@@ -47,7 +50,7 @@ class _FakeGeolocator extends GeolocatorPlatform {
   @override
   Future<Position?> getLastKnownPosition({
     bool forceLocationManager = false,
-  }) async => lastKnown;
+  }) async => lastKnownHangs ? await Completer<Never>().future : lastKnown;
 
   @override
   Future<Position> getCurrentPosition({LocationSettings? locationSettings}) {
@@ -84,6 +87,25 @@ void main() {
 
   setUp(() => original = GeolocatorPlatform.instance);
   tearDown(() => GeolocatorPlatform.instance = original);
+
+  test('a last-known position that never comes is none', () async {
+    final now = DateTime.now();
+    final fake = _FakeGeolocator(
+      lastKnown: _pos(timestamp: now),
+      onGetCurrent: (accuracy) async => accuracy == LocationAccuracy.medium
+          ? throw TimeoutException('synthetic')
+          : _pos(lat: 3, timestamp: now),
+    )..lastKnownHangs = true;
+    GeolocatorPlatform.instance = fake;
+    final service = LocationService();
+    final results = await Future.wait([
+      service.getOneShot().then((fix) => fix.lat),
+      service.recent(const Duration(minutes: 5)),
+      service.lastKnown(),
+    ]).timeout(const Duration(seconds: 4));
+    expect(results, [3, null, null]);
+    expect(service.lastFix, DiagnosticsRegistrationFix.retry);
+  });
 
   test('services off refuses before requesting permission or GPS', () async {
     final fake = _FakeGeolocator(

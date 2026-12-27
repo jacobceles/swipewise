@@ -134,12 +134,12 @@ class LocationService {
       // Cold-GPS fixes routinely exceed 10 s in a Doze-throttled background
       // isolate. A *recent* last-known position is good enough to register
       // area-level geofences, so fall back to it — but only if it is recent.
-      final last = await Geolocator.getLastKnownPosition();
-      final age = last == null ? null : fixAge(last.timestamp);
+      final last = await lastKnown();
+      final age = last == null ? null : fixAge(last.at);
       final fresh = last != null && age != null && age <= maxLastKnownAge;
       _reportFallback(fresh: fresh, age: age);
       if (fresh) {
-        final fix = _fix(last);
+        final fix = _tell(last);
         lastFix = DiagnosticsRegistrationFix.lastKnownUnder60s;
         if (!sharp || fix.accuracyM <= maxSearchAccuracyM) return fix;
         rough = fix;
@@ -169,8 +169,10 @@ class LocationService {
     }
   }
 
-  ({double lat, double lng, double accuracyM}) _fix(Position p) {
-    final fix = _read(p, justMeasured: true)!;
+  ({double lat, double lng, double accuracyM}) _fix(Position p) =>
+      _tell(_read(p, justMeasured: true)!);
+
+  ({double lat, double lng, double accuracyM}) _tell(PhonePosition fix) {
     onFix?.call(fix);
     return (lat: fix.lat, lng: fix.lng, accuracyM: fix.accuracyM);
   }
@@ -191,9 +193,13 @@ class LocationService {
   }
 
   /// Raw OS last-known fix — no age bound, no fallback/retry logic. Null when
-  /// the OS has none, or none of a known age ([fixAge]).
+  /// the OS has none, or none of a known age ([fixAge]), or doesn't answer: it
+  /// has it at hand, so waiting longer brings nothing.
   Future<PhonePosition?> lastKnown() async {
-    final p = await Geolocator.getLastKnownPosition();
+    final p = await Geolocator.getLastKnownPosition().timeout(
+      const Duration(seconds: 2),
+      onTimeout: () => null,
+    );
     return p == null ? null : _read(p);
   }
 

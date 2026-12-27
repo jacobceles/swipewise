@@ -721,13 +721,29 @@ void main() {
       expect(search.calls, 0);
     });
 
+    testWidgets('Android never says where: the list is back after 2 s', (
+      tester,
+    ) async {
+      android.live.complete(_at(1));
+      await open(tester);
+      android.slowLast = Completer<Position?>();
+      android.live = Completer();
+      leaveAndReturn(tester);
+      await tester.pump(const Duration(milliseconds: 1900));
+      expect(drawn('Saved Store'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+      expect(drawn('Saved Store'), findsOneWidget);
+    });
+
     testWidgets('a sync while the list is open hides nothing', (tester) async {
       android.live.complete(_at(1));
       final container = await open(tester);
-      android.slowLast = Completer<Position?>();
+      final reading = android.slowLast = Completer<Position?>();
       container.read(walletGenerationProvider.notifier).bump();
       await settle(tester);
       expect(drawn('Saved Store'), findsOneWidget);
+      reading.complete(null);
     });
   });
 

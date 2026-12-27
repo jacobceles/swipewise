@@ -201,7 +201,7 @@ only reads the cache; it never searches, so it costs no extra Places request. Th
 replaces the list, or its error card does. An area with no saved list still shows the circle.
 **Where the phone is has one answer, `hereProvider`:** the newer of the app's own newest fix and Android's
 last-known position. The country and the Stores list both follow it; asking for a location only gives it
-something newer. Coming back to the app reads it again, and until it answers (milliseconds) no list is
+something newer. Coming back to the app reads it again, and until it answers (milliseconds, 2 s at most) no list is
 shown: the phone may be in another city by now. The page keeps its place, without a spinner. `LocationService` alone reads what Android leaves open: a time more than 5 s ahead of the
 phone's clock can't be trusted (a fix just measured then counts as measured now), an accuracy of 0 is unknown.
 When the search fails, or no new fix comes, the stores saved for here stay on screen, whatever their
