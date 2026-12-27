@@ -779,13 +779,13 @@ class _Cache extends TileCache {
   }) async => null;
 
   @override
-  Future<void> write({
+  Future<NearbySearchResult> write({
     required String userId,
     required double lat,
     required double lng,
     required NearbySearchResult result,
     String queryKey = '',
-  }) async {}
+  }) async => result;
 }
 
 class _Search extends Fake implements MerchantSearchProvider {

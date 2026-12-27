@@ -1,11 +1,23 @@
 import 'dart:convert';
+import 'package:sqflite/sqflite.dart';
 import '../api/database_helper.dart';
 import 'merchant.dart';
 import 'merchant_search_provider.dart';
 
 /// Bounded snapshots of coarse search footprints, never a fabricated coverage
 /// circle spanning the union of unrelated searches or category selections.
+///
+/// A store disappears only when Google says it closed for good, or when the
+/// list that told of it expires: a reply that leaves it out says nothing. Of
+/// what several lists say about a store, the newest reply wins, by the order of
+/// the replies ([_order]), never by the clock.
 class TileCache {
+  static const _expiry = Duration(days: 7);
+
+  /// Which reply told of a store, and when, where a newer list of the same
+  /// point took the store over. Absent: the list's own reply.
+  static const _order = 'row', _toldAt = 'at';
+
   static const maxCells = 200;
   // Walking a block with a search at every 4-decimal point leaves up to 18
   // footprints within the 150 m boundary (~8.5 m per longitude step at 40°).
@@ -33,27 +45,23 @@ class TileCache {
   Future<List<Map<String, Object?>>> _rows(
     double lat,
     double lng,
-    String queryKey, {
-    bool stale = false,
-  }) async {
+    String queryKey,
+  ) async {
     final db = await DatabaseHelper().database;
     final cells = neighborhoodCellIds(lat, lng);
     return db.query(
       _table,
+      columns: ['rowid', '*'],
       where:
-          'cell_id IN (${List.filled(cells.length, '?').join(',')}) AND query_key = ?${stale ? '' : ' AND fetched_at >= ?'}',
-      whereArgs: [
-        ...cells,
-        queryKey,
-        if (!stale)
-          DateTime.now()
-              .subtract(const Duration(days: 7))
-              .millisecondsSinceEpoch,
-      ],
-      // Newest first; written last wins within the same millisecond.
-      orderBy: 'fetched_at DESC, rowid DESC',
+          'cell_id IN (${List.filled(cells.length, '?').join(',')}) '
+          'AND query_key = ?',
+      whereArgs: [...cells, queryKey],
+      orderBy: 'rowid DESC',
     );
   }
+
+  static int _oldest() =>
+      DateTime.now().subtract(_expiry).millisecondsSinceEpoch;
 
   Future<NearbySearchResult?> read({
     required double lat,
@@ -62,9 +70,11 @@ class TileCache {
     bool allowDegraded = false,
   }) async {
     final rows = await _rows(lat, lng, queryKey);
+    final oldest = _oldest();
+    final valid = rows.where((r) => (r['fetched_at'] as int) >= oldest);
     Map<String, Object?>? selected;
     var bestLeft = edgeM;
-    for (final r in rows) {
+    for (final r in valid) {
       if (r['partial'] == 1) continue;
       final left = coverageLeftM(
         centerLat: (r['center_lat'] as num).toDouble(),
@@ -82,7 +92,7 @@ class TileCache {
     // Recovery still checks location; repeating the identical capped request
     // adds no coverage. A short reply is not reused: it may come back fuller.
     if (selected == null && allowDegraded) {
-      for (final r in rows) {
+      for (final r in valid) {
         if (r['partial'] == 0 &&
             isCapLimited(
               (r['covered_m'] as num).toDouble(),
@@ -96,21 +106,8 @@ class TileCache {
       }
     }
     if (selected == null) return null;
-    final db = await DatabaseHelper().database;
-    await db.update(
-      _table,
-      {'last_accessed_at': DateTime.now().millisecondsSinceEpoch},
-      where:
-          'cell_id = ? AND query_key = ? AND center_lat = ? AND center_lng = ?',
-      whereArgs: [
-        selected['cell_id'],
-        queryKey,
-        selected['center_lat'],
-        selected['center_lng'],
-      ],
-    );
     return NearbySearchResult(
-      merchants: _merchants(rows, lat, lng),
+      merchants: _merchants(rows, lat, lng, since: oldest),
       centerLat: (selected['center_lat'] as num).toDouble(),
       centerLng: (selected['center_lng'] as num).toDouble(),
       coveredM: (selected['covered_m'] as num).toDouble(),
@@ -125,7 +122,8 @@ class TileCache {
     String queryKey = '',
     double maxDistanceM = 1000,
   }) async {
-    final rows = await _rows(lat, lng, queryKey, stale: true);
+    // Expired lists too: better than nothing where a search failed.
+    final rows = await _rows(lat, lng, queryKey);
     final merchants = _merchants(
       rows,
       lat,
@@ -155,59 +153,59 @@ class TileCache {
       ),
   ];
 
-  /// The stores of [rows], newest list first. What a newer search says about a
-  /// place wins: a store of an older list counts only where no newer complete
-  /// search looked. So a store that closed is gone, and no list has to be
-  /// deleted for it, which other places still need offline.
+  static List<Map<String, dynamic>> _stores(Map<String, Object?> row) =>
+      (jsonDecode(row['merchants_json'] as String) as List)
+          .cast<Map<String, dynamic>>();
+
+  /// The stores [rows] know, each as the newest reply described it. With
+  /// [since], only those told of since then.
   List<NearbyMerchant> _merchants(
     List<Map<String, Object?>> rows,
     double lat,
-    double lng,
-  ) {
-    final byId = <String, NearbyMerchant>{};
-    final newer = <Map<String, Object?>>[];
+    double lng, {
+    int since = 0,
+  }) {
+    final newest = <String, (int, Map<String, dynamic>)>{};
     for (final r in rows) {
-      for (final item in jsonDecode(r['merchants_json'] as String) as List) {
-        final m = item as Map<String, dynamic>;
-        final mlat = (m['lat'] as num).toDouble(),
-            mlng = (m['lng'] as num).toDouble();
-        if (newer.any(
-          (n) =>
-              coverageLeftM(
-                centerLat: (n['center_lat'] as num).toDouble(),
-                centerLng: (n['center_lng'] as num).toDouble(),
-                coveredM: (n['covered_m'] as num).toDouble(),
-                lat: mlat,
-                lng: mlng,
-              ) >
-              0,
-        )) {
-          continue;
+      for (final m in _stores(r)) {
+        if ((m[_toldAt] ?? r['fetched_at']) as int < since) continue;
+        final order = (m[_order] ?? r['rowid']) as int;
+        final known = newest[m['id']];
+        if (known == null || order > known.$1) {
+          newest[m['id'] as String] = (order, m);
         }
-        byId.putIfAbsent(
-          m['id'] as String,
-          () => NearbyMerchant(
-            id: m['id'] as String,
-            name: m['name'] as String,
-            category: m['category'] as String?,
-            placeType: m['type'] as String?,
-            businessStatus: m['status'] as String?,
-            lat: mlat,
-            lng: mlng,
-            distanceMi: distanceMeters(lat, lng, mlat, mlng) / 1609.34,
-          ),
-        );
       }
-      if (r['partial'] == 0) newer.add(r);
     }
-    return byId.values.toList()
-      ..sort((a, b) => a.distanceMi.compareTo(b.distanceMi));
+    return [
+      for (final (_, m) in newest.values)
+        NearbyMerchant(
+          id: m['id'] as String,
+          name: m['name'] as String,
+          category: m['category'] as String?,
+          placeType: m['type'] as String?,
+          businessStatus: m['status'] as String?,
+          lat: (m['lat'] as num).toDouble(),
+          lng: (m['lng'] as num).toDouble(),
+          distanceMi:
+              distanceMeters(
+                lat,
+                lng,
+                (m['lat'] as num).toDouble(),
+                (m['lng'] as num).toDouble(),
+              ) /
+              1609.34,
+        ),
+    ]..sort((a, b) => a.distanceMi.compareTo(b.distanceMi));
   }
 
-  /// Saves [result] beside the lists of other places, which stay: they are all
-  /// there is to show there offline. Dropped when [userId] has left this phone
-  /// meanwhile.
-  Future<void> write({
+  /// Saves the reply [result] and returns it with every store now known around
+  /// here: what to show and to fence, as [read] would give it next time.
+  ///
+  /// Stores it says closed for good go from every list, whatever that list was
+  /// looking for. A list saved for the same point is replaced, but its valid
+  /// stores are taken over with their own age, and an incomplete reply keeps its
+  /// coverage. Saves nothing when [userId] has left this phone meanwhile.
+  Future<NearbySearchResult> write({
     required String userId,
     required double lat,
     required double lng,
@@ -229,49 +227,108 @@ class TileCache {
     final fetchedAt = matching.isEmpty
         ? now
         : matching.first.fetchedAt.millisecondsSinceEpoch;
-    final cell = cellIdFor(lat, lng);
-    await DatabaseHelper().writeAs(userId, (txn) async {
-      await txn.rawInsert(
-        'INSERT OR REPLACE INTO $_table (cell_id, query_key, center_lat, '
-        'center_lng, covered_m, partial, merchants_json, fetched_at, '
-        'last_accessed_at, cap_reach_m) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [
-          cell,
-          queryKey,
-          result.centerLat,
-          result.centerLng,
-          result.coveredM,
-          result.partial ? 1 : 0,
-          jsonEncode([
-            for (final m in result.merchants)
-              {
-                'id': m.id,
-                'name': m.name,
-                'category': m.category,
-                'type': m.placeType,
-                'status': m.businessStatus,
-                'lat': m.lat,
-                'lng': m.lng,
-              },
-          ]),
-          fetchedAt,
-          now,
-          result.capReachM,
-        ],
+    final oldest = _oldest();
+    final point = {
+      'cell_id': cellIdFor(lat, lng),
+      'query_key': queryKey,
+      'center_lat': result.centerLat,
+      'center_lng': result.centerLng,
+    };
+    final saved = await DatabaseHelper().writeAs(userId, (txn) async {
+      if (result.closedIds.isNotEmpty) await _drop(txn, result.closedIds);
+      final before = (await txn.query(
+        _table,
+        columns: ['rowid', '*'],
+        where: point.keys.map((k) => '$k = ?').join(' AND '),
+        whereArgs: [...point.values],
+      )).firstOrNull;
+      final claim =
+          result.partial &&
+              before != null &&
+              before['partial'] == 0 &&
+              (before['fetched_at'] as int) >= oldest
+          ? before
+          : null;
+      final told = {for (final m in result.merchants) m.id};
+      await txn.insert(_table, {
+        ...point,
+        'covered_m': claim?['covered_m'] ?? result.coveredM,
+        'partial': claim == null && result.partial ? 1 : 0,
+        'cap_reach_m': claim == null ? result.capReachM : claim['cap_reach_m'],
+        'fetched_at': claim?['fetched_at'] ?? fetchedAt,
+        'last_accessed_at': now,
+        'merchants_json': jsonEncode([
+          for (final m in result.merchants)
+            {
+              'id': m.id,
+              'name': m.name,
+              'category': m.category,
+              'type': m.placeType,
+              'status': m.businessStatus,
+              'lat': m.lat,
+              'lng': m.lng,
+              // The list keeps its older time then.
+              if (claim != null) _toldAt: fetchedAt,
+            },
+          if (before != null)
+            for (final m in _stores(before))
+              if (!told.contains(m['id']) &&
+                  (m[_toldAt] ?? before['fetched_at']) as int >= oldest)
+                {
+                  ...m,
+                  _toldAt: m[_toldAt] ?? before['fetched_at'],
+                  _order: m[_order] ?? before['rowid'],
+                },
+        ]),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      // The oldest replies make room, so an older word never outlives a newer.
+      await txn.rawDelete(
+        'DELETE FROM $_table WHERE rowid IN (SELECT rowid FROM $_table WHERE cell_id = ? ORDER BY rowid DESC LIMIT -1 OFFSET ?)',
+        [point['cell_id'], maxFootprintsPerCell],
       );
       await txn.rawDelete(
-        'DELETE FROM $_table WHERE rowid IN (SELECT rowid FROM $_table WHERE cell_id = ? ORDER BY last_accessed_at DESC, rowid DESC LIMIT -1 OFFSET ?)',
-        [cell, maxFootprintsPerCell],
+        'DELETE FROM $_table WHERE cell_id NOT IN (SELECT cell_id FROM $_table GROUP BY cell_id ORDER BY MAX(rowid) DESC LIMIT ?)',
+        [maxCells],
       );
     });
-    await evictTo(maxCells);
+    if (!saved) return result;
+    final rows = await _rows(lat, lng, queryKey);
+    return NearbySearchResult(
+      merchants: _merchants(rows, lat, lng, since: oldest),
+      centerLat: result.centerLat,
+      centerLng: result.centerLng,
+      coveredM: result.coveredM,
+      partial: result.partial,
+      capReachM: result.capReachM,
+      arrivalContext: _context(rows),
+      refinementRequests: result.refinementRequests,
+      closedIds: result.closedIds,
+    );
   }
 
-  Future<void> evictTo(int keepCells) async {
-    final db = await DatabaseHelper().database;
-    await db.rawDelete(
-      'DELETE FROM $_table WHERE cell_id NOT IN (SELECT cell_id FROM $_table GROUP BY cell_id ORDER BY MAX(last_accessed_at) DESC LIMIT ?)',
-      [keepCells],
+  /// Takes the stores [ids] out of every saved list; the lists stay.
+  Future<void> _drop(Transaction txn, Set<String> ids) async {
+    final lists = await txn.query(
+      _table,
+      columns: ['rowid', 'merchants_json'],
+      where: List.filled(
+        ids.length,
+        'instr(merchants_json, ?) > 0',
+      ).join(' OR '),
+      whereArgs: [for (final id in ids) jsonEncode(id)],
     );
+    for (final r in lists) {
+      await txn.update(
+        _table,
+        {
+          'merchants_json': jsonEncode([
+            for (final m in _stores(r))
+              if (!ids.contains(m['id'])) m,
+          ]),
+        },
+        where: 'rowid = ?',
+        whereArgs: [r['rowid']],
+      );
+    }
   }
 }

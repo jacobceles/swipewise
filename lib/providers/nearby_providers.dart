@@ -325,21 +325,17 @@ class FoundStoresNotifier extends AsyncNotifier<StoreList<NearbyMerchant>> {
         if (ref.mounted) refreshFailed = true;
         return (place: fix, stores: saved);
       }
-      raw = result.merchants;
       if (kDebugMode) {
         // ignore: avoid_print
-        print('[nearby] Google Places returned ${raw.length} merchants');
+        print('[nearby] Google returned ${result.merchants.length} merchants');
       }
-      // A partial reply must not take the place of a complete list.
-      if (cached == null || !result.partial) {
-        await cache.write(
-          userId: auth.userId!,
-          lat: fix.lat,
-          lng: fix.lng,
-          result: result,
-          queryKey: queryKey,
-        );
-      }
+      raw = (await cache.write(
+        userId: auth.userId!,
+        lat: fix.lat,
+        lng: fix.lng,
+        result: result,
+        queryKey: queryKey,
+      )).merchants;
     } else if (kDebugMode) {
       // ignore: avoid_print
       print('[nearby] cache hit (${raw.length} merchants)');

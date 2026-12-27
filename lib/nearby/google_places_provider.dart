@@ -191,6 +191,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
           );
           return (
             merchants: r.merchants,
+            closed: r.closed,
             coveredM: r.coveredM,
             saturated: r.saturated,
             error: null as Object?,
@@ -198,6 +199,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
         } catch (e) {
           return (
             merchants: <NearbyMerchant>[],
+            closed: <String>{},
             coveredM: 0.0,
             saturated: false,
             error: e as Object?,
@@ -222,6 +224,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
     final partial = outcomes.any((o) => o.error != null);
     var extra = 0;
     final known = outcomes.expand((o) => o.merchants).toList();
+    final closed = outcomes.expand((o) => o.closed).toSet();
     // Saturated type sets are split into halves breadth-first, so every base
     // batch is refined before any half is; within a level the smallest
     // coverage goes first, as it bounds the result.
@@ -267,6 +270,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
                   types: half,
                 );
                 known.addAll(r.merchants);
+                closed.addAll(r.closed);
                 return (
                   types: half,
                   coveredM: r.coveredM,
@@ -314,6 +318,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
       partial: partial,
       capReachM: capReachM,
       refinementRequests: extra,
+      closedIds: closed,
       arrivalContext: [
         ArrivalContextEvidence(
           queryKey: nearbyQueryKey(rootIds, radiusMi),
@@ -332,7 +337,14 @@ class GooglePlacesProvider extends MerchantSearchProvider {
   /// empty). A reply short of the 20-place cap is not proof that nothing lies
   /// beyond it: Google has returned short replies in towns with hundreds of
   /// matching places. [saturated]: the reply hit the cap.
-  Future<({List<NearbyMerchant> merchants, double coveredM, bool saturated})>
+  Future<
+    ({
+      List<NearbyMerchant> merchants,
+      Set<String> closed,
+      double coveredM,
+      bool saturated,
+    })
+  >
   _fetchBatch({
     required double coarseLat,
     required double coarseLng,
@@ -409,6 +421,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
 
     var farthestM = 0.0;
     final out = <NearbyMerchant>[];
+    final closed = <String>{};
     for (final p in places) {
       final at = p['location'] as Map<String, dynamic>?;
       final alat = (at?['latitude'] as num?)?.toDouble();
@@ -421,16 +434,17 @@ class GooglePlacesProvider extends MerchantSearchProvider {
         );
       }
 
-      // Skip permanently closed places (a Pro SKU field).
-      if (p['businessStatus'] == 'CLOSED_PERMANENTLY') continue;
+      final id = p['id'] as String?;
+      if (id == null || id.isEmpty) continue;
+      if (p['businessStatus'] == 'CLOSED_PERMANENTLY') {
+        closed.add(id);
+        continue;
+      }
 
       final loc = p['location'] as Map<String, dynamic>?;
       final mlat = (loc?['latitude'] as num?)?.toDouble();
       final mlng = (loc?['longitude'] as num?)?.toDouble();
       if (mlat == null || mlng == null) continue;
-
-      final id = p['id'] as String?;
-      if (id == null || id.isEmpty) continue;
 
       final displayName = p['displayName'] as Map<String, dynamic>?;
       final name = displayName?['text'] as String? ?? 'Unknown';
@@ -451,6 +465,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
     }
     return (
       merchants: out,
+      closed: closed,
       coveredM: farthestM,
       saturated: places.length >= _maxResultCount,
     );

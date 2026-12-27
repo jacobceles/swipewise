@@ -112,11 +112,11 @@ void main() {
   test('a pull searches though the list is saved, once', () async {
     await visit(_syracuse, ['Salina']);
     search.stores = ['Clinton'];
-    expect(await pull(), ['Clinton']);
+    expect(await pull(), ['Clinton', 'Salina']);
     expect(search.calls, 2);
     // The next refresh reads the saved list again.
     container.invalidate(foundStoresProvider);
-    expect(await list(), ['Clinton']);
+    expect(await list(), ['Clinton', 'Salina']);
     expect(search.calls, 2);
   });
 
@@ -139,7 +139,7 @@ void main() {
       ..fails = false
       ..stores = ['Clinton'];
     location.complete(fix);
-    expect(await list(), ['Clinton']);
+    expect(await list(), ['Clinton', 'Salina']);
   });
 
   test('a pull without a location is over once it shows the saved list; the '
@@ -172,7 +172,7 @@ void main() {
     Future<void> stillSearches() async {
       android.pending = null;
       search.stores = ['Clinton'];
-      expect(await list(), ['Clinton']);
+      expect(await list(), ['Clinton', 'Salina']);
       expect(search.calls, 2);
     }
 
@@ -197,15 +197,17 @@ void main() {
     });
   });
 
-  test('a successful pull replaces what is saved around here only', () async {
+  test('a pull drops a store that closed for good, and only that', () async {
     await visit(_ottawa, ['Rideau']);
-    await visit(_syracuse, ['Closed since']);
+    await visit(_syracuse, ['Closed since', 'Left out']);
     // A block away: that saved list holds the closed store too.
     const block = (43.0490, -76.1474);
     android.fix = positionAt(block);
-    search.stores = ['Clinton'];
-    expect(await pull(), ['Clinton']);
-    expect(await saved(_syracuse), ['Clinton']);
+    search
+      ..stores = ['Clinton']
+      ..closed = {'Closed since'};
+    expect(await pull(), ['Clinton', 'Left out']);
+    expect(await saved(_syracuse), ['Left out', 'Clinton']);
     expect(await saved(_ottawa), ['Rideau']);
   });
 
@@ -214,7 +216,7 @@ void main() {
     const mileNorth = (43.0616, -76.1474);
     android.fix = positionAt(mileNorth);
     search.stores = ['Clinton'];
-    expect(await pull(), ['Clinton']);
+    expect(await pull(), ['Clinton', 'Salina']);
     // Back where that list is from, without a connection.
     android.fix = positionAt(_syracuse);
     search.fails = true;
@@ -222,13 +224,16 @@ void main() {
     expect(await list(), ['Salina', 'Clinton']);
   });
 
-  test('a partial reply to a pull does not replace a complete list', () async {
+  test('a partial reply to a pull adds to a complete list', () async {
     await visit(_syracuse, ['Salina', 'Clinton']);
     search
-      ..stores = ['Salina']
+      ..stores = ['Warren']
       ..partial = true;
-    expect(await pull(), ['Salina']);
-    expect(await saved(_syracuse), ['Salina', 'Clinton']);
+    expect(await pull(), ['Warren', 'Salina', 'Clinton']);
+    // The complete list still covers here: no new search.
+    container.invalidate(foundStoresProvider);
+    expect(await list(), ['Warren', 'Salina', 'Clinton']);
+    expect(search.calls, 2);
   });
 
   // Signing out happens on Profile, where the paused Advisor isn't rebuilt: its

@@ -15,6 +15,8 @@ import 'package:swipewise/nearby/merchant.dart';
 import 'package:swipewise/nearby/merchant_search_provider.dart';
 import 'package:swipewise/nearby/tile_cache.dart';
 
+import '../support/nearby_fakes.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
@@ -46,6 +48,9 @@ void main() {
     ],
   );
 
+  List<String> ids(NearbySearchResult r) =>
+      r.merchants.map((m) => m.id).toList();
+
   test(
     'retains multiple footprints and never confuses category selections',
     () async {
@@ -55,14 +60,14 @@ void main() {
         lat: 40,
         lng: -100,
         queryKey: 'dining',
-        result: area('one', 40, coverage: 200),
+        result: area('one', 40),
       );
       await cache.write(
         userId: 'u',
         lat: 40.002,
         lng: -100,
         queryKey: 'dining',
-        result: area('two', 40.002, coverage: 200),
+        result: area('two', 40.002),
       );
       expect(
         (await cache.read(
@@ -104,7 +109,10 @@ void main() {
         lng: -100,
         result: area('partial', 40, partial: true),
       );
-      expect(await cache.read(lat: 40, lng: -100, allowDegraded: true), isNull);
+      // An incomplete reply claims nothing, and takes no claim away.
+      final after = await cache.read(lat: 40, lng: -100, allowDegraded: true);
+      expect(after!.coveredM, 42);
+      expect(after.merchants.map((m) => m.id), containsAll(['one', 'partial']));
     },
   );
   // A short reply may come back fuller; only a cap-limited one is repeated
@@ -143,24 +151,30 @@ void main() {
       hasLength(TileCache.maxFootprintsPerCell),
     );
   });
-  group('a store of an older list, where a newer search looked,', () {
+  // A store disappears only when Google says it closed for good, or when the
+  // list that told of it expires.
+  group('a known store', () {
     // Meters north of 40, -100.
     double north(double m) => 40 + m / 111195;
     NearbySearchResult found(
       Map<String, double> stores, {
-      required double coverage,
+      double coverage = 300,
       bool partial = false,
       double at = 0,
+      Set<String> closed = const {},
+      String type = 'store',
     }) => NearbySearchResult(
       centerLat: north(at),
       centerLng: -100,
       coveredM: coverage,
       partial: partial,
+      closedIds: closed,
       merchants: [
         for (final MapEntry(:key, :value) in stores.entries)
           NearbyMerchant(
             id: key,
             name: key,
+            placeType: type,
             lat: north(value),
             lng: -100,
             distanceMi: 0,
@@ -168,46 +182,175 @@ void main() {
       ],
     );
     final cache = TileCache();
-    Future<void> save(NearbySearchResult result) => cache.write(
-      userId: 'u',
-      lat: result.centerLat,
-      lng: -100,
-      result: result,
-    );
-    Future<List<String>> here() async => (await cache.read(
-      lat: 40,
-      lng: -100,
-    ))!.merchants.map((m) => m.id).toList();
-
-    setUp(
-      () => save(
-        found({'open': 100, 'closed': 200, 'far': 800}, coverage: 1000, at: 50),
+    Future<List<String>> save(
+      NearbySearchResult result, {
+      String key = '',
+    }) async => ids(
+      await cache.write(
+        userId: 'u',
+        lat: result.centerLat,
+        lng: -100,
+        queryKey: key,
+        result: result,
       ),
     );
+    Future<List<String>> here({String key = ''}) async =>
+        ids((await cache.read(lat: 40, lng: -100, queryKey: key))!);
+    Future<List<String>> offline() async =>
+        ids((await cache.readFallback(lat: 40, lng: -100))!);
 
-    test('is gone unless that search returned it too', () async {
-      await save(found({'open': 100, 'new': 250}, coverage: 300));
-      // The older, wider list still tells what is beyond the newer one.
-      expect(await here(), ['open', 'new', 'far']);
-      expect(
-        (await cache.readFallback(
-          lat: 40,
-          lng: -100,
-        ))!.merchants.map((m) => m.id),
-        ['open', 'new', 'far'],
+    /// As if [by] passed: every time saved lies that much further back.
+    Future<void> age(Duration by) async {
+      for (final r in await db.query('merchant_search_cache')) {
+        await db.update(
+          'merchant_search_cache',
+          {
+            'fetched_at': (r['fetched_at'] as int) - by.inMilliseconds,
+            'merchants_json': (r['merchants_json'] as String).replaceAllMapped(
+              RegExp(r'"at":(\d+)'),
+              (m) => '"at":${int.parse(m[1]!) - by.inMilliseconds}',
+            ),
+          },
+          where: 'center_lat = ? AND query_key = ?',
+          whereArgs: [r['center_lat'], r['query_key']],
+        );
+      }
+    }
+
+    final twenty = {for (var i = 1; i <= 20; i++) 's$i': i * 10.0};
+
+    // Gemini's review, 2026-12-27: two stores hid twenty, for alerts too.
+    for (final (name, at) in [
+      ('a block away', 30.0),
+      ('at the same spot', 0.0),
+    ]) {
+      test('survives a short reply $name', () async {
+        await save(found(twenty));
+        expect(
+          await save(found({'s1': 10, 'new': 205}, at: at, coverage: 250)),
+          unorderedEquals([...twenty.keys, 'new']),
+        );
+        expect(await here(), [...twenty.keys, 'new']);
+        expect(await offline(), [...twenty.keys, 'new']);
+      });
+    }
+
+    test('that closed for good is gone from every list, until a newer reply '
+        'returns it', () async {
+      await save(found({'a': 10, 'b': 20}, coverage: 400));
+      await save(found({'a': 10, 'b': 20}, coverage: 400), key: 'dining');
+      await save(found({'b': 20}, at: 1500));
+      expect(await save(found({'a': 10}, at: 30, closed: {'b'})), ['a']);
+      expect(await here(), ['a']);
+      expect(await here(key: 'dining'), ['a']);
+      expect(await offline(), ['a']);
+      expect(await db.query('merchant_search_cache'), hasLength(4));
+      // Open again.
+      await save(found({'b': 20}, at: 60));
+      expect(await here(), ['a', 'b']);
+    });
+
+    test(
+      'expires with the list that told of it, also when carried over',
+      () async {
+        await save(found({'old': 10}));
+        await age(const Duration(days: 6));
+        await save(found({'new': 20}));
+        expect(await here(), ['old', 'new']);
+        await age(const Duration(days: 2));
+        expect(await here(), ['new']);
+        // Offline it is still better than nothing.
+        expect(await offline(), ['old', 'new']);
+        await save(found({'new': 20}));
+        expect(await offline(), ['new']);
+      },
+    );
+
+    test('is what the newest reply said, whatever the clock says', () async {
+      Future<String?> type() async =>
+          (await cache.read(lat: 40, lng: -100))!.merchants.single.placeType;
+      await save(found({'a': 10}, type: 'first'));
+      await save(found({'a': 10}, at: 30, type: 'second'));
+      // Carried over at the first spot: still the first word.
+      await save(found({}));
+      expect(await type(), 'second');
+      // The clock was set back a day before the next reply.
+      await db.rawUpdate(
+        'UPDATE merchant_search_cache SET fetched_at = fetched_at + 86400000',
       );
-      expect(await db.query('merchant_search_cache'), hasLength(2));
+      await save(found({'a': 10}, at: 60, type: 'third'));
+      expect(await type(), 'third');
     });
 
-    test('stays when that search was incomplete', () async {
-      await save(found({'open': 100}, coverage: 300, partial: true));
-      expect(await here(), ['open', 'closed', 'far']);
+    test('from an incomplete reply counts too', () async {
+      await save(found({'a': 10, 'b': 20}));
+      expect(
+        await save(found({'c': 30}, partial: true, coverage: 0, closed: {'b'})),
+        ['a', 'c'],
+      );
+      expect(await here(), ['a', 'c'], reason: 'the claim of the first stays');
+      // With its own age, not that of the list it was added to.
+      await save(found({'old': 10}, at: 60));
+      await age(const Duration(days: 6));
+      await save(found({'d': 40}, partial: true, coverage: 0, at: 60));
+      await age(const Duration(days: 2));
+      expect(await offline(), containsAll(['old', 'd']));
+      await save(found({'e': 50}, at: 90));
+      expect(await here(), ['d', 'e']);
     });
 
-    test('comes back with a later search that returns it', () async {
-      await save(found({'open': 100}, coverage: 300));
-      await save(found({'closed': 200}, coverage: 250, at: 10));
-      expect(await here(), ['closed', 'far']);
+    test('keeps its fence after a short reply, one closed for good does '
+        'not', () async {
+      await db.insert('cards', {
+        'id': 'c',
+        'user_id': 'u',
+        'name': 'Card',
+        'source': 'manual',
+      });
+      final key = nearbyQueryKey(null, 1);
+      await save(found(twenty, coverage: 100, at: 200), key: key);
+      final fenced = <Object?>{};
+      const channel = MethodChannel('com.appsoflife/geofence');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'accountEpoch') return 7;
+        if (call.method == 'recoveryGeneration') return 11;
+        if (call.method != 'registerSet') return null;
+        for (final zone in (call.arguments as Map)['zones'] as List) {
+          for (final option in (zone as Map)['options'] as List) {
+            fenced.add((option as Map)['merchant_id']);
+          }
+        }
+        return 1;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final search = FakeSearch()
+        ..stores = ['new']
+        ..closed = {'s20'};
+      await GeofenceManager(
+        cache: cache,
+        search: search,
+        location: _MovingLocation(),
+        repo: DataRepository(),
+      ).ensureRegistered(
+        userId: 'u',
+        enabled: true,
+        radiusMi: 1,
+        trigger: 'background',
+      );
+      expect(search.calls, 1);
+      expect(fenced, {...twenty.keys, 'new'}..remove('s20'));
+    });
+
+    test('makes room oldest reply first', () async {
+      for (var i = 0; i <= TileCache.maxFootprintsPerCell; i++) {
+        await save(found({'$i': 10}), key: '$i');
+        // Read all the time, the first is still the oldest word.
+        await cache.read(lat: 40, lng: -100, queryKey: '0');
+      }
+      expect(await cache.read(lat: 40, lng: -100, queryKey: '0'), isNull);
+      expect(await here(key: '1'), ['1']);
     });
   });
   test('cached stores are ordered from the real position', () async {
@@ -600,6 +743,34 @@ void main() {
     }
     expect(result.centerLat, 40.1234);
     expect(result.centerLng, -100.1235);
+  });
+
+  test('a place closed for good is named as such, not as a store', () async {
+    final result = await GooglePlacesProvider(
+      proxyUrl: 'https://example.invalid/places/nearby',
+      client: MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'places': [
+              for (final (id, status) in [
+                ('open', 'OPERATIONAL'),
+                ('later', 'CLOSED_TEMPORARILY'),
+                ('gone', 'CLOSED_PERMANENTLY'),
+              ])
+                {
+                  'id': id,
+                  'displayName': {'text': id},
+                  'businessStatus': status,
+                  'location': {'latitude': 40, 'longitude': -100},
+                },
+            ],
+          }),
+          200,
+        ),
+      ),
+    ).nearbyCovered(lat: 40, lng: -100, radiusMi: 1);
+    expect(ids(result), ['open', 'later']);
+    expect(result.closedIds, {'gone'});
   });
 
   test('partial batch failure cannot claim complete coverage', () async {

@@ -361,7 +361,7 @@ void main() {
         center: 0.0014,
         coverage: 1000,
         fetched: now.subtract(const Duration(minutes: 1)),
-        merchants: [merchant('a', 0), merchant('b', 0.0001)],
+        merchants: [],
       );
       await register(_Offline());
       expect(zones, hasLength(1));

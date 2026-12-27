@@ -263,7 +263,7 @@ class GeofenceManager {
             radiusMi: radiusMi,
             categoryIds: categoryIds,
           );
-          await cache.write(
+          area = await cache.write(
             userId: userId,
             lat: fix.lat,
             lng: fix.lng,

@@ -26,18 +26,24 @@ service, including refinement centres, are rounded to four decimals (roughly 11 
   area, whichever reply set the coverage; when the cap reach is the coverage, the search is
   cap-limited. A partial result can provide useful fences but must remain retryable.
 - [`tile_cache.dart`](../lib/nearby/tile_cache.dart) stores bounded snapshots in
-  `merchant_search_cache` (DB v22; cap reach since v26): seven-day TTL, 200-cell LRU and at
+  `merchant_search_cache` (DB v22; cap reach since v26): seven-day TTL, 200 cells and at
   most 18 footprints per approximately 1 km cell (a block walked with a search at every
-  rounded point keeps every footprint within 150 m). The query identity includes selected types and radius.
+  rounded point keeps every footprint within 150 m); the oldest replies make room. The query identity includes selected types and radius.
 - A normal cache hit requires 150 m of coverage remaining. Successful cap-limited searches
   can also be reused at the **same coarse centre**, without claiming adequate coverage:
   recovery still checks location, but does not repeatedly buy the identical capped query
   while stationary. Partial failures and short replies are not reused this way: a short reply
   may come back fuller.
 - Fresh matching snapshots in the 3×3 neighbourhood contribute known merchants, deduplicated
-  and sorted by current distance. Their union is never declared one complete circle. The newest word
-  about a place wins: a store of an older list counts only where no newer complete search looked (its
-  covered circle), so a store that closed is gone without deleting any list.
+  and sorted by current distance. Their union is never declared one complete circle.
+- **A known store disappears only when Google says it closed for good (`CLOSED_PERMANENTLY`), or when the
+  list that told of it expires.** A reply that leaves a store out says nothing: an uncapped reply can still
+  be short (see above), and a rule by covered area hid real stores, for alerts too. One reported closed goes
+  from every saved list, whatever that list was looking for. The newest word wins, by the order of the replies
+  and not the clock: reported open again, it is back. A new list for the same point takes the older one's valid
+  stores over, each with its own age. The Stores list and the background registration both use what
+  `TileCache.write` returns, so they follow the same rule. Lists saved before 1.0.59 hold no closed places: a
+  store that closed since stays in them until a reply says so or they expire.
 - Stale fallback returns nearby known merchants with **zero proven coverage**. Merchant
   distances cannot manufacture completeness. The old tile cache is disposable during the
   v21→v22 migration; wallets, mutes, picks and account settings are preserved.
@@ -45,7 +51,7 @@ service, including refinement centres, are rounded to four decimals (roughly 11 
   succeeded. The pull is over once it was answered, also by a saved list; one that something newer
   replaced is passed on, not lost. No pull deletes a list (until 1.0.58 it erased them all, in 1.0.59
   those up to about 2 km away): they are still valid, and all there is to show there offline. A partial
-  reply never replaces a complete list. Changing the kinds of places erases nothing.
+  reply adds its stores to a complete list and leaves that list's coverage alone. Changing the kinds of places erases nothing.
 - Network failures leave the shared circuit breaker alone. Upstream failures feed its
   three-failure/five-minute backoff. Authentication enforcement is not disabled for recovery.
 
