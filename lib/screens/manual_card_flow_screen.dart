@@ -109,9 +109,9 @@ class _ManualCardFlowScreenState extends ConsumerState<ManualCardFlowScreen> {
     final userId = ref.read(authProvider).userId;
     final owned = userId == null
         ? <String>{}
-        : (await repo.catalog.linkedCards(
-            userId,
-          )).map((l) => l.cardProductId).toSet();
+        : (await repo.catalog.linkedCards(userId))
+              .map((l) => l.cardProductId)
+              .toSet();
     return (products: matches, owned: owned);
   }
 

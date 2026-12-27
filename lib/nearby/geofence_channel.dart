@@ -1,5 +1,7 @@
 import 'dart:convert';
+
 import 'package:flutter/services.dart';
+
 import '../util/logger.dart';
 import 'diagnostics_state.dart';
 

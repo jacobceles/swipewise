@@ -9,6 +9,7 @@ import 'package:swipewise/providers/bank_sync_provider.dart';
 import 'package:swipewise/providers/entitlement_provider.dart';
 import 'package:swipewise/sync/bank_sync_engine.dart';
 import 'package:swipewise/sync/sync_progress_event.dart';
+
 import '../support/entitlement_fakes.dart';
 
 void main() {

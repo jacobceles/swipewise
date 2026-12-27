@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import '../../models/card.dart';
 import '../../models/insights.dart';
 import '../../models/reward_category.dart';
@@ -437,9 +438,8 @@ class _RollupTile extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: Text(
               value,
-              style: AppText.monoLg(
-                color: valueColor ?? AppColors.foreground,
-              ).copyWith(fontSize: 18, fontWeight: FontWeight.w700),
+              style: AppText.monoLg(color: valueColor ?? AppColors.foreground)
+                  .copyWith(fontSize: 18, fontWeight: FontWeight.w700),
             ),
           ),
         ],

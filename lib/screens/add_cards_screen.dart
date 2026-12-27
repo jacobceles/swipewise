@@ -272,9 +272,9 @@ class _IssuerList extends StatelessWidget {
                   mainAxisExtent:
                       72 +
                       50 *
-                          MediaQuery.textScalerOf(
-                            context,
-                          ).scale(1.0).clamp(1.0, 3.0),
+                          MediaQuery.textScalerOf(context)
+                              .scale(1.0)
+                              .clamp(1.0, 3.0),
                 ),
                 itemBuilder: (_, index) {
                   final issuer = issuers[index];

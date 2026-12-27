@@ -129,7 +129,7 @@ work; a local UI flag does not grant access to my hosted service. See [setup](do
 
 ## Get started
 
-Requires the Dart SDK 3.12 or later (built with Flutter 3.47, stable channel).
+Requires the Dart SDK 3.14 or later (built with Flutter 3.50, stable channel).
 
 ```bash
 flutter run --dart-define-from-file=keys.free.json

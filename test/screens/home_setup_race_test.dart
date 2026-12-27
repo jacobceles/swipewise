@@ -24,6 +24,7 @@ import 'package:swipewise/screens/home_screen.dart';
 import 'package:swipewise/screens/onboarding/setup_flow.dart';
 import 'package:swipewise/screens/widgets/nearby_stores_view.dart';
 import 'package:swipewise/theme/app_theme.dart';
+
 import '../support/entitlement_fakes.dart';
 import '../support/nearby_fakes.dart' show noStores;
 

@@ -13,6 +13,7 @@ import 'package:swipewise/sync/bank_sync_engine.dart';
 import 'package:swipewise/sync/sync_progress_event.dart';
 import 'package:swipewise/sync/wallet_backup_client.dart';
 import 'package:swipewise/sync/wallet_snapshot.dart';
+
 import '../support/entitlement_fakes.dart';
 
 /// Data providers cache what they read. After a sync or a restore rewrites the

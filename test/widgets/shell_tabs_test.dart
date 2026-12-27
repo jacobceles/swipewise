@@ -54,9 +54,8 @@ void main() {
       DatabaseHelper.setTestDatabaseFactory(null);
     });
     // A user who never chose: the real default, not a literal.
-    final shipped = await SettingsRepository(
-      DataRepository(),
-    ).getDefaultScreen('nobody');
+    final shipped = await SettingsRepository(DataRepository())
+        .getDefaultScreen('nobody');
     // The reason `HomeScreen` can't just seed `_active` from the shipped
     // default: it is `transactions`, and free has no such tab. If this ever
     // changes, the seeding comment there is stale.

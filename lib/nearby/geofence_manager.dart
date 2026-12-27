@@ -1,6 +1,8 @@
 import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
+
 import '../api/brand_resolver.dart';
 import '../api/data_repository.dart';
 import '../api/reward_category_mapper.dart';

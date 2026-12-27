@@ -323,9 +323,9 @@ void main() {
     late List<Map<String, Object?>> products;
 
     setUp(() async {
-      final data =
-          jsonDecode(File('assets/catalog/free.json').readAsStringSync())
-              as Map<String, dynamic>;
+      final data = jsonDecode(
+        File('assets/catalog/free.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
       products = (data['card_products'] as List).cast<Map<String, Object?>>();
       await catalog.replaceCatalog(
         pointSystems: const [],

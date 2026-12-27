@@ -33,9 +33,8 @@ class ActivationReminderController {
     final userId = _ref.read(authProvider).userId;
     if (userId == null) return;
     final repo = _ref.read(dataRepositoryProvider);
-    final enabled = await SettingsRepository(
-      repo,
-    ).getActivationRemindersEnabled(userId);
+    final enabled = await SettingsRepository(repo)
+        .getActivationRemindersEnabled(userId);
     final cards = _ref.read(cardsProvider).value ?? const <CardSummary>[];
     final now = DateTime.now();
     final due =
@@ -68,7 +67,6 @@ final activationReminderControllerProvider =
 final activationRemindersEnabledProvider = FutureProvider<bool>((ref) async {
   final userId = ref.watch(authProvider).userId;
   if (userId == null) return true;
-  return SettingsRepository(
-    ref.watch(dataRepositoryProvider),
-  ).getActivationRemindersEnabled(userId);
+  return SettingsRepository(ref.watch(dataRepositoryProvider))
+      .getActivationRemindersEnabled(userId);
 });

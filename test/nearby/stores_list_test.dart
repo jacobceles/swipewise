@@ -666,9 +666,8 @@ void main() {
     await mute();
     expect(find.text("Couldn't mute. Try again."), findsOneWidget);
     expect(find.textContaining('Alerts muted'), findsNothing);
-    ScaffoldMessenger.of(
-      tester.element(find.text('Saved Store')),
-    ).clearSnackBars();
+    ScaffoldMessenger.of(tester.element(find.text('Saved Store')))
+        .clearSnackBars();
     await settle(tester);
     repo.saves = true;
     await mute();

@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:sqflite/sqflite.dart';
+
 import '../api/account_api.dart';
 import '../api/account_delete_client.dart';
 import '../api/database_helper.dart';
@@ -480,9 +481,8 @@ class AuthNotifier extends Notifier<AuthState> {
       final serverFailure = await client.deleteServerSide();
       if (serverFailure != null) return serverFailure;
       try {
-        await SettingsRepository(
-          ref.read(dataRepositoryProvider),
-        ).setBackupEnabled(owner!, false);
+        await SettingsRepository(ref.read(dataRepositoryProvider))
+            .setBackupEnabled(owner!, false);
       } catch (e, st) {
         Log.e('auth', 'could not turn the deleted backup off', e, st);
       }

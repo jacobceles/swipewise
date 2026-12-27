@@ -1,4 +1,5 @@
 import 'dart:async';
+
 // ignore: depend_on_referenced_packages
 import 'package:fake_async/fake_async.dart';
 
@@ -299,10 +300,8 @@ void main() {
             expired.complete('late SDK token');
           }
           clock.flushMicrotasks();
-          Future.wait([
-            next,
-            AppCheckService.token(),
-          ]).then((value) => recovered = value);
+          Future.wait([next, AppCheckService.token()])
+              .then((value) => recovered = value);
           recovery.complete('recovered');
           clock.flushMicrotasks();
 
@@ -325,9 +324,8 @@ void main() {
         AppCheckService.getTokenForTest = () => old.future;
         AppCheckService.getTokenForceRefreshForTest = () => old.future;
         String? oldResult;
-        AppCheckService.token(
-          forceRefresh: oldWasForced,
-        ).then((value) => oldResult = value);
+        AppCheckService.token(forceRefresh: oldWasForced)
+            .then((value) => oldResult = value);
         AppCheckService.resetForTest();
         final current = Completer<String?>();
         var normalCalls = 0;
@@ -385,17 +383,14 @@ void main() {
     },
   );
 
-  test(
-    'forceRefresh: true falls back to getTokenForTest when refresh setter not provided',
-    () async {
-      var calls = 0;
-      AppCheckService.getTokenForTest = () async {
-        calls++;
-        return 'token-$calls';
-      };
+  test('forceRefresh: true falls back to getTokenForTest when refresh setter not provided', () async {
+    var calls = 0;
+    AppCheckService.getTokenForTest = () async {
+      calls++;
+      return 'token-$calls';
+    };
 
-      expect(await AppCheckService.token(forceRefresh: true), 'token-1');
-      expect(calls, 1);
-    },
-  );
+    expect(await AppCheckService.token(forceRefresh: true), 'token-1');
+    expect(calls, 1);
+  });
 }

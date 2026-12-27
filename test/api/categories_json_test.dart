@@ -21,12 +21,10 @@ void main() {
   setUpAll(() {
     final raw = File('assets/vocab/categories.json').readAsStringSync();
     final all = jsonDecode(raw) as List<dynamic>;
-    marker =
-        all.firstWhere(
-              (e) => e is Map && e['id'] == null,
-              orElse: () => <String, dynamic>{},
-            )
-            as Map<String, dynamic>;
+    marker = all.firstWhere(
+      (e) => e is Map && e['id'] == null,
+      orElse: () => <String, dynamic>{},
+    ) as Map<String, dynamic>;
     entries = all.where((e) => e is Map && e['id'] != null).toList();
     // The drift guard resolves place-type labels through the classifier, so
     // load the real matchers into the registry first.
@@ -278,9 +276,9 @@ void main() {
       categoryForPlaceType('shopping_mall'),
       RewardCategory.departmentStores,
     );
-    final departmentStores =
-        entries.firstWhere((e) => (e as Map)['id'] == 'departmentStores')
-            as Map;
+    final departmentStores = entries.firstWhere(
+      (e) => (e as Map)['id'] == 'departmentStores',
+    ) as Map;
     expect(
       (departmentStores['googlePlaceTypes'] as List).cast<String>(),
       containsAll(['department_store', 'shopping_mall']),
@@ -298,26 +296,23 @@ void main() {
     expect(searched.where((t) => t.contains('toll')), isEmpty);
   });
 
-  test(
-    'the Events root stays opt-in until its types map to a category (B5-C5-2)',
-    () {
-      // event_venue / convention_center / wedding_venue / banquet_hall resolve to
-      // no reward category (and carry no display label), so a default-on Events
-      // root fences users at venues the model can't categorise or label — pure
-      // notification noise. Guard against silently re-enabling it without first
-      // wiring coverage. Auto-relaxes once any of its types maps in categories.json.
-      final event = kPlaceRoots.firstWhere((r) => r.id == 'event');
-      final anyMapped = event.includedTypes.any(
-        (t) => categoryForPlaceType(t) != null,
-      );
-      expect(
-        event.defaultEnabled && !anyMapped,
-        isFalse,
-        reason:
-            'Events root is default-enabled but none of its place types '
-            'resolve to a reward category — map them (categories.json '
-            'googlePlaceTypes) or keep the root opt-in.',
-      );
-    },
-  );
+  test('the Events root stays opt-in until its types map to a category (B5-C5-2)', () {
+    // event_venue / convention_center / wedding_venue / banquet_hall resolve to
+    // no reward category (and carry no display label), so a default-on Events
+    // root fences users at venues the model can't categorise or label — pure
+    // notification noise. Guard against silently re-enabling it without first
+    // wiring coverage. Auto-relaxes once any of its types maps in categories.json.
+    final event = kPlaceRoots.firstWhere((r) => r.id == 'event');
+    final anyMapped = event.includedTypes.any(
+      (t) => categoryForPlaceType(t) != null,
+    );
+    expect(
+      event.defaultEnabled && !anyMapped,
+      isFalse,
+      reason:
+          'Events root is default-enabled but none of its place types '
+          'resolve to a reward category — map them (categories.json '
+          'googlePlaceTypes) or keep the root opt-in.',
+    );
+  });
 }

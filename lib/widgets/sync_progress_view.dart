@@ -191,9 +191,8 @@ class _TipCarouselState extends State<_TipCarousel> {
         children: [
           Text(
             'TIP',
-            style: AppText.labelSm(
-              color: AppColors.primary,
-            ).copyWith(fontWeight: FontWeight.w700, letterSpacing: 0.5),
+            style: AppText.labelSm(color: AppColors.primary)
+                .copyWith(fontWeight: FontWeight.w700, letterSpacing: 0.5),
           ),
           const SizedBox(height: 8),
           // Fixed height so PageView has bounded vertical space. Sized to

@@ -19,138 +19,131 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
 
-  test(
-    'uncertain country does not block local rankings and later refreshes travel',
-    () async {
-      DatabaseHelper.setTestDatabaseFactory(
-        () => databaseFactoryFfi.openDatabase(
-          inMemoryDatabasePath,
-          options: OpenDatabaseOptions(
-            version: 1,
-            onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
-            onCreate: (db, _) => DatabaseHelper.bootstrapSchema(db),
+  test('uncertain country does not block local rankings and later refreshes travel', () async {
+    DatabaseHelper.setTestDatabaseFactory(
+      () => databaseFactoryFfi.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: 1,
+          onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+          onCreate: (db, _) => DatabaseHelper.bootstrapSchema(db),
+        ),
+      ),
+    );
+    final db = await DatabaseHelper().database;
+    await db.insert('users', {'id': 'local:guest', 'identifier': 'You'});
+    final originalLocation = GeolocatorPlatform.instance;
+    final originalGeocoder = geo.GeocodingPlatformFactory.instance;
+    final geocoder = _Geocoder();
+    final location = _Location();
+    GeolocatorPlatform.instance = location;
+    geo.GeocodingPlatformFactory.instance = geocoder;
+    final container = ProviderContainer(
+      overrides: [
+        authProvider.overrideWith(_Guest.new),
+        catalogSnapshotProvider.overrideWith(
+          (ref) async => CatalogSnapshot(
+            products: {
+              'p': const CardProduct(
+                id: 'p',
+                issuer: 'x',
+                displayName: 'P',
+                catalogVersion: 't',
+              ),
+            },
+            rulesByProduct: const {},
+            exclusionsByRule: const {},
+            pointSystems: const {},
           ),
         ),
-      );
-      final db = await DatabaseHelper().database;
-      await db.insert('users', {'id': 'local:guest', 'identifier': 'You'});
-      final originalLocation = GeolocatorPlatform.instance;
-      final originalGeocoder = geo.GeocodingPlatformFactory.instance;
-      final geocoder = _Geocoder();
-      final location = _Location();
-      GeolocatorPlatform.instance = location;
-      geo.GeocodingPlatformFactory.instance = geocoder;
-      final container = ProviderContainer(
-        overrides: [
-          authProvider.overrideWith(_Guest.new),
-          catalogSnapshotProvider.overrideWith(
-            (ref) async => CatalogSnapshot(
-              products: {
-                'p': const CardProduct(
-                  id: 'p',
-                  issuer: 'x',
-                  displayName: 'P',
-                  catalogVersion: 't',
-                ),
-              },
-              rulesByProduct: const {},
-              exclusionsByRule: const {},
-              pointSystems: const {},
-            ),
-          ),
-          cardLinksProvider.overrideWith(
-            (ref) async => [
-              const LinkedCard(
-                cardId: 'c',
-                cardProductId: 'p',
-                cardName: 'Card',
-              ),
-            ],
-          ),
-          bonusSelectionsProvider.overrideWith((ref) async => {}),
-        ],
-      );
-      final sub = container.listen(travelIsForeignProvider, (_, _) {});
-      final rankingSub = container.listen(engineRankerProvider, (_, _) {});
-      addTearDown(() async {
-        sub.close();
-        rankingSub.close();
-        container.dispose();
-        GeolocatorPlatform.instance = originalLocation;
-        if (originalGeocoder != null) {
-          geo.GeocodingPlatformFactory.instance = originalGeocoder;
-        }
-        await db.close();
-        DatabaseHelper.setTestDatabaseFactory(null);
-      });
-      expect(await DataRepository().homeCountry('local:guest'), 'US');
-      expect(
-        await container
-            .read(travelIsForeignProvider.future)
-            .timeout(const Duration(seconds: 1)),
-        isFalse,
-      );
-      await geocoder.started.future;
-      expect(
-        geocoder.result.isCompleted,
-        isFalse,
-        reason:
-            'the ranking input completed while the OS lookup is still pending',
-      );
-      expect(
-        (await container
-                .read(engineRankerProvider.future)
-                .timeout(const Duration(seconds: 1)))!
-            .currentCountry,
-        isNull,
-      );
-      geocoder.result.complete([const geo.Placemark(isoCountryCode: 'CA')]);
-      await pumpEventQueue();
-      expect(
-        await container.read(travelIsForeignProvider.future),
-        isTrue,
-        reason: 'completion must invalidate the FX-fee ranking input',
-      );
-      expect(
-        (await container.read(engineRankerProvider.future))!.currentCountry,
-        'CA',
-      );
+        cardLinksProvider.overrideWith(
+          (ref) async => [
+            const LinkedCard(cardId: 'c', cardProductId: 'p', cardName: 'Card'),
+          ],
+        ),
+        bonusSelectionsProvider.overrideWith((ref) async => {}),
+      ],
+    );
+    final sub = container.listen(travelIsForeignProvider, (_, _) {});
+    final rankingSub = container.listen(engineRankerProvider, (_, _) {});
+    addTearDown(() async {
+      sub.close();
+      rankingSub.close();
+      container.dispose();
+      GeolocatorPlatform.instance = originalLocation;
+      if (originalGeocoder != null) {
+        geo.GeocodingPlatformFactory.instance = originalGeocoder;
+      }
+      await db.close();
+      DatabaseHelper.setTestDatabaseFactory(null);
+    });
+    expect(await DataRepository().homeCountry('local:guest'), 'US');
+    expect(
+      await container
+          .read(travelIsForeignProvider.future)
+          .timeout(const Duration(seconds: 1)),
+      isFalse,
+    );
+    await geocoder.started.future;
+    expect(
+      geocoder.result.isCompleted,
+      isFalse,
+      reason:
+          'the ranking input completed while the OS lookup is still pending',
+    );
+    expect(
+      (await container
+              .read(engineRankerProvider.future)
+              .timeout(const Duration(seconds: 1)))!
+          .currentCountry,
+      isNull,
+    );
+    geocoder.result.complete([const geo.Placemark(isoCountryCode: 'CA')]);
+    await pumpEventQueue();
+    expect(
+      await container.read(travelIsForeignProvider.future),
+      isTrue,
+      reason: 'completion must invalidate the FX-fee ranking input',
+    );
+    expect(
+      (await container.read(engineRankerProvider.future))!.currentCountry,
+      'CA',
+    );
 
-      // A <1 km move across the border must not reuse a broad spatial cache.
-      location.lat = 48.999;
-      geocoder.result = Completer<List<geo.Placemark>>();
-      container.invalidate(hereProvider);
-      expect(
-        await container.read(travelIsForeignProvider.future),
-        isTrue,
-        reason: 'the last known country counts until the new one is known',
-      );
-      await pumpEventQueue();
-      expect(geocoder.calls, 2);
-      geocoder.result.complete([const geo.Placemark(isoCountryCode: 'US')]);
-      await pumpEventQueue();
-      expect(await container.read(travelIsForeignProvider.future), isFalse);
+    // A <1 km move across the border must not reuse a broad spatial cache.
+    location.lat = 48.999;
+    geocoder.result = Completer<List<geo.Placemark>>();
+    container.invalidate(hereProvider);
+    expect(
+      await container.read(travelIsForeignProvider.future),
+      isTrue,
+      reason: 'the last known country counts until the new one is known',
+    );
+    await pumpEventQueue();
+    expect(geocoder.calls, 2);
+    geocoder.result.complete([const geo.Placemark(isoCountryCode: 'US')]);
+    await pumpEventQueue();
+    expect(await container.read(travelIsForeignProvider.future), isFalse);
 
-      // Interior points do not start an OS request at all.
-      location.lat = 51.05;
-      location.lng = -114.07;
-      container.invalidate(hereProvider);
-      expect(await container.read(travelIsForeignProvider.future), isTrue);
-      expect(geocoder.calls, 2);
+    // Interior points do not start an OS request at all.
+    location.lat = 51.05;
+    location.lng = -114.07;
+    container.invalidate(hereProvider);
+    expect(await container.read(travelIsForeignProvider.future), isTrue);
+    expect(geocoder.calls, 2);
 
-      // Travel keeps its 5-minute last-known limit; the 60 s limit is only
-      // for registering store alerts. Relative to now so it never ages out.
-      location.age = const Duration(minutes: 3);
-      container.invalidate(hereProvider);
-      expect(await container.read(travelIsForeignProvider.future), isTrue);
+    // Travel keeps its 5-minute last-known limit; the 60 s limit is only
+    // for registering store alerts. Relative to now so it never ages out.
+    location.age = const Duration(minutes: 3);
+    container.invalidate(hereProvider);
+    expect(await container.read(travelIsForeignProvider.future), isTrue);
 
-      // The end of a bank sync looks again too.
-      location.lat = 40;
-      location.lng = -100;
-      container.read(walletGenerationProvider.notifier).bump();
-      expect(await container.read(travelIsForeignProvider.future), isFalse);
-    },
-  );
+    // The end of a bank sync looks again too.
+    location.lat = 40;
+    location.lng = -100;
+    container.read(walletGenerationProvider.notifier).bump();
+    expect(await container.read(travelIsForeignProvider.future), isFalse);
+  });
 
   test('abroad is decided again when cards or the catalog change', () async {
     final repo = _Home();

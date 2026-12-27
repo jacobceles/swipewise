@@ -71,9 +71,8 @@ class GoogleSignInButton extends ConsumerWidget {
                     children: [
                       Text(
                         'G',
-                        style: AppText.titleMd(
-                          color: AppColors.onPrimary,
-                        ).copyWith(fontWeight: FontWeight.w800),
+                        style: AppText.titleMd(color: AppColors.onPrimary)
+                            .copyWith(fontWeight: FontWeight.w800),
                       ),
                       const SizedBox(width: 10),
                       Flexible(
@@ -81,9 +80,8 @@ class GoogleSignInButton extends ConsumerWidget {
                           'Sign in with Google',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: AppText.bodyMd(
-                            color: AppColors.onPrimary,
-                          ).copyWith(fontWeight: FontWeight.w600),
+                          style: AppText.bodyMd(color: AppColors.onPrimary)
+                              .copyWith(fontWeight: FontWeight.w600),
                         ),
                       ),
                     ],

@@ -141,9 +141,8 @@ class _StoreFilterSheetState extends ConsumerState<StoreFilterSheet> {
                         children: [
                           Text(
                             _allShown ? 'Show fewer' : 'Show $hidden more',
-                            style: AppText.bodyMd(
-                              color: AppColors.primary,
-                            ).copyWith(fontWeight: FontWeight.w600),
+                            style: AppText.bodyMd(color: AppColors.primary)
+                                .copyWith(fontWeight: FontWeight.w600),
                           ),
                           const SizedBox(width: 4),
                           Icon(

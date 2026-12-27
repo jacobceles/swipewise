@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart' show WidgetsBinding;
 
 import 'package:geocoding/geocoding.dart';
+
 import '../nearby/geofence_channel.dart';
 import 'offline_country.dart';
 

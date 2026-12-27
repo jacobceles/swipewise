@@ -12,6 +12,7 @@ import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/entitlement_provider.dart';
 import 'package:swipewise/providers/popular_banks_cache_provider.dart';
 import 'package:swipewise/router.dart';
+
 import '../support/entitlement_fakes.dart';
 
 void main() {

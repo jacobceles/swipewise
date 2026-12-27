@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:firebase_core/firebase_core.dart';
 // ignore: depend_on_referenced_packages
 import 'package:firebase_core_platform_interface/test.dart';
@@ -154,9 +155,9 @@ void main() {
     await loader().hydrateIfNeeded();
     final catalog = CatalogRepository(DatabaseHelper());
     final before = await catalog.catalogCounts();
-    final data =
-        jsonDecode(await File(CatalogLoader.defaultAssetPath).readAsString())
-            as Map<String, dynamic>;
+    final data = jsonDecode(
+      await File(CatalogLoader.defaultAssetPath).readAsString(),
+    ) as Map<String, dynamic>;
     data['schemaVersion'] = 2;
     data['dataVersion'] = (data['dataVersion'] as num).toInt() + 1;
     data['card_products'] = [];
@@ -167,22 +168,19 @@ void main() {
     expect(await catalog.catalogCounts(), before);
   });
 
-  test(
-    'fresh install with newer cached schemaVersion falls back to bundled catalog so DB is not empty',
-    () async {
-      await seedUser('u1');
-      final data =
-          jsonDecode(await File(CatalogLoader.defaultAssetPath).readAsString())
-              as Map<String, dynamic>;
-      data['schemaVersion'] = 2;
-      final result = await CatalogLoader(
-        remote: _InlineCatalogService(jsonEncode(data)),
-      ).hydrateIfNeeded();
-      expect(result, CatalogLoadResult.needsAppUpdate);
-      final counts = await CatalogRepository(DatabaseHelper()).catalogCounts();
-      expect(counts['card_products'], greaterThan(0));
-    },
-  );
+  test('fresh install with newer cached schemaVersion falls back to bundled catalog so DB is not empty', () async {
+    await seedUser('u1');
+    final data = jsonDecode(
+      await File(CatalogLoader.defaultAssetPath).readAsString(),
+    ) as Map<String, dynamic>;
+    data['schemaVersion'] = 2;
+    final result = await CatalogLoader(
+      remote: _InlineCatalogService(jsonEncode(data)),
+    ).hydrateIfNeeded();
+    expect(result, CatalogLoadResult.needsAppUpdate);
+    final counts = await CatalogRepository(DatabaseHelper()).catalogCounts();
+    expect(counts['card_products'], greaterThan(0));
+  });
 
   for (final raw in ['', '{broken']) {
     test(
@@ -190,9 +188,8 @@ void main() {
       () async {
         await seedUser('u1');
         await loader().hydrateIfNeeded();
-        final before = await CatalogRepository(
-          DatabaseHelper(),
-        ).catalogCounts();
+        final before = await CatalogRepository(DatabaseHelper())
+            .catalogCounts();
         final remote = _InlineCatalogService(raw);
         final result = await CatalogLoader(remote: remote).hydrateIfNeeded();
         expect(result, CatalogLoadResult.error);
@@ -234,9 +231,9 @@ void main() {
 
   /// The shipped floor with a newer dataVersion, as R2 would serve it.
   Map<String, dynamic> newerThanFloor() {
-    final data =
-        jsonDecode(File('assets/catalog/free.json').readAsStringSync())
-            as Map<String, dynamic>;
+    final data = jsonDecode(
+      File('assets/catalog/free.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
     data['dataVersion'] = (data['dataVersion'] as num).toInt() + 1;
     return data;
   }
@@ -268,9 +265,8 @@ void main() {
       final remote = _DiskCatalogService();
       final l = CatalogLoader(remote: remote);
       await l.hydrateIfNeeded();
-      await CatalogRepository(
-        DatabaseHelper(),
-      ).setLoadedDataVersion(remote.version! - 1);
+      await CatalogRepository(DatabaseHelper())
+          .setLoadedDataVersion(remote.version! - 1);
       expect(await l.hydrateIfNeeded(), CatalogLoadResult.loaded);
       expect(l.remoteRefreshDue, isFalse, reason: 'the server was just asked');
     });
@@ -405,9 +401,8 @@ void main() {
           await addCard();
           final live = jsonEncode(liveCatalog());
           if (migrated) {
-            await CatalogLoader(
-              remote: _DiskCatalogService(),
-            ).hydrateIfNeeded();
+            await CatalogLoader(remote: _DiskCatalogService())
+                .hydrateIfNeeded();
             await CatalogRepository(DatabaseHelper()).setLoadedDataVersion(0);
           }
           final container = start(
@@ -435,9 +430,9 @@ void main() {
           expect(card.name, 'Live Name');
           expect(card.imageUrl, 'https://example.invalid/live.png');
           expect(
-            (await container.read(
-              cardLinksProvider.future,
-            )).single.cardProductId,
+            (await container.read(cardLinksProvider.future))
+                .single
+                .cardProductId,
             'x.live-only',
           );
           expect(
@@ -693,14 +688,13 @@ void main() {
 
   test("a point system's unit is imported (older catalogs: null)", () async {
     await seedUser('u1');
-    final data =
-        jsonDecode(await File(CatalogLoader.defaultAssetPath).readAsString())
-            as Map<String, dynamic>;
+    final data = jsonDecode(
+      await File(CatalogLoader.defaultAssetPath).readAsString(),
+    ) as Map<String, dynamic>;
     final systems = data['point_systems'] as List;
     (systems.first as Map)['unit'] = 'miles';
-    await CatalogLoader(
-      remote: _InlineCatalogService(jsonEncode(data)),
-    ).hydrateIfNeeded();
+    await CatalogLoader(remote: _InlineCatalogService(jsonEncode(data)))
+        .hydrateIfNeeded();
     final snap = await CatalogRepository(DatabaseHelper()).loadSnapshot();
     final first = (systems.first as Map)['point_system_id'] as String;
     expect(snap.pointSystems[first]?.unit, 'miles');
@@ -742,61 +736,58 @@ void main() {
     );
   });
 
-  test(
-    'unknown category strings in reward_rules are dropped instead of turning into RewardCategory.other (§6)',
-    () async {
-      await seedUser('u1');
-      final catalog = CatalogRepository(DatabaseHelper());
-      await catalog.replaceCatalog(
-        pointSystems: const [
-          {
-            'point_system_id': 'usd',
-            'display_name': 'USD',
-            'baseline_cent_value': 1.0,
-          },
-        ],
-        cardProducts: const [
-          {
-            'card_product_id': 'p1',
-            'issuer': 'Chase',
-            'display_name': 'Test Card',
-            'catalog_version': '1',
-          },
-        ],
-        rewardRules: const [
-          {
-            'rule_id': 'p1#base',
-            'card_product_id': 'p1',
-            'kind': 'baseline',
-            'rate': 1.0,
-            'point_system_id': 'usd',
-          },
-          {
-            'rule_id': 'p1#other',
-            'card_product_id': 'p1',
-            'kind': 'category',
-            'category': 'other',
-            'rate': 2.0,
-            'point_system_id': 'usd',
-          },
-          {
-            'rule_id': 'p1#future',
-            'card_product_id': 'p1',
-            'kind': 'category',
-            'category': 'futureSpaceTravel',
-            'rate': 10.0,
-            'point_system_id': 'usd',
-          },
-        ],
-        exclusions: const [],
-      );
+  test('unknown category strings in reward_rules are dropped instead of turning into RewardCategory.other (§6)', () async {
+    await seedUser('u1');
+    final catalog = CatalogRepository(DatabaseHelper());
+    await catalog.replaceCatalog(
+      pointSystems: const [
+        {
+          'point_system_id': 'usd',
+          'display_name': 'USD',
+          'baseline_cent_value': 1.0,
+        },
+      ],
+      cardProducts: const [
+        {
+          'card_product_id': 'p1',
+          'issuer': 'Chase',
+          'display_name': 'Test Card',
+          'catalog_version': '1',
+        },
+      ],
+      rewardRules: const [
+        {
+          'rule_id': 'p1#base',
+          'card_product_id': 'p1',
+          'kind': 'baseline',
+          'rate': 1.0,
+          'point_system_id': 'usd',
+        },
+        {
+          'rule_id': 'p1#other',
+          'card_product_id': 'p1',
+          'kind': 'category',
+          'category': 'other',
+          'rate': 2.0,
+          'point_system_id': 'usd',
+        },
+        {
+          'rule_id': 'p1#future',
+          'card_product_id': 'p1',
+          'kind': 'category',
+          'category': 'futureSpaceTravel',
+          'rate': 10.0,
+          'point_system_id': 'usd',
+        },
+      ],
+      exclusions: const [],
+    );
 
-      final snap = await catalog.loadSnapshot();
-      final ruleIds = snap.rulesByProduct['p1']!.map((r) => r.ruleId).toList();
-      expect(ruleIds, containsAll(['p1#base', 'p1#other']));
-      expect(ruleIds, isNot(contains('p1#future')));
-    },
-  );
+    final snap = await catalog.loadSnapshot();
+    final ruleIds = snap.rulesByProduct['p1']!.map((r) => r.ruleId).toList();
+    expect(ruleIds, containsAll(['p1#base', 'p1#other']));
+    expect(ruleIds, isNot(contains('p1#future')));
+  });
 }
 
 /// Reads the bundled catalog directly from disk to bypass rootBundle.

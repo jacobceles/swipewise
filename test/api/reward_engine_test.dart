@@ -193,21 +193,18 @@ void main() {
       expect(r.rate, 2);
     });
 
-    test(
-      'a brand earn not pinned to this category still surfaces (never dropped to baseline)',
-      () {
-        // Only the gas rule exists; a different-category query at the brand falls back to the
-        // brand earn rather than collapsing to baseline — the deliberate no-regression choice
-        // for the single-category brands the app may query with a slightly different category.
-        final r = run(
-          snap([gas5, base]),
-          category: RewardCategory.wholesale,
-          brand: 'costco',
-        );
-        expect(r.kind, RewardRuleKind.brand);
-        expect(r.rate, 5);
-      },
-    );
+    test('a brand earn not pinned to this category still surfaces (never dropped to baseline)', () {
+      // Only the gas rule exists; a different-category query at the brand falls back to the
+      // brand earn rather than collapsing to baseline — the deliberate no-regression choice
+      // for the single-category brands the app may query with a slightly different category.
+      final r = run(
+        snap([gas5, base]),
+        category: RewardCategory.wholesale,
+        brand: 'costco',
+      );
+      expect(r.kind, RewardRuleKind.brand);
+      expect(r.rate, 5);
+    });
   });
 
   group('resolution order', () {
@@ -264,83 +261,80 @@ void main() {
       expect(run(snap([cat]), category: RewardCategory.gas).hasRule, isFalse);
     });
 
-    test(
-      'a narrower tier never returns less value than an applicable broader tier on the same card (R4)',
-      () {
-        // Brand rule worth 1.2¢ (3x @ 0.4¢) vs 2¢ baseline (1x @ 2.0¢):
-        // baseline wins on effective value.
-        final brandBelowBaseline = snap(
-          [
-            rule('base', RewardRuleKind.baseline, rate: 1, ps: 'avion'),
-            rule(
-              'ct',
-              RewardRuleKind.brand,
-              brand: 'canadian-tire',
-              rate: 3,
-              ps: 'ctm',
-            ),
-          ],
-          pointSystems: const {'avion': 2.0, 'ctm': 0.4},
-        );
-        final r1 = run(
-          brandBelowBaseline,
-          category: RewardCategory.departmentStores,
-          brand: 'canadian-tire',
-        );
-        expect(r1.ruleId, 'base');
-        expect(r1.effectiveCentsPerDollar, closeTo(2.0, 1e-9));
-
-        // Brand rule worth 1.5¢ (3x @ 0.5¢) vs 3¢ dining category rule (6x @ 0.5¢):
-        // category rule wins.
-        final brandBelowCategory = snap(
-          [
-            rule('base', RewardRuleKind.baseline, rate: 1, ps: 'td'),
-            rule(
-              'dining',
-              RewardRuleKind.category,
-              category: RewardCategory.dining,
-              rate: 6,
-              ps: 'td',
-            ),
-            rule(
-              'sbux',
-              RewardRuleKind.brand,
-              category: RewardCategory.coffee,
-              brand: 'starbucks',
-              rate: 3,
-              ps: 'td',
-            ),
-          ],
-          pointSystems: const {'td': 0.5},
-        );
-        final r2 = run(
-          brandBelowCategory,
-          category: RewardCategory.coffee,
-          brand: 'starbucks',
-        );
-        expect(r2.ruleId, 'dining');
-        expect(r2.effectiveCentsPerDollar, closeTo(3.0, 1e-9));
-
-        // Equal effectiveCentsPerDollar keeps the more specific tier (brand > category > baseline).
-        final tiedTiers = snap([
-          rule('base', RewardRuleKind.baseline, rate: 3),
+    test('a narrower tier never returns less value than an applicable broader tier on the same card (R4)', () {
+      // Brand rule worth 1.2¢ (3x @ 0.4¢) vs 2¢ baseline (1x @ 2.0¢):
+      // baseline wins on effective value.
+      final brandBelowBaseline = snap(
+        [
+          rule('base', RewardRuleKind.baseline, rate: 1, ps: 'avion'),
           rule(
-            'cat',
+            'ct',
+            RewardRuleKind.brand,
+            brand: 'canadian-tire',
+            rate: 3,
+            ps: 'ctm',
+          ),
+        ],
+        pointSystems: const {'avion': 2.0, 'ctm': 0.4},
+      );
+      final r1 = run(
+        brandBelowBaseline,
+        category: RewardCategory.departmentStores,
+        brand: 'canadian-tire',
+      );
+      expect(r1.ruleId, 'base');
+      expect(r1.effectiveCentsPerDollar, closeTo(2.0, 1e-9));
+
+      // Brand rule worth 1.5¢ (3x @ 0.5¢) vs 3¢ dining category rule (6x @ 0.5¢):
+      // category rule wins.
+      final brandBelowCategory = snap(
+        [
+          rule('base', RewardRuleKind.baseline, rate: 1, ps: 'td'),
+          rule(
+            'dining',
             RewardRuleKind.category,
             category: RewardCategory.dining,
-            rate: 3,
+            rate: 6,
+            ps: 'td',
           ),
           rule(
-            'brand',
+            'sbux',
             RewardRuleKind.brand,
-            category: RewardCategory.dining,
-            brand: 'chipotle',
+            category: RewardCategory.coffee,
+            brand: 'starbucks',
             rate: 3,
+            ps: 'td',
           ),
-        ]);
-        expect(run(tiedTiers, brand: 'chipotle').ruleId, 'brand');
-      },
-    );
+        ],
+        pointSystems: const {'td': 0.5},
+      );
+      final r2 = run(
+        brandBelowCategory,
+        category: RewardCategory.coffee,
+        brand: 'starbucks',
+      );
+      expect(r2.ruleId, 'dining');
+      expect(r2.effectiveCentsPerDollar, closeTo(3.0, 1e-9));
+
+      // Equal effectiveCentsPerDollar keeps the more specific tier (brand > category > baseline).
+      final tiedTiers = snap([
+        rule('base', RewardRuleKind.baseline, rate: 3),
+        rule(
+          'cat',
+          RewardRuleKind.category,
+          category: RewardCategory.dining,
+          rate: 3,
+        ),
+        rule(
+          'brand',
+          RewardRuleKind.brand,
+          category: RewardCategory.dining,
+          brand: 'chipotle',
+          rate: 3,
+        ),
+      ]);
+      expect(run(tiedTiers, brand: 'chipotle').ruleId, 'brand');
+    });
   });
 
   test('0-rate promo (intro APR) is skipped, not a winner', () {
@@ -627,26 +621,10 @@ void main() {
       expect(at(s, RewardCategory.transit).ruleId, 'b');
     });
 
-    test('a travel rule excluding transit does NOT cover a transit purchase', () {
-      // Citi Costco: "travel" 3% earns only the 1% base on train/commuter transit.
-      final s = snap([
-        rule(
-          't',
-          RewardRuleKind.category,
-          category: RewardCategory.travel,
-          rate: 3,
-          excludedCategories: const [RewardCategory.transit],
-        ),
-        rule('b', RewardRuleKind.baseline, rate: 1),
-      ]);
-      final r = at(s, RewardCategory.transit);
-      expect(r.ruleId, 'b'); // baseline, not the 3% travel rule
-      expect(r.rate, 1);
-    });
-
     test(
-      'the transit exclusion does not affect other sub-categories or travel itself',
+      'a travel rule excluding transit does NOT cover a transit purchase',
       () {
+        // Citi Costco: "travel" 3% earns only the 1% base on train/commuter transit.
         final s = snap([
           rule(
             't',
@@ -657,13 +635,29 @@ void main() {
           ),
           rule('b', RewardRuleKind.baseline, rate: 1),
         ]);
-        expect(at(s, RewardCategory.travel).ruleId, 't'); // still 3% on travel
-        expect(
-          at(s, RewardCategory.hotels).ruleId,
-          't',
-        ); // still 3% on hotels (not excluded)
+        final r = at(s, RewardCategory.transit);
+        expect(r.ruleId, 'b'); // baseline, not the 3% travel rule
+        expect(r.rate, 1);
       },
     );
+
+    test('the transit exclusion does not affect other sub-categories or travel itself', () {
+      final s = snap([
+        rule(
+          't',
+          RewardRuleKind.category,
+          category: RewardCategory.travel,
+          rate: 3,
+          excludedCategories: const [RewardCategory.transit],
+        ),
+        rule('b', RewardRuleKind.baseline, rate: 1),
+      ]);
+      expect(at(s, RewardCategory.travel).ruleId, 't'); // still 3% on travel
+      expect(
+        at(s, RewardCategory.hotels).ruleId,
+        't',
+      ); // still 3% on hotels (not excluded)
+    });
   });
 
   group('entertainment is the superset of movie theaters', () {

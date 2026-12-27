@@ -148,9 +148,8 @@ class SettingsRow extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       subtitle!,
-                      style: rowSubtitleStyle(
-                        palette,
-                      ).copyWith(color: subtitleColor),
+                      style: rowSubtitleStyle(palette)
+                          .copyWith(color: subtitleColor),
                     ),
                   ],
                 ],
@@ -204,9 +203,8 @@ class SectionHeader extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: AppText.bodyMd(
-                color: palette.muted,
-              ).copyWith(fontWeight: FontWeight.w500, fontSize: 12),
+              style: AppText.bodyMd(color: palette.muted)
+                  .copyWith(fontWeight: FontWeight.w500, fontSize: 12),
             ),
           ),
           if (action != null) LinkAction(label: action!, onTap: onAction),
@@ -249,9 +247,8 @@ class LinkAction extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Text(
             label,
-            style: AppText.bodyMd(
-              color: AppColors.primary,
-            ).copyWith(fontWeight: FontWeight.w600),
+            style: AppText.bodyMd(color: AppColors.primary)
+                .copyWith(fontWeight: FontWeight.w600),
           ),
         ),
       ),
@@ -282,9 +279,8 @@ class ActionPill extends StatelessWidget {
         ),
         child: Text(
           label,
-          style: AppText.bodyMd(
-            color: AppColors.onPrimary,
-          ).copyWith(fontWeight: FontWeight.w600),
+          style: AppText.bodyMd(color: AppColors.onPrimary)
+              .copyWith(fontWeight: FontWeight.w600),
         ),
       ),
     );
@@ -465,9 +461,8 @@ class ProfileAvatar extends StatelessWidget {
       ),
       child: Text(
         initialsOf(identifier),
-        style: AppText.titleLg(
-          color: AppColors.onPrimary,
-        ).copyWith(fontSize: size * 0.34, fontWeight: FontWeight.w700),
+        style: AppText.titleLg(color: AppColors.onPrimary)
+            .copyWith(fontSize: size * 0.34, fontWeight: FontWeight.w700),
       ),
     );
   }

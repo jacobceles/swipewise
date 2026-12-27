@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import '../api/settings_repository.dart';
 import '../theme/app_theme.dart';
 

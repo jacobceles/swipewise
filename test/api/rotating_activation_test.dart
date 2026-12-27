@@ -121,13 +121,10 @@ void main() {
     activationsByCard: await catalog.activations('u1'),
   );
 
-  test(
-    'rotating card ranks at its bonus rate with no activation (assumed activated)',
-    () async {
-      final r = (await ranker()).rewardRanking(RewardCategory.dining);
-      expect(r.general.single.rate, 5.0);
-    },
-  );
+  test('rotating card ranks at its bonus rate with no activation (assumed activated)', () async {
+    final r = (await ranker()).rewardRanking(RewardCategory.dining);
+    expect(r.general.single.rate, 5.0);
+  });
 
   test(
     'activation state does not change the ranking (gate is dormant)',

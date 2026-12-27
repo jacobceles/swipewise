@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+
 import '../api/bank_client.dart';
 import '../util/logger.dart';
 

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import '../providers/data_providers.dart';
 import '../theme/app_theme.dart';
 import '../util/logger.dart';
@@ -102,9 +103,8 @@ class MerchantDetailScreen extends ConsumerWidget {
                   Expanded(
                     child: StatTile(
                       label: 'Total Spent',
-                      value: NumberFormat.simpleCurrency(
-                        decimalDigits: 0,
-                      ).format(summary.totalSpent),
+                      value: NumberFormat.simpleCurrency(decimalDigits: 0)
+                          .format(summary.totalSpent),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -118,9 +118,8 @@ class MerchantDetailScreen extends ConsumerWidget {
                   Expanded(
                     child: StatTile(
                       label: 'Avg Visit',
-                      value: NumberFormat.simpleCurrency(
-                        decimalDigits: 0,
-                      ).format(summary.avgPerVisit),
+                      value: NumberFormat.simpleCurrency(decimalDigits: 0)
+                          .format(summary.avgPerVisit),
                     ),
                   ),
                 ],

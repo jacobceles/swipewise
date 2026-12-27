@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import '../api/settings_repository.dart';
 import '../models/card.dart';
 import '../providers/entitlement_provider.dart';
@@ -103,9 +104,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   Future<void> _syncBanksIfDue() async {
     final userId = ref.read(authProvider).userId;
     if (userId == null) return;
-    final last = await SettingsRepository(
-      ref.read(dataRepositoryProvider),
-    ).getLastSyncAt(userId);
+    final last = await SettingsRepository(ref.read(dataRepositoryProvider))
+        .getLastSyncAt(userId);
     if (last != null &&
         DateTime.now().toUtc().difference(last.toUtc()) < _autoSyncAfter) {
       return;
@@ -271,9 +271,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         ),
       );
       if (offered ?? false) {
-        await SettingsRepository(
-          ref.read(dataRepositoryProvider),
-        ).setPermissionsAsked(userId);
+        await SettingsRepository(ref.read(dataRepositoryProvider))
+            .setPermissionsAsked(userId);
       }
     } finally {
       _setupShowing = false;

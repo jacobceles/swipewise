@@ -69,9 +69,9 @@ void main() {
     test('every brand slug the catalog references is resolvable by the app', () {
       // The real cross-impl contract. Collect every `brand` slug the published
       // catalog references and assert the resolver knows each one.
-      final catalog =
-          jsonDecode(File('assets/catalog/free.json').readAsStringSync())
-              as Map<String, dynamic>;
+      final catalog = jsonDecode(
+        File('assets/catalog/free.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
 
       final referenced = <String>{};
       for (final r in (catalog['reward_rules'] as List).cast<Map>()) {

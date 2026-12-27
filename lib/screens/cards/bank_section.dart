@@ -391,9 +391,8 @@ class _BrokenBanner extends StatelessWidget {
           Expanded(
             child: Text(
               'Connection lost',
-              style: AppText.bodyMd(
-                color: palette.red,
-              ).copyWith(fontWeight: FontWeight.w600),
+              style: AppText.bodyMd(color: palette.red)
+                  .copyWith(fontWeight: FontWeight.w600),
             ),
           ),
         ],

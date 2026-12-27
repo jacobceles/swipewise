@@ -404,9 +404,8 @@ class _DeveloperBlock extends StatelessWidget {
               const SizedBox(width: 6),
               Text(
                 'DEVELOPER · debug build only',
-                style: AppText.monoXs(
-                  color: palette.amber,
-                ).copyWith(fontWeight: FontWeight.w700),
+                style: AppText.monoXs(color: palette.amber)
+                    .copyWith(fontWeight: FontWeight.w700),
               ),
             ],
           ),

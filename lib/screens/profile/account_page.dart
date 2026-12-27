@@ -27,9 +27,8 @@ class _AccountPageState extends ConsumerState<AccountPage> {
 
   void _say(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   /// Reads the stored backup, then runs [action] with it. Busy until the end,
@@ -536,9 +535,8 @@ class _DeleteDialog extends ConsumerWidget {
                 onPressed: () => Navigator.of(context).pop(true),
                 child: Text(
                   'Delete account',
-                  style: AppText.bodyMd(
-                    color: Colors.white,
-                  ).copyWith(fontWeight: FontWeight.w600),
+                  style: AppText.bodyMd(color: Colors.white)
+                      .copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
             ),
@@ -586,9 +584,8 @@ class _PillButton extends StatelessWidget {
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppText.bodyMd(
-                    color: color,
-                  ).copyWith(fontWeight: FontWeight.w600),
+                  style: AppText.bodyMd(color: color)
+                      .copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
             ],

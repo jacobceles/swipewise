@@ -213,9 +213,8 @@ void main() {
       final result = await CardLinkService().seedLinks('u1');
       expect(result.explicit, 1);
       expect(
-        (await db.query(
-          'card_links',
-        )).map((r) => (r['user_id'], r['card_product_id'])),
+        (await db.query('card_links'))
+            .map((r) => (r['user_id'], r['card_product_id'])),
         [('u1', 'u1')],
       );
       expect(

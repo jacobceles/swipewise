@@ -222,83 +222,75 @@ void main() {
     expect(await db.query('merchant_search_cache'), isEmpty);
   });
 
-  test(
-    'parallel proxy 401s share refresh, parse merchants and await native success',
-    () async {
-      final batches =
-          (includedTypesForRoots(defaultEnabledPlaceRootIds).length / 50)
-              .ceil();
-      expect(
-        batches,
-        greaterThan(1),
-        reason: 'Must exercise parallel requests',
-      );
-      final refresh = Completer<String?>();
-      final refreshStarted = Completer<void>();
-      var normalCalls = 0;
-      var refreshCalls = 0;
-      AppCheckService.getTokenForTest = () async {
-        normalCalls++;
-        return 'rejected';
-      };
-      AppCheckService.getTokenForceRefreshForTest = () {
-        refreshCalls++;
-        if (!refreshStarted.isCompleted) refreshStarted.complete();
-        return refresh.future;
-      };
-      final tokens = <String?>[];
-      final client = MockClient((request) async {
-        expect(request.url.toString(), proxyUrl);
-        expect(request.headers, isNot(contains('X-Goog-Api-Key')));
-        final token = request.headers['X-Firebase-AppCheck'];
-        tokens.add(token);
-        return token == 'accepted'
-            ? http.Response(_merchantBody, 200)
-            : http.Response('app check failed', 401);
-      });
-      nativeResult = Completer<int>();
-      final result = run(manager(client), categories: null);
-      await refreshStarted.future.timeout(const Duration(seconds: 10));
-      // Lets every parallel 401 reach the held SDK operation.
-      await pumpEventQueue();
-      expect(health, isEmpty);
-      expect(tokens, List.filled(batches, 'rejected'));
-      expect(registrations, isEmpty);
-      refresh.complete('accepted');
-      await registrationCalled.future.timeout(const Duration(seconds: 10));
-      expect(health, isEmpty, reason: 'Native has not acknowledged add');
-      nativeResult!.complete(1);
+  test('parallel proxy 401s share refresh, parse merchants and await native success', () async {
+    final batches =
+        (includedTypesForRoots(defaultEnabledPlaceRootIds).length / 50).ceil();
+    expect(batches, greaterThan(1), reason: 'Must exercise parallel requests');
+    final refresh = Completer<String?>();
+    final refreshStarted = Completer<void>();
+    var normalCalls = 0;
+    var refreshCalls = 0;
+    AppCheckService.getTokenForTest = () async {
+      normalCalls++;
+      return 'rejected';
+    };
+    AppCheckService.getTokenForceRefreshForTest = () {
+      refreshCalls++;
+      if (!refreshStarted.isCompleted) refreshStarted.complete();
+      return refresh.future;
+    };
+    final tokens = <String?>[];
+    final client = MockClient((request) async {
+      expect(request.url.toString(), proxyUrl);
+      expect(request.headers, isNot(contains('X-Goog-Api-Key')));
+      final token = request.headers['X-Firebase-AppCheck'];
+      tokens.add(token);
+      return token == 'accepted'
+          ? http.Response(_merchantBody, 200)
+          : http.Response('app check failed', 401);
+    });
+    nativeResult = Completer<int>();
+    final result = run(manager(client), categories: null);
+    await refreshStarted.future.timeout(const Duration(seconds: 10));
+    // Lets every parallel 401 reach the held SDK operation.
+    await pumpEventQueue();
+    expect(health, isEmpty);
+    expect(tokens, List.filled(batches, 'rejected'));
+    expect(registrations, isEmpty);
+    refresh.complete('accepted');
+    await registrationCalled.future.timeout(const Duration(seconds: 10));
+    expect(health, isEmpty, reason: 'Native has not acknowledged add');
+    nativeResult!.complete(1);
 
-      expect(await result, isTrue);
-      expect(normalCalls, 1);
-      expect(refreshCalls, 1);
-      expect(tokens, [
-        ...List.filled(batches, 'rejected'),
-        ...List.filled(batches, 'accepted'),
-      ]);
-      final cached = await TileCache().read(
-        lat: 40,
-        lng: -100,
-        queryKey: nearbyQueryKey(null, 1),
-      );
-      expect(cached!.merchants.single.id, 'synthetic-dining');
-      expectCurrentRegistration();
-      expect(
-        health.single,
-        healthOf(
-          'available',
-          'registered',
-          'miss',
-          outcome: 'ok_search',
-          coverage: 'over300',
-          refinement: 'none',
-          limiter: 'none',
-          fences: 'c1_10',
-        ),
-      );
-      expectNoCrashlytics();
-    },
-  );
+    expect(await result, isTrue);
+    expect(normalCalls, 1);
+    expect(refreshCalls, 1);
+    expect(tokens, [
+      ...List.filled(batches, 'rejected'),
+      ...List.filled(batches, 'accepted'),
+    ]);
+    final cached = await TileCache().read(
+      lat: 40,
+      lng: -100,
+      queryKey: nearbyQueryKey(null, 1),
+    );
+    expect(cached!.merchants.single.id, 'synthetic-dining');
+    expectCurrentRegistration();
+    expect(
+      health.single,
+      healthOf(
+        'available',
+        'registered',
+        'miss',
+        outcome: 'ok_search',
+        coverage: 'over300',
+        refinement: 'none',
+        limiter: 'none',
+        fences: 'c1_10',
+      ),
+    );
+    expectNoCrashlytics();
+  });
 
   test(
     'native add failure leaves success unstamped and cached retry recovers',
@@ -619,57 +611,49 @@ void main() {
     },
   );
 
-  test(
-    'offline registration retries after network recovery without opening breaker',
-    () async {
-      var online = false;
-      var requests = 0;
-      final subject = manager(
-        MockClient((_) async {
-          requests++;
-          if (!online) throw const SocketException('synthetic offline');
-          return http.Response(_merchantBody, 200);
-        }),
-      );
-      expect(await run(subject), isFalse);
-      expect(traces.where((s) => s.contains('discovery_failure=')), [
-        'geofence: discovery_failure=network_transient',
-      ]);
-      expect(registrations, isEmpty);
-      expect(
-        health.single,
-        healthOf(
-          'unavailable',
-          'unavailable',
-          'miss',
-          outcome: 'failed_places',
-        ),
-      );
-      expect(await repo.getCircuitBreaker('google_places'), (
-        failureCount: 0,
-        openedUntil: null,
-      ));
-      expectNoCrashlytics();
-      health.clear();
-      online = true;
-      expect(await run(subject), isTrue);
-      expect(requests, 2);
-      expectCurrentRegistration();
-      expect(
-        health.single,
-        healthOf(
-          'available',
-          'registered',
-          'miss',
-          outcome: 'ok_search',
-          coverage: 'over300',
-          refinement: 'none',
-          limiter: 'none',
-          fences: 'c1_10',
-        ),
-      );
-    },
-  );
+  test('offline registration retries after network recovery without opening breaker', () async {
+    var online = false;
+    var requests = 0;
+    final subject = manager(
+      MockClient((_) async {
+        requests++;
+        if (!online) throw const SocketException('synthetic offline');
+        return http.Response(_merchantBody, 200);
+      }),
+    );
+    expect(await run(subject), isFalse);
+    expect(traces.where((s) => s.contains('discovery_failure=')), [
+      'geofence: discovery_failure=network_transient',
+    ]);
+    expect(registrations, isEmpty);
+    expect(
+      health.single,
+      healthOf('unavailable', 'unavailable', 'miss', outcome: 'failed_places'),
+    );
+    expect(await repo.getCircuitBreaker('google_places'), (
+      failureCount: 0,
+      openedUntil: null,
+    ));
+    expectNoCrashlytics();
+    health.clear();
+    online = true;
+    expect(await run(subject), isTrue);
+    expect(requests, 2);
+    expectCurrentRegistration();
+    expect(
+      health.single,
+      healthOf(
+        'available',
+        'registered',
+        'miss',
+        outcome: 'ok_search',
+        coverage: 'over300',
+        refinement: 'none',
+        limiter: 'none',
+        fences: 'c1_10',
+      ),
+    );
+  });
 
   for (final stale in [false, true]) {
     for (final retrySucceeds in [false, true]) {
