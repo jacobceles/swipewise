@@ -386,6 +386,7 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
 
       case FlowStep.cardsAdded:
         final n = cards.length;
+        final wins = picks.wins;
         return ObScreen(
           tracker: tracker,
           busy: _busy,
@@ -393,13 +394,21 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
           content: [
             ObHeading(
               title: '$n ${n == 1 ? 'card' : 'cards'} added',
-              body: 'SwipeWise is already ranking them:',
+              // A colon only when the wins follow.
+              body: switch ((n, wins.isNotEmpty)) {
+                (1, true) => 'SwipeWise already knows where it wins:',
+                (_, true) => 'SwipeWise is already ranking them:',
+                (1, false) =>
+                  "SwipeWise shows what it's worth wherever you shop.",
+                (_, false) =>
+                  'SwipeWise tells you which one to use wherever you shop.',
+              },
             ),
-            if (picks.wins.isNotEmpty)
+            if (wins.isNotEmpty)
               ObSection(
                 label: n == 1 ? 'WHERE YOUR CARD WINS' : 'WHERE EACH CARD WINS',
                 rows: [
-                  for (final (i, w) in picks.wins.indexed)
+                  for (final (i, w) in wins.indexed)
                     ObRow(
                       icon: w.category.icon,
                       iconColor: _tileTints[i % _tileTints.length].$2,

@@ -251,6 +251,29 @@ void main() {
     expect(find.text('2x'), findsOneWidget);
   });
 
+  for (final (count, wins, body) in [
+    (2, true, 'SwipeWise is already ranking them:'),
+    (1, true, 'SwipeWise already knows where it wins:'),
+    (2, false, 'SwipeWise tells you which one to use wherever you shop.'),
+    (1, false, "SwipeWise shows what it's worth wherever you shop."),
+  ]) {
+    testWidgets('cards added: the sentence fits $count '
+        '${wins ? 'with' : 'without'} a win', (tester) async {
+      await pump(
+        tester,
+        FlowStep.cardsAdded,
+        wallet: cards.take(count).toList(),
+        wins: wins ? null : [],
+      );
+      expect(find.text(body), findsOneWidget);
+      // A colon promises a list, and only then is there one.
+      expect(
+        find.textContaining(RegExp(r'^WHERE .* WINS$')),
+        wins ? findsOneWidget : findsNothing,
+      );
+    });
+  }
+
   testWidgets('the alert names their own best card for the store', (
     tester,
   ) async {

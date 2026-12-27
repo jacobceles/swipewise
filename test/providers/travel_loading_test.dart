@@ -119,7 +119,7 @@ void main() {
       // A <1 km move across the border must not reuse a broad spatial cache.
       location.lat = 48.999;
       geocoder.result = Completer<List<geo.Placemark>>();
-      container.invalidate(currentCountryProvider);
+      container.invalidate(hereProvider);
       expect(
         await container.read(travelIsForeignProvider.future),
         isTrue,
@@ -134,14 +134,14 @@ void main() {
       // Interior points do not start an OS request at all.
       location.lat = 51.05;
       location.lng = -114.07;
-      container.invalidate(currentCountryProvider);
+      container.invalidate(hereProvider);
       expect(await container.read(travelIsForeignProvider.future), isTrue);
       expect(geocoder.calls, 2);
 
       // Travel keeps its 5-minute last-known limit; the 60 s limit is only
       // for registering store alerts. Relative to now so it never ages out.
       location.age = const Duration(minutes: 3);
-      container.invalidate(currentCountryProvider);
+      container.invalidate(hereProvider);
       expect(await container.read(travelIsForeignProvider.future), isTrue);
 
       // The end of a bank sync looks again too.

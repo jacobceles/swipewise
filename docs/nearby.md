@@ -73,12 +73,20 @@ other side. In airplane mode it is empty.
 While a new place is looked up, or without an answer, the last known country still counts within 40 km
 of where it was known (`_KnownCountry`); only without one is the country unknown (home rates).
 
-In the open app one position decides the country for everything (stores, tiles, brands, search,
-the ranking sheet, the travel banner): the newer of the app's own last fix (`ownFixProvider`, fed by
-every fix `locationServiceProvider` gets) and Android's last-known one. The own fix has no age limit,
-since the stores on screen are from there; a last-known one alone counts for five minutes. How old a
-fix is comes from `LocationService.fixAge` alone: a time in the future (a phone clock that is behind or
-was set back) is no age, so such a last-known fix is not used and the app's own counts as measured now. Finding
+In the open app one position (`hereProvider`) decides the country for everything (stores, tiles,
+brands, search, the ranking sheet, the travel banner) and whether a store list still counts: the newer
+of the app's own last fix (`ownFixProvider`, fed by every fix `locationServiceProvider` gets) and
+Android's last-known one. The own fix has no age limit; a last-known one alone counts for five minutes.
+How old a fix is comes from `LocationService.fixAge` alone, and `LocationService.newer` compares two by
+it: a time in the future (a phone clock that is behind or was set back) is no age, so such a last-known
+fix is not used and the app's own counts as measured now.
+
+A store list carries the place it was found for (`StoreList.place`). Once a newer position lies more
+than 150 m plus its own inaccuracy from there (`leftPlace`), the list is no longer shown, not even
+while the new one loads (`storesToShowProvider`), and `foundStoresProvider` looks again around that
+position, without asking for another; one over a minute old only hides the list, and a new one is
+taken. A list saved there comes first, so a move costs at most one paid search, and only when Stores
+is on screen or the search box is used: until then nothing is looked up. Finding
 stores (`foundStoresProvider`) is separate from ranking them (`nearbyMerchantsProvider`), so a new
 country only ranks again: no second fix or search. Pulling to refresh Categories or Brands takes a
 new fix too when nearby stores are on and there is a card, without holding the rates for it.

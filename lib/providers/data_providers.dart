@@ -631,50 +631,50 @@ final cardLinksProvider = FutureProvider<List<LinkedCard>>((ref) async {
 
 /// The newest position the open app measured itself: for the Stores list, for
 /// registering store alerts, or on a pull. Fed by `locationServiceProvider`.
-class OwnFixNotifier
-    extends Notifier<({double lat, double lng, DateTime at})?> {
+class OwnFixNotifier extends Notifier<PhonePosition?> {
   @override
-  ({double lat, double lng, DateTime at})? build() => null;
+  PhonePosition? build() => null;
 
-  void report({
-    required double lat,
-    required double lng,
-    required DateTime at,
-  }) {
+  void report(PhonePosition fix) {
     final known = state;
-    final knownAge = known == null ? null : LocationService.fixAge(known.at);
     // It was measured just now, whatever its stamp says.
-    final age = LocationService.fixAge(at) ?? Duration.zero;
-    if (knownAge == null || age < knownAge) {
-      state = (lat: lat, lng: lng, at: DateTime.now().subtract(age));
-    }
+    final own = LocationService.fixAge(fix.at) == null
+        ? (
+            lat: fix.lat,
+            lng: fix.lng,
+            accuracyM: fix.accuracyM,
+            at: DateTime.now(),
+          )
+        : fix;
+    if (known == null || LocationService.newer(own, known)) state = own;
   }
 }
 
 // Doesn't watch walletGenerationProvider: a device position, not bank sync data.
-final ownFixProvider =
-    NotifierProvider<OwnFixNotifier, ({double lat, double lng, DateTime at})?>(
-      OwnFixNotifier.new,
-    );
+final ownFixProvider = NotifierProvider<OwnFixNotifier, PhonePosition?>(
+  OwnFixNotifier.new,
+);
 
 /// A country is the same minutes later: travel ranking accepts an older
 /// last-known fix than store-alert registration
 /// ([LocationService.maxLastKnownAge], 60 s).
 const _travelMaxLastKnownAge = Duration(minutes: 5);
 
-/// Where the phone was last: at [own], the app's own newest fix (no age limit:
-/// the stores on screen are from there), or at Android's last-known position,
-/// whichever is newer. Null when only an old last-known position is known.
-Future<({double lat, double lng})?> newestPosition(
-  ({double lat, double lng, DateTime at})? own,
-) async {
+/// Where the phone was last: at the app's own newest fix (no age limit), or at
+/// Android's last-known position, whichever is newer. Null when only an old
+/// last-known position is known. It alone decides both the country and whether
+/// a store list still counts, so that the two don't disagree.
+// Not wallet data, but a sync is a moment to look again where the phone is.
+final hereProvider = FutureProvider<PhonePosition?>((ref) async {
+  ref.watch(walletGenerationProvider);
+  final own = ref.watch(ownFixProvider);
   final last = await LocationService().lastKnown().catchError((_) => null);
-  final ownAge = own == null ? null : LocationService.fixAge(own.at);
-  if (last != null && last.age < (ownAge ?? _travelMaxLastKnownAge)) {
-    return (lat: last.lat, lng: last.lng);
+  if (own == null) {
+    final age = last == null ? null : LocationService.fixAge(last.at);
+    return age != null && age <= _travelMaxLastKnownAge ? last : null;
   }
-  return own == null ? null : (lat: own.lat, lng: own.lng);
-}
+  return last != null && LocationService.newer(last, own) ? last : own;
+});
 
 /// The last country that was known, and where. While a new place is looked up,
 /// or no answer comes, it still counts: "not known yet" is not "home". It ends
@@ -697,20 +697,19 @@ class _KnownCountry {
 // Doesn't watch walletGenerationProvider: where the phone was, not bank sync data.
 final _knownCountryProvider = Provider((_) => _KnownCountry());
 
-/// The country the user is in, or null when unknown ([newestPosition]).
+/// The country the user is in, or null when unknown ([hereProvider]).
 /// Decides which cards pay a foreign-transaction fee here (N7). Rechecked on app
 /// resume (HomeScreen) and with every new fix. Polygon interiors are offline;
 /// uncertain points refresh via the OS in the background. Never holds local
 /// recommendations behind a geocoder.
 final currentCountryProvider = FutureProvider<String?>((ref) async {
-  // Not wallet data, but a sync is a moment to look again where the phone is.
+  // A sync looks again where the phone is ([hereProvider]).
   ref.watch(walletGenerationProvider);
   if (!ref.watch(sessionProvider).isLoggedIn) return null;
-  final own = ref.watch(ownFixProvider);
   try {
-    final here = await newestPosition(own);
+    final here = await ref.watch(hereProvider.future);
     if (here == null || !ref.mounted) return null;
-    final (:lat, :lng) = here;
+    final (:lat, :lng, accuracyM: _, at: _) = here;
     final offline = await OfflineCountry.countryAt(lat, lng);
     if (!ref.mounted) return null;
     // Watching the value, not the future: local recommendations never wait
@@ -759,7 +758,7 @@ final _lookedUpCountryProvider = FutureProvider.autoDispose
 /// Looks again where the user is, from Android's last-known position.
 void recheckCountry(WidgetRef ref) {
   ref.invalidate(_lookedUpCountryProvider);
-  ref.invalidate(currentCountryProvider);
+  ref.invalidate(hereProvider);
 }
 
 /// The categories the user picked for each selectable-bonus group (N17),

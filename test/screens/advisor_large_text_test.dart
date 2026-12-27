@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -22,16 +23,24 @@ void main() {
     await loadRealFont();
   });
 
-  void phone(WidgetTester tester, double width, double scale) {
+  void phone(WidgetTester tester, double width) {
     tester.view.physicalSize = Size(width, 900);
     tester.view.devicePixelRatio = 1;
-    tester.platformDispatcher.textScaleFactorTestValue = scale;
     addTearDown(tester.view.reset);
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   }
 
+  Widget app(TextScaler scaler, Widget home) => MaterialApp(
+    theme: darkTheme(),
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(textScaler: scaler),
+      child: child!,
+    ),
+    home: home,
+  );
+
   Future<void> openAdvisor(
-    WidgetTester tester, {
+    WidgetTester tester,
+    TextScaler scaler, {
     AdvisorView view = AdvisorView.categories,
   }) async {
     await tester.pumpWidget(
@@ -44,7 +53,7 @@ void main() {
           cardsProvider.overrideWith((_) async => [FakeCard()]),
           travelIsForeignProvider.overrideWith((_) async => false),
           brandTilesProvider.overrideWith((_) async => []),
-          nearbyMerchantsProvider.overrideWith((_) async => []),
+          nearbyMerchantsProvider.overrideWith((_) async => noStores),
           categoryTilesProvider.overrideWith(
             (_) async => const [
               CategoryTileData(
@@ -65,7 +74,7 @@ void main() {
             ],
           ),
         ],
-        child: MaterialApp(theme: darkTheme(), home: const AdvisorScreen()),
+        child: app(scaler, const AdvisorScreen()),
       ),
     );
     await tester.pumpAndSettle();
@@ -78,16 +87,33 @@ void main() {
     reason: '$text',
   );
 
-  for (final (width, scale) in [
-    (360.0, 1.0),
-    (360.0, 1.3),
-    (412.0, 2.0),
-    (320.0, 2.0),
+  /// No word broken over two lines.
+  void wholeWords(WidgetTester tester, Finder text) {
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(of: text, matching: find.byType(RichText)),
+    );
+    expect(
+      paragraph.getMinIntrinsicWidth(double.infinity),
+      lessThanOrEqualTo(paragraph.size.width),
+      reason: '$text',
+    );
+  }
+
+  for (final (width, scaler) in [
+    for (final width in [320.0, 360.0, 412.0])
+      for (final scale in _android14.keys) ...[
+        (width, _Android14(scale)),
+        // Before Android 14 every size grows alike.
+        (width, TextScaler.linear(scale)),
+      ],
   ]) {
     // An overflow fails the test by itself.
-    testWidgets('Advisor fits at $width px and ${scale}x text', (tester) async {
-      phone(tester, width, scale);
-      await openAdvisor(tester);
+    testWidgets('Advisor fits at $width px and $scaler text', (tester) async {
+      phone(tester, width);
+      await openAdvisor(tester, scaler);
+      for (final label in ['Compare cards', '18 Brand Bonuses']) {
+        wholeWords(tester, find.text(label).first);
+      }
       for (final label in ['Compare cards', '18 Brand Bonuses']) {
         fullSize(tester, find.text(label).first);
       }
@@ -100,20 +126,20 @@ void main() {
         fullSize(tester, label);
         final at = tester.getRect(label);
         // One whole line of 14 px text at 1.4: neither wrapped nor clipped.
-        expect(at.height, moreOrLessEquals(14 * 1.4 * scale, epsilon: 1));
+        expect(at.height, moreOrLessEquals(1.4 * scaler.scale(14), epsilon: 1));
         expect(screen.intersect(at), at, reason: 'the picked view is in sight');
       }
     });
 
-    testWidgets('the bottom bar fits at $width px and ${scale}x text', (
+    testWidgets('the bottom bar fits at $width px and $scaler text', (
       tester,
     ) async {
-      phone(tester, width, scale);
+      phone(tester, width);
       for (final pro in [false, true]) {
         await tester.pumpWidget(
-          MaterialApp(
-            theme: darkTheme(),
-            home: Scaffold(
+          app(
+            scaler,
+            Scaffold(
               body: Align(
                 alignment: Alignment.bottomCenter,
                 child: AppTabBar(
@@ -151,14 +177,17 @@ void main() {
   testWidgets('a view opened off to the side scrolls into sight', (
     tester,
   ) async {
-    phone(tester, 320, 2);
-    await openAdvisor(tester, view: AdvisorView.brands);
+    phone(tester, 320);
+    await openAdvisor(tester, _Android14(2), view: AdvisorView.brands);
     expect(tester.getRect(find.text('Brands')).right, lessThan(320));
   });
 
   testWidgets('at normal size nothing moved', (tester) async {
-    phone(tester, 360, 1);
-    await openAdvisor(tester);
+    phone(tester, 360);
+    await openAdvisor(tester, TextScaler.noScaling);
+    // Two tiles to a row.
+    final tiles = find.text('Compare cards');
+    expect(tester.getTopLeft(tiles.first).dy, tester.getTopLeft(tiles.last).dy);
     Rect pill(String label) => tester.getRect(
       find
           .ancestor(of: find.text(label), matching: find.byType(Container))
@@ -182,10 +211,46 @@ void main() {
       ),
     );
     expect(tester.getSize(find.byType(AppTabBar)).height, 68);
+    // The touch target is the bar's whole 56 dp.
+    final target = find.ancestor(
+      of: find.text('Cards'),
+      matching: find.byType(GestureDetector),
+    );
+    expect(tester.getSize(target.first).height, 56);
   });
 }
 
 class _Auth extends AuthNotifier {
   @override
   AuthState build() => AuthState(isLoggedIn: true, userId: 'u1');
+}
+
+/// Android 14 and later enlarge small text more than large text: what each of
+/// [_sizes] becomes per font scale (FontScaleConverterFactory).
+const _sizes = [8.0, 10.0, 12.0, 14.0, 18.0, 20.0, 24.0, 30.0, 100.0];
+final _android14 = {
+  1.0: _sizes,
+  1.3: [10.4, 13.0, 15.6, 18.8, 21.6, 23.6, 26.4, 30.0, 100.0],
+  1.5: [12.0, 15.0, 18.0, 22.0, 24.0, 26.0, 28.0, 30.0, 100.0],
+  1.8: [14.4, 18.0, 21.6, 24.4, 27.6, 30.8, 32.8, 34.8, 100.0],
+  2.0: [16.0, 20.0, 24.0, 26.0, 30.0, 34.0, 36.0, 38.0, 100.0],
+};
+
+class _Android14 extends TextScaler {
+  const _Android14(this.textScaleFactor);
+
+  @override
+  final double textScaleFactor;
+
+  @override
+  double scale(double size) {
+    final to = _android14[textScaleFactor]!;
+    if (size <= _sizes.first) return size * to.first / _sizes.first;
+    final i = _sizes.indexWhere((s) => s >= size);
+    final part = (size - _sizes[i - 1]) / (_sizes[i] - _sizes[i - 1]);
+    return to[i - 1] + part * (to[i] - to[i - 1]);
+  }
+
+  @override
+  String toString() => 'Android 14 (${textScaleFactor}x)';
 }

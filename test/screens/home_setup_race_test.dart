@@ -25,6 +25,7 @@ import 'package:swipewise/screens/onboarding/setup_flow.dart';
 import 'package:swipewise/screens/widgets/nearby_stores_view.dart';
 import 'package:swipewise/theme/app_theme.dart';
 import '../support/entitlement_fakes.dart';
+import '../support/nearby_fakes.dart' show noStores;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -82,7 +83,7 @@ void main() {
         ),
         categoryTilesProvider.overrideWith((_) async => []),
         brandTilesProvider.overrideWith((_) async => []),
-        nearbyMerchantsProvider.overrideWith((_) async => []),
+        nearbyMerchantsProvider.overrideWith((_) async => noStores),
         alertChecksProvider.overrideWith((_) async => {}),
         locationReducedAccuracyProvider.overrideWith((_) async => false),
         cardsProvider.overrideWith((ref) async => wallet),
@@ -170,8 +171,9 @@ void main() {
         authProvider.overrideWith(_Guest.new),
         proEntitlementProvider.overrideWith(FreeUser.new),
         advisorViewProvider.overrideWith(_CategoriesView.new),
-        currentCountryProvider.overrideWith((_) async {
+        currentCountryProvider.overrideWith((ref) async {
           countryLooks++;
+          await ref.watch(hereProvider.future);
           return null;
         }),
         nearbyEnabledProvider.overrideWith(_NearbyOff.new),
@@ -188,7 +190,7 @@ void main() {
         ),
         categoryTilesProvider.overrideWith((_) async => []),
         brandTilesProvider.overrideWith((_) async => []),
-        nearbyMerchantsProvider.overrideWith((_) async => []),
+        nearbyMerchantsProvider.overrideWith((_) async => noStores),
         alertChecksProvider.overrideWith((_) async => {}),
         locationReducedAccuracyProvider.overrideWith((_) async => false),
         cardsProvider.overrideWith((ref) async => []),
@@ -286,7 +288,7 @@ void main() {
         ),
         categoryTilesProvider.overrideWith((_) async => []),
         brandTilesProvider.overrideWith((_) async => []),
-        nearbyMerchantsProvider.overrideWith((_) async => []),
+        nearbyMerchantsProvider.overrideWith((_) async => noStores),
         alertChecksProvider.overrideWith((_) async => {}),
         locationReducedAccuracyProvider.overrideWith((_) async => false),
         cardsProvider.overrideWith((ref) async => []),
@@ -338,7 +340,7 @@ void main() {
         ),
         categoryTilesProvider.overrideWith((_) async => []),
         brandTilesProvider.overrideWith((_) async => []),
-        nearbyMerchantsProvider.overrideWith((_) async => []),
+        nearbyMerchantsProvider.overrideWith((_) async => noStores),
         alertChecksProvider.overrideWith((_) async => {}),
         locationReducedAccuracyProvider.overrideWith((_) async => false),
         cardsProvider.overrideWith((ref) async => []),
@@ -388,7 +390,7 @@ void main() {
         ),
         categoryTilesProvider.overrideWith((_) async => []),
         brandTilesProvider.overrideWith((_) async => []),
-        nearbyMerchantsProvider.overrideWith((_) async => []),
+        nearbyMerchantsProvider.overrideWith((_) async => noStores),
         alertChecksProvider.overrideWith((_) async => {}),
         locationReducedAccuracyProvider.overrideWith((_) async => false),
         cardsProvider.overrideWith((ref) async => []),

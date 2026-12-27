@@ -85,22 +85,25 @@ void main() {
             ],
           ),
           nearbyMerchantsProvider.overrideWith(
-            (_) async => [
-              NearbyMerchantWithReward(
-                merchant: const NearbyMerchant(
-                  id: 's',
-                  name: 'Shop Nearby',
-                  lat: 0,
-                  lng: 0,
-                  distanceMi: 0,
+            (_) async => (
+              place: null,
+              stores: [
+                NearbyMerchantWithReward(
+                  merchant: const NearbyMerchant(
+                    id: 's',
+                    name: 'Shop Nearby',
+                    lat: 0,
+                    lng: 0,
+                    distanceMi: 0,
+                  ),
+                  bestCardName: noCardReason == null ? 'Card' : null,
+                  noCardReason: noCardReason,
+                  bestRate: rated ? 2 : null,
+                  bestCurrency: currency,
+                  bestCost: cost,
                 ),
-                bestCardName: noCardReason == null ? 'Card' : null,
-                noCardReason: noCardReason,
-                bestRate: rated ? 2 : null,
-                bestCurrency: currency,
-                bestCost: cost,
-              ),
-            ],
+              ],
+            ),
           ),
         ],
         child: MaterialApp(theme: darkTheme(), home: const AdvisorScreen()),

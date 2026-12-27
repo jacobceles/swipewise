@@ -70,7 +70,10 @@ void main() {
         nearbyRadiusProvider.overrideWith(_Radius.new),
         nearbyPlaceTypesProvider.overrideWith(_Types.new),
         cardPreferenceOrderProvider.overrideWith(_Order.new),
-        currentCountryProvider.overrideWith((_) async => 'CA'),
+        currentCountryProvider.overrideWith((ref) async {
+          await ref.watch(hereProvider.future);
+          return 'CA';
+        }),
         reliabilityGrantsProvider.overrideWith((_) async => reliable),
         mutedMerchantIdsProvider.overrideWith((_) async => <String>{}),
         dataRepositoryProvider.overrideWithValue(repo),
@@ -433,6 +436,178 @@ void main() {
     expect(find.text('Other Store'), findsNothing);
   });
 
+  group('a list is for the place it was found for:', () {
+    /// The Stores list at 1, then a pull on Categories at [to].
+    Future<ProviderContainer> moveOnCategories(
+      WidgetTester tester,
+      double to, {
+      double accuracy = 5,
+    }) async {
+      phoneSized(tester);
+      android.live.complete(_at(1));
+      final container = await open(tester, home: const AdvisorScreen());
+      expect(find.text('Saved Store'), findsOneWidget);
+      await tester.tap(find.text('Categories'));
+      await settle(tester);
+      android.live = Completer()..complete(_at(to, accuracy: accuracy));
+      await pull(tester);
+      expect(android.requests, 2);
+      return container;
+    }
+
+    /// Never the old city's stores on the way, not for a frame.
+    Future<void> openStores(WidgetTester tester) async {
+      await tester.tap(find.text('Stores'));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 1));
+        expect(find.text('Saved Store'), findsNothing);
+      }
+    }
+
+    testWidgets('after a move Stores shows the list saved there', (
+      tester,
+    ) async {
+      await moveOnCategories(tester, 2);
+      await openStores(tester);
+      expect(find.text('Other Store'), findsOneWidget);
+      expect((android.requests, search.calls), (2, 0));
+    });
+
+    testWidgets('without one it searches there once, and only when shown', (
+      tester,
+    ) async {
+      // Android's last-known position still says the old city.
+      android.last = _at(1);
+      await moveOnCategories(tester, 3);
+      expect(search.calls, 0);
+      final hold = search.hold = Completer<void>();
+      await openStores(tester);
+      expect(spinner, findsOneWidget);
+      // The same place again, while that search runs.
+      android.live = Completer()..complete(_at(3.0001));
+      await tester.tap(find.text('Categories'));
+      await settle(tester);
+      await pull(tester);
+      await openStores(tester);
+      hold.complete();
+      await settle(tester);
+      expect(find.text('Found Store'), findsOneWidget);
+      expect((android.requests, search.calls), (3, 1));
+    });
+
+    testWidgets('offline it says so, without asking for another location', (
+      tester,
+    ) async {
+      await moveOnCategories(tester, 3);
+      search.fails = true;
+      await openStores(tester);
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('Saved Store'), findsNothing);
+      }
+      expect(find.text('Retry'), findsOneWidget);
+      expect((android.requests, search.calls), (2, 3), reason: '2 retries');
+      // A pull asks where the phone is now.
+      android.live = Completer()..complete(_at(2));
+      search.fails = false;
+      await pull(tester);
+      expect(android.requests, 3);
+    });
+
+    testWidgets('moving on during that search gives it up for the next place', (
+      tester,
+    ) async {
+      final container = await moveOnCategories(tester, 3);
+      final hold = search.hold = Completer<void>();
+      await openStores(tester);
+      android.live = Completer()..complete(_at(2));
+      await container.read(locationServiceProvider).getOneShot();
+      await settle(tester);
+      expect(find.text('Other Store'), findsOneWidget);
+      hold.complete();
+      await settle(tester);
+      expect(find.text('Other Store'), findsOneWidget);
+      expect((android.requests, search.calls), (3, 1));
+      // Coming back to the app then asks where the phone is, as always.
+      container.invalidate(foundStoresProvider);
+      await settle(tester);
+      expect(android.requests, 4);
+    });
+
+    testWidgets('the search box finds the stores there', (tester) async {
+      await moveOnCategories(tester, 2);
+      await tester.tap(find.byTooltip('Search'));
+      await settle(tester);
+      await tester.enterText(find.byType(TextField), 'store');
+      await settle(tester);
+      expect(find.text('Other Store'), findsOneWidget);
+      expect(find.text('Saved Store'), findsNothing);
+      expect((android.requests, search.calls), (2, 0));
+    });
+
+    testWidgets('a move Android knows of counts too', (tester) async {
+      android.live.complete(_at(1, age: const Duration(minutes: 9)));
+      final container = await open(tester, home: const AdvisorScreen());
+      expect(find.text('Saved Store'), findsOneWidget);
+      // As at the end of a bank sync.
+      await tester.pump(const Duration(seconds: 1));
+      android.last = _at(2);
+      container.read(walletGenerationProvider.notifier).bump();
+      await settle(tester);
+      expect(find.text('Other Store'), findsOneWidget);
+      expect(find.text('Saved Store'), findsNothing);
+      expect((android.requests, search.calls), (1, 0));
+    });
+
+    for (final (name, to, accuracy) in [
+      ('a small move', 1.001, 5.0),
+      ('a rough position nearby', 1.01, 1000.0),
+    ]) {
+      testWidgets('$name leaves it alone', (tester) async {
+        await moveOnCategories(tester, to, accuracy: accuracy);
+        await tester.tap(find.text('Stores'));
+        await tester.pump();
+        expect(find.text('Saved Store'), findsOneWidget);
+        await settle(tester);
+        expect(find.text('Saved Store'), findsOneWidget);
+        expect((android.requests, search.calls), (2, 0));
+      });
+    }
+
+    testWidgets('any fix of the app counts, with the list on screen', (
+      tester,
+    ) async {
+      android.live.complete(_at(1));
+      final container = await open(tester);
+      android.live = Completer()..complete(_at(2));
+      // As the registration of store alerts takes one.
+      await container.read(locationServiceProvider).getOneShot(sharp: true);
+      await settle(tester);
+      expect(find.text('Other Store'), findsOneWidget);
+      expect(find.text('Saved Store'), findsNothing);
+      expect((android.requests, search.calls), (2, 0));
+    });
+
+    testWidgets('a fix during the wait for a location starts nothing', (
+      tester,
+    ) async {
+      android.live.complete(_at(1));
+      final container = await open(tester);
+      final waiting = android.live = Completer();
+      container.invalidate(foundStoresProvider);
+      await settle(tester);
+      android.live = Completer()..complete(_at(3));
+      await container.read(locationServiceProvider).getOneShot();
+      await settle(tester);
+      expect(find.text('Saved Store'), findsNothing);
+      expect(search.calls, 0);
+      waiting.complete(_at(3));
+      await settle(tester);
+      expect(find.text('Found Store'), findsOneWidget);
+      expect((android.requests, search.calls), (3, 1));
+    });
+  });
+
   testWidgets('a pull searches again though this place has a saved list', (
     tester,
   ) async {
@@ -560,22 +735,27 @@ class _Android extends GeolocatorPlatform {
   }) async => last;
 
   @override
-  Future<Position> getCurrentPosition({LocationSettings? locationSettings}) =>
-      live.future;
+  Future<Position> getCurrentPosition({LocationSettings? locationSettings}) {
+    requests++;
+    return live.future;
+  }
+
+  int requests = 0;
 }
 
-Position _at(double lat, {Duration age = Duration.zero}) => Position(
-  latitude: lat,
-  longitude: 0,
-  timestamp: DateTime.now().subtract(age),
-  accuracy: 5,
-  altitude: 0,
-  altitudeAccuracy: 0,
-  heading: 0,
-  headingAccuracy: 0,
-  speed: 0,
-  speedAccuracy: 0,
-);
+Position _at(double lat, {Duration age = Duration.zero, double accuracy = 5}) =>
+    Position(
+      latitude: lat,
+      longitude: 0,
+      timestamp: DateTime.now().subtract(age),
+      accuracy: accuracy,
+      altitude: 0,
+      altitudeAccuracy: 0,
+      heading: 0,
+      headingAccuracy: 0,
+      speed: 0,
+      speedAccuracy: 0,
+    );
 
 /// One saved store per latitude.
 class _Cache extends TileCache {
@@ -612,6 +792,9 @@ class _Search extends Fake implements MerchantSearchProvider {
   int calls = 0;
   bool fails = false;
 
+  /// Holds the next search until completed.
+  Completer<void>? hold;
+
   /// The circuit breaker is open: only an explicit retry closes it.
   bool backsOff = false;
 
@@ -626,6 +809,7 @@ class _Search extends Fake implements MerchantSearchProvider {
     Set<String>? categoryIds,
   }) async {
     calls++;
+    await hold?.future;
     if (fails || backsOff) throw Exception('offline');
     return _result(['Found Store'], lat);
   }

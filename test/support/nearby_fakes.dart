@@ -14,6 +14,7 @@ import 'package:swipewise/models/insights.dart';
 import 'package:swipewise/nearby/merchant.dart';
 import 'package:swipewise/nearby/merchant_search_provider.dart';
 import 'package:swipewise/nearby/tile_cache.dart';
+import 'package:swipewise/providers/nearby_providers.dart';
 import 'package:swipewise/providers/settings_provider.dart';
 
 /// What the Stores list asks of Android, the search and the wallet.
@@ -168,6 +169,9 @@ class FakeRepo extends Fake implements DataRepository {
     String? currentCountry,
   }) async => null;
 }
+
+/// Nothing found, nothing looked for.
+const StoreList<NearbyMerchantWithReward> noStores = (place: null, stores: []);
 
 class FakeCard extends Fake implements CardSummary {}
 
