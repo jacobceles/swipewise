@@ -414,14 +414,22 @@ final recurringSwitchTipsProvider =
         // Resolve the charge to a category via the same classifier the sync /
         // advisor use: merchant first (may also name a brand's category), then
         // the transaction category label as a fallback.
-        var category = classifyLabel(p.merchant ?? '').category;
+        final merchant = classifyLabel(p.merchant ?? '');
+        var category = merchant.category;
         if (category == RewardCategory.other && p.category != null) {
           category = classifyLooseLabel(p.category!);
         }
-        // A subscription is paid from anywhere, not only where the user is.
+        // Only cards this store takes, for a reward of known value. Not one listed
+        // for its missing foreign fee: a subscription is paid from anywhere.
         final ranking = [
-          for (final r in ranker.rewardRanking(category).general)
-            if (!r.noForeignFee) r,
+          for (final r
+              in ranker
+                  .rewardRanking(category, brandFilter: merchant.brandId)
+                  .general)
+            if (r.notAcceptedReason == null &&
+                r.kind != RewardKind.other &&
+                !r.noForeignFee)
+              r,
         ];
         if (ranking.isEmpty) continue;
         final best = ranking.first;
