@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'entitlement_provider.dart';
 import 'auth_provider.dart';
 import 'data_providers.dart';
+import '../api/account_api.dart';
 import '../api/bank_client.dart';
 import '../api/card_link_service.dart';
 import '../api/catalog_loader.dart';
@@ -74,9 +75,13 @@ class BankSyncState {
 class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
   Future<void>? _inFlight;
 
+  /// Forgets the running sync, which stops at its next request
+  /// ([AccountApi.endedSessions]) and shows nothing any more. Done when it is.
   Future<void> clearForLogout() async {
-    await _inFlight?.catchError((_) {});
-    if (ref.mounted) state = const AsyncValue.data(BankSyncState());
+    final running = _inFlight;
+    _inFlight = null;
+    state = const AsyncValue.data(BankSyncState());
+    await running?.catchError((_) {});
   }
 
   late final DataRepository _repo;
@@ -153,10 +158,14 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
       return;
     }
     final userId = auth.userId!;
+    final session = AccountApi.endedSessions;
+    void show(AsyncValue<BankSyncState> next) {
+      if (ref.mounted && session == AccountApi.endedSessions) state = next;
+    }
 
     // Flip to loading BEFORE the first await so the Cards-screen first-sync
     // UI appears immediately on the frame after the AddBank screen pops.
-    state = const AsyncValue.loading();
+    show(const AsyncValue.loading());
 
     // Everything after `loading` is inside the try: any throw below (the lock,
     // a settings read, starting the run record) must end in an error state and
@@ -164,6 +173,24 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
     void Function()? release;
     String? runId;
     final ownsLinkNotification = waitForMemberId != null;
+    Future<void> finishEarly(String outcome, {int errors = 0}) async {
+      final id = runId;
+      if (id == null) return;
+      try {
+        await _repo.finishSyncRun(
+          runId: id,
+          memberCount: 0,
+          cardCount: 0,
+          txCount: 0,
+          errorCount: errors,
+          outcome: outcome,
+        );
+      } catch (e) {
+        // Bookkeeping about a failure must not turn it into a second one.
+        Log.w('bank-sync', 'could not record the $outcome run', e);
+      }
+    }
+
     try {
       // Serializes this run against a reconnect's wipe of the same bank's
       // rows (see AddBankV2Screen). Another sync can't be holding it: runSync
@@ -203,6 +230,9 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
       // (not inside the engine) so the engine stays free of DB concerns.
       final firstSyncCompleted = await _repo.isFirstSyncCompleted(userId);
 
+      // The account may have left while this waited for the lock. The engine
+      // takes the session as it starts.
+      AccountApi.checkSession(session);
       final result = await _engine.run(
         userId: userId,
         firstSyncCompleted: firstSyncCompleted,
@@ -220,12 +250,14 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
             memberCount = event.count;
           }
           final prev = state.hasValue ? state.value : null;
-          state = AsyncValue.data(
-            BankSyncState(
-              result: prev?.result,
-              lastProgress: event,
-              bankStatuses: Map.unmodifiable(bankStatuses),
-              memberCount: memberCount,
+          show(
+            AsyncValue.data(
+              BankSyncState(
+                result: prev?.result,
+                lastProgress: event,
+                bankStatuses: Map.unmodifiable(bankStatuses),
+                memberCount: memberCount,
+              ),
             ),
           );
         },
@@ -278,12 +310,14 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
         ref.invalidate(catalogSnapshotProvider);
       }
 
-      state = AsyncValue.data(
-        BankSyncState(
-          result: result,
-          lastProgress: SyncCompleted(result),
-          bankStatuses: Map.unmodifiable(bankStatuses),
-          memberCount: memberCount,
+      show(
+        AsyncValue.data(
+          BankSyncState(
+            result: result,
+            lastProgress: SyncCompleted(result),
+            bankStatuses: Map.unmodifiable(bankStatuses),
+            memberCount: memberCount,
+          ),
         ),
       );
       final ms = DateTime.now().difference(t0).inMilliseconds;
@@ -292,6 +326,9 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
         'completed in ${ms}ms: cards=${result.cardCount} '
             'txs=${result.txCount} errors=${result.errors.length}',
       );
+    } on SessionEnded {
+      Log.i('bank-sync', 'stopped: the account is leaving');
+      await finishEarly('cancelled');
     } catch (e, st) {
       Log.e('bank-sync', 'sync failed', e, st);
       // A protocol exception means Sophtron's response no longer matches what
@@ -302,7 +339,7 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
       final reason = e is SophtronProtocolException
           ? 'sophtron_protocol_drift'
           : 'sync_failed';
-      state = AsyncValue.error(e, st);
+      show(AsyncValue.error(e, st));
       try {
         // ignore: unawaited_futures
         FirebaseCrashlytics.instance.recordError(
@@ -311,20 +348,10 @@ class BankSyncNotifier extends Notifier<AsyncValue<BankSyncState>> {
           reason: reason,
           fatal: false,
         );
-        if (runId != null) {
-          await _repo.finishSyncRun(
-            runId: runId,
-            memberCount: 0,
-            cardCount: 0,
-            txCount: 0,
-            errorCount: 1,
-            outcome: 'failed',
-          );
-        }
       } catch (reportError) {
-        // Bookkeeping about a failure must not turn it into a second one.
-        Log.w('bank-sync', 'could not record the failed run', reportError);
+        Log.w('bank-sync', 'could not report the failed run', reportError);
       }
+      await finishEarly('failed', errors: 1);
     } finally {
       release?.call();
       if (ownsLinkNotification) {

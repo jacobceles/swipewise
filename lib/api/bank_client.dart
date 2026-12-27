@@ -27,11 +27,15 @@ import 'sophtron_auth_service.dart';
 ///   actually consumes; mismatches throw [SophtronProtocolException]
 ///   instead of opaque `TypeError`s.
 class BankClient {
-  BankClient({http.Client? httpClient, SophtronSleep? sleep})
+  /// With [session] ([AccountApi.endedSessions] as the work began) every request
+  /// ends in [SessionEnded] once that session has: none goes out after it, and
+  /// the answer to one that was on its way no longer counts.
+  BankClient({http.Client? httpClient, SophtronSleep? sleep, this.session})
     : _http = httpClient ?? http.Client(),
       _sleep = sleep ?? _defaultSleep;
 
   final http.Client _http;
+  final int? session;
   final SophtronSleep _sleep;
 
   static const Duration _kRequestTimeout = Duration(seconds: 20);
@@ -41,7 +45,23 @@ class BankClient {
 
   // ---- HTTP plumbing (proxied through the account service) ----
 
+  void _checkSession() {
+    if (session case final session?) AccountApi.checkSession(session);
+  }
+
   Future<dynamic> _request(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    try {
+      return await _send(method, path, body: body);
+    } finally {
+      _checkSession();
+    }
+  }
+
+  Future<dynamic> _send(
     String method,
     String path, {
     Map<String, dynamic>? body,
@@ -62,6 +82,7 @@ class BankClient {
         // ID token. Two proofs, no signature: the app says who it is and lets
         // the service decide.
         final auth = await AccountApi.authHeaders();
+        _checkSession();
         if (auth == null) throw MissingSophtronCreds();
         final headers = {
           ...auth,

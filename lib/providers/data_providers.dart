@@ -21,6 +21,7 @@ import '../api/types.dart';
 import '../api/travel.dart';
 import '../api/offline_country.dart';
 import '../nearby/location_service.dart';
+import '../nearby/merchant_search_provider.dart' show distanceMeters;
 import '../util/logger.dart';
 
 final dataRepositoryProvider = Provider((ref) => DataRepository());
@@ -544,6 +545,22 @@ class CatalogGenerationNotifier extends Notifier<int> {
   int build() => 0;
 
   void bump() => state++;
+
+  /// A catalog landed: binds the cards on this phone to it and has everything
+  /// read it. The fetch takes a while, so for whoever owns the phone by now: a
+  /// guest may have signed in meanwhile.
+  Future<void> landed() async {
+    if (!ref.mounted) return;
+    final userId = ref.read(sessionProvider).userId;
+    try {
+      if (userId != null) await CardLinkService().seedLinks(userId);
+    } catch (e) {
+      Log.w('catalog', 'binding cards to the refreshed catalog failed', e);
+    }
+    if (!ref.mounted) return;
+    ref.invalidate(cardsProvider);
+    bump();
+  }
 }
 
 // Doesn't watch walletGenerationProvider: the global catalog, not user sync data.
@@ -581,18 +598,11 @@ final catalogReadyProvider = FutureProvider<CatalogLoadResult>((ref) async {
     // behind it. When that lands, bind the cards to it and re-read them and the
     // snapshot, so the Cards page and rankings use it now rather than after a
     // restart. Started after the binding above, so the two never overlap.
+    final generation = ref.read(catalogGenerationProvider.notifier);
     unawaited(
-      loader.refreshFromRemote().then((applied) async {
-        if (!applied || !ref.mounted) return;
-        try {
-          await CardLinkService().seedLinks(auth.userId!);
-        } catch (e) {
-          Log.w('catalog', 'binding cards to the refreshed catalog failed', e);
-        }
-        if (!ref.mounted) return;
-        ref.invalidate(cardsProvider);
-        ref.read(catalogGenerationProvider.notifier).bump();
-      }),
+      loader.refreshFromRemote().then(
+        (applied) => applied ? generation.landed() : null,
+      ),
     );
   }
   // The import and the binding may have changed names, art and versions of
@@ -636,7 +646,7 @@ class OwnFixNotifier extends Notifier<PhonePosition?> {
 
   void report(PhonePosition fix) {
     final known = state;
-    if (known == null || fix.at.isAfter(known.at)) state = fix;
+    if (known == null || LocationService.newer(fix, known)) state = fix;
   }
 }
 
@@ -659,9 +669,33 @@ final hereProvider = FutureProvider<PhonePosition?>((ref) async {
   ref.watch(walletGenerationProvider);
   final own = ref.watch(ownFixProvider);
   final last = await LocationService().lastKnown().catchError((_) => null);
-  final after = own?.at ?? DateTime.now().subtract(_travelMaxLastKnownAge);
-  return last != null && last.at.isAfter(after) ? last : own;
+  if (own == null) {
+    final age = last == null ? null : LocationService.fixAge(last.at);
+    return age != null && age <= _travelMaxLastKnownAge ? last : null;
+  }
+  return last != null && LocationService.newer(last, own) ? last : own;
 });
+
+/// The last country that was known, and where. While a new place is looked up,
+/// or no answer comes, it still counts: "not known yet" is not "home". It ends
+/// when a new one is known, or [OfflineCountry.uncertaintyKm] from where it was
+/// known, the distance at which a border is no longer near.
+class _KnownCountry {
+  ({String country, double lat, double lng})? _last;
+
+  String? at(double lat, double lng, {required String? answer}) {
+    if (answer != null) _last = (country: answer, lat: lat, lng: lng);
+    final last = _last;
+    return last != null &&
+            distanceMeters(last.lat, last.lng, lat, lng) <=
+                OfflineCountry.uncertaintyKm * 1000
+        ? last.country
+        : null;
+  }
+}
+
+// Doesn't watch walletGenerationProvider: where the phone was, not bank sync data.
+final _knownCountryProvider = Provider((_) => _KnownCountry());
 
 /// The country the user is in, or null when unknown ([hereProvider]).
 /// Decides which cards pay a foreign-transaction fee here (N7). Rechecked on app
@@ -680,7 +714,9 @@ final currentCountryProvider = FutureProvider<String?>((ref) async {
     if (!ref.mounted) return null;
     // Watching the value, not the future: local recommendations never wait
     // for a network-backed OS geocoder. Its completion rebuilds the ranker.
-    return offline ?? ref.watch(_lookedUpCountryProvider((lat, lng))).value;
+    final answer =
+        offline ?? ref.watch(_lookedUpCountryProvider((lat, lng))).value;
+    return ref.read(_knownCountryProvider).at(lat, lng, answer: answer);
   } catch (_) {
     return null;
   }

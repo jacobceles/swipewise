@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
@@ -119,7 +121,7 @@ typedef StoreList<T> = ({PhonePosition? place, List<T> stores});
 /// still be shown, whichever way the app learned of the move.
 bool leftPlace(PhonePosition place, PhonePosition? here) =>
     here != null &&
-    here.at.isAfter(place.at) &&
+    LocationService.newer(here, place) &&
     distanceMeters(place.lat, place.lng, here.lat, here.lng) >
         TileCache.edgeM + here.accuracyM;
 
@@ -144,7 +146,9 @@ final savedStoresProvider =
       final recent = await location.recent(savedStoresMaxAge);
       if (recent == null || !ref.mounted) return null;
       final own = ref.watch(ownFixProvider);
-      final here = own != null && own.at.isAfter(recent.at) ? own : recent;
+      final here = own != null && LocationService.newer(own, recent)
+          ? own
+          : recent;
       final saved = await cache.read(
         lat: here.lat,
         lng: here.lng,
@@ -155,9 +159,10 @@ final savedStoresProvider =
       return _withBestCards(ref, auth.userId!, saved.merchants);
     });
 
-/// No automatic retry while location is off or not allowed: it can't fix
-/// itself, and each retry re-reads permission every few seconds behind a
-/// spinner. The Stores view shows its "Allow location" card instead.
+/// How long to wait before the search that failed [count] times with [error] is
+/// tried again; null for no more. None while location is off or not allowed: it
+/// can't fix itself, and each retry re-reads permission every few seconds behind
+/// a spinner. The Stores view shows its "Allow location" card instead.
 /// Capped at 2 retries so network/search failures surface promptly with a
 /// Retry button instead of spinning through 10 backoff attempts.
 Duration? _retryUnlessLocationOff(int count, Object error) =>
@@ -165,29 +170,38 @@ Duration? _retryUnlessLocationOff(int count, Object error) =>
     ? null
     : ProviderContainer.defaultRetry(count, error);
 
+/// What the list has to find out: [search] again though a list is saved, as
+/// after a pull; around where the phone is known to be ([moved]) or around a new
+/// location.
+class _Request {
+  const _Request({required this.search, required this.moved});
+  final bool search;
+  final bool moved;
+}
+
 /// Foreground discovery: one-shot location → tile cache → Google Places on
-/// miss. Kept apart from the ranking ([nearbyMerchantsProvider]): invalidate
+/// miss. Kept apart from the ranking ([nearbyMerchantsProvider]): [refresh]
 /// this one to look again; a new country or card order only ranks again.
 ///
-/// Also looks again once the phone [leftPlace], around the position that says
-/// so: while something shows or searches the list, else when it next does.
+/// Also looks again once the phone [leftPlace], around where it is now: while
+/// something shows or searches the list, else when it next does.
 class FoundStoresNotifier extends AsyncNotifier<StoreList<NearbyMerchant>> {
-  bool _again = false;
-
-  /// What this list is for; null while waiting for a new location.
-  PhonePosition? _place;
-
-  /// The position that said the phone left, until its stores are found.
-  PhonePosition? _movedTo;
+  /// The request without an answer yet. It ends with the first build that
+  /// answers it, whether by a search, a saved list or, after its last retry, an
+  /// error; a build that something newer replaced answers nothing, and the next
+  /// one takes the request over.
+  _Request? _open;
 
   /// The list is a saved one because looking for a new one failed.
   bool refreshFailed = false;
 
-  /// A pull: the next search skips the list saved for here. Every saved list
-  /// stays until that search succeeded.
-  void searchAgain() {
-    _again = true;
-    _movedTo = null;
+  /// Looks again around a new location. With [search] (a pull) it searches
+  /// though a list is saved there; every saved list stays until that search
+  /// succeeded. A pull still without an answer is not lost.
+  void refresh({bool search = false}) => _ask(search: search, moved: false);
+
+  void _ask({required bool search, required bool moved}) {
+    _open = _Request(search: search || (_open?.search ?? false), moved: moved);
     ref.invalidateSelf();
   }
 
@@ -196,31 +210,37 @@ class FoundStoresNotifier extends AsyncNotifier<StoreList<NearbyMerchant>> {
     // This build's own: a later build ends it, so a location that comes after
     // that starts no second paid search.
     final ref = this.ref;
+    final request = _open ??= _Request(search: false, moved: false);
     refreshFailed = false;
-    // One too old to search around only says that the old list doesn't count.
-    final moved = _movedTo;
-    final inHand =
-        moved != null &&
-            DateTime.now().difference(moved.at) <=
-                LocationService.maxLastKnownAge
-        ? moved
-        : null;
-    _place = inHand;
+    // What this list is for; null while waiting for a location.
+    PhonePosition? place;
     ref.listen(hereProvider, (_, next) {
-      final place = _place, here = next.value;
-      if (place == null || !leftPlace(place, here)) return;
-      _movedTo = here;
-      ref.invalidateSelf();
+      if (place case final it? when leftPlace(it, next.value)) {
+        _ask(search: false, moved: true);
+      }
     });
-    final list = await _find(ref, inHand);
-    if (ref.mounted) _movedTo = null;
-    return list;
+    try {
+      for (var failures = 0; ; failures++) {
+        try {
+          return await _find(ref, request, (here) => place = here);
+        } catch (e) {
+          final wait = _retryUnlessLocationOff(failures, e);
+          if (wait == null || !ref.mounted) rethrow;
+          final retry = Completer<void>();
+          ref.onDispose(Timer(wait, retry.complete).cancel);
+          await retry.future;
+        }
+      }
+    } finally {
+      if (ref.mounted && identical(_open, request)) _open = null;
+    }
   }
 
-  /// The stores around [inHand], or around a new location without one.
+  /// The stores for [request]. Says for which place as soon as that is known.
   Future<StoreList<NearbyMerchant>> _find(
     Ref ref,
-    PhonePosition? inHand,
+    _Request request,
+    void Function(PhonePosition) onPlace,
   ) async {
     const StoreList<NearbyMerchant> none = (place: null, stores: []);
     // Watch the stable `sessionProvider` (identity-only) rather than the raw
@@ -257,16 +277,21 @@ class FoundStoresNotifier extends AsyncNotifier<StoreList<NearbyMerchant>> {
           maxDistanceM: radiusMi * 1609.34,
         ))?.merchants;
 
-    final PhonePosition fix;
-    if (inHand != null) {
-      fix = inHand;
-    } else {
+    // The place is always where [hereProvider] says the phone is, as for the
+    // country; asking for a location only makes it say something newer.
+    Future<PhonePosition?> here() async {
+      final it = await ref.read(hereProvider.future);
+      if (it != null) onPlace(it);
+      return it;
+    }
+
+    var fix = request.moved ? await here() : null;
+    final age = fix == null ? null : LocationService.fixAge(fix.at);
+    // One too old to search around only says that the old list doesn't count.
+    if (age == null || age > LocationService.maxLastKnownAge) {
       try {
-        final (:lat, :lng, :accuracyM) = await ref
-            .read(locationServiceProvider)
-            .getOneShot();
-        // Asked for just now: no position from before it can say otherwise.
-        fix = (lat: lat, lng: lng, accuracyM: accuracyM, at: DateTime.now());
+        await ref.read(locationServiceProvider).getOneShot();
+        fix = await here();
       } catch (e) {
         if (e is LocationDenied ||
             e is LocationServiceDisabled ||
@@ -274,29 +299,27 @@ class FoundStoresNotifier extends AsyncNotifier<StoreList<NearbyMerchant>> {
           rethrow;
         }
         // No new position: the list stays unless Android knows of a move.
-        final here = (await ref.refresh(hereProvider.future))!;
-        if (ref.mounted) _place = here;
-        final saved = await savedAround(here.lat, here.lng);
+        ref.invalidate(hereProvider, asReload: true);
+        final it = (await here())!;
+        final saved = await savedAround(it.lat, it.lng);
         if (saved == null) rethrow;
         if (ref.mounted) refreshFailed = true;
-        return (place: here, stores: saved);
+        return (place: it, stores: saved);
       }
-      if (ref.mounted) _place = fix;
     }
     if (kDebugMode) {
       // ignore: avoid_print
-      print('[nearby] got fix lat=${fix.lat}, lng=${fix.lng}');
+      print('[nearby] got fix lat=${fix!.lat}, lng=${fix.lng}');
     }
 
     final cached = await cache.read(
-      lat: fix.lat,
+      lat: fix!.lat,
       lng: fix.lng,
       queryKey: queryKey,
       allowDegraded: true,
     );
     var raw = cached?.merchants ?? const <NearbyMerchant>[];
-    final again = _again;
-    if (cached == null || again) {
+    if (cached == null || request.search) {
       if (kDebugMode) {
         // ignore: avoid_print
         print('[nearby] cache miss, calling Google Places…');
@@ -315,26 +338,18 @@ class FoundStoresNotifier extends AsyncNotifier<StoreList<NearbyMerchant>> {
         if (saved == null) rethrow;
         if (ref.mounted) refreshFailed = true;
         return (place: fix, stores: saved);
-      } finally {
-        // Once: after a failure the retry may read the saved list. A search
-        // that a newer pull replaced leaves the pull's own turn alone.
-        if (ref.mounted) _again = false;
       }
-      raw = result.merchants;
       if (kDebugMode) {
         // ignore: avoid_print
-        print('[nearby] Google Places returned ${raw.length} merchants');
+        print('[nearby] Google returned ${result.merchants.length} merchants');
       }
-      // A partial reply must not take the place of a complete list.
-      if (cached == null || !result.partial) {
-        await cache.write(
-          lat: fix.lat,
-          lng: fix.lng,
-          result: result,
-          queryKey: queryKey,
-          replaceArea: again && !result.partial,
-        );
-      }
+      raw = (await cache.write(
+        userId: auth.userId!,
+        lat: fix.lat,
+        lng: fix.lng,
+        result: result,
+        queryKey: queryKey,
+      )).merchants;
     } else if (kDebugMode) {
       // ignore: avoid_print
       print('[nearby] cache hit (${raw.length} merchants)');
@@ -346,7 +361,8 @@ class FoundStoresNotifier extends AsyncNotifier<StoreList<NearbyMerchant>> {
 final foundStoresProvider =
     AsyncNotifierProvider<FoundStoresNotifier, StoreList<NearbyMerchant>>(
       FoundStoresNotifier.new,
-      retry: _retryUnlessLocationOff,
+      // [FoundStoresNotifier.build] retries itself, for the same request.
+      retry: (_, _) => null,
     );
 
 /// The stores found, each with the user's best card per resolved category. The
@@ -364,7 +380,10 @@ final nearbyMerchantsProvider =
     }, retry: (_, _) => null);
 
 /// The stores to show, null when there are none to show: nothing is saved for
-/// here, or the list is another place's, kept until the new one is there. An
+/// here, or the list is another place's, kept until the new one is there. After
+/// coming back to the app the phone may be anywhere: no list counts until
+/// [hereProvider] has been read again, which takes milliseconds. (Invalidated,
+/// it is refreshing; one that follows a new fix or a sync is reloading.) An
 /// error still carries the value from before it: that other place's stores, or
 /// on a launch the empty list from before the permission gate, which is not
 /// "no stores found".
@@ -372,8 +391,9 @@ final storesToShowProvider = Provider<List<NearbyMerchantWithReward>?>((ref) {
   final list = ref.watch(nearbyMerchantsProvider);
   if (list.hasError || !list.hasValue) return null;
   final (:place, :stores) = list.requireValue;
-  final left = place != null && leftPlace(place, ref.watch(hereProvider).value);
-  return left ? null : stores;
+  if (place == null) return stores;
+  final here = ref.watch(hereProvider);
+  return here.isRefreshing || leftPlace(place, here.value) ? null : stores;
 });
 
 /// [stores] closest first, each with the user's best card there.

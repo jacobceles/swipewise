@@ -6,8 +6,10 @@ import '../api/catalog_repository.dart';
 import '../api/reward_engine.dart';
 import '../models/card.dart';
 import '../models/reward_category.dart';
+import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
 import '../theme/app_theme.dart';
+import '../util/logger.dart';
 import '../widgets/async_action_button.dart';
 
 /// N17: full-screen bonus-category picker, pushed from the Cards screen's
@@ -198,14 +200,31 @@ class _BonusCategoryPickerScreenState
 
   Future<void> _save(List<_GroupSection> sections, String productId) async {
     final repo = ref.read(dataRepositoryProvider).catalog;
-    for (final s in sections) {
-      await repo.setBonusSelection(
-        groupId: s.group.groupId,
-        cardProductId: productId,
-        categories: _selections[s.group.groupId] ?? const [],
+    final userId = ref.read(sessionProvider).userId;
+    var saved = userId != null;
+    try {
+      for (final s in sections) {
+        saved =
+            saved &&
+            await repo.setBonusSelection(
+              userId: userId!,
+              groupId: s.group.groupId,
+              cardProductId: productId,
+              categories: _selections[s.group.groupId] ?? const [],
+            );
+      }
+    } catch (e, st) {
+      Log.e('bonus-picker', 'saving failed', e, st);
+      saved = false;
+    }
+    if (!mounted) return;
+    if (saved) {
+      Navigator.of(context).pop(true);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Couldn't save. Try again.")),
       );
     }
-    if (mounted) Navigator.of(context).pop(true);
   }
 
   AppBar _appBar() => AppBar(

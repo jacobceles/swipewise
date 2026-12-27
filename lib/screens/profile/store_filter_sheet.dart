@@ -27,10 +27,11 @@ class _StoreFilterSheetState extends ConsumerState<StoreFilterSheet> {
 
   bool _allShown = false;
 
-  // Lists are saved per selection of kinds, so none has to go.
-  Future<void> _reloadStores() async {
+  /// Closes the circuit breaker first: the list, if there is one, searches
+  /// again by itself as soon as [change] lands.
+  Future<void> _change(Future<void> Function() change) async {
     await ref.read(merchantSearchProvider).resetCircuitBreaker();
-    ref.invalidate(foundStoresProvider);
+    if (mounted) await change();
   }
 
   @override
@@ -106,12 +107,9 @@ class _StoreFilterSheetState extends ConsumerState<StoreFilterSheet> {
             SectionHeader(
               'Kinds of places',
               action: 'Reset',
-              onAction: () async {
-                await ref
-                    .read(nearbyPlaceTypesProvider.notifier)
-                    .resetToDefault();
-                await _reloadStores();
-              },
+              onAction: () => _change(
+                ref.read(nearbyPlaceTypesProvider.notifier).resetToDefault,
+              ),
             ),
             SettingsGroup(
               color: AppColors.background,
@@ -122,12 +120,11 @@ class _StoreFilterSheetState extends ConsumerState<StoreFilterSheet> {
                     title: r.label,
                     trailing: Switch.adaptive(
                       value: types.contains(r.id),
-                      onChanged: (_) async {
-                        await ref
+                      onChanged: (_) => _change(
+                        () => ref
                             .read(nearbyPlaceTypesProvider.notifier)
-                            .toggle(r.id);
-                        await _reloadStores();
-                      },
+                            .toggle(r.id),
+                      ),
                     ),
                   ),
                 if (hidden > 0 || _allShown)

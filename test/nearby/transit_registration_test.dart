@@ -66,6 +66,7 @@ void main() {
         final key = nearbyQueryKey(null, 1);
         if (cached) {
           await cache.write(
+            userId: 'local:guest',
             lat: 39.74,
             lng: -104.99,
             result: result,

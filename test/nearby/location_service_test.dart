@@ -28,6 +28,9 @@ class _FakeGeolocator extends GeolocatorPlatform {
   final Future<Position> Function(LocationAccuracy accuracy) onGetCurrent;
   Position? lastKnown;
 
+  /// Android never answers [getLastKnownPosition].
+  bool lastKnownHangs = false;
+
   int currentCalls = 0;
   final List<LocationAccuracy> requestedAccuracies = [];
   final List<Duration?> requestedTimeLimits = [];
@@ -47,7 +50,7 @@ class _FakeGeolocator extends GeolocatorPlatform {
   @override
   Future<Position?> getLastKnownPosition({
     bool forceLocationManager = false,
-  }) async => lastKnown;
+  }) async => lastKnownHangs ? await Completer<Never>().future : lastKnown;
 
   @override
   Future<Position> getCurrentPosition({LocationSettings? locationSettings}) {
@@ -84,6 +87,25 @@ void main() {
 
   setUp(() => original = GeolocatorPlatform.instance);
   tearDown(() => GeolocatorPlatform.instance = original);
+
+  test('a last-known position that never comes is none', () async {
+    final now = DateTime.now();
+    final fake = _FakeGeolocator(
+      lastKnown: _pos(timestamp: now),
+      onGetCurrent: (accuracy) async => accuracy == LocationAccuracy.medium
+          ? throw TimeoutException('synthetic')
+          : _pos(lat: 3, timestamp: now),
+    )..lastKnownHangs = true;
+    GeolocatorPlatform.instance = fake;
+    final service = LocationService();
+    final results = await Future.wait([
+      service.getOneShot().then((fix) => fix.lat),
+      service.recent(const Duration(minutes: 5)),
+      service.lastKnown(),
+    ]).timeout(const Duration(seconds: 4));
+    expect(results, [3, null, null]);
+    expect(service.lastFix, DiagnosticsRegistrationFix.retry);
+  });
 
   test('services off refuses before requesting permission or GPS', () async {
     final fake = _FakeGeolocator(
@@ -181,6 +203,27 @@ void main() {
     expect(fix.lat, 7);
     expect(fake.currentCalls, 2);
   });
+
+  test(
+    'a last-known fix stamped in the future has no known age: not used',
+    () async {
+      final fake = _FakeGeolocator(
+        onGetCurrent: (accuracy) => accuracy == LocationAccuracy.high
+            ? Future.value(_pos(lat: 1, timestamp: DateTime.now()))
+            : Future.error(TimeoutException('cold')),
+        lastKnown: _pos(
+          lat: 2,
+          timestamp: DateTime.now().add(const Duration(hours: 1)),
+        ),
+      );
+      GeolocatorPlatform.instance = fake;
+      expect((await LocationService().getOneShot()).lat, 1);
+      expect(
+        await LocationService().recent(const Duration(minutes: 5)),
+        isNull,
+      );
+    },
+  );
 
   test('timeout + STALE last-known → retries once at high accuracy', () async {
     final stale = _pos(

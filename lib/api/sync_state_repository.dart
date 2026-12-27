@@ -49,7 +49,7 @@ class SyncStateRepository {
     required int cardCount,
     required int txCount,
     required int errorCount,
-    required String outcome, // 'ok' | 'failed' | 'partial'
+    required String outcome, // 'ok' | 'failed' | 'partial' | 'cancelled'
     Map<String, dynamic>? membersJson,
   }) async {
     final db = await _dbHelper.database;

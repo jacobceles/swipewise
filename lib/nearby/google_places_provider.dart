@@ -11,6 +11,7 @@ import '../util/logger.dart';
 import 'merchant.dart';
 import 'merchant_search_provider.dart';
 import 'place_roots.dart';
+import 'tile_cache.dart';
 
 /// A *transient* network failure talking to Places — no connectivity, socket
 /// reset, or timeout (the classic dead-travel-cell shape). Deliberately
@@ -82,8 +83,70 @@ class GooglePlacesProvider extends MerchantSearchProvider {
   @override
   Future<void> resetCircuitBreaker() => _repo.resetCircuitBreaker(_serviceName);
 
+  /// The searches without a reply yet, with the rounded point they are for.
+  final _running =
+      <
+        ({String key, double lat, double lng, Future<NearbySearchResult> reply})
+      >[];
+
+  /// Privacy: 4 decimal places, ~11 m.
+  static double _coarse(double degrees) =>
+      double.parse(degrees.toStringAsFixed(4));
+
+  /// After a move the open list and the registration of store alerts look around
+  /// the same place at the same moment. Each reply is paid for, so the second
+  /// takes the first one's, unless that doesn't reach far enough around it (the
+  /// rule for a saved list, [TileCache.read]). Only within this isolate: the
+  /// background worker has its own.
   @override
   Future<NearbySearchResult> nearbyCovered({
+    required double lat,
+    required double lng,
+    required int radiusMi,
+    Set<String>? categoryIds,
+  }) async {
+    final key = nearbyQueryKey(categoryIds, radiusMi);
+    final cLat = _coarse(lat), cLng = _coarse(lng);
+    for (final other in [..._running]) {
+      if (other.key != key ||
+          distanceMeters(lat, lng, other.lat, other.lng) > TileCache.edgeM) {
+        continue;
+      }
+      final r = await other.reply;
+      final same = other.lat == cLat && other.lng == cLng;
+      if (same ||
+          !r.partial &&
+              TileCache.coverageLeftM(
+                    centerLat: r.centerLat,
+                    centerLng: r.centerLng,
+                    coveredM: r.coveredM,
+                    lat: lat,
+                    lng: lng,
+                  ) >=
+                  TileCache.edgeM) {
+        return r;
+      }
+    }
+    final running = (
+      key: key,
+      lat: cLat,
+      lng: cLng,
+      reply: _search(
+        lat: lat,
+        lng: lng,
+        radiusMi: radiusMi,
+        categoryIds: categoryIds,
+      ),
+    );
+    _running.add(running);
+    try {
+      return await running.reply;
+    } finally {
+      _running.remove(running);
+    }
+  }
+
+  Future<NearbySearchResult> _search({
     required double lat,
     required double lng,
     required int radiusMi,
@@ -141,9 +204,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
     Set<String>? rootIds,
   }) async {
     final radiusM = (radiusMi * 1609.34).clamp(0, 50000).toDouble();
-    // Privacy: coarsen to 4 decimal places (~11 m).
-    final coarseLat = double.parse(lat.toStringAsFixed(4));
-    final coarseLng = double.parse(lng.toStringAsFixed(4));
+    final coarseLat = _coarse(lat), coarseLng = _coarse(lng);
 
     final effectiveRootIds = (rootIds == null || rootIds.isEmpty)
         ? defaultEnabledPlaceRootIds
@@ -191,6 +252,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
           );
           return (
             merchants: r.merchants,
+            closed: r.closed,
             coveredM: r.coveredM,
             saturated: r.saturated,
             error: null as Object?,
@@ -198,6 +260,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
         } catch (e) {
           return (
             merchants: <NearbyMerchant>[],
+            closed: <String>{},
             coveredM: 0.0,
             saturated: false,
             error: e as Object?,
@@ -222,6 +285,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
     final partial = outcomes.any((o) => o.error != null);
     var extra = 0;
     final known = outcomes.expand((o) => o.merchants).toList();
+    final closed = outcomes.expand((o) => o.closed).toSet();
     // Saturated type sets are split into halves breadth-first, so every base
     // batch is refined before any half is; within a level the smallest
     // coverage goes first, as it bounds the result.
@@ -267,6 +331,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
                   types: half,
                 );
                 known.addAll(r.merchants);
+                closed.addAll(r.closed);
                 return (
                   types: half,
                   coveredM: r.coveredM,
@@ -314,6 +379,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
       partial: partial,
       capReachM: capReachM,
       refinementRequests: extra,
+      closedIds: closed,
       arrivalContext: [
         ArrivalContextEvidence(
           queryKey: nearbyQueryKey(rootIds, radiusMi),
@@ -332,7 +398,14 @@ class GooglePlacesProvider extends MerchantSearchProvider {
   /// empty). A reply short of the 20-place cap is not proof that nothing lies
   /// beyond it: Google has returned short replies in towns with hundreds of
   /// matching places. [saturated]: the reply hit the cap.
-  Future<({List<NearbyMerchant> merchants, double coveredM, bool saturated})>
+  Future<
+    ({
+      List<NearbyMerchant> merchants,
+      Set<String> closed,
+      double coveredM,
+      bool saturated,
+    })
+  >
   _fetchBatch({
     required double coarseLat,
     required double coarseLng,
@@ -409,6 +482,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
 
     var farthestM = 0.0;
     final out = <NearbyMerchant>[];
+    final closed = <String>{};
     for (final p in places) {
       final at = p['location'] as Map<String, dynamic>?;
       final alat = (at?['latitude'] as num?)?.toDouble();
@@ -421,16 +495,17 @@ class GooglePlacesProvider extends MerchantSearchProvider {
         );
       }
 
-      // Skip permanently closed places (a Pro SKU field).
-      if (p['businessStatus'] == 'CLOSED_PERMANENTLY') continue;
+      final id = p['id'] as String?;
+      if (id == null || id.isEmpty) continue;
+      if (p['businessStatus'] == 'CLOSED_PERMANENTLY') {
+        closed.add(id);
+        continue;
+      }
 
       final loc = p['location'] as Map<String, dynamic>?;
       final mlat = (loc?['latitude'] as num?)?.toDouble();
       final mlng = (loc?['longitude'] as num?)?.toDouble();
       if (mlat == null || mlng == null) continue;
-
-      final id = p['id'] as String?;
-      if (id == null || id.isEmpty) continue;
 
       final displayName = p['displayName'] as Map<String, dynamic>?;
       final name = displayName?['text'] as String? ?? 'Unknown';
@@ -451,6 +526,7 @@ class GooglePlacesProvider extends MerchantSearchProvider {
     }
     return (
       merchants: out,
+      closed: closed,
       coveredM: farthestM,
       saturated: places.length >= _maxResultCount,
     );

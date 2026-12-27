@@ -83,38 +83,45 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             }
             "unregisterAll" -> unregisterAll(result, call.arguments as? Map<*, *>)
             "clearAccountState" -> {
-                // At once, so an in-flight registration or a queued seed is stale.
+                // At once, also behind an in-flight registration: that one and a queued seed or
+                // sync are stale from here on and write nothing any more.
                 incrementAccountEpoch(context)
-                // The clearing waits behind any in-flight registration, so a sign-in queued
-                // after it keeps its user. unregisterAll's PendingReregister.complete cancels
-                // the fallback alarm; its store.clear() clears the metadata and dwell alarms.
-                unregisterAll(result, advanceEpoch = false) {
-                    PendingMerchantStore.consume()
-                    ArrivalDiagnostics.clear(context)
-                    WalkinLog.clear(context)
-                    // Pending alert labels keep store names for Undo: gone now, not after the revoke.
-                    AlertFeedback.clear(context)
-                    ArrivalObserver.clearCarSpeed(context)
-                    // Sign-out stops collection and clears pending content; privacy receipts and an
-                    // explicit off choice survive. Disk I/O, so off the main thread.
-                    DiagnosticsChannel.revokeForSignOut(context)
-                    for (name in listOf("swipewise_visit_lock", "swipewise_resident", "swipewise_reregister",
-                        "swipewise_recent_motion", "swipewise_arrival")) {
-                        context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
-                    }
-                    optionPatches.clear()
-                    ActivityState.clear(context)
-                    CooldownStore.clear(context)
-                    AccountState.signOut(context)
-                    (context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).cancelAll()
+                signOuts++
+                PendingMerchantStore.consume()
+                ArrivalDiagnostics.clear(context)
+                WalkinLog.clear(context)
+                // Pending alert labels keep store names for Undo: gone now, not after the revoke.
+                AlertFeedback.clear(context)
+                ArrivalObserver.clearCarSpeed(context)
+                // Sign-out stops collection and clears pending content; privacy receipts and an
+                // explicit off choice survive. Disk I/O, so off the main thread.
+                DiagnosticsChannel.revokeForSignOut(context)
+                clearRegistrationState()
+                for (name in listOf("swipewise_visit_lock", "swipewise_resident", "swipewise_reregister",
+                    "swipewise_recent_motion", "swipewise_arrival")) {
+                    context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
                 }
+                optionPatches.clear()
+                ActivityState.clear(context)
+                CooldownStore.clear(context)
+                AccountState.signOut(context)
+                (context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).cancelAll()
+                result.success(null)
+                // The fences are Play services' to remove, in their own time and in the queue: with
+                // their stored data gone they alert nobody.
+                unregisterAll(NoReply, advanceEpoch = false)
             }
             "syncUser" -> {
                 val userId = (call.arguments as Map<*, *>)["user_id"] as String
+                val before = signOuts
                 runSerialized(result) { done ->
-                    // Pending mutes and picks belong to the user who made them.
-                    if (!AccountState.isCurrentUser(context, userId)) optionPatches.clear()
-                    AccountState.sync(context, userId)
+                    // Not one that waited here while its user signed out. (The epoch also counts
+                    // turning alerts off, which changes no user.)
+                    if (before == signOuts) {
+                        // Pending mutes and picks belong to the user who made them.
+                        if (!AccountState.isCurrentUser(context, userId)) optionPatches.clear()
+                        AccountState.sync(context, userId)
+                    }
                     result.success(null)
                     done()
                 }
@@ -175,8 +182,8 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
     /// present change.
     private fun updateOption(args: Map<*, *>, result: MethodChannel.Result) {
         runSerialized(result) { done ->
-            // A tap from a session that has since signed out belongs to no current user.
-            if (AccountState.isSignedOut(context)) {
+            // A tap from an account that has since left, also when the next one is already in.
+            if (!AccountState.isCurrentUser(context, args["user_id"] as? String)) {
                 result.success(null)
                 done()
                 return@runSerialized
@@ -470,11 +477,21 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
         } }
     }
 
+    private fun clearRegistrationState() {
+        Looks.clear(context)
+        ActivitySubscriber.stop(context)
+        NotificationHelper.cancelDwell(context)
+        // Cancels the fallback alarm too.
+        PendingReregister.complete(context, PendingReregister.generation(context))
+        store.writeHashes(null, null)
+        // The fences' data and the dwell alarms.
+        store.clear()
+    }
+
     private fun unregisterAll(
         result: MethodChannel.Result,
         owner: Map<*, *>? = null,
         advanceEpoch: Boolean = true,
-        cleanup: () -> Unit = {},
     ) {
         runSerialized(result) { done ->
             if (owner != null) {
@@ -488,13 +505,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             }
             // Invalidates an enabled search/fix that finishes after disable.
             if (advanceEpoch) incrementAccountEpoch(context)
-            cleanup()
-            Looks.clear(context)
-            ActivitySubscriber.stop(context)
-            NotificationHelper.cancelDwell(context)
-            PendingReregister.complete(context, PendingReregister.generation(context))
-            store.writeHashes(null, null)
-            store.clear()
+            clearRegistrationState()
             try {
                 Tasks.whenAllComplete(
                     client.removeGeofences(merchantPendingIntent),
@@ -595,8 +606,11 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
         private var registerInFlight = false
         private val registerQueue = ArrayDeque<() -> Unit>()
 
+        /// Sign-outs in this process; main thread only, like the queue.
+        private var signOuts = 0
+
         /// An exception must neither leave the caller unanswered nor wedge the queue
-        /// for the process (logout's unregisterAll waits behind it). [done] is idempotent.
+        /// for the process (the next account's registration waits behind it). [done] is idempotent.
         private fun runSerialized(result: MethodChannel.Result, action: (done: () -> Unit) -> Unit) {
             val run = {
                 val advanced = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -672,6 +686,13 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             return digest.joinToString("") { "%02x".format(it) }
         }
     }
+}
+
+/// For work nobody waits for.
+private object NoReply : MethodChannel.Result {
+    override fun success(result: Any?) = Unit
+    override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) = Unit
+    override fun notImplemented() = Unit
 }
 
 /// SwipeWise's "App battery usage" page, else its app page, else the battery optimization list.

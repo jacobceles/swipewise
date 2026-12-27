@@ -91,6 +91,42 @@ like `card_overrides` — they survive the per-institution wipe and re-attach wh
 the same stable id reappears. A user's card reaches its rewards/perks through its one
 `card_links` row.
 
+### Who may write account data
+
+Only the account that is on the phone. Tables with a `user_id` get this from their foreign key: after a
+sign-out SQLite refuses a late write. `merchant_search_cache`, `muted_merchants`, `store_picks`,
+`user_bonus_selections` and `institutions_cache` have none, so they are written only through
+`DatabaseHelper.writeAs(userId, …)`, which checks the owner in the write's own transaction. Native has
+its own gate: the account epoch and the mirrored user.
+
+When a guest signs in, `reassignUserId` gives their rows to the account. A tap from a screen that still
+knows the guest's id is then written for that account: `writeAs` remembers the rename until the next
+sign-out. It returns whether it wrote, and only then may a screen say "saved".
+
+### How an account leaves the phone
+
+Sign-out and account deletion are one sequence (`AuthNotifier._leave`), one at a time. A sign-in waits for it.
+
+1. Nobody is signed in any more, so no new account work starts.
+2. Bank sync stops at its next request (`SessionEnded`), with every bank as it was or done. Running work is
+   waited for: 10 s at sign-out, 40 s at deletion.
+3. Deletion only: the server's data, then the Firebase account.
+4. `wipeAccount` empties the wallet in one transaction.
+5. `checkStatus` finds no account, so it clears native alerts, reminders and the Google session (5 s each at
+   most, a failure is only logged), then creates a new guest.
+
+| It ends early | What is gone | On this phone | Trying again |
+|---|---|---|---|
+| Sign-out: work still runs after 10 s | – | goes on; late writes are refused | – |
+| The wipe fails at sign-out | nothing | the whole account, still signed in | does it all |
+| Killed before step 4 | nothing (deletion: maybe the online data) | the whole account | does it all |
+| Killed after step 4 | the wallet | the next start does step 5 | not needed |
+| Deletion: the fresh sign-in, running work or the server fails | nothing known | the whole account, still signed in | does it all |
+| Deletion: Firebase fails | the online data | the whole account, backup off | deletes the rest |
+| Deletion: Firebase deletes only after the 30 s limit | everything online | the wallet, without a session | signing out clears it |
+| Step 5 can't create the guest | the wallet | nobody, until the next start or sign-in | not needed |
+| Deletion: the wipe fails, or killed just before it | everything online | the wallet, without a session | signing out clears it |
+
 ### Nearby / geofence
 | Table | Purpose |
 |---|---|

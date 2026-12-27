@@ -156,9 +156,18 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       action: 'Sign out',
     );
     if (!confirmed || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final auth = ref.read(authProvider.notifier);
     Navigator.of(context).pop();
     // Starts a new empty guest; no wallet follows the next account.
-    await ref.read(authProvider.notifier).logout();
+    if (await auth.logout()) return;
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text(
+          "Couldn't sign out. Your wallet is still on this phone. Try again.",
+        ),
+      ),
+    );
   }
 
   /// Deletes the account and everything belonging to it, after one plain
@@ -192,8 +201,18 @@ class _AccountPageState extends ConsumerState<AccountPage> {
           // plainly, because "it failed" with no reason is unactionable.
           DeleteFailure.needsRecentLogin =>
             'For security, sign in again and then retry deleting.',
-          DeleteFailure.unavailable => 'Sign in first to delete your account.',
+          // Also after Firebase deleted the account without telling: then there
+          // is no session left to try again with.
+          DeleteFailure.unavailable =>
+            "You're not signed in. Sign in to delete your online account, or "
+                'sign out to clear this phone.',
           DeleteFailure.failed => "Couldn't delete your account. Try again.",
+          DeleteFailure.accountLeft =>
+            "Your online data is deleted, but we couldn't confirm that your "
+                'account is too. Try again.',
+          DeleteFailure.phoneNotCleared =>
+            'Your account is deleted, but your wallet is still on this phone. '
+                'Sign out to clear it.',
         }),
       ),
     );
@@ -384,7 +403,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
               title: 'Sign out',
               subtitle: 'Clears this phone; keeps your cloud backup',
               chevron: true,
-              onTap: _signOut,
+              onTap: _busy ? null : _signOut,
             ),
             SettingsRow(
               iconTile: IconTile(

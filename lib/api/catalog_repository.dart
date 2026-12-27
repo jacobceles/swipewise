@@ -559,15 +559,16 @@ class CatalogRepository {
   ///
   /// An empty [categories] clears the group — "I haven't decided" is a real
   /// answer, and it puts the card back to earning its baseline in rankings.
-  Future<void> setBonusSelection({
+  /// Returns whether it was saved.
+  Future<bool> setBonusSelection({
+    required String userId,
     required String groupId,
     required String cardProductId,
     required Iterable<RewardCategory> categories,
     DateTime? at,
   }) async {
-    final db = await _dbHelper.database;
     final chosenAt = (at ?? DateTime.now()).toUtc().toIso8601String();
-    await db.transaction((txn) async {
+    return _dbHelper.writeAs(userId, (txn) async {
       await txn.delete(
         'user_bonus_selections',
         where: 'group_id = ?',

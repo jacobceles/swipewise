@@ -579,6 +579,26 @@ void main() {
       },
     );
 
+    test('a refresh binds the cards of whoever signed in meanwhile', () async {
+      final db = await addCard();
+      final loader = _HeldRefresh(jsonEncode(liveCatalog()));
+      final container = start(loader);
+      final sub = container.listen(catalogReadyProvider, (_, _) {});
+      addTearDown(sub.close);
+      await container.read(catalogReadyProvider.future);
+      await loader.applied.future;
+      await DatabaseHelper().reassignUserId(from: 'u1', to: 'uid');
+      container.read(authProvider.notifier).state = AuthState(
+        isLoggedIn: true,
+        userId: 'uid',
+      );
+      await db.update('cards', {'name': 'As Added'});
+      loader.release.complete();
+      await until(() async => await storedName(db) == 'Live Name');
+      expect(await storedName(db), 'Live Name');
+      expect(container.read(catalogGenerationProvider), 1);
+    });
+
     test('the account may go while the cards are being bound', () async {
       final db = await addCard();
       final loader = _HeldRefresh(jsonEncode(liveCatalog()));

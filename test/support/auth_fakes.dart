@@ -53,8 +53,12 @@ class FakeFirebase extends FirebaseAuthPlatform {
     return _Credential(this, user);
   }
 
+  /// Instead of signing out.
+  Future<void> Function()? onSignOut;
+
   @override
-  Future<void> signOut() async => set(null);
+  Future<void> signOut() async =>
+      onSignOut == null ? set(null) : await onSignOut!();
 }
 
 class _Credential extends UserCredentialPlatform {
@@ -78,6 +82,26 @@ class FakeUser extends UserPlatform {
           providerData: [],
         ),
       );
+
+  /// Before the fresh sign-in a deletion asks for, and instead of deleting.
+  Future<void> Function()? onReauthenticate, onDelete;
+  Future<String?> Function() token = () async => 'token';
+
+  @override
+  Future<String?> getIdToken(bool forceRefresh) => token();
+
+  @override
+  Future<UserCredentialPlatform> reauthenticateWithCredential(
+    AuthCredential credential,
+  ) async {
+    await onReauthenticate?.call();
+    return _Credential(FirebaseAuthPlatform.instance, this);
+  }
+
+  @override
+  Future<void> delete() async => onDelete == null
+      ? (FirebaseAuthPlatform.instance as FakeFirebase).set(null)
+      : await onDelete!();
 }
 
 class _NoMultiFactor extends MultiFactorPlatform {
@@ -114,8 +138,10 @@ class FakeGoogle extends GoogleSignInPlatform {
     );
   }
 
+  Future<void> Function()? onSignOut;
+
   @override
-  Future<void> signOut(SignOutParams params) async {}
+  Future<void> signOut(SignOutParams params) async => onSignOut?.call();
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

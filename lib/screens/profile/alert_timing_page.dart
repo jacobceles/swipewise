@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../nearby/geofence_channel.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/data_providers.dart';
 import '../../providers/nearby_providers.dart';
 import '../../theme/app_theme.dart';
@@ -21,10 +22,17 @@ class AlertTimingPage extends ConsumerStatefulWidget {
 class _AlertTimingPageState extends ConsumerState<AlertTimingPage> {
   Future<void> _unmute(String merchantId) async {
     final messenger = ScaffoldMessenger.of(context);
+    final userId = ref.read(sessionProvider).userId;
+    if (userId == null) return;
+    var saved = false;
     try {
-      await ref.read(dataRepositoryProvider).unmuteMerchant(merchantId);
+      saved = await ref
+          .read(dataRepositoryProvider)
+          .unmuteMerchant(userId, merchantId);
     } catch (e, st) {
       Log.e('alert-timing', 'unmute failed for $merchantId', e, st);
+    }
+    if (!saved) {
       messenger.showSnackBar(
         const SnackBar(content: Text("Couldn't unmute. Try again.")),
       );
@@ -34,6 +42,7 @@ class _AlertTimingPageState extends ConsumerState<AlertTimingPage> {
     ref.invalidate(mutedMerchantIdsProvider);
     // ignore: unawaited_futures
     GeofenceChannel.updateOption(
+      userId: userId,
       merchantId: merchantId,
       muted: false,
     ).catchError(

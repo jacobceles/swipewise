@@ -76,6 +76,7 @@ void main() {
     double? capReachM,
   }) async {
     await TileCache().write(
+      userId: 'u',
       lat: center,
       lng: 0,
       queryKey: query ?? key,
@@ -384,6 +385,7 @@ void main() {
   test('persisting typed evidence keeps its actual fetch time', () async {
     final fetched = now.subtract(const Duration(minutes: 3));
     await TileCache().write(
+      userId: 'u',
       lat: 0,
       lng: 0,
       queryKey: key,

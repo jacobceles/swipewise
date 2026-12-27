@@ -104,9 +104,10 @@ Future<void> main() async {
       await settings.setSetupPending(_user, false);
       await settings.setNearbyEnabled(_user, true);
       await settings.setNearbyPlaceTypeIds(_user, {'restaurant'});
-      await repo.muteMerchant(_merchant, 'Qualification Restaurant');
+      await repo.muteMerchant(_user, _merchant, 'Qualification Restaurant');
       // TileCache.write stamps now. A fixed fetched_at would become a time bomb.
       await cache.write(
+        userId: _user,
         lat: _lat,
         lng: _lon,
         queryKey: nearbyQueryKey({'restaurant'}, 10),
@@ -134,7 +135,7 @@ Future<void> main() async {
         enabled: false,
         radiusMi: 10,
       );
-      await repo.unmuteMerchant(_merchant);
+      await repo.unmuteMerchant(_user, _merchant);
     } else {
       throw UnsupportedError('fixture command');
     }

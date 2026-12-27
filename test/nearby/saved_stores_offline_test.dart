@@ -26,6 +26,7 @@ void main() {
   late FakeAndroid android;
   late FakeSearch search;
   late ProviderContainer container;
+  late ProviderSubscription<Object?> screen;
   final cache = TileCache();
   final key = nearbyQueryKey(const {}, 5);
 
@@ -39,6 +40,8 @@ void main() {
         ),
       ),
     );
+    final db = await DatabaseHelper().database;
+    await db.insert('users', {'id': 'u', 'identifier': 'User'});
     final location = GeolocatorPlatform.instance;
     GeolocatorPlatform.instance = android = FakeAndroid();
     search = FakeSearch();
@@ -57,7 +60,7 @@ void main() {
         merchantSearchProvider.overrideWithValue(search),
       ],
     );
-    container.listen(nearbyMerchantsProvider, (_, _) {});
+    screen = container.listen(nearbyMerchantsProvider, (_, _) {});
     addTearDown(() async {
       container.dispose();
       GeolocatorPlatform.instance = location;
@@ -90,7 +93,7 @@ void main() {
   ];
 
   Future<List<String>> pull() async {
-    container.read(foundStoresProvider.notifier).searchAgain();
+    container.read(foundStoresProvider.notifier).refresh(search: true);
     return list();
   }
 
@@ -109,25 +112,25 @@ void main() {
   test('a pull searches though the list is saved, once', () async {
     await visit(_syracuse, ['Salina']);
     search.stores = ['Clinton'];
-    expect(await pull(), ['Clinton']);
+    expect(await pull(), ['Clinton', 'Salina']);
     expect(search.calls, 2);
     // The next refresh reads the saved list again.
     container.invalidate(foundStoresProvider);
-    expect(await list(), ['Clinton']);
+    expect(await list(), ['Clinton', 'Salina']);
     expect(search.calls, 2);
   });
 
   test('a pull during a search that then fails still searches', () async {
     await visit(_syracuse, ['Salina']);
     final first = search.hold = Completer<void>();
-    container.read(foundStoresProvider.notifier).searchAgain();
+    container.read(foundStoresProvider.notifier).refresh(search: true);
     await pumpEventQueue(times: 200);
     expect(search.calls, 2);
     // The second pull waits for a location while the first search fails.
     final fix = android.fix;
     final location = Completer<Position>();
     android.pending = location.future;
-    container.read(foundStoresProvider.notifier).searchAgain();
+    container.read(foundStoresProvider.notifier).refresh(search: true);
     await pumpEventQueue(times: 200);
     search.fails = true;
     first.complete();
@@ -136,28 +139,157 @@ void main() {
       ..fails = false
       ..stores = ['Clinton'];
     location.complete(fix);
-    expect(await list(), ['Clinton']);
+    expect(await list(), ['Clinton', 'Salina']);
   });
 
-  test('a successful pull replaces what is saved around here only', () async {
+  test(
+    'a pull that fails at first still searches when it is tried again',
+    () async {
+      // Opened offline before, saved in the background since.
+      await cache.write(
+        userId: 'u',
+        lat: _syracuse.$1,
+        lng: _syracuse.$2,
+        queryKey: key,
+        result: NearbySearchResult(
+          merchants: const [],
+          centerLat: _syracuse.$1,
+          centerLng: _syracuse.$2,
+          coveredM: 1000,
+        ),
+      );
+      android.pending = Future.error(Exception('no signal'))..ignore();
+      final result = pull();
+      await pumpEventQueue(times: 200);
+      expect(android.requests, greaterThan(0));
+      android
+        ..pending = null
+        ..fix = positionAt(_syracuse);
+      search.stores = ['Clinton'];
+      expect(await result, ['Clinton']);
+      expect(search.calls, 1);
+    },
+  );
+
+  test('a pull is over with its last retry', () async {
+    android.fix = positionAt(_syracuse);
+    search.fails = true;
+    await expectLater(pull(), throwsException);
+    expect(search.calls, 3);
+    search.fails = false;
+    await visit(_syracuse, ['S']);
+    container.read(foundStoresProvider.notifier).refresh();
+    await list();
+    expect(search.calls, 4, reason: 'the saved list is enough again');
+  });
+
+  test('a pull without a location is over once it shows the saved list; the '
+      'next refresh buys no search', () async {
+    await visit(_syracuse, ['Salina']);
+    android.pending = Future.error(Exception('no signal'))..ignore();
+    expect(await pull(), ['Salina']);
+    // Coming back to the app, with a location again.
+    android.pending = null;
+    container.invalidate(foundStoresProvider);
+    expect(await list(), ['Salina']);
+    expect(search.calls, 1);
+  });
+
+  group('a pull that waits for its location is not lost', () {
+    late Completer<Position> first;
+    setUp(() async {
+      await visit(_syracuse, ['Salina']);
+      first = Completer<Position>();
+      android.pending = first.future;
+      container.read(foundStoresProvider.notifier).refresh(search: true);
+      await pumpEventQueue(times: 200);
+    });
+
+    Future<void> firstFails() async {
+      first.completeError(Exception('no signal'));
+      await pumpEventQueue(times: 200);
+    }
+
+    Future<void> stillSearches() async {
+      android.pending = null;
+      search.stores = ['Clinton'];
+      expect(await list(), ['Clinton', 'Salina']);
+      expect(search.calls, 2);
+    }
+
+    // Not pulls: a new card, the end of a sync, coming back to the app.
+    test('when refreshes replace it', () async {
+      android.pending = Completer<Position>().future;
+      container.read(foundStoresProvider.notifier).refresh();
+      await pumpEventQueue(times: 200);
+      await firstFails();
+      android.pending = null;
+      container.read(foundStoresProvider.notifier).refresh();
+      await stillSearches();
+    });
+
+    test('when a second one comes while the list is off screen', () async {
+      screen.pause();
+      container.read(foundStoresProvider.notifier).refresh(search: true);
+      await firstFails();
+      android.pending = null;
+      screen.resume();
+      await stillSearches();
+    });
+  });
+
+  test('a pull drops a store that closed for good, and only that', () async {
     await visit(_ottawa, ['Rideau']);
-    await visit(_syracuse, ['Closed since']);
+    await visit(_syracuse, ['Closed since', 'Left out']);
     // A block away: that saved list holds the closed store too.
     const block = (43.0490, -76.1474);
     android.fix = positionAt(block);
-    search.stores = ['Clinton'];
-    expect(await pull(), ['Clinton']);
-    expect(await saved(_syracuse), ['Clinton']);
+    search
+      ..stores = ['Clinton']
+      ..closed = {'Closed since'};
+    expect(await pull(), ['Clinton', 'Left out']);
+    expect(await saved(_syracuse), ['Left out', 'Clinton']);
     expect(await saved(_ottawa), ['Rideau']);
   });
 
-  test('a partial reply to a pull does not replace a complete list', () async {
+  test('a pull keeps the list saved a mile away, also offline', () async {
+    await visit(_syracuse, ['Salina']);
+    const mileNorth = (43.0616, -76.1474);
+    android.fix = positionAt(mileNorth);
+    search.stores = ['Clinton'];
+    expect(await pull(), ['Clinton', 'Salina']);
+    // Back where that list is from, without a connection.
+    android.fix = positionAt(_syracuse);
+    search.fails = true;
+    container.invalidate(foundStoresProvider);
+    expect(await list(), ['Salina', 'Clinton']);
+  });
+
+  test('a partial reply to a pull adds to a complete list', () async {
     await visit(_syracuse, ['Salina', 'Clinton']);
     search
-      ..stores = ['Salina']
+      ..stores = ['Warren']
       ..partial = true;
-    expect(await pull(), ['Salina']);
-    expect(await saved(_syracuse), ['Salina', 'Clinton']);
+    expect(await pull(), ['Warren', 'Salina', 'Clinton']);
+    // The complete list still covers here: no new search.
+    container.invalidate(foundStoresProvider);
+    expect(await list(), ['Warren', 'Salina', 'Clinton']);
+    expect(search.calls, 2);
+  });
+
+  // Signing out happens on Profile, where the paused Advisor isn't rebuilt: its
+  // search still counts as current.
+  test('a search that ends after sign-out saves nothing', () async {
+    android.fix = positionAt(_syracuse);
+    final reply = search.hold = Completer<void>();
+    await pumpEventQueue(times: 200);
+    expect(search.calls, 1);
+    final db = await DatabaseHelper().database;
+    await db.delete('users');
+    await db.insert('users', {'id': 'local:next', 'identifier': 'You'});
+    reply.complete();
+    await list();
+    expect(await db.query('merchant_search_cache'), isEmpty);
   });
 
   test('a move known only from minutes ago takes a new location', () async {

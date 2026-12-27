@@ -107,6 +107,22 @@ void main() {
     expect(find.textContaining('earned recently'), findsNothing);
   });
 
+  testWidgets('the title counts the cards', (tester) async {
+    await open(tester);
+    expect(find.text('4 of your cards'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await open(
+      tester,
+      merchantName: 'Shop',
+      ranking: RewardRankingResult(
+        general: [row('f', 'Freedom Flex', RewardKind.cash, 5, 5)],
+        brandBonuses: const [],
+      ),
+    );
+    expect(find.textContaining('· 1 card'), findsOneWidget);
+    expect(find.textContaining('of your card'), findsNothing);
+  });
+
   testWidgets('All shows every card with the winner marked Best', (
     tester,
   ) async {

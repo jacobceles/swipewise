@@ -3,10 +3,16 @@ import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import '../util/logger.dart';
 import 'app_check_service.dart';
+
+/// The session a piece of work began in has ended ([AccountApi.endedSessions]).
+/// Not a failure of anything: whoever catches errors lets this one through, and
+/// the work stops where it is.
+class SessionEnded implements Exception {}
 
 /// The account service: wallet backup, entitlement, account deletion and the
 /// aggregator proxy all live behind this one base URL, and every call proves
@@ -26,6 +32,20 @@ class AccountApi {
   /// Whether this build has an account service at all.
   static bool get isConfigured => baseUrl.isNotEmpty;
 
+  /// How many sessions ended here, by sign-out or deletion. Work that makes one
+  /// request after another stops once this has changed: the next request would
+  /// go out for an account that is leaving, or for the one after it.
+  static int endedSessions = 0;
+
+  /// Throws [SessionEnded] unless [session] ([endedSessions] as the work began)
+  /// still runs.
+  static void checkSession(int session) {
+    if (session != endedSessions) throw SessionEnded();
+  }
+
+  @visibleForTesting
+  static Duration tokenLimit = const Duration(seconds: 15);
+
   /// Two proofs on every call: a Firebase ID token says *which user*, an App
   /// Check token says *a genuine install*. Neither substitutes for the other.
   ///
@@ -36,7 +56,7 @@ class AccountApi {
   static Future<Map<String, String>?> authHeaders() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return null;
-    final idToken = await user.getIdToken();
+    final idToken = await user.getIdToken().timeout(tokenLimit);
     if (idToken == null || idToken.isEmpty) return null;
     final headers = {'Authorization': 'Bearer $idToken'};
     final appCheck = await AppCheckService.token();

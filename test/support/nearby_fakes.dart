@@ -97,13 +97,13 @@ class NoCache extends TileCache {
   }) async => null;
 
   @override
-  Future<void> write({
+  Future<NearbySearchResult> write({
+    required String userId,
     required double lat,
     required double lng,
     required NearbySearchResult result,
     String queryKey = '',
-    bool replaceArea = false,
-  }) async {}
+  }) async => result;
 }
 
 class FakeSearch extends Fake implements MerchantSearchProvider {
@@ -114,6 +114,7 @@ class FakeSearch extends Fake implements MerchantSearchProvider {
   Completer<void>? hold;
   bool partial = false;
   List<String> stores = ['S'];
+  Set<String> closed = const {};
 
   @override
   Future<void> resetCircuitBreaker() async {}
@@ -139,6 +140,7 @@ class FakeSearch extends Fake implements MerchantSearchProvider {
       centerLng: lng,
       coveredM: partial ? 0 : 1000,
       partial: partial,
+      closedIds: closed,
     );
   }
 }

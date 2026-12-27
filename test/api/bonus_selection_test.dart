@@ -445,6 +445,7 @@ void main() {
       await seedUser('u1');
       await CatalogLoader(remote: _InlineCatalog(_catalog())).hydrateIfNeeded();
       await repo().setBonusSelection(
+        userId: 'u1',
         groupId: _group5,
         cardProductId: 'usbank.cash-plus',
         categories: const [RewardCategory.grocery],
@@ -474,11 +475,13 @@ void main() {
       await CatalogLoader(remote: _InlineCatalog(_catalog())).hydrateIfNeeded();
       final r = repo();
       await r.setBonusSelection(
+        userId: 'u1',
         groupId: _group5,
         cardProductId: 'usbank.cash-plus',
         categories: const [RewardCategory.gas],
       );
       await r.setBonusSelection(
+        userId: 'u1',
         groupId: _groupAuto,
         cardProductId: 'usbank.cash-plus',
         categories: const [RewardCategory.dining],
@@ -486,6 +489,7 @@ void main() {
 
       // Re-answering one group replaces only that group's rows.
       await r.setBonusSelection(
+        userId: 'u1',
         groupId: _group5,
         cardProductId: 'usbank.cash-plus',
         categories: const [RewardCategory.grocery],
@@ -497,6 +501,7 @@ void main() {
 
       // An empty pick clears that group and leaves the other alone.
       await r.setBonusSelection(
+        userId: 'u1',
         groupId: _group5,
         cardProductId: 'usbank.cash-plus',
         categories: const [],

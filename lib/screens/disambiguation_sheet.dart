@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../models/insights.dart';
 import '../nearby/geofence_channel.dart';
+import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
 import '../theme/app_theme.dart';
 import '../util/category_icons.dart';
@@ -132,20 +133,24 @@ class _OptionRow extends StatelessWidget {
         onTap: () {
           final cat = option.category;
           final container = ProviderScope.containerOf(context, listen: false);
+          final userId = container.read(sessionProvider).userId;
           // Saved first, then native updates the registered fences in place.
-          // ignore: unawaited_futures
-          container
-              .read(dataRepositoryProvider)
-              .recordStorePick(option.merchantId)
-              .then(
-                (pickedAt) => GeofenceChannel.updateOption(
-                  merchantId: option.merchantId,
-                  pickedAt: pickedAt,
-                ),
-              )
-              .catchError(
-                (Object e) => Log.w('disambiguation', 'store pick failed', e),
-              );
+          if (userId != null) {
+            // ignore: unawaited_futures
+            container
+                .read(dataRepositoryProvider)
+                .recordStorePick(userId, option.merchantId)
+                .then(
+                  (pickedAt) => GeofenceChannel.updateOption(
+                    userId: userId,
+                    merchantId: option.merchantId,
+                    pickedAt: pickedAt,
+                  ),
+                )
+                .catchError(
+                  (Object e) => Log.w('disambiguation', 'store pick failed', e),
+                );
+          }
           Navigator.of(context).pop();
           if (cat == null || cat.isEmpty) return;
           showRewardRankingSheetForLabel(

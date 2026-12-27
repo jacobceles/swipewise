@@ -137,17 +137,63 @@ class StorageBoundaryTest {
     @Test fun `sign-out then sign-in during an in-flight registerSet keeps the new user`() {
         val inFlight = register()
         ShadowLooper.idleMainLooper()
+        // One that still waits for the registration must not undo the sign-out.
+        val late = call("syncUser", mapOf("user_id" to "synthetic-user"))
         val signOut = call("clearAccountState", null)
+        assertEquals("Neither the registration nor Play services holds it up", 1, signOut.calls)
+        assertNull(signOut.errorCode)
+        assertNull(currentUser())
+        assertEquals(0, GeofenceMetadataStore(context).count())
         val signIn = call("syncUser", mapOf("user_id" to "new-user"))
-        assertEquals("Sign-in waits behind the queued cleanup", 0, signIn.calls)
+        assertEquals("Sign-in waits behind the fence removal", 0, signIn.calls)
         client.releaseAll()
         ShadowLooper.idleMainLooper()
 
         assertEquals("STALE_ACCOUNT", inFlight.errorCode)
+        assertEquals(1, late.calls)
         assertEquals(1, signOut.calls)
         assertEquals(1, signIn.calls)
         assertEquals("new-user", currentUser())
         assertFalse(prefs().getBoolean("signedOut", true))
+    }
+
+    @Test fun `a sync that waits behind a registration does not survive the sign-out`() {
+        register()
+        ShadowLooper.idleMainLooper()
+        call("syncUser", mapOf("user_id" to "synthetic-user"))
+        call("clearAccountState", null)
+        client.releaseAll()
+        ShadowLooper.idleMainLooper()
+        assertNull(currentUser())
+        assertTrue(prefs().getBoolean("signedOut", false))
+    }
+
+    @Test fun `a sign-in that waits behind turning alerts off still counts`() {
+        register()
+        ShadowLooper.idleMainLooper()
+        call("unregisterAll", null)
+        call("syncUser", mapOf("user_id" to "new-user"))
+        client.releaseAll()
+        ShadowLooper.idleMainLooper()
+        assertEquals("new-user", currentUser())
+    }
+
+    @Test fun `sign-out is over though Play services never answers`() {
+        register()
+        ShadowLooper.idleMainLooper()
+        client.releaseAll()
+        ShadowLooper.idleMainLooper()
+        assertTrue(GeofenceMetadataStore(context).count() > 0)
+        client.calls.clear()
+        client.holdRemovals = true
+        val signOut = call("clearAccountState", null)
+        assertEquals(1, signOut.calls)
+        assertNull(currentUser())
+        assertEquals("No fence has a store to alert for", 0, GeofenceMetadataStore(context).count())
+        ShadowLooper.idleMainLooper()
+        assertTrue("The fences are asked to go", "remove" in client.calls)
+        client.releaseAll()
+        ShadowLooper.idleMainLooper()
     }
 
     @Test fun `sign-out clears native cooldowns`() {

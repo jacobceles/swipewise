@@ -38,6 +38,7 @@ class NearbySearchResult {
     this.capReachM,
     this.arrivalContext = const [],
     this.refinementRequests,
+    this.closedIds = const {},
   });
 
   final List<NearbyMerchant> merchants;
@@ -62,6 +63,10 @@ class NearbySearchResult {
   /// Extra Places requests spent splitting saturated type sets; only a live
   /// Places search sets it (diagnostics only).
   final int? refinementRequests;
+
+  /// Places Google says have closed for good: never among [merchants], and gone
+  /// from every saved list ([TileCache.write]).
+  final Set<String> closedIds;
 }
 
 class ArrivalContextEvidence {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +16,8 @@ import 'package:swipewise/nearby/merchant.dart';
 import 'package:swipewise/nearby/merchant_search_provider.dart';
 import 'package:swipewise/nearby/tile_cache.dart';
 
+import '../support/nearby_fakes.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
@@ -23,6 +26,7 @@ void main() {
     db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
     await DatabaseHelper.bootstrapSchema(db);
     DatabaseHelper.setTestDatabaseFactory(() async => db);
+    await db.insert('users', {'id': 'u', 'identifier': 'User'});
   });
   tearDown(() async {
     await db.close();
@@ -45,17 +49,22 @@ void main() {
     ],
   );
 
+  List<String> ids(NearbySearchResult r) =>
+      r.merchants.map((m) => m.id).toList();
+
   test(
     'retains multiple footprints and never confuses category selections',
     () async {
       final cache = TileCache();
       await cache.write(
+        userId: 'u',
         lat: 40,
         lng: -100,
         queryKey: 'dining',
         result: area('one', 40),
       );
       await cache.write(
+        userId: 'u',
         lat: 40.002,
         lng: -100,
         queryKey: 'dining',
@@ -78,6 +87,7 @@ void main() {
     () async {
       final cache = TileCache();
       await cache.write(
+        userId: 'u',
         lat: 40,
         lng: -100,
         result: area('one', 40, coverage: 42, capReachM: 42),
@@ -95,11 +105,15 @@ void main() {
       expect(fallback.partial, isTrue);
       expect(fallback.coveredM, 0);
       await cache.write(
+        userId: 'u',
         lat: 40,
         lng: -100,
         result: area('partial', 40, partial: true),
       );
-      expect(await cache.read(lat: 40, lng: -100, allowDegraded: true), isNull);
+      // An incomplete reply claims nothing, and takes no claim away.
+      final after = await cache.read(lat: 40, lng: -100, allowDegraded: true);
+      expect(after!.coveredM, 42);
+      expect(after.merchants.map((m) => m.id), containsAll(['one', 'partial']));
     },
   );
   // A short reply may come back fuller; only a cap-limited one is repeated
@@ -110,6 +124,7 @@ void main() {
       () async {
         final cache = TileCache();
         await cache.write(
+          userId: 'u',
           lat: 40,
           lng: -100,
           result: area('short', 40, coverage: 42, capReachM: capReach),
@@ -125,6 +140,7 @@ void main() {
     final cache = TileCache();
     for (var i = 0; i < TileCache.maxFootprintsPerCell + 4; i++) {
       await cache.write(
+        userId: 'u',
         lat: 40,
         lng: -100,
         queryKey: '$i',
@@ -136,11 +152,214 @@ void main() {
       hasLength(TileCache.maxFootprintsPerCell),
     );
   });
+  // A store disappears only when Google says it closed for good, or when the
+  // list that told of it expires.
+  group('a known store', () {
+    // Meters north of 40, -100.
+    double north(double m) => 40 + m / 111195;
+    NearbySearchResult found(
+      Map<String, double> stores, {
+      double coverage = 300,
+      bool partial = false,
+      double at = 0,
+      Set<String> closed = const {},
+      String type = 'store',
+    }) => NearbySearchResult(
+      centerLat: north(at),
+      centerLng: -100,
+      coveredM: coverage,
+      partial: partial,
+      closedIds: closed,
+      merchants: [
+        for (final MapEntry(:key, :value) in stores.entries)
+          NearbyMerchant(
+            id: key,
+            name: key,
+            placeType: type,
+            lat: north(value),
+            lng: -100,
+            distanceMi: 0,
+          ),
+      ],
+    );
+    final cache = TileCache();
+    Future<List<String>> save(
+      NearbySearchResult result, {
+      String key = '',
+    }) async => ids(
+      await cache.write(
+        userId: 'u',
+        lat: result.centerLat,
+        lng: -100,
+        queryKey: key,
+        result: result,
+      ),
+    );
+    Future<List<String>> here({String key = ''}) async =>
+        ids((await cache.read(lat: 40, lng: -100, queryKey: key))!);
+    Future<List<String>> offline() async =>
+        ids((await cache.readFallback(lat: 40, lng: -100))!);
+
+    /// As if [by] passed: every time saved lies that much further back.
+    Future<void> age(Duration by) async {
+      for (final r in await db.query('merchant_search_cache')) {
+        await db.update(
+          'merchant_search_cache',
+          {
+            'fetched_at': (r['fetched_at'] as int) - by.inMilliseconds,
+            'merchants_json': (r['merchants_json'] as String).replaceAllMapped(
+              RegExp(r'"at":(\d+)'),
+              (m) => '"at":${int.parse(m[1]!) - by.inMilliseconds}',
+            ),
+          },
+          where: 'center_lat = ? AND query_key = ?',
+          whereArgs: [r['center_lat'], r['query_key']],
+        );
+      }
+    }
+
+    final twenty = {for (var i = 1; i <= 20; i++) 's$i': i * 10.0};
+
+    // Gemini's review, 2026-12-27: two stores hid twenty, for alerts too.
+    for (final (name, at) in [
+      ('a block away', 30.0),
+      ('at the same spot', 0.0),
+    ]) {
+      test('survives a short reply $name', () async {
+        await save(found(twenty));
+        expect(
+          await save(found({'s1': 10, 'new': 205}, at: at, coverage: 250)),
+          unorderedEquals([...twenty.keys, 'new']),
+        );
+        expect(await here(), [...twenty.keys, 'new']);
+        expect(await offline(), [...twenty.keys, 'new']);
+      });
+    }
+
+    test('that closed for good is gone from every list, until a newer reply '
+        'returns it', () async {
+      await save(found({'a': 10, 'b': 20}, coverage: 400));
+      await save(found({'a': 10, 'b': 20}, coverage: 400), key: 'dining');
+      await save(found({'b': 20}, at: 1500));
+      expect(await save(found({'a': 10}, at: 30, closed: {'b'})), ['a']);
+      expect(await here(), ['a']);
+      expect(await here(key: 'dining'), ['a']);
+      expect(await offline(), ['a']);
+      expect(await db.query('merchant_search_cache'), hasLength(4));
+      // Open again.
+      await save(found({'b': 20}, at: 60));
+      expect(await here(), ['a', 'b']);
+    });
+
+    test(
+      'expires with the list that told of it, also when carried over',
+      () async {
+        await save(found({'old': 10}));
+        await age(const Duration(days: 6));
+        await save(found({'new': 20}));
+        expect(await here(), ['old', 'new']);
+        await age(const Duration(days: 2));
+        expect(await here(), ['new']);
+        // Offline it is still better than nothing.
+        expect(await offline(), ['old', 'new']);
+        await save(found({'new': 20}));
+        expect(await offline(), ['new']);
+      },
+    );
+
+    test('is what the newest reply said, whatever the clock says', () async {
+      Future<String?> type() async =>
+          (await cache.read(lat: 40, lng: -100))!.merchants.single.placeType;
+      await save(found({'a': 10}, type: 'first'));
+      await save(found({'a': 10}, at: 30, type: 'second'));
+      // Carried over at the first spot: still the first word.
+      await save(found({}));
+      expect(await type(), 'second');
+      // The clock was set back a day before the next reply.
+      await db.rawUpdate(
+        'UPDATE merchant_search_cache SET fetched_at = fetched_at + 86400000',
+      );
+      await save(found({'a': 10}, at: 60, type: 'third'));
+      expect(await type(), 'third');
+    });
+
+    test('from an incomplete reply counts too', () async {
+      await save(found({'a': 10, 'b': 20}));
+      expect(
+        await save(found({'c': 30}, partial: true, coverage: 0, closed: {'b'})),
+        ['a', 'c'],
+      );
+      expect(await here(), ['a', 'c'], reason: 'the claim of the first stays');
+      // With its own age, not that of the list it was added to.
+      await save(found({'old': 10}, at: 60));
+      await age(const Duration(days: 6));
+      await save(found({'d': 40}, partial: true, coverage: 0, at: 60));
+      await age(const Duration(days: 2));
+      expect(await offline(), containsAll(['old', 'd']));
+      await save(found({'e': 50}, at: 90));
+      expect(await here(), ['d', 'e']);
+    });
+
+    test('keeps its fence after a short reply, one closed for good does '
+        'not', () async {
+      await db.insert('cards', {
+        'id': 'c',
+        'user_id': 'u',
+        'name': 'Card',
+        'source': 'manual',
+      });
+      final key = nearbyQueryKey(null, 1);
+      await save(found(twenty, coverage: 100, at: 200), key: key);
+      final fenced = <Object?>{};
+      const channel = MethodChannel('com.appsoflife/geofence');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'accountEpoch') return 7;
+        if (call.method == 'recoveryGeneration') return 11;
+        if (call.method != 'registerSet') return null;
+        for (final zone in (call.arguments as Map)['zones'] as List) {
+          for (final option in (zone as Map)['options'] as List) {
+            fenced.add((option as Map)['merchant_id']);
+          }
+        }
+        return 1;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final search = FakeSearch()
+        ..stores = ['new']
+        ..closed = {'s20'};
+      await GeofenceManager(
+        cache: cache,
+        search: search,
+        location: _MovingLocation(),
+        repo: DataRepository(),
+      ).ensureRegistered(
+        userId: 'u',
+        enabled: true,
+        radiusMi: 1,
+        trigger: 'background',
+      );
+      expect(search.calls, 1);
+      expect(fenced, {...twenty.keys, 'new'}..remove('s20'));
+    });
+
+    test('makes room oldest reply first', () async {
+      for (var i = 0; i <= TileCache.maxFootprintsPerCell; i++) {
+        await save(found({'$i': 10}), key: '$i');
+        // Read all the time, the first is still the oldest word.
+        await cache.read(lat: 40, lng: -100, queryKey: '0');
+      }
+      expect(await cache.read(lat: 40, lng: -100, queryKey: '0'), isNull);
+      expect(await here(key: '1'), ['1']);
+    });
+  });
   test('cached stores are ordered from the real position', () async {
     final cache = TileCache();
     NearbyMerchant at(String id, double lat) =>
         NearbyMerchant(id: id, name: id, lat: lat, lng: -100, distanceMi: 0);
     await cache.write(
+      userId: 'u',
       lat: 40,
       lng: -100,
       result: NearbySearchResult(
@@ -161,6 +380,7 @@ void main() {
   test('degraded reuse matches the search point at four decimals', () async {
     final cache = TileCache();
     await cache.write(
+      userId: 'u',
       lat: 40.0001,
       lng: -100,
       result: area('one', 40.0001, coverage: 42, capReachM: 42),
@@ -186,6 +406,7 @@ void main() {
       for (var step = 0; step <= 33; step++) {
         final lng = double.parse((-100 + step * 0.0001).toStringAsFixed(4));
         await cache.write(
+          userId: 'u',
           lat: 40,
           lng: lng,
           result: NearbySearchResult(
@@ -212,7 +433,6 @@ void main() {
     'v21 upgrade creates cache without clearing wallet or user choices',
     () async {
       await db.execute('DROP TABLE merchant_search_cache');
-      await db.insert('users', {'id': 'u', 'identifier': 'User'});
       await db.insert('cards', {
         'id': 'c',
         'user_id': 'u',
@@ -526,6 +746,122 @@ void main() {
     expect(result.centerLng, -100.1235);
   });
 
+  group('searches that run at the same time', () {
+    late List<Completer<http.Response>> requests;
+    late GooglePlacesProvider provider;
+    setUp(() {
+      requests = [];
+      provider = GooglePlacesProvider(
+        proxyUrl: 'https://example.invalid/places/nearby',
+        client: MockClient((_) {
+          requests.add(Completer());
+          return requests.last.future;
+        }),
+      );
+    });
+    Future<NearbySearchResult> look(double lat, {int radiusMi = 1}) =>
+        provider.nearbyCovered(
+          lat: lat,
+          lng: -100,
+          radiusMi: radiusMi,
+          categoryIds: {'dining'},
+        );
+    // One store, [reach] m north of 40, -100: complete up to there.
+    void reply(int request, double reach) => requests[request].complete(
+      http.Response(
+        jsonEncode({
+          'places': [
+            {
+              'id': 'a',
+              'displayName': {'text': 'a'},
+              'location': {'latitude': 40 + reach / 111195, 'longitude': -100},
+            },
+          ],
+        }),
+        200,
+      ),
+    );
+
+    /// Waits for request [n], then expects no other.
+    Future<void> asked(int n) async {
+      for (var i = 0; i < 200 && requests.length < n; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await pumpEventQueue();
+      expect(requests, hasLength(n));
+    }
+
+    test('around the same place are one', () async {
+      // As the list and the registration measure it: 50 m apart.
+      final list = look(40), alerts = look(40.00045);
+      await asked(1);
+      reply(0, 900);
+      expect(ids(await list), ['a']);
+      expect(ids(await alerts), ['a']);
+      expect(requests, hasLength(1));
+      // Over with its reply: the next one asks again.
+      look(40).ignore();
+      await asked(2);
+    });
+
+    test('are two where the first reply falls short of the second', () async {
+      final list = look(40), alerts = look(40.00045), same = look(40.00001);
+      await asked(1);
+      reply(0, 160);
+      await list;
+      await same;
+      await asked(2);
+      reply(1, 900);
+      expect((await alerts).centerLat, 40.0005);
+    });
+
+    test('are two for another place or another selection', () async {
+      look(40).ignore();
+      look(40.01).ignore();
+      look(40, radiusMi: 5).ignore();
+      await asked(3);
+    });
+
+    test('fail together, and the next one asks again', () async {
+      final both = [look(40), look(40)];
+      await asked(1);
+      requests.single.completeError(http.ClientException('offline'));
+      for (final search in both) {
+        await expectLater(search, throwsA(isA<PlacesNetworkTransient>()));
+      }
+      look(40).ignore();
+      await asked(2);
+    });
+  });
+
+  test('a place closed for good is named as such, not as a store', () async {
+    final result = await GooglePlacesProvider(
+      proxyUrl: 'https://example.invalid/places/nearby',
+      client: MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'places': [
+              for (final (id, status) in [
+                ('open', 'OPERATIONAL'),
+                ('later', 'CLOSED_TEMPORARILY'),
+                ('gone', 'CLOSED_PERMANENTLY'),
+              ])
+                {
+                  'id': id,
+                  'displayName': {'text': id},
+                  'businessStatus': status,
+                  'location': {'latitude': 40, 'longitude': -100},
+                },
+            ],
+          }),
+          200,
+        ),
+      ),
+    ).nearbyCovered(lat: 40, lng: -100, radiusMi: 1);
+    expect(ids(result), ['open', 'later']);
+    expect(result.closedIds, {'gone'});
+  });
+
   test('partial batch failure cannot claim complete coverage', () async {
     var calls = 0;
     final provider = GooglePlacesProvider(
@@ -570,7 +906,6 @@ void main() {
     'uncovered',
   ]) {
     test('$kind registration preserves explicit recovery contract', () async {
-      await db.insert('users', {'id': 'u', 'identifier': 'User'});
       await db.insert('cards', {
         'id': 'c',
         'user_id': 'u',
@@ -755,7 +1090,6 @@ void main() {
   test(
     'walking 200 m in a saturated dense area leaves the 4-decimal boundary',
     () async {
-      await db.insert('users', {'id': 'u', 'identifier': 'User'});
       await db.insert('cards', {
         'id': 'c',
         'user_id': 'u',
@@ -819,7 +1153,6 @@ void main() {
     late GeofenceManager manager;
 
     setUp(() async {
-      await db.insert('users', {'id': 'u', 'identifier': 'User'});
       await db.insert('cards', {
         'id': 'c',
         'user_id': 'u',
@@ -942,6 +1275,7 @@ void main() {
 
       final cache = TileCache();
       await cache.write(
+        userId: 'u',
         lat: 40.0,
         lng: -100.0,
         result: NearbySearchResult(

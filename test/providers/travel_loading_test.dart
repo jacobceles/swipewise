@@ -120,7 +120,11 @@ void main() {
       location.lat = 48.999;
       geocoder.result = Completer<List<geo.Placemark>>();
       container.invalidate(hereProvider);
-      expect(await container.read(travelIsForeignProvider.future), isFalse);
+      expect(
+        await container.read(travelIsForeignProvider.future),
+        isTrue,
+        reason: 'the last known country counts until the new one is known',
+      );
       await pumpEventQueue();
       expect(geocoder.calls, 2);
       geocoder.result.complete([const geo.Placemark(isoCountryCode: 'US')]);

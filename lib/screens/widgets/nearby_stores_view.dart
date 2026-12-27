@@ -9,6 +9,7 @@ import '../../nearby/location_service.dart';
 import '../../nearby/merchant.dart';
 import '../../nearby/merchant_search_provider.dart';
 import '../../nearby/nearby_permission_gate.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/data_providers.dart';
 import '../../providers/nearby_providers.dart';
 import '../../providers/settings_provider.dart';
@@ -65,7 +66,8 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
       _wasBackgrounded = false;
       ref.invalidate(locationPermissionProvider);
       ref.invalidate(reliabilityGrantsProvider);
-      ref.invalidate(foundStoresProvider);
+      ref.invalidate(hereProvider);
+      ref.read(foundStoresProvider.notifier).refresh();
     }
   }
 
@@ -134,6 +136,18 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
     final showLoader =
         !gateDone ||
         (async.isLoading && (merchants == null || merchants.isEmpty));
+    final before = async.value?.stores ?? const [];
+    if (gateDone && before.isNotEmpty && ref.watch(hereProvider).isRefreshing) {
+      // For the moment it takes to read where the phone is now: neither what may
+      // be another city's stores nor a spinner, and the page keeps its place.
+      return Visibility(
+        visible: false,
+        maintainState: true,
+        maintainAnimation: true,
+        maintainSize: true,
+        child: _storeList(before),
+      );
+    }
     if (showLoader) {
       final saved = gateDone ? ref.watch(savedStoresProvider).value : null;
       if (saved != null) return _storeList(saved);
@@ -183,7 +197,7 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
             await Geolocator.openLocationSettings();
             if (mounted) {
               ref.invalidate(locationPermissionProvider);
-              ref.invalidate(foundStoresProvider);
+              ref.read(foundStoresProvider.notifier).refresh();
             }
           },
           _ => _retry,
@@ -202,14 +216,14 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
   /// Asked for by the user, so past the circuit breaker, like a pull.
   Future<void> _retry() async {
     await ref.read(merchantSearchProvider).resetCircuitBreaker();
-    if (mounted) ref.invalidate(foundStoresProvider);
+    if (mounted) ref.read(foundStoresProvider.notifier).refresh();
   }
 
   Future<void> _allowLocation() async {
     await NearbyPermissionGate.allowForegroundLocation(context);
     if (!mounted) return;
     ref.invalidate(locationPermissionProvider);
-    ref.invalidate(foundStoresProvider);
+    ref.read(foundStoresProvider.notifier).refresh();
   }
 
   IconData _iconForError(Object e) {
@@ -505,16 +519,34 @@ class _StoreRow extends ConsumerWidget {
     final messenger = ScaffoldMessenger.of(context);
     final repo = ref.read(dataRepositoryProvider);
     final placeId = merchant.merchant.id;
-    if (currentlyMuted) {
-      await repo.unmuteMerchant(placeId);
-    } else {
-      await repo.muteMerchant(placeId, merchant.name);
+    final userId = ref.read(sessionProvider).userId;
+    if (userId == null) return;
+    var saved = false;
+    try {
+      saved = currentlyMuted
+          ? await repo.unmuteMerchant(userId, placeId)
+          : await repo.muteMerchant(userId, placeId, merchant.name);
+    } catch (e, st) {
+      Log.e('nearby', 'mute change failed', e, st);
+    }
+    if (!saved) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            currentlyMuted
+                ? "Couldn't unmute. Try again."
+                : "Couldn't mute. Try again.",
+          ),
+        ),
+      );
+      return;
     }
     ref.invalidate(mutedMerchantIdsProvider);
     // Committed above, so native updates the registered fences in place: no
     // search, fix or re-registration.
     // ignore: unawaited_futures
     GeofenceChannel.updateOption(
+      userId: userId,
       merchantId: placeId,
       muted: !currentlyMuted,
     ).catchError((Object e) => Log.w('nearby', 'mute update failed', e));

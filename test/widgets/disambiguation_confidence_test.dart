@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:swipewise/api/data_repository.dart';
 import 'package:swipewise/nearby/geofence_channel.dart';
+import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/screens/disambiguation_sheet.dart';
 import 'package:swipewise/theme/app_theme.dart';
@@ -13,7 +14,7 @@ class _PickRepo implements DataRepository {
   final picked = <String>[];
   bool fail = false;
   @override
-  Future<int> recordStorePick(String merchantId) async {
+  Future<int> recordStorePick(String userId, String merchantId) async {
     if (fail) throw StateError('db locked');
     picked.add(merchantId);
     return 42;
@@ -58,7 +59,12 @@ void main() {
     );
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [dataRepositoryProvider.overrideWithValue(repo)],
+        overrides: [
+          sessionProvider.overrideWithValue(
+            Session.from(AuthState(isLoggedIn: true, userId: 'u')),
+          ),
+          dataRepositoryProvider.overrideWithValue(repo),
+        ],
         child: MaterialApp(
           theme: darkTheme(),
           home: Builder(
@@ -90,7 +96,11 @@ void main() {
     final calls = await pickSecond(tester, repo);
     expect(repo.picked, ['second']);
     expect(calls.map((c) => c.method), ['updateOption']);
-    expect(calls.single.arguments, {'merchant_id': 'second', 'picked_at': 42});
+    expect(calls.single.arguments, {
+      'user_id': 'u',
+      'merchant_id': 'second',
+      'picked_at': 42,
+    });
   });
 
   testWidgets('a pick that fails to save raises no uncaught error', (

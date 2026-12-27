@@ -36,8 +36,8 @@ void main() {
       'name': 'Card',
     });
     final repo = DataRepository();
-    await repo.muteMerchant('muted', 'Muted');
-    await repo.recordStorePick('picked');
+    await repo.muteMerchant('local:guest', 'muted', 'Muted');
+    await repo.recordStorePick('local:guest', 'picked');
     final pickedAt = (await db.query('store_picks')).single['picked_at'] as int;
 
     final calls = <MethodCall>[];
@@ -49,7 +49,7 @@ void main() {
           if (call.method == 'optionRevision') {
             // A mute committed just after the revision read: the payload
             // must see it, or native would not know to keep it.
-            await repo.muteMerchant('plain', 'plain');
+            await repo.muteMerchant('local:guest', 'plain', 'plain');
             return 3;
           }
           if (call.method == 'seedUserIfUnset') return true;

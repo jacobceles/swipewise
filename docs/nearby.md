@@ -26,9 +26,9 @@ service, including refinement centres, are rounded to four decimals (roughly 11 
   area, whichever reply set the coverage; when the cap reach is the coverage, the search is
   cap-limited. A partial result can provide useful fences but must remain retryable.
 - [`tile_cache.dart`](../lib/nearby/tile_cache.dart) stores bounded snapshots in
-  `merchant_search_cache` (DB v22; cap reach since v26): seven-day TTL, 200-cell LRU and at
+  `merchant_search_cache` (DB v22; cap reach since v26): seven-day TTL, 200 cells and at
   most 18 footprints per approximately 1 km cell (a block walked with a search at every
-  rounded point keeps every footprint within 150 m). The query identity includes selected types and radius.
+  rounded point keeps every footprint within 150 m); the oldest replies make room. The query identity includes selected types and radius.
 - A normal cache hit requires 150 m of coverage remaining. Successful cap-limited searches
   can also be reused at the **same coarse centre**, without claiming adequate coverage:
   recovery still checks location, but does not repeatedly buy the identical capped query
@@ -36,14 +36,27 @@ service, including refinement centres, are rounded to four decimals (roughly 11 
   may come back fuller.
 - Fresh matching snapshots in the 3×3 neighbourhood contribute known merchants, deduplicated
   and sorted by current distance. Their union is never declared one complete circle.
+- **A known store disappears only when Google says it closed for good (`CLOSED_PERMANENTLY`), or when the
+  list that told of it expires.** A reply that leaves a store out says nothing: an uncapped reply can still
+  be short (see above), and a rule by covered area hid real stores, for alerts too. One reported closed goes
+  from every saved list, whatever that list was looking for. The newest word wins, by the order of the replies
+  and not the clock: reported open again, it is back. A new list for the same point takes the older one's valid
+  stores over, each with its own age. The Stores list and the background registration both use what
+  `TileCache.write` returns, so they follow the same rule. Lists saved before 1.0.59 hold no closed places: a
+  store that closed since stays in them until a reply says so or they expire.
 - Stale fallback returns nearby known merchants with **zero proven coverage**. Merchant
   distances cannot manufacture completeness. The old tile cache is disposable during the
   v21→v22 migration; wallets, mutes, picks and account settings are preserved.
-- A pull to refresh on Stores skips the list saved for here, once, and saved lists stay until its
-  search succeeded. A complete result then replaces the footprints around here that would be merged
-  with it, so a store that closed doesn't come back. Lists of other places stay (until 1.0.58 a pull
-  erased them all, also offline): they are still valid, and all there is to show there offline.
-  A partial reply never replaces a complete list. Changing the kinds of places erases nothing.
+- A pull to refresh on Stores skips the list saved for here, and saved lists stay until its search
+  succeeded. The pull is over once it was answered: by a search, a saved list, or the error after its last
+  retry (`FoundStoresNotifier` retries by itself, twice). One that something newer replaced is passed on, not
+  lost. No pull deletes a list (until 1.0.58 it erased them all, in 1.0.59
+  those up to about 2 km away): they are still valid, and all there is to show there offline. A partial
+  reply adds its stores to a complete list and leaves that list's coverage alone. Changing the kinds of places erases nothing.
+- After a move the open list and the registration of store alerts look around the same place at once. They run
+  in the same isolate, so the second waits for the first one's reply and takes it if it reaches far enough
+  (`GooglePlacesProvider.nearbyCovered`). The background worker has its own isolate and can't share a running
+  search, only the saved list after it; that would take a claim in the database that the other one waits for.
 - Network failures leave the shared circuit breaker alone. Upstream failures feed its
   three-failure/five-minute backoff. Authentication enforcement is not disabled for recovery.
 
@@ -67,12 +80,17 @@ background; foreground ranking does not wait for the OS geocoder. New searches s
 need location and network access. The geocoder needs data too: without its answer the country of
 the mobile network the phone is on decides (`TelephonyManager.getNetworkCountryIso`, no permission,
 also in background registration). It comes last, because near a border the tower can stand on the
-other side. In airplane mode it is empty and the country stays unknown (home rates).
+other side. In airplane mode it is empty.
+While a new place is looked up, or without an answer, the last known country still counts within 40 km
+of where it was known (`_KnownCountry`); only without one is the country unknown (home rates).
 
 In the open app one position (`hereProvider`) decides the country for everything (stores, tiles,
 brands, search, the ranking sheet, the travel banner) and whether a store list still counts: the newer
 of the app's own last fix (`ownFixProvider`, fed by every fix `locationServiceProvider` gets) and
 Android's last-known one. The own fix has no age limit; a last-known one alone counts for five minutes.
+How old a fix is comes from `LocationService.fixAge` alone, and `LocationService.newer` compares two by
+it: a time in the future (a phone clock that is behind or was set back) is no age, so such a last-known
+fix is not used and the app's own counts as measured now.
 
 A store list carries the place it was found for (`StoreList.place`). Once a newer position lies more
 than 150 m plus its own inaccuracy from there (`leftPlace`), the list is no longer shown, not even
@@ -181,6 +199,11 @@ While the Stores list waits for that fix it shows the saved stores around the la
 position (`savedStoresProvider`, at most five minutes old) in place of the loading circle. That
 only reads the cache; it never searches, so it costs no extra Places request. The new fix then
 replaces the list, or its error card does. An area with no saved list still shows the circle.
+**Where the phone is has one answer, `hereProvider`:** the newer of the app's own newest fix and Android's
+last-known position. The country and the Stores list both follow it; asking for a location only gives it
+something newer. Coming back to the app reads it again, and until it answers (milliseconds, 2 s at most) no list is
+shown: the phone may be in another city by now. The page keeps its place, without a spinner. `LocationService` alone reads what Android leaves open: a time more than 5 s ahead of the
+phone's clock can't be trusted (a fix just measured then counts as measured now), an accuracy of 0 is unknown.
 When the search fails, or no new fix comes, the stores saved for here stay on screen, whatever their
 age, with distances from here; after a pull a short message says they are not new. "Here" is the new
 fix, or without one the last known position. If nothing is saved for here, another place's list never
@@ -266,6 +289,8 @@ searches if needed, ranks merchants and calls native `registerSet`.
   and clears only the signatures and the boundary.
   `GEOFENCE_NOT_AVAILABLE` forces OS registration recovery.
 - Disable/empty-wallet/logout paths invalidate in-flight work and cancel arrival advice.
+  Sign-out clears all native account state at once, also behind a running registration; only the
+  fence removal at Play services waits its turn, and without stored data those fences alert nobody.
   Account epochs reject older searches and callbacks finishing after those transitions; a
   registration re-checks the epoch before adding fences and when the add completes.
 

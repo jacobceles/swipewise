@@ -13,10 +13,12 @@ import 'package:sqflite/sqflite.dart';
 import '../api/account_api.dart';
 import '../api/account_delete_client.dart';
 import '../api/database_helper.dart';
+import '../api/settings_repository.dart';
 import '../util/logger.dart';
 import '../nearby/geofence_channel.dart';
 import 'backup_provider.dart';
 import 'bank_sync_provider.dart';
+import 'data_providers.dart';
 import 'payment_reminder_provider.dart';
 import 'activation_reminder_provider.dart';
 
@@ -188,9 +190,14 @@ class AuthNotifier extends Notifier<AuthState> {
     return AuthState();
   }
 
+  /// Reads who is on this phone. When that fails, what was known stays, not
+  /// loading, and the next call tries again.
   Future<void> checkStatus() {
     return _pendingStatusCheck ??= _checkStatus().whenComplete(() {
       _pendingStatusCheck = null;
+      if (ref.mounted && state.isLoading) {
+        state = state.copyWith(isLoading: false);
+      }
     });
   }
 
@@ -207,6 +214,7 @@ class AuthNotifier extends Notifier<AuthState> {
     // depending on identity: auth -> entitlement -> auth. Riverpod caught it
     // as a CircularDependencyError.
     if (rows.isEmpty) {
+      await _clearPhone();
       await _createLocalIdentity(db);
       rows = await db.query('users', limit: 1);
     }
@@ -219,21 +227,22 @@ class AuthNotifier extends Notifier<AuthState> {
     if (!ref.mounted) return;
 
     if (rows.isNotEmpty) {
-      final user = rows.first;
-      state = state.copyWith(
-        isLoggedIn: true,
-        userId: user['id'] as String,
-        identifier: user['identifier'] as String,
-        email: user['email'] as String?,
-        needsSignIn:
-            user['email'] != null && _sessionMissing(user['id'] as String),
-        authTime: (user['auth_time'] as num?)?.toInt(),
-        isLoading: false,
-      );
+      _show(rows.first);
     } else {
       state = state.copyWith(isLoggedIn: false, isLoading: false);
     }
   }
+
+  /// The owner of this phone, a row of `users`.
+  void _show(Map<String, Object?> user) => state = state.copyWith(
+    isLoggedIn: true,
+    userId: user['id'] as String,
+    identifier: user['identifier'] as String,
+    email: user['email'] as String?,
+    needsSignIn: user['email'] != null && _sessionMissing(user['id'] as String),
+    authTime: (user['auth_time'] as num?)?.toInt(),
+    isLoading: false,
+  );
 
   /// Mirrors the signed-in user natively, for the store-alert owner check.
   Future<void> _syncNativeUser(String userId) async {
@@ -265,7 +274,54 @@ class AuthNotifier extends Notifier<AuthState> {
     });
   }
 
+  /// The sign-out or account deletion that is running, if any: one at a time.
+  /// Every wait in it has a limit, so whoever waits for it gets their turn.
+  Future<DeleteFailure?>? _leaving;
+
+  /// How the account leaves this phone. Sign-out and deletion are the same but
+  /// for [run]:
+  ///
+  /// 1. Nobody is signed in from here on, so no new account work starts.
+  /// 2. [run]: running work is told to stop and waited for ([_stopWork]), a
+  ///    deletion deletes online, and the wallet is wiped in one transaction.
+  /// 3. Any failure means that the wallet wasn't wiped: the account is back as
+  ///    it was. Otherwise nobody is here, and [checkStatus] clears what is left
+  ///    outside the database ([_clearPhone]), then creates a new guest. If it
+  ///    can't, that changes nothing about how [run] ended.
+  ///
+  /// So whatever fails, hangs or kills the app, the phone has either the whole
+  /// account, to try again, or none of it.
+  Future<DeleteFailure?> _leave(Future<DeleteFailure?> Function() run) =>
+      _leaving ??= () async {
+        // Its late answer would bring the account back.
+        await _pendingStatusCheck?.catchError((_) {});
+        final before = state;
+        state = AuthState(isLoading: true);
+        DeleteFailure? failure;
+        try {
+          failure = await run();
+        } catch (e, st) {
+          Log.e('auth', 'leaving the account failed', e, st);
+          failure = DeleteFailure.failed;
+        }
+        state = failure == null
+            ? AuthState()
+            : before.copyWith(
+                needsSignIn:
+                    before.email != null && _sessionMissing(before.userId),
+                clearError: true,
+              );
+        try {
+          await checkStatus();
+        } catch (e, st) {
+          Log.e('auth', 'could not read who is on this phone', e, st);
+        }
+        return failure;
+      }().whenComplete(() => _leaving = null);
+
   Future<void> signInWithGoogle() async {
+    // An account that arrives while the last one is cleared would go with it.
+    await _leaving;
     state = state.copyWith(isLoading: true, clearError: true);
     try {
       await _ensureGoogleInitialized();
@@ -342,7 +398,9 @@ class AuthNotifier extends Notifier<AuthState> {
       if (updated == 0) {
         await db.insert('users', {'id': firebaseUser.uid, ...values});
       }
-      await checkStatus();
+      // Just written, so not read again: that could only fail.
+      _show({'id': firebaseUser.uid, ...values});
+      unawaited(_syncNativeUser(firebaseUser.uid));
     } on GoogleSignInException catch (e, st) {
       // 2026-10-20, first sign-in after a data wipe: "unknownError, [28404]
       // Failed to retrieve an ID token" after an account was picked, and the
@@ -383,70 +441,61 @@ class AuthNotifier extends Notifier<AuthState> {
     }
   }
 
-  /// Deletes the account and everything belonging to it, everywhere.
-  ///
-  /// ⚠️ **The order is the whole design, and it cannot be rearranged.**
+  /// Deletes the account and everything belonging to it, everywhere. Returns
+  /// null when it is all gone, else how far it came:
   ///
   /// 0. **Re-authenticate first**, before anything is destroyed. Firebase
   ///    refuses `delete()` on a stale session (`requires-recent-login`), and
   ///    that refusal used to land at step 2 — *after* the server wipe had
   ///    already succeeded. The account survived, its data did not, and because
   ///    the session stayed valid the next authenticated request re-created the
-  ///    `users` row via `rememberUser`. Observed 2026-08-16: entitlement gone,
-  ///    Firebase account alive, user row back. Proving freshness up front costs
-  ///    one tap and makes step 2 unable to fail that way.
-  /// 1. **Server first.** Removing the wallet backup, entitlement, aggregator
-  ///    Customer mapping and linked banks needs a valid Firebase ID token —
-  ///    which stops existing the instant the Firebase account does. Delete
-  ///    Firebase first and those rows become unreachable orphans: the user is
-  ///    gone, their data is not, and nothing can ever find it again.
-  /// 2. **Then Firebase**, which is still reported back rather than swallowed —
-  ///    step 0 makes recency failures unreachable, not every failure.
-  /// 3. **Then local**, which is the only step that cannot fail and the only
-  ///    one the user can redo by uninstalling.
-  ///
-  /// Like logout's device-only wipe, deleting `users` intentionally cascades
-  /// through the user-scoped tables. Sign-in must never do this.
+  ///    `users` row via `rememberUser`. Observed 2026-08-16.
+  /// 1. **The server.** Removing the wallet backup, entitlement, aggregator
+  ///    Customer mapping and linked banks needs a valid Firebase ID token,
+  ///    which stops existing the instant the Firebase account does. Until this
+  ///    succeeded nothing is known to be gone, and the phone keeps its wallet.
+  /// 2. **Firebase.** If it fails, the data online is gone but the account is
+  ///    not ([DeleteFailure.accountLeft]): the wallet stays, its backup is off
+  ///    so that it isn't uploaded again, and a retry repeats both steps.
+  /// 3. **This phone.** If that fails ([DeleteFailure.phoneNotCleared]), or the
+  ///    app dies just before, the wallet is here without a session, and signing
+  ///    out clears it.
   Future<DeleteFailure?> deleteAccount() async {
+    final owner = state.userId;
     state = state.copyWith(isLoading: true, clearError: true);
-    final client = AccountDeleteClient();
-
-    final reauthFailure = await _reauthenticate();
-    if (reauthFailure != null) {
-      // Nothing has been destroyed yet, which is the point of doing this first.
+    final refused = await _reauthenticate();
+    // Signed out while the account picker was open: nothing left to delete.
+    if (_leaving != null || state.userId != owner) {
+      return DeleteFailure.unavailable;
+    }
+    if (refused != null) {
       state = state.copyWith(isLoading: false);
-      return reauthFailure;
+      return refused;
     }
-
-    // As on sign-out: let in-flight backup, bank sync and reminder work finish
-    // first, so none of it writes after the account is gone.
-    await _drainAccountWork();
-
-    final serverFailure = await client.deleteServerSide();
-    if (serverFailure != null) {
-      state = state.copyWith(isLoading: false);
-      return serverFailure;
-    }
-
-    final authFailure = await client.deleteFirebaseUser();
-    if (authFailure != null) {
-      // Server data is already gone; stopping here leaves a Firebase account
-      // with nothing behind it, which the user can retry after re-signing in.
-      state = state.copyWith(isLoading: false);
-      return authFailure;
-    }
-
-    try {
-      await _ensureGoogleInitialized();
-      await GoogleSignIn.instance.signOut();
-    } catch (_) {
-      // Cosmetic — only decides whether the next sign-in shows the picker.
-    }
-
-    // Same device cleanup as sign-out: the wallet, native fences/visit state,
-    // diagnostics consent and pending content, and scheduled notifications.
-    await _clearDeviceAccount();
-    return null;
+    return _leave(() async {
+      // A backup or sync that still runs would write to the server again after
+      // the deletion.
+      if (!await _stopWork(deletionWorkLimit)) return DeleteFailure.failed;
+      final client = ref.read(accountDeleteClientProvider);
+      final serverFailure = await client.deleteServerSide();
+      if (serverFailure != null) return serverFailure;
+      try {
+        await SettingsRepository(
+          ref.read(dataRepositoryProvider),
+        ).setBackupEnabled(owner!, false);
+      } catch (e, st) {
+        Log.e('auth', 'could not turn the deleted backup off', e, st);
+      }
+      final accountFailure = await client.deleteFirebaseUser();
+      if (accountFailure != null) return accountFailure;
+      try {
+        await _dbHelper.wipeAccount();
+        return null;
+      } catch (e, st) {
+        Log.e('auth', 'could not clear the phone after a deletion', e, st);
+        return DeleteFailure.phoneNotCleared;
+      }
+    });
   }
 
   /// Proves the session is fresh, before [deleteAccount] destroys anything.
@@ -474,11 +523,13 @@ class AuthNotifier extends Notifier<AuthState> {
         }
         rethrow;
       }
-      await user.reauthenticateWithCredential(
-        GoogleAuthProvider.credential(
-          idToken: googleUser.authentication.idToken,
-        ),
-      );
+      await user
+          .reauthenticateWithCredential(
+            GoogleAuthProvider.credential(
+              idToken: googleUser.authentication.idToken,
+            ),
+          )
+          .timeout(deletionWorkLimit);
       return null;
     } catch (e, st) {
       final failure = reauthFailureFor(e);
@@ -492,88 +543,77 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 
   /// Clears this device's wallet/account and creates a new empty guest.
-  /// The remote account and its existing backup are not deleted.
-  Future<void> logout() async {
-    // If an initial or background check is currently querying the database,
-    // drain it first so its late completion cannot overwrite the logged-out state.
-    if (_pendingStatusCheck != null) {
-      await _pendingStatusCheck;
+  /// The remote account and its existing backup are not deleted. False when the
+  /// wallet could not be cleared: the account is then still on this phone.
+  Future<bool> logout() async =>
+      await _leave(() async {
+        // What outlives the limit writes nothing any more: the database checks
+        // the owner (foreign keys, [DatabaseHelper.writeAs]).
+        await _stopWork(workLimit);
+        await _dbHelper.wipeAccount();
+        return null;
+      }) ==
+      null;
+
+  @visibleForTesting
+  static Duration workLimit = const Duration(seconds: 10);
+
+  /// Longer than any request of that work: it must be over, not only waited for.
+  @visibleForTesting
+  static Duration deletionWorkLimit = const Duration(seconds: 40);
+
+  @visibleForTesting
+  static Duration clearLimit = const Duration(seconds: 5);
+
+  /// Stops bank sync and waits for all running account work, so that it ends
+  /// under the Firebase identity it began with. Returns whether it all ended
+  /// within [limit].
+  Future<bool> _stopWork(Duration limit) async {
+    AccountApi.endedSessions++;
+    try {
+      await Future.wait([
+        ref.read(walletBackupControllerProvider).waitUntilIdle(),
+        // BankSyncEngine runs only through this notifier.
+        ref.read(bankSyncProvider.notifier).clearForLogout(),
+        ref.read(paymentReminderControllerProvider).waitUntilIdle(),
+        ref.read(activationReminderControllerProvider).waitUntilIdle(),
+      ]).timeout(limit);
+      return true;
+    } on TimeoutException {
+      Log.w('auth', 'account work still runs after ${limit.inSeconds} s');
+      return false;
     }
-    // Stop new account work immediately. Existing backup requests finish under
-    // the old Firebase identity, never the next account's credentials.
-    state = AuthState(isLoading: true);
-    await _drainAccountWork();
-    await _endGoogleSession();
-    await _clearDeviceAccount();
+  }
+
+  /// Clears what an account leaves outside the database, before there is a new
+  /// guest: at sign-out, and at the next start when the app died in between.
+  /// None of it can keep the guest from coming.
+  Future<void> _clearPhone() async {
+    final hadSession = _googleReady != null || _firebase?.currentUser != null;
+    // Store alerts, diagnostics and posted notifications.
+    await _clear('native state', GeofenceChannel.clearAccountState);
+    await _clear('reminders', FlutterLocalNotificationsPlugin().cancelAll);
+    if (hadSession) await _endGoogleSession();
   }
 
   Future<void> _endGoogleSession() async {
-    await FirebaseAuth.instance.signOut();
-    try {
+    await _clear('Firebase session', FirebaseAuth.instance.signOut);
+    // A convenience: it decides whether the next sign-in shows the account
+    // picker.
+    await _clear('Google session', () async {
       await _ensureGoogleInitialized();
       await GoogleSignIn.instance.signOut();
-    } catch (_) {
-      // Clearing the cached Google account is a convenience — it decides
-      // whether the next sign-in shows the account picker. Firebase is
-      // already signed out above, so failing here must not strand the user
-      // in a half-signed-out state they can't leave.
-    }
-  }
-
-  /// Waits for in-flight account work (backup uploads, bank sync, reminder
-  /// scheduling) so none of it runs against an owner that is about to go.
-  /// Existing backup requests finish under the current Firebase identity.
-  Future<void> _drainAccountWork() async {
-    await ref.read(walletBackupControllerProvider).waitUntilIdle();
-    // BankSyncEngine runs only through this notifier. Drain it before deleting
-    // its owner, including same-account re-login (a Firebase UID is reusable).
-    await ref.read(bankSyncProvider.notifier).clearForLogout();
-    await ref.read(paymentReminderControllerProvider).waitUntilIdle();
-    await ref.read(activationReminderControllerProvider).waitUntilIdle();
-  }
-
-  /// Clears this device's wallet/account state and creates a new empty guest.
-  /// Shared by sign-out and account deletion.
-  Future<void> _clearDeviceAccount() async {
-    final db = await _dbHelper.database;
-    await db.transaction((txn) async {
-      // Foreign-key cascades also fence out late bank-sync writes: the old
-      // owner no longer exists. Never re-key its wallet onto the guest.
-      await txn.delete('users');
-      for (final table in [
-        'muted_merchants',
-        'store_picks',
-        'user_bonus_selections',
-        'merchant_notification_cooldown',
-        'category_notification_cooldown',
-        // Where this account has been (nearby lookups) and its banks' names.
-        'merchant_search_cache',
-        'institutions_cache',
-      ]) {
-        await txn.delete(table);
-      }
     });
+  }
+
+  Future<void> _clear(String what, Future<void> Function() run) async {
     try {
-      await GeofenceChannel.clearAccountState();
+      await run().timeout(clearLimit);
     } on MissingPluginException {
-      // Platforms without the Android walk-in plugin have no native state.
-    } on PlatformException catch (e) {
-      // The local metadata was cleared before OS removal. Don't strand the
-      // signed-out user if Play services cannot remove its now-inert fences.
-      Log.w('auth', 'Native account cleanup failed: ${e.code}');
+      // Not on this platform.
+    } catch (e) {
+      Log.w('auth', '$what not cleared', e);
     }
-    try {
-      await FlutterLocalNotificationsPlugin().cancelAll();
-    } on MissingPluginException {
-      // No notification plugin on this platform.
-    } on PlatformException catch (e) {
-      Log.w('auth', 'Scheduled notification cleanup failed: ${e.code}');
-    }
-    // Reset before re-reading. `copyWith` reads null as "unchanged", so
-    // `checkStatus` on its own would carry the signed-out email straight back
-    // into the state it just cleared.
-    state = AuthState();
-    await checkStatus();
   }
 }
 

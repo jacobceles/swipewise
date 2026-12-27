@@ -857,6 +857,10 @@ class DatabaseHelper {
     await db.rawQuery('PRAGMA journal_mode = WAL');
   }
 
+  /// What [reassignUserId] renamed in this process, old id to new, until
+  /// [wipeAccount]: the owner stayed the same.
+  static final _renamed = <String, String>{};
+
   /// Moves every row owned by [from] onto [to] in one transaction, then
   /// retires the old `users` row. No-op when the ids match or [from] doesn't
   /// exist.
@@ -900,8 +904,53 @@ class DatabaseHelper {
         );
       }
       await txn.delete('users', where: 'id = ?', whereArgs: [from]);
+      _renamed[from] = to;
     });
   }
+
+  /// Empties this phone of its account, all or nothing: the owner with every
+  /// table keyed on it, and what belongs to the owner without saying so.
+  Future<void> wipeAccount() async {
+    await (await database).transaction((txn) async {
+      // Never re-key the old owner's wallet onto the guest.
+      await txn.delete('users');
+      for (final table in [
+        'muted_merchants',
+        'store_picks',
+        'user_bonus_selections',
+        'merchant_notification_cooldown',
+        'category_notification_cooldown',
+        // Where this account has been (nearby lookups) and its banks' names.
+        'merchant_search_cache',
+        'institutions_cache',
+      ]) {
+        await txn.delete(table);
+      }
+    });
+    _renamed.clear();
+  }
+
+  /// The one way to write account data into a table without a `user_id`
+  /// (store lists, mutes, picks, bonus choices, bank names). [write] runs only
+  /// while [userId] is still this phone's account, checked in the same
+  /// transaction, so work that outlives a sign-out leaves nothing behind for
+  /// the next account. What a guest does while signing in lands in the account
+  /// the guest became. Tables with a `user_id` get the same from their foreign
+  /// key. Returns whether it ran: only then may the screen say "saved".
+  Future<bool> writeAs(
+    String userId,
+    Future<void> Function(Transaction txn) write,
+  ) async => (await database).transaction((txn) async {
+    final owner = await txn.query(
+      'users',
+      columns: ['id'],
+      where: 'id IN (?, ?)',
+      whereArgs: [userId, _renamed[userId]],
+    );
+    if (owner.isEmpty) return false;
+    await write(txn);
+    return true;
+  });
 
   Future _onCreate(Database db, int version) async {
     // Single-row users table: `id` is the local UUID or the Firebase UID,

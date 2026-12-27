@@ -203,6 +203,25 @@ void main() {
     expect(health.last['incomplete'], false);
   }
 
+  test('a search that ends after sign-out saves nothing', () async {
+    final reply = Completer<http.Response>();
+    final asked = Completer<void>();
+    final result = run(
+      manager(
+        MockClient((_) {
+          if (!asked.isCompleted) asked.complete();
+          return reply.future;
+        }),
+      ),
+    );
+    await asked.future.timeout(const Duration(seconds: 10));
+    await db.delete('users');
+    await db.insert('users', {'id': 'local:next', 'identifier': 'You'});
+    reply.complete(http.Response(_merchantBody, 200));
+    expect(await result, isTrue);
+    expect(await db.query('merchant_search_cache'), isEmpty);
+  });
+
   test(
     'parallel proxy 401s share refresh, parse merchants and await native success',
     () async {
@@ -568,6 +587,7 @@ void main() {
         categoryIds: {'dining'},
       );
       await subject.cache.write(
+        userId: userId,
         lat: 40,
         lng: -100,
         result: cached,

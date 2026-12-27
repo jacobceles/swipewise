@@ -1,4 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
 import 'account_api.dart';
@@ -12,9 +14,17 @@ enum DeleteFailure {
   /// again before the account can be removed — Google's rule, not ours.
   needsRecentLogin,
 
-  /// The service could not be reached, or refused.
+  /// The service could not be reached, or refused. The wallet is untouched.
   failed,
+
+  /// Everything online is gone, but not the Google sign-in itself.
+  accountLeft,
+
+  /// Gone online, but the wallet could not be cleared from this phone.
+  phoneNotCleared,
 }
+
+final accountDeleteClientProvider = Provider((_) => AccountDeleteClient());
 
 /// Deletes everything held server-side for the signed-in user.
 ///
@@ -29,7 +39,8 @@ class AccountDeleteClient {
 
   final http.Client _client;
 
-  static const _timeout = Duration(seconds: 30);
+  @visibleForTesting
+  static Duration limit = const Duration(seconds: 30);
 
   /// Returns null on success, or why it failed.
   Future<DeleteFailure?> deleteServerSide() async {
@@ -40,7 +51,7 @@ class AccountDeleteClient {
 
       final resp = await _client
           .delete(Uri.parse('${AccountApi.baseUrl}/account'), headers: headers)
-          .timeout(_timeout);
+          .timeout(limit);
       final ok = resp.statusCode >= 200 && resp.statusCode < 300;
       return ok ? null : DeleteFailure.failed;
     } catch (e, st) {
@@ -54,20 +65,14 @@ class AccountDeleteClient {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return null; // already gone; nothing to do
     try {
-      await user.delete();
+      await user.delete().timeout(limit);
       return null;
-    } on FirebaseAuthException catch (e, st) {
-      // Firebase requires a fresh sign-in before destructive account changes.
-      // Surfaced rather than swallowed: the user has to act, and "it didn't
-      // work" with no reason is the worst possible answer here.
-      if (e.code == 'requires-recent-login') {
-        return DeleteFailure.needsRecentLogin;
-      }
-      AccountApi.reportFailure('account_delete_firebase_failed', e, st);
-      return DeleteFailure.failed;
     } catch (e, st) {
       AccountApi.reportFailure('account_delete_firebase_failed', e, st);
-      return DeleteFailure.failed;
+      // It may have worked though the answer never came.
+      return FirebaseAuth.instance.currentUser == null
+          ? null
+          : DeleteFailure.accountLeft;
     }
   }
 }

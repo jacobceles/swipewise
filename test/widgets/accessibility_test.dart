@@ -167,6 +167,7 @@ void main() {
             nearbyEnabledProvider.overrideWith(_Off.new),
             cardsProvider.overrideWith((ref) async => const <CardSummary>[]),
             categoryTilesProvider.overrideWith((ref) async => const []),
+            hereProvider.overrideWith((ref) async => null),
             travelIsForeignProvider.overrideWith((ref) async => false),
           ],
           child: MaterialApp(theme: darkTheme(), home: const AdvisorScreen()),

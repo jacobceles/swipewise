@@ -179,6 +179,9 @@ class SettingsRepository {
   Future<void> setMemberFirstJobRetried(String userId, String memberId) =>
       _repo.setSetting(userId, _memberFirstJobRetriedKey(memberId), 'true');
 
+  Future<void> clearMemberFirstJobRetried(String userId, String memberId) =>
+      _repo.setSetting(userId, _memberFirstJobRetriedKey(memberId), '');
+
   // Nearby stores: feature toggle, default ON. We ask the four required
   // permissions once at first HomeScreen paint via NearbyPermissionGate,
   // so the feature is usable out of the box.
