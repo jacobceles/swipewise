@@ -469,6 +469,7 @@ class ReregisterWorkerLifecycleTest {
         assertTrue(PendingReregister.isPending(context))
         assertTrue(PendingReregister.forceRecovery(context))
         assertEquals("the search it did not make is free again", 0L, SearchLimit.remaining(context))
+        assertFalse("not a failure", context.getSharedPreferences("swipewise_reregister", Context.MODE_PRIVATE).contains("backoff_step"))
         assertNotNull("and looks for the stop", shadowOf(context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager)
             .scheduledAlarms.singleOrNull { shadowOf(it.operation!!).savedIntent.component?.className == LookReceiver::class.java.name })
     }

@@ -891,7 +891,9 @@ class QuietAlertTest {
             assertEquals(why, "not_buzzed", endingOf {
                 repeat(30) { tick(at = at) }
                 assertEquals("it may still come", emptyList<String>(), reported())
-                tick { fix() }
+                location.callCount = 0
+                tick(at = at)
+                assertEquals("expired: nothing to look for", 0, location.callCount)
                 assertNull(alarm())
                 assertEquals(emptyList<String>(), loud)
             })
