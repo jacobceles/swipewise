@@ -177,22 +177,42 @@ void geofenceReregisterEntrypoint() {
   );
 }
 
+/// What native asks of one background registration.
+typedef ReregisterRequest = ({
+  /// What woke the worker (a diagnostics bucket).
+  String trigger,
+
+  /// Use saved stores only: no search, so nothing to pay for and no network.
+  bool savedOnly,
+
+  /// Where the phone was just measured; null to look for it.
+  ({double lat, double lng})? at,
+});
+
 /// The background re-registration handshake: 'ready' pulls the arguments
-/// native holds, [run] does the registration for the trigger native names, and
-/// 'done' reports status ok, false or error. Every exception reports error at
-/// once, so native never waits for its timeout; anything but ok stays owed.
+/// native holds, [run] does the registration, and 'done' reports status ok,
+/// false or error, and whether it searched (a paid lookup, which native
+/// limits). Every exception reports error at once, so native never waits for
+/// its timeout; anything but ok stays owed.
 @visibleForTesting
 Future<void> runReregisterHandshake(
   MethodChannel channel,
-  Future<bool> Function(String trigger) run,
+  Future<({bool ok, bool searched})> Function(ReregisterRequest request) run,
 ) async {
   String status;
+  bool? searched;
   try {
     final args = await channel.invokeMethod<Map<Object?, Object?>>('ready');
     DatabaseHelper.upgradeElsewhere = args?['uiAlive'] == true;
-    // What woke the worker (a diagnostics bucket); native always names it.
-    final ok = await run(args?['trigger'] as String? ?? 'background');
-    status = ok ? 'ok' : 'false';
+    final lat = args?['lat'] as double?;
+    final lng = args?['lng'] as double?;
+    final result = await run((
+      trigger: args?['trigger'] as String? ?? 'background',
+      savedOnly: args?['savedOnly'] == true,
+      at: lat == null || lng == null ? null : (lat: lat, lng: lng),
+    ));
+    status = result.ok ? 'ok' : 'false';
+    searched = result.searched;
   } catch (e) {
     if (kDebugMode) {
       // ignore: avoid_print
@@ -201,13 +221,18 @@ Future<void> runReregisterHandshake(
     status = 'error';
   }
   try {
-    await channel.invokeMethod<void>('done', {'status': status});
+    await channel.invokeMethod<void>('done', {
+      'status': status,
+      'searched': ?searched,
+    });
   } catch (_) {
     // Native gone (stopped or timed out): the run is already owed there.
   }
 }
 
-Future<bool> _runGeofenceReregister(String trigger) async {
+Future<({bool ok, bool searched})> _runGeofenceReregister(
+  ReregisterRequest request,
+) async {
   // Headless isolate: init Firebase so App Check (below) can attest this
   // isolate's Places calls.
   if (Firebase.apps.isEmpty) {
@@ -220,14 +245,17 @@ Future<bool> _runGeofenceReregister(String trigger) async {
   // via `GooglePlacesProvider` below. Without this the background path is
   // tokenless: geofences stop re-registering and arrival notifications stop,
   // with nothing logged. See `AppCheckService`.
-  await AppCheckService.activate();
-  // Overlaps the cold attestation with the DB work below, so the Places call at
-  // the end of this entrypoint finds a token waiting instead of fetching one.
-  AppCheckService.warm();
+  if (!request.savedOnly) {
+    await AppCheckService.activate();
+    // Overlaps the cold attestation with the DB work below, so the Places call
+    // at the end of this entrypoint finds a token waiting instead of fetching
+    // one.
+    AppCheckService.warm();
+  }
   final repo = DataRepository();
   final db = await DatabaseHelper().database;
   final users = await db.query('users', limit: 1);
-  if (users.isEmpty) return true;
+  if (users.isEmpty) return (ok: true, searched: false);
   final userId = users.first['id'] as String;
 
   // The classifier registries are per-isolate in-memory state, and this
@@ -253,12 +281,15 @@ Future<bool> _runGeofenceReregister(String trigger) async {
     location: LocationService(),
     repo: repo,
   );
-  return manager.ensureRegistered(
+  final ok = await manager.ensureRegistered(
     userId: userId,
     enabled: enabled,
     radiusMi: radius,
     cardPreferenceOrder: cardOrder,
     categoryIds: placeTypeIds ?? const {},
-    trigger: trigger,
+    trigger: request.trigger,
+    savedOnly: request.savedOnly,
+    at: request.at,
   );
+  return (ok: ok, searched: manager.searched);
 }

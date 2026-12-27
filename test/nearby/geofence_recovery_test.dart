@@ -355,6 +355,48 @@ void main() {
     },
   );
 
+  // A car slowing down registers the saved stores around where it was measured.
+  test('a run on the saved list never searches, and changes nothing where it '
+      'does not reach', () async {
+    var requests = 0;
+    final subject = manager(
+      MockClient((_) async {
+        requests++;
+        return http.Response(_merchantBody, 200);
+      }),
+    );
+    Future<bool> savedOnly({required double lat}) => subject.ensureRegistered(
+      userId: userId,
+      enabled: true,
+      radiusMi: 1,
+      categoryIds: const {'dining'},
+      trigger: 'fallback',
+      savedOnly: true,
+      at: (lat: lat, lng: -100),
+    );
+
+    expect(await savedOnly(lat: 40), isFalse);
+    expect(requests, 0);
+    expect(subject.searched, isFalse);
+    expect(registrations, isEmpty);
+    expect(health, isEmpty, reason: 'a miss is no failed registration');
+    expect(refreshRequests, 0, reason: 'the search stays owed as it was');
+    expect(fixes.requested, isEmpty, reason: 'the place is already known');
+
+    expect(await run(subject), isTrue);
+    expect(requests, 1);
+    expect(subject.searched, isTrue);
+    registrations.clear();
+    fixes.requested.clear();
+
+    expect(await savedOnly(lat: 40.001), isTrue);
+    expect(requests, 1);
+    expect(fixes.requested, isEmpty);
+    expect((registrations.single['boundary'] as Map)['lat'], 40.001);
+    expect(await savedOnly(lat: 41), isFalse, reason: 'outside what it covers');
+    expect(registrations, hasLength(1));
+  });
+
   // The search point is in the US; both cards are Canadian, so without it the
   // user would be taken to be in Canada and no fee would count.
   for (final (name, feeCard, winner, dropBonus) in [
