@@ -280,7 +280,7 @@ worth more than protection that was already zero.
 application on `agpMajor < 9` alone and then configures `KotlinAndroidProjectExtension`
 unconditionally, so on AGP 9 with the flag *off* nothing provides that extension and its build
 fails. The AGP floor is **9.1**, not 9.0, because 9.0 caps at API 36.1 and `permission_handler`
-forces `compileSdk = 37`. `android.newDsl=false` is still set — AGP 10 removes that opt-out.
+forces `compileSdk = 37`.
 
 Every build prints `WARNING: … plugins that apply Kotlin Gradle Plugin (KGP): firebase_app_check`.
 **It is a false positive — don't chase it.** Flutter detects KGP by running a regex over the
