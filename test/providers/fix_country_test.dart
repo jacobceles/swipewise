@@ -25,6 +25,7 @@ import '../support/nearby_fakes.dart';
 const _ottawa = (45.4215, -75.6972);
 const _syracuse = (43.0481, -76.1474);
 const _buffalo = (42.8864, -78.8784); // within 40 km of the border
+const _niagaraFalls = (43.0896, -79.0849); // in Canada, 28 km from Buffalo
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -216,6 +217,65 @@ void main() {
     await container.read(nearbyMerchantsProvider.future);
     expect(repo.countries.last, 'US');
     expect((android.requests, search.calls), (1, 1));
+  });
+
+  group('while a new place is looked up', () {
+    void answer(String? iso) =>
+        geocoder.answer.complete([geo.Placemark(isoCountryCode: iso)]);
+
+    Future<void> moveTo(ProviderContainer c, (double, double) place) async {
+      geocoder.answer = Completer();
+      android.fix = positionAt(place);
+      repo.countries.clear();
+      c.invalidate(foundStoresProvider);
+      await c.read(nearbyMerchantsProvider.future);
+      await pumpEventQueue();
+    }
+
+    Future<ProviderContainer> inNiagaraFalls() async {
+      final container = openStores();
+      await moveTo(container, _niagaraFalls);
+      answer('CA');
+      await pumpEventQueue();
+      expect(await country(container), 'CA');
+      return container;
+    }
+
+    test('the last known country ranks, not home; a real crossing switches '
+        'with the answer', () async {
+      final container = await inNiagaraFalls();
+      await moveTo(container, (_niagaraFalls.$1 + 0.01, _niagaraFalls.$2));
+      expect(repo.countries, isNotEmpty);
+      expect(repo.countries, everyElement('CA'));
+      expect(await container.read(travelIsForeignProvider.future), isTrue);
+      answer('CA');
+      await pumpEventQueue();
+
+      await moveTo(container, _buffalo);
+      expect(await country(container), 'CA');
+      answer('US');
+      await pumpEventQueue();
+      expect(await country(container), 'US');
+      // From here on that is the known one.
+      await moveTo(container, (_buffalo.$1 + 0.01, _buffalo.$2));
+      expect(repo.countries, everyElement('US'));
+    });
+
+    test('it also ranks when there is no answer', () async {
+      final container = await inNiagaraFalls();
+      await moveTo(container, (_niagaraFalls.$1 + 0.01, _niagaraFalls.$2));
+      answer(null);
+      await pumpEventQueue();
+      expect(await country(container), 'CA');
+    });
+
+    test('but not far from where it was known', () async {
+      final container = openStores();
+      await moveTo(container, _ottawa);
+      expect(await country(container), 'CA');
+      await moveTo(container, _buffalo);
+      expect(await country(container), isNull);
+    });
   });
 
   group('offline near a border the mobile network ranks, until the geocoder '

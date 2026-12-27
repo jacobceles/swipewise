@@ -21,6 +21,7 @@ import '../api/types.dart';
 import '../api/travel.dart';
 import '../api/offline_country.dart';
 import '../nearby/location_service.dart';
+import '../nearby/merchant_search_provider.dart' show distanceMeters;
 import '../util/logger.dart';
 
 final dataRepositoryProvider = Provider((ref) => DataRepository());
@@ -675,6 +676,27 @@ Future<({double lat, double lng})?> newestPosition(
   return own == null ? null : (lat: own.lat, lng: own.lng);
 }
 
+/// The last country that was known, and where. While a new place is looked up,
+/// or no answer comes, it still counts: "not known yet" is not "home". It ends
+/// when a new one is known, or [OfflineCountry.uncertaintyKm] from where it was
+/// known, the distance at which a border is no longer near.
+class _KnownCountry {
+  ({String country, double lat, double lng})? _last;
+
+  String? at(double lat, double lng, {required String? answer}) {
+    if (answer != null) _last = (country: answer, lat: lat, lng: lng);
+    final last = _last;
+    return last != null &&
+            distanceMeters(last.lat, last.lng, lat, lng) <=
+                OfflineCountry.uncertaintyKm * 1000
+        ? last.country
+        : null;
+  }
+}
+
+// Doesn't watch walletGenerationProvider: where the phone was, not bank sync data.
+final _knownCountryProvider = Provider((_) => _KnownCountry());
+
 /// The country the user is in, or null when unknown ([newestPosition]).
 /// Decides which cards pay a foreign-transaction fee here (N7). Rechecked on app
 /// resume (HomeScreen) and with every new fix. Polygon interiors are offline;
@@ -693,7 +715,9 @@ final currentCountryProvider = FutureProvider<String?>((ref) async {
     if (!ref.mounted) return null;
     // Watching the value, not the future: local recommendations never wait
     // for a network-backed OS geocoder. Its completion rebuilds the ranker.
-    return offline ?? ref.watch(_lookedUpCountryProvider((lat, lng))).value;
+    final answer =
+        offline ?? ref.watch(_lookedUpCountryProvider((lat, lng))).value;
+    return ref.read(_knownCountryProvider).at(lat, lng, answer: answer);
   } catch (_) {
     return null;
   }

@@ -68,7 +68,9 @@ background; foreground ranking does not wait for the OS geocoder. New searches s
 need location and network access. The geocoder needs data too: without its answer the country of
 the mobile network the phone is on decides (`TelephonyManager.getNetworkCountryIso`, no permission,
 also in background registration). It comes last, because near a border the tower can stand on the
-other side. In airplane mode it is empty and the country stays unknown (home rates).
+other side. In airplane mode it is empty.
+While a new place is looked up, or without an answer, the last known country still counts within 40 km
+of where it was known (`_KnownCountry`); only without one is the country unknown (home rates).
 
 In the open app one position decides the country for everything (stores, tiles, brands, search,
 the ranking sheet, the travel banner): the newer of the app's own last fix (`ownFixProvider`, fed by
