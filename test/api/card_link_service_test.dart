@@ -269,6 +269,56 @@ void main() {
     expect(links.single.cardProductId, 'discover.cash-back');
   });
 
+  test('a card moves to the version in its own currency, once', () async {
+    final db = await DatabaseHelper().database;
+    for (final (id, currency, note) in [
+      ('amex.green-us', 'USD', null),
+      ('amex.green-ca-old', 'CAD', 'Opened before Nov 18, 2026'),
+      ('amex.green-ca-new', 'CAD', 'Opened Nov 18, 2026 or later'),
+    ]) {
+      await db.insert('card_products', {
+        'card_product_id': id,
+        'issuer': 'Amex',
+        'display_name': 'Green Card',
+        'catalog_version': 't',
+        'country': currency == 'USD' ? 'US' : 'CA',
+        'currency': currency,
+        'version_note': note,
+      });
+    }
+    await seedCard('bank:1', 'Green Card', provider: 'Amex');
+    await db.insert('financial_accounts', {
+      'id': 'bank:1',
+      'user_id': 'u1',
+      'linked_card_id': 'bank:1',
+      'raw_json': '{"currency":"CAD"}',
+    });
+    Future<String> reseed(String from) async {
+      await catalog.upsertLink(
+        userId: 'u1',
+        cardId: 'bank:1',
+        cardProductId: from,
+        source: 'heuristic',
+      );
+      await CardLinkService().seedLinks('u1');
+      return (await catalog.linkedCards('u1')).single.cardProductId;
+    }
+
+    expect(await reseed('amex.green-us'), startsWith('amex.green-ca'));
+    // Two versions in the right currency: a name can't tell them apart.
+    expect(await reseed('amex.green-ca-old'), 'amex.green-ca-old');
+    expect(await reseed('amex.green-ca-new'), 'amex.green-ca-new');
+    // Without a currency the link stays, as before.
+    await db.update('financial_accounts', {'raw_json': '{}'});
+    for (final id in [
+      'amex.green-us',
+      'amex.green-ca-old',
+      'amex.green-ca-new',
+    ]) {
+      expect(await reseed(id), id);
+    }
+  });
+
   group('the real bundled catalog', () {
     late List<Map<String, Object?>> products;
 
@@ -329,6 +379,153 @@ void main() {
             '$id "${nameOf[id]}" -> ${links[id]}',
       ];
       expect(wrong, isEmpty);
+    });
+
+    /// A bank card with its account, as a sync leaves them.
+    Future<void> seedBankCard(
+      String id,
+      String name,
+      String provider, {
+      String? rawJson,
+      List<String?> txCurrencies = const [],
+    }) async {
+      await seedCard(id, name, provider: provider);
+      final db = await DatabaseHelper().database;
+      await db.insert('financial_accounts', {
+        'id': id,
+        'user_id': 'u1',
+        'linked_card_id': id,
+        'raw_json': rawJson,
+      });
+      for (final (i, currency) in txCurrencies.indexed) {
+        await db.insert('transactions', {
+          'id': '$id-$i',
+          'user_id': 'u1',
+          'card_id': id,
+          'currency': currency,
+        });
+      }
+    }
+
+    const caGold = 'amex.en-ca-credit-cards-gold-rewards-card';
+    const caGreen = 'amex.en-ca-credit-cards-green-card';
+    const caHilton = 'amex.en-ca-credit-cards-hilton-honors-card';
+    const usGold = 'amex.us-credit-cards-card-gold-card';
+    const usGreen = 'amex.us-credit-cards-card-green';
+    const manualGreen = '${CardRepository.manualCardIdPrefix}$usGreen';
+    const usHilton = 'amex.us-credit-cards-card-hilton-honors';
+
+    test('an Amex card links to the version in its own currency', () async {
+      String nameOf(String id) =>
+          products.firstWhere((p) => p['card_product_id'] == id)['display_name']
+              as String;
+      // By either country's name: a wrong link overwrote the card's own.
+      final want = <String, String>{};
+      for (final (ca, us) in [
+        (caGold, usGold),
+        (caGreen, usGreen),
+        (caHilton, usHilton),
+      ]) {
+        for (final name in [nameOf(ca), nameOf(us)]) {
+          for (final (currency, id) in [('CAD', ca), ('USD', us)]) {
+            want['$currency $name'] = id;
+            await seedBankCard(
+              '$currency $name',
+              name,
+              'American Express',
+              rawJson: jsonEncode({'accountId': 'x', 'currency': currency}),
+            );
+          }
+        }
+      }
+      expect(await linked(), want);
+      expect(await linked(), want, reason: 'a second sync changes nothing');
+    });
+
+    test('a wrong Green Card link heals, a chosen one stays', () async {
+      const cad = '{"currency":"CAD"}';
+      const name = 'American Express Green Card';
+      for (final id in ['wrong', 'confirmed', 'picked', manualGreen]) {
+        await seedBankCard(id, name, 'American Express', rawJson: cad);
+        await catalog.upsertLink(
+          userId: 'u1',
+          cardId: id,
+          cardProductId: usGreen,
+          source: id == 'confirmed' ? 'user_confirmed' : 'heuristic',
+        );
+      }
+      final db = await DatabaseHelper().database;
+      await db.insert('card_overrides', {
+        'card_id': 'picked',
+        'user_id': 'u1',
+        'product_identification': usGreen,
+      });
+      expect(await linked(), {
+        'wrong': caGreen,
+        'confirmed': usGreen,
+        'picked': usGreen,
+        manualGreen: usGreen,
+      });
+    });
+
+    test("transactions tell the currency when the account doesn't", () async {
+      const name = 'American Express Green Card';
+      const txs = ['CAD', 'USD', 'CAD', null, '', ''];
+      for (final (id, raw) in [
+        ('null', null),
+        ('broken', '{"currency":'),
+        ('list', '["CAD"]'),
+        ('number', '{"currency":7}'),
+        ('other', '{"currency":"GBP"}'),
+      ]) {
+        await seedBankCard(id, name, 'Amex', rawJson: raw, txCurrencies: txs);
+        // Nothing known at all: as before, the first of the equal names.
+        await seedBankCard('$id, no tx', name, 'Amex', rawJson: raw);
+      }
+      await seedBankCard(
+        'account first',
+        name,
+        'Amex',
+        rawJson: '{"currency":"usd"}',
+        txCurrencies: txs,
+      );
+      await seedCard('no account', name, provider: 'Amex');
+      final links = await linked();
+      for (final id in ['null', 'broken', 'list', 'number', 'other']) {
+        expect(links[id], caGreen, reason: id);
+        expect(links['$id, no tx'], links['no account'], reason: id);
+      }
+      expect(links['account first'], usGreen);
+    });
+
+    test("a Canadian bank's US dollar account finds its card", () async {
+      final usdCards = {
+        for (final p in products)
+          if ((p['display_name'] as String).contains('U.S. Dollar'))
+            p['card_product_id'] as String: p,
+      };
+      expect(usdCards, hasLength(5));
+      for (final MapEntry(key: id, value: p) in usdCards.entries) {
+        await seedBankCard(
+          id,
+          p['display_name'] as String,
+          p['issuer'] as String,
+          rawJson: '{"currency":"USD"}',
+        );
+      }
+      final db = await DatabaseHelper().database;
+      // While the catalog calls them CAD, and once it says USD.
+      for (final currency in ['CAD', 'USD']) {
+        for (final id in usdCards.keys) {
+          await db.update(
+            'card_products',
+            {'currency': currency},
+            where: 'card_product_id = ?',
+            whereArgs: [id],
+          );
+        }
+        expect(await linked(), {for (final id in usdCards.keys) id: id});
+      }
     });
 
     test(

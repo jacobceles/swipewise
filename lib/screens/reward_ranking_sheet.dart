@@ -223,12 +223,14 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
         widget.primary == RewardRankingPrimary.brand && hasMatchedBrand;
 
     // The overall winner. An `other` reward has no known value, so it can
-    // never be called best.
+    // never be called best; neither can a card that costs more than it earns.
     final topEntry = brandPrimary
         ? brand.first
         : (general.isEmpty ? null : general.first);
     final best =
-        topEntry?.kind == RewardKind.other || topEntry?.refusedReason != null
+        topEntry?.kind == RewardKind.other ||
+            topEntry?.refusedReason != null ||
+            (topEntry?.costs ?? false)
         ? null
         : topEntry;
 
@@ -380,6 +382,9 @@ class _Entry {
   /// The store doesn't take this card ("Costco takes Visa only"): the row is
   /// dimmed and listed under "Not accepted here".
   final String? refusedReason;
+
+  /// Its fee here is more than it gives back, by an amount the row can show.
+  bool get costs => double.parse(eff.toStringAsFixed(1)) < 0;
 
   _Tab get tab => miles
       ? _Tab.miles
@@ -1283,11 +1288,12 @@ String _num(double v) {
 String _bigNumber(_Entry e) =>
     e.kind == RewardKind.cash ? '${_num(e.rate)}%' : '${_num(e.rate)}x';
 
-String _valueLine(_Entry e) => switch (e.kind) {
-  RewardKind.cash => '${_num(e.eff)}¢ back per \$1',
-  RewardKind.points => '≈ ${_num(e.eff)}¢ back per \$1',
-  RewardKind.other => 'Value unknown',
-};
+String _valueLine(_Entry e) {
+  if (e.kind == RewardKind.other) return 'Value unknown';
+  final cents =
+      '${e.kind == RewardKind.points ? '≈ ' : ''}${_num(e.eff.abs())}¢';
+  return e.costs ? 'Costs $cents per \$1 after fees' : '$cents back per \$1';
+}
 
 /// The issuer's wording in quotes, led by the rate when the wording itself
 /// carries no number ("3x · “at Canadian Tire…”").

@@ -22,6 +22,7 @@ library;
 
 import '../models/insights.dart';
 import '../models/reward_category.dart';
+import 'travel.dart';
 
 /// Polymorphic discriminator for a [RewardRule], mirroring the catalog's
 /// `reward_rules.kind` column.
@@ -262,10 +263,31 @@ class CardProduct {
   /// a CAD program is valued in CAD cents and earned per CAD dollar, so what is
   /// compared is a percentage of the purchase, the same in either currency (2%
   /// back is 2% back). What differs across the border is the foreign fee, which
-  /// `EngineRanker` charges per card. The exception is a program valued in the
-  /// other currency than its card's (Chase Aeroplan, the Canadian Marriott and
-  /// British Airways cards), which is off by the exchange rate.
+  /// follows this currency ([foreignFeeAt]). A program is always valued in its
+  /// card's currency.
   final String? currency;
+}
+
+/// What a US dollar card from Canada is taken to charge where it converts. The
+/// catalog has no figure for these cards; 2.5% is what the same banks' other
+/// cards usually charge.
+const usDollarCardFeePct = 2.5;
+
+/// The country whose stores [card] pays without converting: where its currency
+/// is used, else where it is sold (a catalog without currencies), else the US.
+String billingCountry(CardProduct? card) =>
+    homeCountryForCurrency(card?.currency) ?? card?.country ?? 'US';
+
+/// A card sold in Canada that bills in US dollars.
+bool isUsDollarCardFromCanada(CardProduct? card) =>
+    card?.country == 'CA' && billingCountry(card) == 'US';
+
+/// The percent [card] charges at a store in [storeCountry] (null: any country
+/// but its own). Null when that was never captured, which is never charged.
+double? foreignFeeAt(CardProduct? card, String? storeCountry) {
+  if (billingCountry(card) == storeCountry) return 0;
+  return card?.foreignTxFeePct ??
+      (isUsDollarCardFromCanada(card) ? usDollarCardFeePct : null);
 }
 
 /// Immutable in-memory catalog the engine resolves against. Built once from
@@ -395,7 +417,7 @@ AppliedRate resolve({
   final cardProduct = snapshot.products[product];
   final quarter = quarterOf(when);
   // FX fee in cents-per-dollar terms (foreign_tx_fee_pct is already a percent).
-  final ftfCents = isForeign ? (cardProduct?.foreignTxFeePct ?? 0.0) : 0.0;
+  final ftfCents = isForeign ? (foreignFeeAt(cardProduct, null) ?? 0.0) : 0.0;
 
   bool dateValid(RewardRule r) =>
       (r.validFrom == null || !when.isBefore(r.validFrom!)) &&

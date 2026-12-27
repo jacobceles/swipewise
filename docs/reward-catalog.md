@@ -146,7 +146,8 @@ card, highest precedence first:
 2. **manual** — a card added by hand is the product it was added as, which its id names
    (`manual:<card_product_id>`). It is never matched by name (`source = manual`).
 3. **heuristic** — fuzzy name match `cards.name` → `card_products.display_name` (Jaccard;
-   bank-restricted pass at 0.30, then full catalog at 0.50), `confidence` stored.
+   bank-restricted pass at 0.30, then full catalog at 0.50, each trying products in the
+   account's currency first when it is known), `confidence` stored.
 4. **unmatched** — no row written; the Identify Card sheet is the user-facing affordance.
 
 A `user_confirmed` link (written by the Identify Card flow via `confirmLink`) is the top of
@@ -198,13 +199,14 @@ Within a tier the richest rate is tried first, and the engine handles:
 - **Spend caps** — a `cap_spend_amount_usd` rule blends the bonus rate up to the cap and the
   baseline rate beyond it (the cap-aware blended rate); an exhausted cap cascades.
 - **Point valuations & FX** — `effectiveCentsPerDollar` = `rate × point-system cent value`,
-  minus the card's `foreign_tx_fee_pct` when the card is from another country than the one the
-  user is in (an offline US/Canada polygon classification, or OS geocoding for uncertain points;
+  minus the card's `foreign_tx_fee_pct` when the card bills in the currency of another country
+  than the one the user is in, or without a currency is from another one (an offline US/Canada
+  polygon classification, or OS geocoding for uncertain points;
   unknown: the country most of the wallet's cards are from, an even split going to the user's
   home country). It is decided per card, so in a mixed wallet a Canadian card pays its fee at a
-  US store and none in Canada. Programs are valued in cents of their own currency, so rates
-  compare as percentages without conversion. (Four cards use a program valued in the other
-  currency and are off by the exchange rate; see `CardProduct.currency`.)
+  US store and none in Canada. A US dollar card from Canada is the reverse, at 2.5% when its fee
+  isn't in the catalog (`foreignFeeAt`). Programs are valued in cents of their own currency, so rates
+  compare as percentages without conversion.
    Foreground recommendations do not wait for OS geocoding and refresh when it completes.
    The Advisor, Nearby, walk-in alerts and the catch-all card all
   apply it; an unknown fee docks nothing. This single

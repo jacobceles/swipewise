@@ -674,6 +674,123 @@ void main() {
     });
   });
 
+  group('a US dollar card from Canada', () {
+    CatalogSnapshot wallet({String? currency = 'USD', double? fee}) =>
+        CatalogSnapshot(
+          products: {
+            'usd': CardProduct(
+              id: 'usd',
+              issuer: 'x',
+              displayName: 'usd',
+              catalogVersion: 't',
+              country: 'CA',
+              currency: currency,
+              foreignTxFeePct: fee,
+            ),
+            'cad': const CardProduct(
+              id: 'cad',
+              issuer: 'x',
+              displayName: 'cad',
+              catalogVersion: 't',
+              country: 'CA',
+              currency: 'CAD',
+              foreignTxFeePct: 2.5,
+            ),
+            'us': const CardProduct(
+              id: 'us',
+              issuer: 'x',
+              displayName: 'us',
+              catalogVersion: 't',
+              country: 'US',
+              currency: 'USD',
+              foreignTxFeePct: 3,
+            ),
+          },
+          rulesByProduct: {
+            'usd': [rule('usd', 'usd', RewardRuleKind.baseline, rate: 1)],
+            'cad': [rule('cad', 'cad', RewardRuleKind.baseline, rate: 1)],
+            'us': [rule('us', 'us', RewardRuleKind.baseline, rate: 1)],
+          },
+          exclusionsByRule: const {},
+          pointSystems: const {
+            'usd': PointSystem(
+              id: 'usd',
+              displayName: 'usd',
+              baselineCentValue: 1,
+            ),
+          },
+        );
+    final usd = link('cUsd', 'usd', 'US Dollar Card');
+    final cad = link('cCad', 'cad', 'Everyday Card');
+    final us = link('cUs', 'us', 'American Card');
+
+    EngineRanker at(
+      String? country,
+      List<LinkedCard> cards, {
+      CatalogSnapshot? snapshot,
+      List<String> pref = const [],
+    }) => EngineRanker(
+      snapshot: snapshot ?? wallet(),
+      linkedCards: cards,
+      when: when,
+      currentCountry: country,
+      homeCountry: 'CA',
+      cardPreferenceOrder: pref,
+    );
+    Map<String, double> values(EngineRanker r) => {
+      for (final c in r.rewardRanking(RewardCategory.dining).general)
+        c.cardId: c.effectiveCentsPerDollar,
+    };
+
+    test('converts at a Canadian store, not at a US one', () {
+      final canada = at('CA', [usd, cad], pref: ['cUsd']);
+      expect(values(canada), {'cCad': 1.0, 'cUsd': -1.5});
+      expect(canada.bestCatchAllCard()?.id, 'cCad');
+      final states = at('US', [usd, cad], pref: ['cCad']);
+      expect(values(states), {'cUsd': 1.0, 'cCad': -1.5});
+      expect(states.bestCatchAllCard()?.id, 'cUsd');
+    });
+
+    test('is still Canadian when nothing says where the user is', () {
+      // The only card, so the wallet's country is the card's: Canada.
+      expect(values(at(null, [usd])), {'cUsd': -1.5});
+      expect(values(at('CA', [usd])), {'cUsd': -1.5});
+      expect(values(at('US', [usd])), {'cUsd': 1.0});
+      expect(at(null, [usd]).bestCatchAllCard()?.id, 'cUsd');
+      expect(values(at(null, [usd, cad])), {'cCad': 1.0, 'cUsd': -1.5});
+    });
+
+    test('pays the assumed fee in a third country too', () {
+      expect(values(at('FR', [usd, us])), {'cUsd': -1.5, 'cUs': -2.0});
+    });
+
+    test('a captured fee beats the assumed one', () {
+      final s = wallet(fee: 1);
+      expect(values(at('CA', [usd], snapshot: s)), {'cUsd': 0.0});
+      expect(values(at('US', [usd], snapshot: s)), {'cUsd': 1.0});
+    });
+
+    // Catalogs that don't say USD yet: the fee stays unknown, never charged.
+    for (final currency in ['CAD', null]) {
+      test('labelled $currency it is as before: unknown fee in the US', () {
+        final s = wallet(currency: currency);
+        final canada = at('CA', [usd, cad], snapshot: s, pref: ['cUsd']);
+        expect(values(canada), {'cUsd': 1.0, 'cCad': 1.0});
+        expect(canada.bestCatchAllCard()?.id, 'cUsd');
+        final states = at('US', [usd, us], snapshot: s, pref: ['cUsd']);
+        expect(values(states), {'cUs': 1.0, 'cUsd': 1.0});
+        expect(states.bestCatchAllCard()?.id, 'cUs');
+      });
+    }
+
+    test('a US wallet is unchanged', () {
+      for (final here in ['US', null]) {
+        expect(values(at(here, [us])), {'cUs': 1.0});
+      }
+      expect(values(at('CA', [us])), {'cUs': -2.0});
+    });
+  });
+
   test('picks carry the reward unit: points read "4x", cash back "%"', () {
     final s = snap(
       [

@@ -349,8 +349,8 @@ final cardRewardsByCardProvider =
       return repo.catalog.rewardsForCard(auth.userId!, cardId);
     });
 
-/// See [CatalogRepository.foreignFeeForCard].
-final cardForeignFeeProvider = FutureProvider.family<double?, String>((
+/// See [CatalogRepository.productForCard].
+final cardProductProvider = FutureProvider.family<CardProduct?, String>((
   ref,
   cardId,
 ) async {
@@ -359,7 +359,7 @@ final cardForeignFeeProvider = FutureProvider.family<double?, String>((
   if (!auth.isLoggedIn) return null;
   final repo = ref.watch(dataRepositoryProvider);
   await _catalogReady(ref);
-  return repo.catalog.foreignFeeForCard(auth.userId!, cardId);
+  return repo.catalog.productForCard(auth.userId!, cardId);
 });
 
 final cardRotatingScheduleProvider =
@@ -735,14 +735,14 @@ final noForeignFeeCardsProvider = FutureProvider<List<LinkedCard>>((ref) async {
   final here = await ref.watch(currentCountryProvider.future);
   return [
     for (final c in links)
-      // `== 0`, not `?? 0 == 0`. `foreignTxFeePct` is null when the fee was
-      // never captured, and `?? 0` used to fold that into "charges nothing" —
-      // so this banner named cards as fee-free on no evidence, to a user
-      // standing in another country deciding which card to hand over. Null is
-      // now excluded: the banner claims only what the catalog actually knows.
-      // A card from the country the user is in pays no foreign fee there.
+      // `== 0`, not `?? 0 == 0`. The fee is null when it was never captured,
+      // and `?? 0` used to fold that into "charges nothing" — so this banner
+      // named cards as fee-free on no evidence, to a user standing in another
+      // country deciding which card to hand over. Null is now excluded: the
+      // banner claims only what the catalog actually knows.
+      // A card billed in the currency used here pays no foreign fee.
       if (snapshot.products[c.cardProductId] case final p?
-          when p.foreignTxFeePct == 0 || (p.country ?? 'US') == here)
+          when foreignFeeAt(p, here) == 0)
         c,
   ];
 });

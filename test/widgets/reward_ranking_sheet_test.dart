@@ -53,6 +53,7 @@ void main() {
     String? merchantName,
     bool locationUncertain = false,
     bool useLabel = false,
+    RewardRankingResult? ranking,
   }) async {
     // Phone-sized, so a row or the filter that overflows fails the test.
     tester.view.physicalSize = const Size(360, 740);
@@ -65,7 +66,7 @@ void main() {
             category: RewardCategory.dining,
             merchantName: merchantName,
             brandId: null,
-          )).overrideWith((ref) async => result),
+          )).overrideWith((ref) async => ranking ?? result),
         ],
         child: MaterialApp(
           theme: darkTheme(),
@@ -119,6 +120,64 @@ void main() {
     await tester.tap(find.text('Got it'));
     await tester.pumpAndSettle();
     expect(find.text('How we rank cards'), findsNothing);
+  });
+
+  RewardRankingResult ranked(List<CategoryRewardRanking> rows) =>
+      RewardRankingResult(general: rows, brandBonuses: const []);
+
+  testWidgets('a card that costs more than it earns is nobody\'s best', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      ranking: ranked([
+        row('c', 'Cash Card', RewardKind.cash, 1, -1.5, isBest: true),
+        row('p', 'Points Card', RewardKind.points, 1, -1.6),
+      ]),
+    );
+    expect(find.text('Costs 1.5¢ per \$1 after fees'), findsOneWidget);
+    expect(find.text('Costs ≈ 1.6¢ per \$1 after fees'), findsOneWidget);
+    expect(find.textContaining('back per'), findsNothing);
+    expect(find.text('Best'), findsNothing);
+    final green = AppPalette.of(tester.element(find.text('Cash Card'))).green;
+    expect(tester.widget<Text>(find.text('1%')).style?.color, isNot(green));
+    // Still in order: the least bad card first.
+    expect(
+      tester.getTopLeft(find.text('Cash Card')).dy,
+      lessThan(tester.getTopLeft(find.text('Points Card')).dy),
+    );
+
+    await tester.tap(find.text('Points').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Points Card'), findsOneWidget);
+    expect(find.textContaining('earns more here'), findsNothing);
+    expect(find.text('Top points'), findsNothing);
+  });
+
+  testWidgets('one losing card leaves the winner its badge', (tester) async {
+    await open(
+      tester,
+      ranking: ranked([
+        row('g', 'Good Card', RewardKind.cash, 2, 2, isBest: true),
+        row('l', 'Losing Card', RewardKind.cash, 1, -2),
+      ]),
+    );
+    expect(find.text('Best'), findsOneWidget);
+    expect(find.text('2¢ back per \$1'), findsOneWidget);
+    expect(find.text('Costs 2¢ per \$1 after fees'), findsOneWidget);
+  });
+
+  testWidgets('exactly nothing back is not a cost', (tester) async {
+    await open(
+      tester,
+      // A rounding error below zero reads as zero too.
+      ranking: ranked([
+        row('z', 'Zero Card', RewardKind.cash, 0, 0, isBest: true),
+        row('r', 'Rounded Card', RewardKind.cash, 2.5, -1e-12),
+      ]),
+    );
+    expect(find.text('0¢ back per \$1'), findsNWidgets(2));
+    expect(find.text('Best'), findsOneWidget);
   });
 
   testWidgets('Cash keeps only cash rows and points to the hidden winner', (

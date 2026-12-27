@@ -151,21 +151,27 @@ void main() {
   test(
     'the abroad banner names cards without a fee where the user is',
     () async {
-      CardProduct product(String id, String? country, double? fee) =>
-          CardProduct(
-            id: id,
-            issuer: 'x',
-            displayName: id,
-            catalogVersion: 't',
-            country: country,
-            foreignTxFeePct: fee,
-          );
+      CardProduct product(
+        String id,
+        String? country,
+        double? fee, {
+        String? currency,
+      }) => CardProduct(
+        id: id,
+        issuer: 'x',
+        displayName: id,
+        catalogVersion: 't',
+        country: country,
+        currency: currency,
+        foreignTxFeePct: fee,
+      );
       final products = [
         product('us-fee', null, 3),
         product('us-no-fee', 'US', 0),
         product('us-unknown', 'US', null),
         product('ca-fee', 'CA', 2.5),
         product('ca-unknown', 'CA', null),
+        product('ca-in-usd', 'CA', null, currency: 'USD'),
       ];
       Future<List<String>> named(String? here) async {
         final container = ProviderContainer(
@@ -193,7 +199,12 @@ void main() {
       }
 
       expect(await named('CA'), ['us-no-fee', 'ca-fee', 'ca-unknown']);
-      expect(await named('US'), ['us-fee', 'us-no-fee', 'us-unknown']);
+      expect(await named('US'), [
+        'us-fee',
+        'us-no-fee',
+        'us-unknown',
+        'ca-in-usd',
+      ]);
       expect(await named('FR'), ['us-no-fee']);
       expect(await named(null), ['us-no-fee']);
     },

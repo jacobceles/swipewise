@@ -40,7 +40,7 @@ class EngineRanker {
   final Map<String, Set<RewardCategory>> selectedBonusCategories;
 
   /// Where the user is ('US' | 'CA' | any ISO country), or null when unknown: a
-  /// card from another country pays its foreign-transaction fee there (N7), and
+  /// card billed in another currency pays its foreign-transaction fee (N7), and
   /// stores take the card networks they take there. See [_storeCountry].
   final String? currentCountry;
 
@@ -122,7 +122,7 @@ class EngineRanker {
         when: when,
         activations: _activations(c.cardId),
         spend: _spend(c.cardId),
-        isForeign: _isForeign(c.cardProductId),
+        isForeign: _foreignFee(c.cardProductId) != 0,
       );
 
   /// The country most of the wallet's cards are from (a product with no country
@@ -150,11 +150,11 @@ class EngineRanker {
   late final String _storeCountry =
       currentCountry?.toUpperCase() ?? _walletCountry;
 
-  /// Whether a purchase here is foreign for this card, so its fee applies. Per
-  /// card, not per wallet: in a wallet with both, a Canadian card pays the fee
-  /// at a US store and a US card pays it in Canada.
-  bool _isForeign(String productId) =>
-      (_ranked.products[productId]?.country ?? 'US') != _storeCountry;
+  /// What this card charges here, null when unknown. Per card, not per wallet:
+  /// in a wallet with both, a Canadian card pays its fee at a US store and a US
+  /// card pays it in Canada.
+  double? _foreignFee(String productId) =>
+      foreignFeeAt(_ranked.products[productId], _storeCountry);
 
   /// Why [brand]'s stores won't take card [c] ("Costco takes Visa only"), or
   /// null when they will. An uncurated store or a card whose network is
@@ -204,9 +204,7 @@ class EngineRanker {
   /// Unknown is never charged a fee it might not have, so an unknown card ties
   /// with a known-0% one on effective rate — and without a tie-break the winner
   /// would come down to alphabetical order.
-  bool _fxFeeKnown(String productId) =>
-      !_isForeign(productId) ||
-      _ranked.products[productId]?.foreignTxFeePct != null;
+  bool _fxFeeKnown(String productId) => _foreignFee(productId) != null;
 
   /// Tie-break: effective desc (within 1e-6 is a tie) → **known FX fee** →
   /// preference asc → name desc → id asc.
@@ -499,9 +497,7 @@ class EngineRanker {
       if (baseline == null) continue;
       // The FX fee comes off the everyday rate too, the same way
       // `resolve` docks every other rule (unknown fee: nothing).
-      final fee = _isForeign(c.cardProductId)
-          ? (_ranked.products[c.cardProductId]?.foreignTxFeePct ?? 0.0)
-          : 0.0;
+      final fee = _foreignFee(c.cardProductId) ?? 0.0;
       final eff =
           baseline.rate * _ranked.centValueOf(baseline.pointSystemId) - fee;
       final scored = _Scored(

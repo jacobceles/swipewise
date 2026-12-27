@@ -14,6 +14,7 @@ import 'package:swipewise/api/catalog_loader.dart';
 import 'package:swipewise/api/catalog_repository.dart';
 import 'package:swipewise/api/database_helper.dart';
 import 'package:swipewise/api/remote_asset_service.dart';
+import 'package:swipewise/api/reward_engine.dart';
 import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/providers/settings_provider.dart';
@@ -533,7 +534,7 @@ void main() {
       open('names', catalogProductNamesByIssuerProvider);
       open('perks', cardPerksProvider(cardId));
       open('rewards', cardRewardsByCardProvider(cardId));
-      open('fee', cardForeignFeeProvider(cardId));
+      open('product', cardProductProvider(cardId));
       open('rotating', cardRotatingScheduleProvider(cardId));
       open('groups', bonusSelectionGroupsProvider('x.live-only'));
       await until(() async => reads.length == values.length);
@@ -546,7 +547,8 @@ void main() {
       expect(issuers(), isNot(contains('Y')));
       expect(values['perks']!(), isEmpty);
       expect(values['rewards']!(), isEmpty);
-      expect(values['fee']!(), -1);
+      double? fee() => (values['product']!() as CardProduct).foreignTxFeePct;
+      expect(fee(), isNull);
       expect(values['rotating']!(), isNull);
       expect(values['groups']!(), isEmpty);
 
@@ -557,7 +559,7 @@ void main() {
       expect(values['names']!() as Map, contains('y'));
       expect(values['perks']!(), hasLength(1));
       expect(values['rewards']!(), hasLength(1));
-      expect(values['fee']!(), 2.5);
+      expect(fee(), 2.5);
       expect(values['rotating']!(), isNotNull);
       expect(values['groups']!(), hasLength(1));
     });

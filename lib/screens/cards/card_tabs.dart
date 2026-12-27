@@ -123,9 +123,9 @@ class _RewardsTab extends ConsumerWidget {
                   if (i > 0) Divider(height: 1, color: palette.border),
                   _RewardRateRow(row: r),
                 ],
-                if (ref.watch(cardForeignFeeProvider(card.cardId)).value
-                    case final fee?)
-                  _ForeignFeeLine(feePct: fee),
+                if (ref.watch(cardProductProvider(card.cardId)).value
+                    case final product?)
+                  _ForeignFeeLine(product: product),
               ],
             ),
           ),
@@ -136,28 +136,34 @@ class _RewardsTab extends ConsumerWidget {
 }
 
 /// "Foreign transaction fee · None / 3% / Not known" — what the card costs
-/// abroad, which ranking only applies outside the card's own country.
+/// abroad, which ranking only applies outside the card's own country. A US
+/// dollar card from Canada names both countries: "abroad" isn't clear there.
 class _ForeignFeeLine extends StatelessWidget {
-  const _ForeignFeeLine({required this.feePct});
-  final double feePct;
+  const _ForeignFeeLine({required this.product});
+  final CardProduct product;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final value = feePct < 0
+    final fee = foreignFeeAt(product, null);
+    final pct = fee?.toStringAsFixed(fee.truncateToDouble() == fee ? 0 : 1);
+    final value = fee == null
         ? 'Not known'
-        : feePct == 0
+        : fee == 0
         ? 'None'
-        : '${feePct.toStringAsFixed(feePct.truncateToDouble() == feePct ? 0 : 1)}%';
+        : isUsDollarCardFromCanada(product)
+        ? 'US: none · Canada: about $pct%'
+        : '$pct%';
     return Padding(
       padding: const EdgeInsets.only(top: 16),
-      child: Row(
+      // The value moves below the label when both don't fit on one line.
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        spacing: 8,
         children: [
-          Expanded(
-            child: Text(
-              'Foreign transaction fee',
-              style: AppText.bodySm(color: palette.muted),
-            ),
+          Text(
+            'Foreign transaction fee',
+            style: AppText.bodySm(color: palette.muted),
           ),
           Text(value, style: AppText.bodySm(color: palette.muted)),
         ],
