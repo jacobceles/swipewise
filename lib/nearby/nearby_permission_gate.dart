@@ -199,7 +199,14 @@ class NearbyPermissionGate {
         !(context.mounted && await _agreesToLocation(context))) {
       return AskResult.denied;
     }
-    final after = await Geolocator.requestPermission();
+    LocationPermission after;
+    try {
+      after = await Geolocator.requestPermission();
+    } on PermissionRequestInProgressException catch (e) {
+      // As in [_ask]: this tap changes nothing, and the next one asks.
+      Log.w('permissions', 'Location not asked', e);
+      after = await Geolocator.checkPermission();
+    }
     Log.i(
       'permissions',
       'Location (Geolocator): before=$before → after=$after',

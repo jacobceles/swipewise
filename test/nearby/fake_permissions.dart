@@ -63,11 +63,15 @@ class FakeLocation extends GeolocatorPlatform {
   LocationAccuracyStatus accuracy = LocationAccuracyStatus.precise;
   int requests = 0;
 
+  /// Refuses a request, as Geolocator does while one is running.
+  bool refuses = false;
+
   @override
   Future<LocationPermission> checkPermission() async => permission;
 
   @override
   Future<LocationPermission> requestPermission() async {
+    if (refuses) throw const PermissionRequestInProgressException(null);
     requests++;
     return permission = afterRequest;
   }

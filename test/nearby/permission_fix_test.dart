@@ -283,6 +283,31 @@ void main() {
       });
     }
 
+    testWidgets('a request refused while one runs changes nothing', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      Future<AskResult> ask() async {
+        AskResult? result;
+        final done = await tester.tapping(
+          (context) async =>
+              result = await NearbyPermissionGate.askLocation(context),
+        );
+        await tester.answer('Agree');
+        await done();
+        return result!;
+      }
+
+      location.refuses = true;
+      expect(await ask(), AskResult.denied);
+      expect(location.requests, 0);
+      location.refuses = false;
+      expect(await ask(), AskResult.granted);
+      expect(location.requests, 1);
+    });
+
     testWidgets('the Stores list asks for "while using" only', (tester) async {
       final done = await tester.tapping(
         NearbyPermissionGate.allowForegroundLocation,
