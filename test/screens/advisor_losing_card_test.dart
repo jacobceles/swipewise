@@ -31,6 +31,7 @@ void main() {
     AdvisorView view, {
     double? cost,
     String currency = 'USD',
+    bool rated = true,
   }) async {
     tester.view.physicalSize = const Size(360, 740);
     tester.view.devicePixelRatio = 1;
@@ -41,7 +42,7 @@ void main() {
           displayName: name,
           cardId: 'c',
           cardName: 'Card',
-          rate: rate,
+          rate: rated ? rate : null,
           currency: currency,
           category: RewardCategory.dining,
           isBonus: isBonus,
@@ -58,7 +59,7 @@ void main() {
             (_) async => [
               CategoryTileData(
                 category: RewardCategory.dining,
-                bestRate: 2,
+                bestRate: rated ? 2 : null,
                 bestCardName: 'Card',
                 isBonus: true,
                 brandBonusCount: 0,
@@ -71,7 +72,12 @@ void main() {
           brandTilesProvider.overrideWith(
             (_) async => [
               brand('Shop Bonus', 2, cost, true),
-              brand('Shop Plain', 1, cost == null ? null : cost + 1, false),
+              brand(
+                'Shop Plain',
+                1,
+                cost == null || !rated ? cost : cost + 1,
+                false,
+              ),
             ],
           ),
           nearbyMerchantsProvider.overrideWith(
@@ -85,7 +91,7 @@ void main() {
                   distanceMi: 0,
                 ),
                 bestCardName: 'Card',
-                bestRate: 2,
+                bestRate: rated ? 2 : null,
                 bestCurrency: currency,
                 bestCost: cost,
               ),
@@ -160,6 +166,30 @@ void main() {
     expect(find.text('2%'), findsNothing);
     expect(colorOf(tester, '-0.5%'), isNot(AppColors.primary));
   });
+
+  for (final (cost, line) in [
+    (0.0, 'No foreign fee: Card'),
+    (null, 'Card · value unknown'),
+  ]) {
+    testWidgets('"$line" on a tile, a brand and in search', (tester) async {
+      await open(tester, AdvisorView.categories, cost: cost, rated: false);
+      expect(find.text(line), findsOneWidget);
+      expect(find.textContaining('%'), findsNothing);
+
+      await tester.tap(find.byTooltip('Search'));
+      await tester.pumpAndSettle();
+      for (final query in ['dining', 'plain', 'nearby']) {
+        await tester.enterText(find.byType(TextField), query);
+        await tester.pumpAndSettle();
+        expect(find.text(line), findsOneWidget, reason: query);
+      }
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await open(tester, AdvisorView.brands, cost: cost, rated: false);
+      expect(find.text(line), findsAtLeast(1));
+      expect(find.textContaining('earns'), findsNothing);
+    });
+  }
 
   testWidgets('a category tile that earns is unchanged', (tester) async {
     await open(tester, AdvisorView.categories);

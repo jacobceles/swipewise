@@ -215,19 +215,14 @@ class _OptionRow extends StatelessWidget {
     final parts = <String>[];
     if (o.category != null && o.category!.isNotEmpty) parts.add(o.category!);
     if (o.bestCardName != null && o.bestCardName!.isNotEmpty) {
-      final rate = o.bestRate;
-      if (o.bestCost != null) {
-        parts.add(lowestCostLine(o.bestCardName!, o.bestCost!));
-      } else if (rate != null) {
-        final r = rate % 1 == 0
-            ? rate.toInt().toString()
-            : rate.toStringAsFixed(1);
-        parts.add(
-          'Best: ${o.bestCardName} · $r${o.bestCurrency == 'USD' ? '%' : 'x'}',
-        );
-      } else {
-        parts.add('Best: ${o.bestCardName}');
-      }
+      final rate = o.bestRate ?? 0;
+      final r = rate % 1 == 0
+          ? rate.toInt().toString()
+          : rate.toStringAsFixed(1);
+      parts.add(
+        unratedLine(o.bestCardName!, o.bestRate, o.bestCost) ??
+            'Best: ${o.bestCardName} · $r${o.bestCurrency == 'USD' ? '%' : 'x'}',
+      );
     }
     return parts.join(' · ');
   }

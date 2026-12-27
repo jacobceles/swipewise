@@ -188,10 +188,17 @@ double? costAfterFees(RewardKind kind, double effectiveCentsPerDollar) {
   return cents < 0 ? -cents : null;
 }
 
-/// How a top card with a [costAfterFees] is named: it is still the cheapest.
-String lowestCostLine(String cardName, double cost) =>
-    'Lowest cost: $cardName · '
-    '${cost.toStringAsFixed(cost % 1 == 0 ? 0 : 1)}% after fees';
+/// How a top card is named when its [rate] is no reason to use it, else null.
+/// [cost] is its [costAfterFees], or 0 for a card that earns nothing known but
+/// charges no foreign fee where every other one costs more than it earns.
+String? unratedLine(String cardName, double? rate, double? cost) {
+  if (cost == 0) return 'No foreign fee: $cardName';
+  if (cost != null) {
+    return 'Lowest cost: $cardName · '
+        '${cost.toStringAsFixed(cost % 1 == 0 ? 0 : 1)}% after fees';
+  }
+  return rate == null ? '$cardName · value unknown' : null;
+}
 
 class CategoryRewardRanking {
   final String cardId;
@@ -217,6 +224,10 @@ class CategoryRewardRanking {
   /// ("Whole Foods Market"), so the sheet can say why it beats the category.
   final String? bonusBrand;
 
+  /// The card the picks name instead of a losing one, for its missing foreign
+  /// fee. It is listed first but is never best.
+  final bool noForeignFee;
+
   /// Set when the store doesn't take this card's network ("Costco takes Visa
   /// only"). Such a row ranks after every usable card and is never best.
   final String? notAcceptedReason;
@@ -236,6 +247,7 @@ class CategoryRewardRanking {
     this.issuerWording,
     this.bonusBrand,
     this.notAcceptedReason,
+    this.noForeignFee = false,
   });
 }
 
@@ -307,14 +319,15 @@ class BestCardLookup {
 class BestCardEntry {
   final String id;
   final String name;
-  final double rate;
+  final double? rate;
   final RewardCategory category;
   final String? brand;
 
   /// 'USD' (any cash back) | 'POINTS' | 'MILES': "5%" vs "5x".
   final String currency;
 
-  /// Set when the card costs more than it earns here ([costAfterFees]).
+  /// Set when the card costs more than it earns here; 0 when it is named only
+  /// for its missing foreign fee ([unratedLine]).
   final double? cost;
 
   const BestCardEntry({
@@ -338,12 +351,13 @@ class BrandPick {
   final String displayName;
   final String cardId;
   final String cardName;
-  final double rate;
+  final double? rate;
   final String currency;
   final RewardCategory category;
   final bool isBonus;
 
-  /// Set when the card costs more than it earns here ([costAfterFees]).
+  /// Set when the card costs more than it earns here; 0 when it is named only
+  /// for its missing foreign fee ([unratedLine]).
   final double? cost;
 
   const BrandPick({
@@ -372,13 +386,14 @@ class CategoryPick {
   /// earn rate for a no-rewards card, not a placeholder.
   final String? cardId;
   final String? cardName;
-  final double rate;
+  final double? rate;
   final bool isBonus;
 
   /// 'USD' (any cash back) | 'POINTS' | 'MILES': "5%" vs "5x".
   final String currency;
 
-  /// Set when the card costs more than it earns here ([costAfterFees]).
+  /// Set when the card costs more than it earns here; 0 when it is named only
+  /// for its missing foreign fee ([unratedLine]).
   final double? cost;
 
   const CategoryPick({

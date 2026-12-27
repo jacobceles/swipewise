@@ -39,7 +39,8 @@ data class MerchantOption(
     // sends it with each registration, so the last pick goes first.
     val pickedAt: Long? = null,
     // What the best card costs here, in percent, when its fee takes more than it
-    // earns (Dart's costAfterFees); null otherwise and from older builds.
+    // earns; 0 when it is named only for its missing foreign fee, with no rate (Dart's
+    // unratedLine). Null otherwise and from older builds.
     val bestCost: Double? = null,
 ) {
     val walkinEligible: Boolean get() = isWalkinEligible(placeType, category)

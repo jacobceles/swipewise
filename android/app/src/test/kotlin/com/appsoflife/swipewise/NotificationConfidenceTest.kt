@@ -49,6 +49,13 @@ class NotificationConfidenceTest {
             body(option.copy(bestCost = 1.5), option.copy(merchantId = "o", name = "Other"), usualFirst = true))
     }
 
+    @Test fun `a card named for its missing fee has no rate, and one of unknown value neither`() {
+        val option = MerchantOption("m", "Store", "Dining", "Card", bestRate = null, bestCost = 0.0)
+        assertEquals("Card has no foreign fee here", body(option))
+        assertEquals(option, JSONObject(option.toJson().toString()).toMerchantOption())
+        assertEquals("Use Card", body(option.copy(bestCost = null)))
+    }
+
     @Test fun `the cost survives registration, storage and the tap, and older data has none`() {
         val sent = mapOf("merchant_id" to "m", "name" to "Store", "best_card_name" to "Card", "best_rate" to 1.0)
         val option = MerchantOption.fromChannelMap(sent + ("best_cost" to 1.5))

@@ -305,7 +305,8 @@ class PendingMerchantOption {
   /// 'MILES': "5%" vs "5x".
   final String bestCurrency;
 
-  /// Set when the card costs more than it earns there (`costAfterFees`).
+  /// Set when the card costs more than it earns there; 0 when it is named only
+  /// for its missing foreign fee (`unratedLine`).
   final double? bestCost;
 
   const PendingMerchantOption({

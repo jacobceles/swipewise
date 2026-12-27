@@ -535,16 +535,15 @@ class _StoreRow extends ConsumerWidget {
     if (m.bestCardName == null || m.bestCardName!.isEmpty) {
       return 'No matched card';
     }
-    if (m.bestCost != null) return lowestCostLine(m.bestCardName!, m.bestCost!);
-    final rate = m.bestRate;
-    final r = rate == null
-        ? null
-        : (rate % 1 == 0 ? rate.toInt().toString() : rate.toStringAsFixed(1));
+    final rate = m.bestRate ?? 0;
+    final r = rate % 1 == 0 ? rate.toInt().toString() : rate.toStringAsFixed(1);
     final unit = m.bestCurrency == null || m.bestCurrency == 'USD' ? '%' : 'x';
-    final base = r == null
-        ? 'Best: ${m.bestCardName}'
-        : 'Best: ${m.bestCardName} · $r$unit';
-    if (m.matchedBrand != null && m.matchedBrand!.isNotEmpty) {
+    final base =
+        unratedLine(m.bestCardName!, m.bestRate, m.bestCost) ??
+        'Best: ${m.bestCardName} · $r$unit';
+    if (m.bestCost == null &&
+        m.matchedBrand != null &&
+        m.matchedBrand!.isNotEmpty) {
       return '$base · ${m.matchedBrand} bonus';
     }
     return base;

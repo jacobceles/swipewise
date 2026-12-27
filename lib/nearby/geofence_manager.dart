@@ -775,7 +775,8 @@ class GeofenceManager {
           'best_rate': bestRate,
           // 'USD' (any cash back) | 'POINTS' | 'MILES': "5%" vs "5x points".
           'best_currency': bestCurrency,
-          // Only when the card costs more than it earns there.
+          // Only when the card costs more than it earns there, or 0 when it is
+          // named for its missing foreign fee.
           'best_cost': ?bestCost,
         });
       }

@@ -25,6 +25,7 @@ void main() {
     double eff, {
     bool isBest = false,
     String? currency,
+    bool noForeignFee = false,
   }) => CategoryRewardRanking(
     cardId: id,
     cardName: name,
@@ -36,6 +37,7 @@ void main() {
     effectiveCentsPerDollar: eff,
     programName: kind == RewardKind.points ? 'Membership Rewards' : null,
     currency: currency,
+    noForeignFee: noForeignFee,
   );
 
   final result = RewardRankingResult(
@@ -169,6 +171,33 @@ void main() {
     expect(find.textContaining('earns more here'), findsNothing);
     expect(find.text('Top points'), findsNothing);
   });
+
+  for (final kind in [RewardKind.cash, RewardKind.other]) {
+    testWidgets('a ${kind.name} card listed for its missing fee is not best', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        ranking: ranked([
+          row('z', 'Free Card', kind, 0, 0, noForeignFee: true),
+          row('l', 'Losing Card', RewardKind.cash, 1, -1.5),
+        ]),
+      );
+      expect(find.text('No foreign fee'), findsOneWidget);
+      expect(find.text('Best'), findsNothing);
+      expect(find.textContaining('back per'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('Free Card')).dy,
+        lessThan(tester.getTopLeft(find.text('Losing Card')).dy),
+      );
+      await tester.tap(
+        find.text(kind == RewardKind.cash ? 'Cash' : 'Other').first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Free Card'), findsOneWidget);
+      expect(find.textContaining('Top '), findsNothing);
+    });
+  }
 
   testWidgets('one losing card leaves the winner its badge', (tester) async {
     await open(

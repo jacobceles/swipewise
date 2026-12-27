@@ -258,7 +258,7 @@ class EngineRanker {
       byCategory[cat] = BestCardEntry(
         id: best.card.cardId,
         name: best.card.cardName,
-        rate: best.applied.rate,
+        rate: best.rate,
         category: cat,
         brand: null,
         currency: _currencyOf(best.applied.pointSystemId),
@@ -290,7 +290,7 @@ class EngineRanker {
       byCategory[cat] = BestCardEntry(
         id: best.card.cardId,
         name: best.card.cardName,
-        rate: best.applied.rate,
+        rate: best.rate,
         category: cat,
         brand: null,
         currency: _currencyOf(best.applied.pointSystemId),
@@ -312,7 +312,7 @@ class EngineRanker {
       byBrand[brand] = BestCardEntry(
         id: best.card.cardId,
         name: best.card.cardName,
-        rate: best.applied.rate,
+        rate: best.rate,
         category: entry.value,
         brand: brand,
         currency: _currencyOf(best.applied.pointSystemId),
@@ -359,7 +359,7 @@ class EngineRanker {
       byBrand[b.brandId] = BestCardEntry(
         id: best.card.cardId,
         name: best.card.cardName,
-        rate: best.applied.rate,
+        rate: best.rate,
         category: cat,
         // Only a real store bonus names the brand — the Stores list reads it
         // as "· Costco bonus", which an everyday rate isn't.
@@ -381,7 +381,7 @@ class EngineRanker {
       byBrand[entry.key] = BestCardEntry(
         id: best.card.cardId,
         name: best.card.cardName,
-        rate: best.applied.rate,
+        rate: best.rate,
         category: entry.value,
         brand: _isBrandEarn(best.card, best.applied) ? entry.key : null,
         currency: _currencyOf(best.applied.pointSystemId),
@@ -418,8 +418,8 @@ class EngineRanker {
           category: cat,
           cardId: best?.card.cardId,
           cardName: best?.card.cardName,
-          rate: best?.applied.rate ?? 0,
-          isBonus: best != null && best.applied.kind != RewardRuleKind.baseline,
+          rate: best == null ? 0 : best.rate,
+          isBonus: best?.isBonus ?? false,
           currency: best == null
               ? 'USD'
               : _currencyOf(best.applied.pointSystemId),
@@ -452,11 +452,11 @@ class EngineRanker {
           displayName: brand.displayName,
           cardId: best.card.cardId,
           cardName: best.card.cardName,
-          rate: best.applied.rate,
+          rate: best.rate,
           currency: _currencyOf(best.applied.pointSystemId),
           cost: best.cost,
           category: cat,
-          isBonus: best.applied.kind != RewardRuleKind.baseline,
+          isBonus: best.isBonus,
         ),
         eff: best.applied.effectiveCentsPerDollar,
       ));
@@ -498,7 +498,7 @@ class EngineRanker {
   /// the baseline rule (not `resolve(other)`, which a rotating-'other' rule
   /// could otherwise inflate).
   CardPick? bestCatchAllCard() {
-    _Scored? best;
+    final scored = <_Scored>[];
     for (final c in linkedCards) {
       final baseline = _baselineOf(c.cardProductId);
       if (baseline == null) continue;
@@ -507,23 +507,25 @@ class EngineRanker {
       final fee = _foreignFee(c.cardProductId) ?? 0.0;
       final eff =
           baseline.rate * _ranked.centValueOf(baseline.pointSystemId) - fee;
-      final scored = _Scored(
-        c,
-        AppliedRate(
-          rate: baseline.rate,
-          pointSystemId: baseline.pointSystemId,
-          effectiveCentsPerDollar: eff,
-          ruleId: baseline.ruleId,
-          kind: RewardRuleKind.baseline,
+      scored.add(
+        _Scored(
+          c,
+          AppliedRate(
+            rate: baseline.rate,
+            pointSystemId: baseline.pointSystemId,
+            effectiveCentsPerDollar: eff,
+            ruleId: baseline.ruleId,
+            kind: RewardRuleKind.baseline,
+          ),
         ),
       );
-      if (best == null || _compare(scored, best) < 0) best = scored;
     }
+    final best = _bestOf(scored);
     if (best == null) return null;
     return CardPick(
       id: best.card.cardId,
       name: best.card.cardName,
-      rate: best.applied.rate,
+      rate: best.rate,
       currency: _currencyOf(best.applied.pointSystemId),
       cost: best.cost,
     );
@@ -563,6 +565,17 @@ class EngineRanker {
       for (final s in scored)
         s.card.cardId: ?_notAcceptedReason(s.card, storeBrand),
     };
+    // The picks name this one instead of a losing card, so it needs a row: its
+    // own `other` reward's, or a new one.
+    final accepted = scored.where((s) => !refused.containsKey(s.card.cardId));
+    final free = _bestOf(
+      accepted.toList(),
+      where: (c) => _notAcceptedReason(c, storeBrand) == null,
+    );
+    final freeId = (free?.noForeignFee ?? false) ? free!.card.cardId : null;
+    if (freeId != null && !scored.any((s) => s.card.cardId == freeId)) {
+      scored.add(free!);
+    }
     scored.sort((a, b) {
       final ra = refused.containsKey(a.card.cardId);
       final rb = refused.containsKey(b.card.cardId);
@@ -584,7 +597,11 @@ class EngineRanker {
           // The transactions-based "earned recently" badge has no engine
           // equivalent yet — it moves out of SQL in the cutover sub-task.
           earnedRecently: 0,
-          isBest: i == 0 && !refused.containsKey(scored[i].card.cardId),
+          isBest:
+              i == 0 &&
+              !refused.containsKey(scored[i].card.cardId) &&
+              scored[i].card.cardId != freeId,
+          noForeignFee: scored[i].card.cardId == freeId,
           kind: RewardKind.of(scored[i].applied.pointSystemId),
           effectiveCentsPerDollar: scored[i].applied.effectiveCentsPerDollar,
           programName: _programNameOf(scored[i].applied.pointSystemId),
@@ -656,17 +673,36 @@ class EngineRanker {
   _Scored? _pickBest(
     AppliedRate Function(LinkedCard) resolveFor, {
     bool Function(LinkedCard)? where,
-  }) {
-    _Scored? best;
-    for (final c in linkedCards) {
-      if (where != null && !where(c)) continue;
-      final applied = resolveFor(c);
-      if (!applied.hasRule) continue;
-      final scored = _Scored(c, applied);
-      if (best == null || _compare(scored, best) < 0) best = scored;
-    }
-    return best;
+  }) => _bestOf([
+    for (final c in linkedCards)
+      if (where == null || where(c))
+        if (resolveFor(c) case final a when a.hasRule) _Scored(c, a),
+  ], where: where);
+
+  /// The one to name of [scored]: the best of those with a known value, else of
+  /// the rest. When it costs more than it earns, a card that charges no foreign
+  /// fee here is cheaper even with nothing to earn, so that one instead.
+  _Scored? _bestOf(List<_Scored> scored, {bool Function(LinkedCard)? where}) {
+    final valued = scored.where((s) => s.isValued);
+    final best = _first(valued.isEmpty ? scored : valued);
+    if (best?.cost == null) return best;
+    return _first([
+          for (final c in linkedCards)
+            if ((where == null || where(c)) && _chargesNoForeignFee(c))
+              _Scored(c, AppliedRate.none, noForeignFee: true),
+        ]) ??
+        best;
   }
+
+  _Scored? _first(Iterable<_Scored> scored) => scored.isEmpty
+      ? null
+      : scored.reduce((a, b) => _compare(b, a) < 0 ? b : a);
+
+  /// Known to charge nothing here. Not a card without a network: that is a
+  /// store card, which other stores don't take.
+  bool _chargesNoForeignFee(LinkedCard c) =>
+      _foreignFee(c.cardProductId) == 0 &&
+      _ranked.products[c.cardProductId]?.network != null;
 
   RewardRule? _baselineOf(String productId) {
     for (final r in _ranked.rulesByProduct[productId] ?? const <RewardRule>[]) {
@@ -694,12 +730,23 @@ class EngineRanker {
 }
 
 class _Scored {
-  _Scored(this.card, this.applied);
+  _Scored(this.card, this.applied, {this.noForeignFee = false});
   final LinkedCard card;
   final AppliedRate applied;
 
-  double? get cost => costAfterFees(
-    RewardKind.of(applied.pointSystemId),
-    applied.effectiveCentsPerDollar,
-  );
+  /// Named only for its missing foreign fee ([EngineRanker._bestOf]).
+  final bool noForeignFee;
+
+  RewardKind get _kind => RewardKind.of(applied.pointSystemId);
+
+  bool get isValued => _kind != RewardKind.other;
+
+  bool get isBonus =>
+      applied.hasRule && applied.kind != RewardRuleKind.baseline;
+
+  /// The rate to name the card for, if any.
+  double? get rate => noForeignFee || !isValued ? null : applied.rate;
+
+  double? get cost =>
+      noForeignFee ? 0 : costAfterFees(_kind, applied.effectiveCentsPerDollar);
 }

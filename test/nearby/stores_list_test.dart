@@ -176,6 +176,39 @@ void main() {
     expect(find.text('Lowest cost: Card · 0.5% after fees'), findsOneWidget);
   });
 
+  for (final (cost, line) in [
+    (0.0, 'No foreign fee: Card'),
+    (null, 'Card · value unknown'),
+  ]) {
+    testWidgets('a card named without a rate reads "$line"', (tester) async {
+      phoneSized(tester);
+      repo.catchAll = CardPick(id: 'c', name: 'Card', rate: null, cost: cost);
+      android.last = _at(1, age: recently);
+      await open(tester);
+      expect(find.text(line), findsOneWidget);
+    });
+  }
+
+  testWidgets('a store bonus of unknown value keeps its store', (tester) async {
+    phoneSized(tester);
+    applyBrandsJson(File('assets/vocab/brands.json').readAsStringSync());
+    repo.lookup = const BestCardLookup(
+      byCategory: {},
+      byBrand: {
+        'walmart': BestCardEntry(
+          id: 'c',
+          name: 'Card',
+          rate: null,
+          category: RewardCategory.other,
+          brand: 'walmart',
+        ),
+      },
+    );
+    android.last = _at(5, age: recently);
+    await open(tester);
+    expect(find.text('Card · value unknown · walmart bonus'), findsOneWidget);
+  });
+
   testWidgets('a card that still earns after its fee stays best', (
     tester,
   ) async {

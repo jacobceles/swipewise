@@ -54,7 +54,8 @@ class NearbyMerchantWithReward {
   /// 'USD' (any cash back) | 'POINTS' | 'MILES' — drives "% vs x" formatting.
   final String? bestCurrency;
 
-  /// Set when the best card costs more than it earns there (`costAfterFees`).
+  /// Set when the best card costs more than it earns there; 0 when it is named
+  /// only for its missing foreign fee (`unratedLine`).
   final double? bestCost;
 
   /// The free-form label the resolver tagged this merchant with

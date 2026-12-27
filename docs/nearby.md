@@ -514,6 +514,8 @@ wins when matched, otherwise category advice, otherwise catch-all. Foreign-locat
 includes FX-fee effects. Points and miles display `x points`/`x miles`, not cash-back `%`.
 When the top card's fee takes more than it earns (`costAfterFees`), the alert says it "costs least
 here, about 1.5% after fees" instead of naming its rate (`best_cost` in the payload, absent otherwise).
+If another linked card is known to charge no foreign fee there, it is named instead, with no rate and a
+`best_cost` of 0: "X has no foreign fee here". A card whose reward has no known value is named without a rate.
 Geography/place type does not guarantee how the merchant ultimately codes a transaction.
 
 ## Notifications

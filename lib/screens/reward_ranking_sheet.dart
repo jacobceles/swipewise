@@ -223,13 +223,15 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
         widget.primary == RewardRankingPrimary.brand && hasMatchedBrand;
 
     // The overall winner. An `other` reward has no known value, so it can
-    // never be called best; neither can a card that costs more than it earns.
+    // never be called best; neither can a card that costs more than it earns,
+    // nor one listed only for its missing foreign fee.
     final topEntry = brandPrimary
         ? brand.first
         : (general.isEmpty ? null : general.first);
     final best =
         topEntry?.kind == RewardKind.other ||
             topEntry?.refusedReason != null ||
+            (topEntry?.noForeignFee ?? false) ||
             (topEntry?.costs ?? false)
         ? null
         : topEntry;
@@ -360,6 +362,7 @@ class _Entry {
     this.isMatchedBrand = false,
     this.miles = false,
     this.refusedReason,
+    this.noForeignFee = false,
   });
 
   final String cardId;
@@ -385,6 +388,9 @@ class _Entry {
   /// The store doesn't take this card ("Costco takes Visa only"): the row is
   /// dimmed and listed under "Not accepted here".
   final String? refusedReason;
+
+  /// Listed first only for its missing foreign fee.
+  final bool noForeignFee;
 
   /// Its fee here is more than it gives back, by an amount the row can show.
   bool get costs => costAfterFees(kind, eff) != null;
@@ -442,6 +448,7 @@ _Entries _entriesOf(RewardRankingResult result) => (
         wording: r.issuerWording,
         miles: r.currency == 'MILES',
         refusedReason: r.notAcceptedReason,
+        noForeignFee: r.noForeignFee,
       ),
   ],
   brand: [
@@ -594,11 +601,16 @@ class _Section extends StatelessWidget {
   Widget build(BuildContext context) {
     final valued = [
       for (final e in entries)
-        if (e.kind != RewardKind.other && e.refusedReason == null) e,
+        if ((e.kind != RewardKind.other || e.noForeignFee) &&
+            e.refusedReason == null)
+          e,
     ];
     final others = [
       for (final e in entries)
-        if (e.kind == RewardKind.other && e.refusedReason == null) e,
+        if (e.kind == RewardKind.other &&
+            !e.noForeignFee &&
+            e.refusedReason == null)
+          e,
     ];
     final refused = [
       for (final e in entries)
@@ -1292,6 +1304,7 @@ String _bigNumber(_Entry e) =>
     e.kind == RewardKind.cash ? '${_num(e.rate)}%' : '${_num(e.rate)}x';
 
 String _valueLine(_Entry e) {
+  if (e.noForeignFee) return 'No foreign fee';
   if (e.kind == RewardKind.other) return 'Value unknown';
   final cents =
       '${e.kind == RewardKind.points ? '≈ ' : ''}${_num(e.eff.abs())}¢';

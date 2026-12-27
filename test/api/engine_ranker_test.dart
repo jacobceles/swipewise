@@ -610,8 +610,224 @@ void main() {
       expect(costAfterFees(RewardKind.cash, 0), isNull);
       expect(costAfterFees(RewardKind.cash, 2), isNull);
       expect(costAfterFees(RewardKind.other, -3), isNull);
-      expect(lowestCostLine('X', 1.5), 'Lowest cost: X · 1.5% after fees');
-      expect(lowestCostLine('X', 2), 'Lowest cost: X · 2% after fees');
+      expect(unratedLine('X', 1, 1.5), 'Lowest cost: X · 1.5% after fees');
+      expect(unratedLine('X', 1, 2), 'Lowest cost: X · 2% after fees');
+      expect(unratedLine('X', null, 0), 'No foreign fee: X');
+      expect(unratedLine('X', null, null), 'X · value unknown');
+      expect(unratedLine('X', 1, null), isNull);
+    });
+  });
+
+  group('a card without rewards is cheaper than a losing one', () {
+    // A losing card in Canada: 1% everywhere, 2% dining, 2.5% fee.
+    const losing = CardProduct(
+      id: 'p',
+      issuer: 'x',
+      displayName: 'P',
+      network: 'Mastercard',
+      catalogVersion: 't',
+      foreignTxFeePct: 2.5,
+    );
+    CardProduct plain(
+      String id, {
+      double? fee = 0,
+      String? network = 'Mastercard',
+      String? currency,
+    }) => CardProduct(
+      id: id,
+      issuer: 'x',
+      displayName: id,
+      network: network,
+      catalogVersion: 't',
+      foreignTxFeePct: fee,
+      currency: currency,
+    );
+    EngineRanker wallet(
+      List<CardProduct> others, {
+      String country = 'CA',
+      List<RewardRule> rules = const [],
+      List<String> pref = const [],
+      bool withLosing = true,
+    }) {
+      final products = [if (withLosing) losing, ...others];
+      return EngineRanker(
+        snapshot: CatalogSnapshot(
+          products: {for (final p in products) p.id: p},
+          rulesByProduct: {
+            'p': [
+              rule('p', 'base', RewardRuleKind.baseline, rate: 1),
+              rule(
+                'p',
+                'dining',
+                RewardRuleKind.category,
+                category: RewardCategory.dining,
+                rate: 2,
+              ),
+              rule(
+                'p',
+                'brand',
+                RewardRuleKind.brand,
+                category: RewardCategory.dining,
+                brand: 'chipotle',
+                rate: 4,
+              ),
+            ],
+            for (final r in rules)
+              r.productId: [
+                for (final s in rules)
+                  if (s.productId == r.productId) s,
+              ],
+          },
+          exclusionsByRule: const {},
+          pointSystems: const {
+            'usd': PointSystem(
+              id: 'usd',
+              displayName: 'usd',
+              baselineCentValue: 1,
+            ),
+            'other': PointSystem(
+              id: 'other',
+              displayName: 'other',
+              baselineCentValue: 0,
+            ),
+          },
+        ),
+        linkedCards: [for (final p in products) link(p.id, p.id, p.id)],
+        when: when,
+        currentCountry: country,
+        cardPreferenceOrder: pref,
+      );
+    }
+
+    /// What every pick path names, as "id rate cost".
+    Set<String> picks(EngineRanker r) {
+      final lookup = r.bestCardByCategory();
+      return {
+        for (final e in [
+          ?lookup.byCategory[RewardCategory.dining],
+          lookup.byCategory[RewardCategory.other]!,
+          // None where its stores take no card of the wallet.
+          ?lookup.byBrand['costco'],
+        ])
+          '${e.id} ${e.rate} ${e.cost}',
+        for (final p in r.bestCardByCategoryAll())
+          '${p.cardId} ${p.rate} ${p.cost}',
+        for (final p in r.bestCardByBrand())
+          if (p.brandId != 'chipotle') '${p.cardId} ${p.rate} ${p.cost}',
+        if (r.bestCatchAllCard() case final c?) '${c.id} ${c.rate} ${c.cost}',
+      };
+    }
+
+    setUp(
+      () =>
+          applyBrandsJson(File('assets/vocab/brands.json').readAsStringSync()),
+    );
+    tearDown(resetBrandRegistry);
+
+    test('every pick names it, without a rate and as no bonus', () {
+      final r = wallet([plain('z')]);
+      expect(picks(r), {'z null 0.0'});
+      expect(r.bestCardByCategoryAll().any((p) => p.isBonus), isFalse);
+      final brands = r.bestCardByBrand();
+      expect(brands.where((p) => p.isBonus).map((p) => p.brandId), [
+        'chipotle',
+      ]);
+      // 4% still earns after the fee.
+      expect(brands.first.cardId, 'p');
+      expect(brands.first.rate, 4);
+    });
+
+    test('also a card that bills in the currency used there', () {
+      expect(picks(wallet([plain('z', fee: null, currency: 'CAD')])), {
+        'z null 0.0',
+      });
+    });
+
+    test('never at home, or for a fee that is charged or unknown', () {
+      final z = plain('z');
+      expect(picks(wallet([z], country: 'US')), {'p 1.0 null', 'p 2.0 null'});
+      for (final fee in [null, 3.0]) {
+        expect(picks(wallet([plain('z', fee: fee)])), {
+          'p 1.0 1.5',
+          'p 2.0 0.5',
+        });
+      }
+    });
+
+    test('never a store card: other stores may not take it', () {
+      expect(picks(wallet([plain('z', network: null)])), {
+        'p 1.0 1.5',
+        'p 2.0 0.5',
+      });
+    });
+
+    test('never at a store that refuses its network', () {
+      final r = wallet([plain('z', network: 'Visa')]);
+      final costco = r.bestCardByCategory().byBrand['costco']!;
+      expect((costco.id, costco.cost), ('p', 1.5));
+      final sheet = r.rewardRanking(
+        RewardCategory.wholesale,
+        brandFilter: 'costco',
+      );
+      expect(sheet.general.map((e) => e.cardId), ['p']);
+    });
+
+    test('of several, the preferred one, else by name', () {
+      final all = [plain('x'), plain('z'), plain('y')];
+      expect(picks(wallet(all)), {'z null 0.0'});
+      expect(picks(wallet(all.reversed.toList())), {'z null 0.0'});
+      expect(picks(wallet(all, pref: ['x'])), {'x null 0.0'});
+    });
+
+    test('the ranking sheet lists it first, not as best', () {
+      List<(String, bool, bool)> rows(EngineRanker r) => [
+        for (final e in r.rewardRanking(RewardCategory.grocery).general)
+          (e.cardId, e.noForeignFee, e.isBest),
+      ];
+      expect(rows(wallet([plain('y'), plain('z')])), [
+        ('z', true, false),
+        ('p', false, false),
+      ]);
+      expect(rows(wallet([plain('z')], country: 'US')), [('p', false, true)]);
+    });
+
+    group('with only `other` rewards', () {
+      final rules = [
+        rule('o', 'o', RewardRuleKind.baseline, rate: 4, ps: 'other'),
+      ];
+
+      test('it is named for its missing fee, on its own sheet row', () {
+        final r = wallet([plain('o')], rules: rules);
+        expect(picks(r), {'o null 0.0'});
+        final rows = r.rewardRanking(RewardCategory.grocery).general;
+        expect(rows.map((e) => (e.cardId, e.noForeignFee)), [
+          ('o', true),
+          ('p', false),
+        ]);
+      });
+
+      test('an unknown value never wins over a known one', () {
+        expect(
+          picks(wallet([plain('o', fee: null)], rules: rules, pref: ['o'])),
+          {'p 1.0 1.5', 'p 2.0 0.5'},
+        );
+      });
+
+      test('alone in the wallet it is still named, without a rate', () {
+        for (final country in ['US', 'CA']) {
+          expect(
+            picks(
+              wallet(
+                [plain('o')],
+                rules: rules,
+                country: country,
+                withLosing: false,
+              ),
+            ),
+            {'o null null'},
+          );
+        }
+      });
     });
   });
 

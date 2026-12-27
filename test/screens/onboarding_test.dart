@@ -260,29 +260,33 @@ void main() {
     expect(find.text('3%'), findsOneWidget);
   });
 
-  testWidgets('a card that costs more than it earns wins nowhere', (
-    tester,
-  ) async {
-    final losing = [
-      for (final t in tiles)
-        CategoryTileData(
-          category: t.category,
-          bestRate: t.bestRate,
-          bestCardName: t.bestCardName,
-          isBonus: true,
-          brandBonusCount: 0,
-          bestCost: 0.5,
-        ),
-    ];
-    await pump(tester, FlowStep.cardsAdded, wins: losing);
-    expect(find.text('2 cards added'), findsOneWidget);
-    expect(find.text('WHERE EACH CARD WINS'), findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
-    await pump(tester, FlowStep.notifications, wins: losing);
-    expect(find.text("You're at Walgreens"), findsOneWidget);
-    expect(find.textContaining('Use Freedom Flex'), findsNothing);
-    expect(find.text('3%'), findsNothing);
-  });
+  for (final (name, rate, cost) in [
+    ('costs more than it earns', 3.0, 0.5),
+    ('is named for its missing fee', null, 0.0),
+    ('has no known value', null, null),
+  ]) {
+    testWidgets('a card that $name wins nowhere', (tester) async {
+      final losing = [
+        for (final t in tiles)
+          CategoryTileData(
+            category: t.category,
+            bestRate: rate,
+            bestCardName: t.bestCardName,
+            isBonus: true,
+            brandBonusCount: 0,
+            bestCost: cost,
+          ),
+      ];
+      await pump(tester, FlowStep.cardsAdded, wins: losing);
+      expect(find.text('2 cards added'), findsOneWidget);
+      expect(find.text('WHERE EACH CARD WINS'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await pump(tester, FlowStep.notifications, wins: losing);
+      expect(find.text("You're at Walgreens"), findsOneWidget);
+      expect(find.textContaining('Use Freedom Flex'), findsNothing);
+      expect(find.text('3%'), findsNothing);
+    });
+  }
 
   group('Play disclosure', () {
     const granted = Perms(notifications: true, location: true);

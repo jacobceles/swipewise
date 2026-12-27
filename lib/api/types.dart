@@ -141,11 +141,14 @@ class CardPick {
   });
   final String id;
   final String name;
-  final double rate;
+
+  /// Null when the value is unknown, or the card is named for its missing fee.
+  final double? rate;
 
   /// 'USD' (any cash back) | 'POINTS' | 'MILES': "5%" vs "5x".
   final String currency;
 
-  /// Set when the card costs more than it earns here (`costAfterFees`).
+  /// Set when the card costs more than it earns here; 0 when it is named only
+  /// for its missing foreign fee (`unratedLine`).
   final double? cost;
 }

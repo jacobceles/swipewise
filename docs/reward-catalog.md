@@ -221,7 +221,10 @@ queries; cards are ranked on `effectiveCentsPerDollar` while each row's displaye
 stays the raw multiplier. Ties break known foreign fee (a card at home has none) → preference
 order → name desc. **Brand
 beats category** when both apply (it sits higher in the resolution order). The catch-all
-card is the highest `baseline` effective rate. Each pick carries its display bucket
+card is the highest `baseline` effective rate. Every pick goes through `_bestOf`: a known value beats
+an unknown one (`other`), and when the winner costs more than it earns, a linked card known to
+charge no foreign fee there is named instead, without a rate (not a store card without a network;
+several: preference order, then name). The sheet lists that card first, never as best. Each pick carries its display bucket
 (`USD` = any cash back, CAD included, shown as "%"; `POINTS` / `MILES` shown as "x"), from
 the point system's catalog `unit` (`rewardCurrencyLabel`). A catalog without `unit` (the
 bundled floor until it is refreshed, an older cache) falls back to the id, which misses

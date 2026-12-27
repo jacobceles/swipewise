@@ -172,16 +172,21 @@ void main() {
     addTearDown(tester.view.reset);
     // As native sends them; an alert from an older version has no cost.
     final fromAlert = [
-      for (final cost in [1.5, null])
+      for (final (rate, cost) in [
+        (1.0, 1.5),
+        (1.0, null),
+        (null, 0.0),
+        (null, null),
+      ])
         PendingMerchantOption.fromJson({
-          'merchant_id': '$cost',
-          'name': 'Store $cost',
+          'merchant_id': '$rate $cost',
+          'name': 'Store $rate $cost',
           'best_card_name': 'Card',
-          'best_rate': 1.0,
+          'best_rate': ?rate,
           'best_cost': ?cost,
         }),
     ];
-    expect(fromAlert.map((o) => o.toJson()['best_cost']), [1.5, null]);
+    expect(fromAlert.map((o) => o.toJson()['best_cost']), [1.5, null, 0, null]);
     await tester.pumpWidget(
       MaterialApp(
         theme: darkTheme(),
@@ -198,6 +203,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Lowest cost: Card · 1.5% after fees'), findsOneWidget);
     expect(find.text('Best: Card · 1%'), findsOneWidget);
+    expect(find.text('No foreign fee: Card'), findsOneWidget);
+    expect(find.text('Card · value unknown'), findsOneWidget);
   });
 
   for (final confidence in PendingMerchantConfidence.values) {

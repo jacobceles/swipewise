@@ -448,6 +448,7 @@ class _CategoryTile extends StatelessWidget {
     // hidden: the category still exists, the user just cannot earn on it.
     final unpriced = tile.earnsNothing;
     final cost = tile.bestCost;
+    final unrated = !unpriced && tile.bestRate == null;
     return Material(
       color: AppColors.card,
       borderRadius: BorderRadius.circular(kRadiusM),
@@ -482,7 +483,9 @@ class _CategoryTile extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    cost != null
+                    unrated
+                        ? ''
+                        : cost != null
                         ? '-${_rateText(cost, 'USD')}'
                         : _rateText(tile.bestRate, tile.currency),
                     style: AppText.titleLg(
@@ -507,6 +510,8 @@ class _CategoryTile extends StatelessWidget {
               Text(
                 unpriced
                     ? 'No card earns rewards here'
+                    : unrated
+                    ? unratedLine(tile.bestCardName!, null, cost)!
                     : cost != null
                     ? 'Lowest cost: ${tile.bestCardName!}'
                     : tile.isBonus
@@ -642,15 +647,15 @@ String _formatRate(double? rate, {String currency = 'USD'}) {
   return currency == 'USD' ? '$s%' : '${s}x';
 }
 
-/// "Card · 5%", or what it costs when its fee takes more than it earns.
+/// "Card · 5%", or its [unratedLine].
 String _pickLine(
   String cardName,
   double? rate,
   double? cost, {
   String currency = 'USD',
-}) => cost != null
-    ? lowestCostLine(cardName, cost)
-    : '$cardName · ${_formatRate(rate, currency: currency)}';
+}) =>
+    unratedLine(cardName, rate, cost) ??
+    '$cardName · ${_formatRate(rate, currency: currency)}';
 
 /// Uppercase muted section label shared by the Brands tab and global search.
 class _SectionLabel extends StatelessWidget {
@@ -855,9 +860,9 @@ class _BrandsViewState extends ConsumerState<_BrandsView> {
           items.add(
             _BrandItem.tailHeader(
               count: tail.length,
-              line: p.cost != null
-                  ? lowestCostLine(p.cardName, p.cost!)
-                  : 'Your ${p.cardName} earns $rate everywhere else',
+              line:
+                  unratedLine(p.cardName, p.rate, p.cost) ??
+                  'Your ${p.cardName} earns $rate everywhere else',
               expanded: _tailExpanded,
             ),
           );
@@ -1032,7 +1037,7 @@ class _GlobalSearchResults extends ConsumerWidget {
     final tiles = ref.watch(categoryTilesProvider).value ?? const [];
     final catHits = [
       for (final t in tiles)
-        if ((t.bestRate ?? 0) > 0 &&
+        if (t.bestRate != 0 &&
             (t.bestCardName ?? '').isNotEmpty &&
             (t.category.label.toLowerCase().contains(q) ||
                 (t.bestCardName ?? '').toLowerCase().contains(q)))
@@ -1157,7 +1162,8 @@ class _GlobalSearchResults extends ConsumerWidget {
     if (m.bestCardName == null || m.bestCardName!.isEmpty) {
       return 'No matched card';
     }
-    if (m.bestCost != null) return lowestCostLine(m.bestCardName!, m.bestCost!);
+    final unrated = unratedLine(m.bestCardName!, m.bestRate, m.bestCost);
+    if (unrated != null) return unrated;
     final r = _formatRate(m.bestRate, currency: m.bestCurrency ?? 'USD');
     return r == '-'
         ? 'Best: ${m.bestCardName}'

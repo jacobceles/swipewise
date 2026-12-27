@@ -418,7 +418,11 @@ final recurringSwitchTipsProvider =
         if (category == RewardCategory.other && p.category != null) {
           category = classifyLooseLabel(p.category!);
         }
-        final ranking = ranker.rewardRanking(category).general;
+        // A subscription is paid from anywhere, not only where the user is.
+        final ranking = [
+          for (final r in ranker.rewardRanking(category).general)
+            if (!r.noForeignFee) r,
+        ];
         if (ranking.isEmpty) continue;
         final best = ranking.first;
         if (best.cardId == charged) continue;
@@ -798,7 +802,8 @@ class CategoryTileData {
   /// 'USD' (any cash back) | 'POINTS' | 'MILES': "5%" vs "5x".
   final String currency;
 
-  /// Set when the best card costs more than it earns here ([costAfterFees]).
+  /// Set when the best card costs more than it earns here; 0 when it is named
+  /// only for its missing foreign fee ([unratedLine]).
   final double? bestCost;
 
   /// No linked card earns anything here, so [bestRate] is 0 and there is no
