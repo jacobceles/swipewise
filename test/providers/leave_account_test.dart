@@ -413,6 +413,21 @@ void main() {
       await expectGone();
     });
 
+    test('that Firebase does after the time limit leaves no session: signing '
+        'out clears the phone', () async {
+      final notifier = await open();
+      user.onDelete = never;
+      expect(await notifier.deleteAccount(), DeleteFailure.accountLeft);
+      expect(auth().needsSignIn, isFalse);
+      firebase.set(null);
+      await pumpEventQueue();
+      expect(auth().needsSignIn, isTrue);
+      expect(await notifier.deleteAccount(), DeleteFailure.unavailable);
+      expect(await db.query('cards'), hasLength(1));
+      expect(await notifier.logout(), isTrue);
+      await expectGone();
+    });
+
     test('whose wipe fails says so, and signing out finishes', () async {
       final notifier = await open();
       await breakWipe();

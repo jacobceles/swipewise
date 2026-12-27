@@ -201,11 +201,15 @@ class _AccountPageState extends ConsumerState<AccountPage> {
           // plainly, because "it failed" with no reason is unactionable.
           DeleteFailure.needsRecentLogin =>
             'For security, sign in again and then retry deleting.',
-          DeleteFailure.unavailable => 'Sign in first to delete your account.',
+          // Also after Firebase deleted the account without telling: then there
+          // is no session left to try again with.
+          DeleteFailure.unavailable =>
+            "You're not signed in. Sign in to delete your online account, or "
+                'sign out to clear this phone.',
           DeleteFailure.failed => "Couldn't delete your account. Try again.",
           DeleteFailure.accountLeft =>
-            'Your online data is deleted, but not your account yet. Delete it '
-                'again to finish.',
+            "Your online data is deleted, but we couldn't confirm that your "
+                'account is too. Try again.',
           DeleteFailure.phoneNotCleared =>
             'Your account is deleted, but your wallet is still on this phone. '
                 'Sign out to clear it.',

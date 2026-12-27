@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -25,6 +26,7 @@ void main() {
     _Enabled? enabled,
     bool nested = false,
     bool needsSignIn = false,
+    double textScale = 1,
   }) async {
     final auth = _Auth(email, needsSignIn: needsSignIn);
     await tester.binding.setSurfaceSize(const Size(400, 1200));
@@ -48,6 +50,12 @@ void main() {
         ],
         child: MaterialApp(
           theme: darkTheme(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
           // `nested`: the page sits above a route it can pop back to, as in
           // the app (Profile → Account).
           home: nested
@@ -417,11 +425,15 @@ void main() {
       DeleteFailure.needsRecentLogin,
       'For security, sign in again and then retry deleting.',
     ),
-    (DeleteFailure.unavailable, 'Sign in first to delete your account.'),
+    (
+      DeleteFailure.unavailable,
+      "You're not signed in. Sign in to delete your online account, or sign "
+          'out to clear this phone.',
+    ),
     (
       DeleteFailure.accountLeft,
-      'Your online data is deleted, but not your account yet. Delete it again '
-          'to finish.',
+      "Your online data is deleted, but we couldn't confirm that your account "
+          'is too. Try again.',
     ),
     (
       DeleteFailure.phoneNotCleared,
@@ -461,6 +473,50 @@ void main() {
     expect(find.byType(AccountPage), findsNothing);
     expect(find.byType(SnackBar), findsNothing);
   });
+
+  testWidgets('without a session, both ways out are on the page', (
+    tester,
+  ) async {
+    final auth = await pump(tester, nested: true, needsSignIn: true);
+    auth.finish.complete(DeleteFailure.unavailable);
+    await tapAndConfirm(tester, 'Delete account', 'Delete account');
+    expect(find.textContaining("You're not signed in."), findsOneWidget);
+    expect(find.text('Sign in with Google'), findsOneWidget);
+    await tapAndConfirm(tester, 'Sign out', 'Sign out');
+    expect(auth.logouts, 1);
+  });
+
+  for (final failure in [
+    DeleteFailure.unavailable,
+    DeleteFailure.accountLeft,
+  ]) {
+    testWidgets("the message for $failure fits Android's largest text", (
+      tester,
+    ) async {
+      final auth = await pump(tester, needsSignIn: true, textScale: 2);
+      await tester.binding.setSurfaceSize(const Size(400, 3000));
+      await tester.pumpAndSettle();
+      await tapAndConfirm(tester, 'Delete account', 'Delete account');
+      // Only the message is judged here, on a small phone.
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      await tester.pumpAndSettle();
+      auth.finish.complete(failure);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final message = find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.byType(RichText),
+      );
+      final screen = tester.getRect(find.byType(AccountPage));
+      final text = tester.getRect(message);
+      expect(screen.contains(text.topLeft), isTrue);
+      expect(screen.contains(text.bottomRight), isTrue);
+      expect(
+        tester.renderObject<RenderParagraph>(message).didExceedMaxLines,
+        isFalse,
+      );
+    });
+  }
 
   testWidgets('a sign-out that failed says so', (tester) async {
     final auth = await pump(tester, nested: true);
