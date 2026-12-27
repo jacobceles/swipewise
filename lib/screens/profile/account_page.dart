@@ -494,50 +494,65 @@ class _DeleteDialog extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                width: 48,
-                height: 48,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: palette.redBg,
-                  shape: BoxShape.circle,
+            // Scrolls at large text sizes; the answers stay in view.
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Container(
+                        width: 48,
+                        height: 48,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: palette.redBg,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          LucideIcons.trash2,
+                          size: 22,
+                          color: palette.red,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Delete your account?',
+                      style: AppText.titleLg().copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      isPro
+                          ? 'Your account, its backup, any linked bank and everything on '
+                                "this phone, including transactions, are erased for good. You'll "
+                                "sign in again first to confirm it's you. This can't be undone."
+                          : 'Your account, its backup and everything on this phone are '
+                                "erased for good. You'll sign in again first to confirm "
+                                "it's you. This can't be undone.",
+                      style: rowSubtitleStyle(palette),
+                    ),
+                  ],
                 ),
-                child: Icon(LucideIcons.trash2, size: 22, color: palette.red),
               ),
             ),
-            const SizedBox(height: 16),
-            Text(
-              'Delete your account?',
-              style: AppText.titleLg().copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              isPro
-                  ? 'Your account, its backup, any linked bank and everything on '
-                        "this phone, including transactions, are erased for good. You'll "
-                        "sign in again first to confirm it's you. This can't be undone."
-                  : 'Your account, its backup and everything on this phone are '
-                        "erased for good. You'll sign in again first to confirm "
-                        "it's you. This can't be undone.",
-              style: rowSubtitleStyle(palette),
-            ),
             const SizedBox(height: 20),
-            SizedBox(
-              height: 44,
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: palette.red,
-                  foregroundColor: Colors.white,
-                  shape: const StadiumBorder(),
-                ),
-                onPressed: () => Navigator.of(context).pop(true),
-                child: Text(
-                  'Delete account',
-                  style: AppText.bodyMd(color: Colors.white)
-                      .copyWith(fontWeight: FontWeight.w600),
-                ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: palette.red,
+                foregroundColor: Colors.white,
+                minimumSize: const Size.fromHeight(44),
+                shape: const StadiumBorder(),
+              ),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Text(
+                'Delete account',
+                textAlign: TextAlign.center,
+                style: AppText.bodyMd(color: Colors.white)
+                    .copyWith(fontWeight: FontWeight.w600),
               ),
             ),
             const SizedBox(height: 4),
