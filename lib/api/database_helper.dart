@@ -857,6 +857,10 @@ class DatabaseHelper {
     await db.rawQuery('PRAGMA journal_mode = WAL');
   }
 
+  /// What [reassignUserId] renamed in this process, old id to new, until
+  /// [wipeAccount]: the owner stayed the same.
+  static final _renamed = <String, String>{};
+
   /// Moves every row owned by [from] onto [to] in one transaction, then
   /// retires the old `users` row. No-op when the ids match or [from] doesn't
   /// exist.
@@ -876,10 +880,6 @@ class DatabaseHelper {
   /// Throws — inside the transaction, so nothing partial lands — if [to]
   /// already holds rows that collide with [from] on a primary key. That is a
   /// merge, not a re-key, and there is no sane silent answer to it.
-  /// What [reassignUserId] renamed in this process, old id to new, until
-  /// [wipeAccount]: the owner stayed the same.
-  static final _renamed = <String, String>{};
-
   Future<void> reassignUserId({
     required String from,
     required String to,
