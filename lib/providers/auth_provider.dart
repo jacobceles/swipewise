@@ -190,9 +190,14 @@ class AuthNotifier extends Notifier<AuthState> {
     return AuthState();
   }
 
+  /// Reads who is on this phone. When that fails, what was known stays, not
+  /// loading, and the next call tries again.
   Future<void> checkStatus() {
     return _pendingStatusCheck ??= _checkStatus().whenComplete(() {
       _pendingStatusCheck = null;
+      if (ref.mounted && state.isLoading) {
+        state = state.copyWith(isLoading: false);
+      }
     });
   }
 
@@ -222,21 +227,22 @@ class AuthNotifier extends Notifier<AuthState> {
     if (!ref.mounted) return;
 
     if (rows.isNotEmpty) {
-      final user = rows.first;
-      state = state.copyWith(
-        isLoggedIn: true,
-        userId: user['id'] as String,
-        identifier: user['identifier'] as String,
-        email: user['email'] as String?,
-        needsSignIn:
-            user['email'] != null && _sessionMissing(user['id'] as String),
-        authTime: (user['auth_time'] as num?)?.toInt(),
-        isLoading: false,
-      );
+      _show(rows.first);
     } else {
       state = state.copyWith(isLoggedIn: false, isLoading: false);
     }
   }
+
+  /// The owner of this phone, a row of `users`.
+  void _show(Map<String, Object?> user) => state = state.copyWith(
+    isLoggedIn: true,
+    userId: user['id'] as String,
+    identifier: user['identifier'] as String,
+    email: user['email'] as String?,
+    needsSignIn: user['email'] != null && _sessionMissing(user['id'] as String),
+    authTime: (user['auth_time'] as num?)?.toInt(),
+    isLoading: false,
+  );
 
   /// Mirrors the signed-in user natively, for the store-alert owner check.
   Future<void> _syncNativeUser(String userId) async {
@@ -278,28 +284,39 @@ class AuthNotifier extends Notifier<AuthState> {
   /// 1. Nobody is signed in from here on, so no new account work starts.
   /// 2. [run]: running work is told to stop and waited for ([_stopWork]), a
   ///    deletion deletes online, and the wallet is wiped in one transaction.
-  /// 3. [checkStatus] says who is on this phone now. After the wipe it clears
-  ///    what is left outside the database ([_clearPhone]), then creates a new
-  ///    guest. Before it, the account is back as it was.
+  /// 3. Any failure means that the wallet wasn't wiped: the account is back as
+  ///    it was. Otherwise nobody is here, and [checkStatus] clears what is left
+  ///    outside the database ([_clearPhone]), then creates a new guest. If it
+  ///    can't, that changes nothing about how [run] ended.
   ///
   /// So whatever fails, hangs or kills the app, the phone has either the whole
   /// account, to try again, or none of it.
   Future<DeleteFailure?> _leave(Future<DeleteFailure?> Function() run) =>
       _leaving ??= () async {
+        // Its late answer would bring the account back.
+        await _pendingStatusCheck?.catchError((_) {});
+        final before = state;
+        state = AuthState(isLoading: true);
+        DeleteFailure? failure;
         try {
-          // Its late answer would bring the account back.
-          await _pendingStatusCheck?.catchError((_) {});
-          state = AuthState(isLoading: true);
-          return await run();
+          failure = await run();
         } catch (e, st) {
           Log.e('auth', 'leaving the account failed', e, st);
-          return DeleteFailure.failed;
-        } finally {
-          // Reset first: `copyWith` reads null as "unchanged", so the old email
-          // would stay.
-          state = AuthState();
-          await checkStatus();
+          failure = DeleteFailure.failed;
         }
+        state = failure == null
+            ? AuthState()
+            : before.copyWith(
+                needsSignIn:
+                    before.email != null && _sessionMissing(before.userId),
+                clearError: true,
+              );
+        try {
+          await checkStatus();
+        } catch (e, st) {
+          Log.e('auth', 'could not read who is on this phone', e, st);
+        }
+        return failure;
       }().whenComplete(() => _leaving = null);
 
   Future<void> signInWithGoogle() async {
@@ -381,7 +398,9 @@ class AuthNotifier extends Notifier<AuthState> {
       if (updated == 0) {
         await db.insert('users', {'id': firebaseUser.uid, ...values});
       }
-      await checkStatus();
+      // Just written, so not read again: that could only fail.
+      _show({'id': firebaseUser.uid, ...values});
+      unawaited(_syncNativeUser(firebaseUser.uid));
     } on GoogleSignInException catch (e, st) {
       // 2026-10-20, first sign-in after a data wipe: "unknownError, [28404]
       // Failed to retrieve an ID token" after an account was picked, and the

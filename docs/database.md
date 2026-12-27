@@ -123,6 +123,7 @@ Sign-out and account deletion are one sequence (`AuthNotifier._leave`), one at a
 | Killed after step 4 | the wallet | the next start does step 5 | not needed |
 | Deletion: the fresh sign-in, running work or the server fails | nothing known | the whole account, still signed in | does it all |
 | Deletion: Firebase fails | the online data | the whole account, backup off | deletes the rest |
+| Step 5 can't create the guest | the wallet | nobody, until the next start or sign-in | not needed |
 | Deletion: the wipe fails, or killed just before it | everything online | the wallet, without a session | signing out clears it |
 
 ### Nearby / geofence

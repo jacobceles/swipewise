@@ -129,9 +129,10 @@ void main() {
   AuthState auth() => container.read(authProvider);
 
   /// The app starts.
-  Future<AuthNotifier> open() async {
+  Future<AuthNotifier> open([AuthNotifier Function()? as]) async {
     container = ProviderContainer(
       overrides: [
+        if (as != null) authProvider.overrideWith(as),
         accountDeleteClientProvider.overrideWithValue(server),
         walletBackupClientProvider.overrideWithValue(backup),
       ],
@@ -217,6 +218,84 @@ void main() {
     await db.execute('DROP TRIGGER no_wipe');
     expect(await notifier.logout(), isTrue);
     await expectGone();
+  });
+
+  group('when nobody can say who is here', () {
+    Future<void> noGuest() => db.execute(
+      'CREATE TRIGGER no_guest BEFORE INSERT ON users '
+      "BEGIN SELECT RAISE(ABORT, 'synthetic'); END",
+    );
+    Future<void> hideUsers() => db.execute('ALTER TABLE users RENAME TO x');
+    Future<void> showUsers() => db.execute('ALTER TABLE x RENAME TO users');
+    Future<void> expectNobody() async {
+      expect(await db.query('users'), isEmpty);
+      expect((auth().userId, auth().email), (null, null));
+      expect((auth().isLoggedIn, auth().isLoading), (false, false));
+    }
+
+    test('a finished sign-out stays finished', () async {
+      final notifier = await open();
+      await noGuest();
+      expect(await notifier.logout(), isTrue);
+      await expectNobody();
+      await db.execute('DROP TRIGGER no_guest');
+      await notifier.checkStatus();
+      await expectGone();
+    });
+
+    test('a finished deletion stays finished', () async {
+      final notifier = await open();
+      await noGuest();
+      expect(await notifier.deleteAccount(), isNull);
+      await expectNobody();
+      await db.execute('DROP TRIGGER no_guest');
+      await notifier.checkStatus();
+      await expectGone();
+    });
+
+    test('a failed sign-out says so, and the account is still here', () async {
+      final notifier = await open();
+      nativeCalls.clear();
+      await hideUsers();
+      expect(await notifier.logout(), isFalse);
+      expect((auth().userId, auth().hasSession), ('uid', true));
+      expect(auth().isLoading, isFalse);
+      await showUsers();
+      await notifier.checkStatus();
+      await expectHere();
+      expect(await notifier.logout(), isTrue);
+      await expectGone();
+    });
+
+    test('the app starts with nobody, not loading, and recovers', () async {
+      await hideUsers();
+      final reported = <Object>[];
+      container = ProviderContainer();
+      addTearDown(container.dispose);
+      runZonedGuarded(auth, (e, _) => reported.add(e));
+      while (reported.isEmpty) {
+        await pumpEventQueue();
+      }
+      expect(reported, [isA<DatabaseException>()]);
+      expect((auth().userId, auth().isLoading), (null, false));
+      await showUsers();
+      await container.read(authProvider.notifier).checkStatus();
+      await pumpEventQueue();
+      await expectHere();
+    });
+
+    test('a finished sign-in is a sign-in', () async {
+      await db.delete('users');
+      final unsure = _Unsure();
+      final notifier = await open(() => unsure);
+      google.pick = fakeUser('next', 'n@example.com');
+      unsure.fails = true;
+      await notifier.signInWithGoogle();
+      expect((auth().userId, auth().hasSession), ('next', true));
+      expect((auth().error, auth().isLoading), (null, false));
+      await pumpEventQueue();
+      expect(nativeCalls.last, 'syncUser (next)');
+    });
   });
 
   test('signing out twice is one sign-out', () async {
@@ -452,4 +531,13 @@ class _Backup extends WalletBackupClient {
     pulls++;
     return reply?.future ?? const BackupResult(BackupStatus.failed);
   }
+}
+
+/// [checkStatus] fails while [fails].
+class _Unsure extends AuthNotifier {
+  bool fails = false;
+
+  @override
+  Future<void> checkStatus() =>
+      fails ? Future.error(Exception('synthetic')) : super.checkStatus();
 }
