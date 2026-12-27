@@ -391,6 +391,7 @@ void main() {
 
     expect(await savedOnly(lat: 40.001), isTrue);
     expect(requests, 1);
+    expect(subject.searched, isFalse, reason: 'only what this run did');
     expect(fixes.requested, isEmpty);
     expect((registrations.single['boundary'] as Map)['lat'], 40.001);
     expect(await savedOnly(lat: 41), isFalse, reason: 'outside what it covers');

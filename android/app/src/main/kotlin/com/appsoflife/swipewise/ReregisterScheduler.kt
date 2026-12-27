@@ -39,12 +39,11 @@ object ReregisterScheduler {
         .build()
 
     /// The stores are owed: register them from the saved list, or with [maySearch] and
-    /// [SearchLimit]'s leave also by a search. False when it is too soon for either.
+    /// [SearchLimit]'s leave also by a search, unless a failed one still waits out its backoff.
+    /// False when it is too soon for either.
     internal fun run(context: Context, trigger: DiagnosticsReport.RegistrationTrigger, maySearch: Boolean): Boolean {
         val now = android.os.SystemClock.elapsedRealtime()
-        // The run that failed tried the saved list too.
-        if (PendingReregister.backingOff(context, now)) return false
-        val search = maySearch && SearchLimit.remaining(context, now) == 0L
+        val search = maySearch && !PendingReregister.backingOff(context, now) && SearchLimit.remaining(context, now) == 0L
         if (!search && SearchLimit.ranWithin(context, SearchLimit.RUN_GAP_MS, now)) return false
         SearchLimit.ran(context, now, reserve = search)
         if (search) PendingReregister.defer(context, SearchLimit.COOLDOWN_MS)
@@ -192,7 +191,7 @@ object PendingReregister {
         ReregisterFallbackReceiver.arm(context)
     }
 
-    /// Whether a failed run is waiting out its delay.
+    /// Whether a failed search is waiting out its delay.
     fun backingOff(context: Context, now: Long): Boolean =
         isPending(context) && prefs(context).getInt(KEY_BACKOFF, 0) > 0 && now < due(context, now)
 

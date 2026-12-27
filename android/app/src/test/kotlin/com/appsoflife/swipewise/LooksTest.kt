@@ -317,11 +317,30 @@ class LooksTest {
         look(at = fix(speed = 0f))
         assertEquals(listOf("saved", "search"), runs)
         PendingReregister.retryLater(context, PendingReregister.generation(context))
-        repeat(4) { look(at = fix(speed = 0f)) }
-        assertEquals("neither again: the failed run tried both", 2, runs.size)
+        repeat(3) { look(at = fix(speed = 0f)) }
+        assertEquals("the saved list is free, at most once a minute", listOf("saved", "search") + List(3) { "saved" }, runs)
+        repeat(3) { PendingReregister.retryLater(context, PendingReregister.generation(context)) }
+        SystemClock.sleep(SearchLimit.COOLDOWN_MS)
+        look(at = fix(speed = 0f))
+        assertEquals("the search waits its 60 min, not only the 5", List(4) { "saved" }, runs.drop(2))
         boundaryExit(fix(speed = 18f))
         look(at = fix(speed = 0f))
-        assertEquals(listOf("saved", "search", "saved"), runs)
+        look(at = fix(speed = 0f))
+        assertEquals(listOf("saved", "search"), runs.drop(6))
+    }
+
+    /** The alarm may come while the car waits at a light: no proof, no paid search. */
+    @Test fun `the fallback at a red light uses the saved list and leaves the search to the looks`() {
+        PendingReregister.request(context, 1_000)
+        RecentMotionStore.observe(context, fix(speed = 15f, ageMs = 30_000).observation())
+        RecentMotionStore.observe(context, fix(speed = 0f).observation())
+        fallback()
+        assertEquals(listOf("saved"), runs)
+        assertEquals(60L, nextInS())
+        assertEquals("and comes again", SearchLimit.COOLDOWN_MS, PendingReregister.due(context) - SystemClock.elapsedRealtime())
+        look(at = fix(speed = 0f))
+        look(at = fix(speed = 0f))
+        assertEquals(listOf("saved", "saved", "search"), runs)
     }
 
     @Test fun `only a new accepted fix is a look`() {

@@ -9,7 +9,8 @@ import android.os.SystemClock
 
 /// Safety net: whatever else was to register the owed stores (a look, an activity event, a run)
 /// may come late, fail or never happen. This alarm is armed at the persisted deadline and re-arms
-/// while the stores remain owed. On wheels it only makes sure that [Looks] is looking.
+/// while the stores remain owed. Without proof of an arrival it buys no search: the saved list if
+/// the phone has slowed down, and [Looks] for the rest.
 ///
 /// Ticks are cheap receiver wakeups; no engine spins up until we actually
 /// run. Inexact alarm on purpose — a few minutes of slip is fine for a net,
@@ -17,6 +18,8 @@ import android.os.SystemClock
 class ReregisterFallbackReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        WalkinLog.attach(context)
+        WalkinState.migrate(context)
         if (!PendingReregister.isPending(context)) {
             return
         }
@@ -25,12 +28,13 @@ class ReregisterFallbackReceiver : BroadcastReceiver() {
             arm(context)
             return
         }
-        if (Arrival.judge(context, "fallback").state == Arrival.State.ON_WHEELS) {
+        val verdict = Arrival.judge(context, "fallback")
+        if (verdict.state != Arrival.State.ON_WHEELS)
+            ReregisterScheduler.run(context, DiagnosticsReport.RegistrationTrigger.FALLBACK, maySearch = verdict.arrived)
+        if (!verdict.arrived) {
             Looks.startIfIdle(context)
-            PendingReregister.defer(context, SearchLimit.COOLDOWN_MS)
-            return
+            return PendingReregister.defer(context, SearchLimit.COOLDOWN_MS)
         }
-        ReregisterScheduler.run(context, DiagnosticsReport.RegistrationTrigger.FALLBACK, maySearch = true)
         // Not allowed to search yet: again when it is.
         if (PendingReregister.due(context, now) <= now)
             PendingReregister.defer(context, maxOf(SearchLimit.remaining(context, now), SearchLimit.RUN_GAP_MS))

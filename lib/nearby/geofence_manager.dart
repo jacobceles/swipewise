@@ -175,7 +175,8 @@ class GeofenceManager {
 
   Future<bool>? _inFlight;
 
-  /// Whether a run asked for a search, which costs money even when it fails.
+  /// Whether the last run asked for a search, which costs money even when it
+  /// fails.
   bool get searched => _searched;
   bool _searched = false;
 
@@ -207,6 +208,7 @@ class GeofenceManager {
     required bool savedOnly,
     required ({double lat, double lng})? at,
   }) async {
+    _searched = false;
     // Capture before any slow search/ranking work. Logout advances the native
     // epoch, so even a same-account re-login cannot accept this run's old advice.
     final accountEpoch = await GeofenceChannel.accountEpoch();

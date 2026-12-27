@@ -95,9 +95,11 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
 
         if (pendingReregisterNeeded) {
             val verdict = Arrival.judge(context, "activity")
-            if (verdict.state != Arrival.State.ON_WHEELS) {
-                // A failed retry keeps backing off; only a new drive starts over.
-                if (sawVehicleExit) PendingReregister.resetBackoff(context)
+            // A failed retry keeps backing off; only a new drive starts over. On foot that run tried
+            // this place's saved stores too, and a drive's stops are for the looks.
+            if (sawVehicleExit && verdict.state != Arrival.State.ON_WHEELS) PendingReregister.resetBackoff(context)
+            if (verdict.state != Arrival.State.ON_WHEELS &&
+                !PendingReregister.backingOff(context, SystemClock.elapsedRealtime())) {
                 ReregisterScheduler.run(context, if (sawVehicleExit) DiagnosticsReport.RegistrationTrigger.VEHICLE_EXIT
                     else DiagnosticsReport.RegistrationTrigger.AR_SETTLE, maySearch = verdict.arrived)
                 if (!verdict.arrived) Looks.startIfIdle(context)
