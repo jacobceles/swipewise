@@ -406,7 +406,9 @@ class _CategoryGrid extends ConsumerWidget {
       for (var i = 0; i < matching.length; i++) matching[i].category: i,
     };
     matching.sort((a, b) {
-      if (a.isBonus != b.isBonus) return a.isBonus ? -1 : 1;
+      final aWins = a.isBonus && a.bestCost == null;
+      final bWins = b.isBonus && b.bestCost == null;
+      if (aWins != bWins) return aWins ? -1 : 1;
       if (a.earnsNothing != b.earnsNothing) return a.earnsNothing ? 1 : -1;
       return order[a.category]!.compareTo(order[b.category]!);
     });

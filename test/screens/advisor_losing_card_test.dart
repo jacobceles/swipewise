@@ -32,6 +32,7 @@ void main() {
     double? cost,
     String currency = 'USD',
     bool rated = true,
+    List<CategoryTileData>? tiles,
   }) async {
     tester.view.physicalSize = const Size(360, 740);
     tester.view.devicePixelRatio = 1;
@@ -56,17 +57,19 @@ void main() {
           cardsProvider.overrideWith((_) async => const <CardSummary>[]),
           travelIsForeignProvider.overrideWith((_) async => false),
           categoryTilesProvider.overrideWith(
-            (_) async => [
-              CategoryTileData(
-                category: RewardCategory.dining,
-                bestRate: rated ? 2 : null,
-                bestCardName: 'Card',
-                isBonus: true,
-                brandBonusCount: 0,
-                currency: currency,
-                bestCost: cost,
-              ),
-            ],
+            (_) async =>
+                tiles ??
+                [
+                  CategoryTileData(
+                    category: RewardCategory.dining,
+                    bestRate: rated ? 2 : null,
+                    bestCardName: 'Card',
+                    isBonus: true,
+                    brandBonusCount: 0,
+                    currency: currency,
+                    bestCost: cost,
+                  ),
+                ],
           ),
           // The engine lists bonuses first.
           brandTilesProvider.overrideWith(
@@ -190,6 +193,39 @@ void main() {
       expect(find.textContaining('earns'), findsNothing);
     });
   }
+
+  testWidgets('a losing bonus tile sorts among the everyday ones', (
+    tester,
+  ) async {
+    CategoryTileData tile(RewardCategory c, bool isBonus, double? cost) =>
+        CategoryTileData(
+          category: c,
+          bestRate: 2,
+          bestCardName: 'Card',
+          isBonus: isBonus,
+          brandBonusCount: 0,
+          bestCost: cost,
+        );
+    final (everyday, losing, winning) = (
+      RewardCategory.dining,
+      RewardCategory.grocery,
+      RewardCategory.gas,
+    );
+    await open(
+      tester,
+      AdvisorView.categories,
+      tiles: [
+        tile(everyday, false, null),
+        tile(losing, true, 0.5),
+        tile(winning, true, null),
+      ],
+    );
+    // Two tiles a row.
+    Offset at(RewardCategory c) => tester.getTopLeft(find.text(c.label));
+    expect(at(winning).dy, at(everyday).dy);
+    expect(at(winning).dx, lessThan(at(everyday).dx));
+    expect(at(losing).dy, greaterThan(at(everyday).dy));
+  });
 
   testWidgets('a category tile that earns is unchanged', (tester) async {
     await open(tester, AdvisorView.categories);
