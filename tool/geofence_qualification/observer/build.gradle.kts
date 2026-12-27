@@ -10,7 +10,7 @@ android {
     defaultConfig {
         applicationId = "com.appsoflife.swipewise.qualification.observer"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = "qualification-observer-v1"
     }
