@@ -148,6 +148,37 @@ void main() {
     },
   );
 
+  test('abroad is decided again when cards or the catalog change', () async {
+    final repo = _Home();
+    var cards = 0;
+    final container = ProviderContainer(
+      overrides: [
+        authProvider.overrideWith(_Guest.new),
+        dataRepositoryProvider.overrideWithValue(repo),
+        currentCountryProvider.overrideWith((_) async => 'US'),
+        cardsProvider.overrideWith((_) async {
+          cards++;
+          return const [];
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+    final sub = container.listen(travelIsForeignProvider, (_, _) {});
+    addTearDown(sub.close);
+    expect(await container.read(travelIsForeignProvider.future), isFalse);
+
+    repo.home = 'CA'; // the first card, a Canadian one, is added
+    container.invalidate(cardsProvider);
+    await pumpEventQueue();
+    expect(await container.read(travelIsForeignProvider.future), isTrue);
+    expect(cards, 2);
+
+    repo.home = 'US';
+    container.read(catalogGenerationProvider.notifier).bump();
+    await pumpEventQueue();
+    expect(await container.read(travelIsForeignProvider.future), isFalse);
+  });
+
   test(
     'the abroad banner names cards without a fee where the user is',
     () async {
@@ -259,4 +290,11 @@ class _Lookup extends geo.Geocoding {
     owner.calls++;
     return owner.result.future;
   }
+}
+
+class _Home extends Fake implements DataRepository {
+  String home = 'US';
+
+  @override
+  Future<String?> homeCountry(String userId) async => home;
 }

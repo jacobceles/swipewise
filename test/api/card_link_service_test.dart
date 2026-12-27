@@ -442,6 +442,41 @@ void main() {
       expect(await linked(), want, reason: 'a second sync changes nothing');
     });
 
+    test('a wrong currency never beats a better name', () async {
+      final currencyOf = {
+        for (final p in products)
+          p['card_product_id'] as String: p['currency'] as String,
+      };
+      final cards = products.where(
+        (p) => p['card_product_id'] != 'capitalone.discover-it-cash-back',
+      );
+      for (final p in cards) {
+        final id = p['card_product_id'] as String;
+        await seedBankCard(
+          id,
+          p['display_name'] as String,
+          p['issuer'] as String,
+          rawJson: jsonEncode({
+            'currency': currencyOf[id] == 'USD' ? 'CAD' : 'USD',
+          }),
+        );
+      }
+      final nameOf = {
+        for (final p in products)
+          p['card_product_id'] as String: p['display_name'] as String,
+      };
+      final links = await linked();
+      final wrong = {
+        for (final p in cards)
+          if (nameOf[links[p['card_product_id']]] != p['display_name'])
+            p['card_product_id'],
+      };
+      // Sold in both countries under names that differ only in a dropped word,
+      // a symbol or word order, so the currency decides.
+      expect(wrong, hasLength(lessThan(10)));
+      expect(wrong, containsAll([caGold, usGold, caHilton, usHilton]));
+    });
+
     test('a wrong Green Card link heals, a chosen one stays', () async {
       const cad = '{"currency":"CAD"}';
       const name = 'American Express Green Card';

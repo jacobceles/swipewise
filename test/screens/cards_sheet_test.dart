@@ -158,7 +158,7 @@ void main() {
   });
 
   for (final (currency, fee, value) in [
-    ('USD', null, 'US: none · Canada: about 2.5%'),
+    ('USD', null, 'US: none · elsewhere: about 2.5%'),
     ('CAD', null, 'Not known'),
     ('CAD', 2.5, '2.5%'),
     ('CAD', 0.0, 'None'),

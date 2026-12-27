@@ -137,7 +137,7 @@ class _RewardsTab extends ConsumerWidget {
 
 /// "Foreign transaction fee · None / 3% / Not known" — what the card costs
 /// abroad, which ranking only applies outside the card's own country. A US
-/// dollar card from Canada names both countries: "abroad" isn't clear there.
+/// dollar card from Canada says where: "abroad" isn't clear there.
 class _ForeignFeeLine extends StatelessWidget {
   const _ForeignFeeLine({required this.product});
   final CardProduct product;
@@ -152,7 +152,7 @@ class _ForeignFeeLine extends StatelessWidget {
         : fee == 0
         ? 'None'
         : isUsDollarCardFromCanada(product)
-        ? 'US: none · Canada: about $pct%'
+        ? 'US: none · elsewhere: about $pct%'
         : '$pct%';
     return Padding(
       padding: const EdgeInsets.only(top: 16),

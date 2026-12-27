@@ -21,8 +21,8 @@ import 'travel.dart';
 ///   2. **manual** — a card added by hand is the product it was added as,
 ///      which its id names. Never matched by name.
 ///   3. **heuristic** — fuzzy name match `cards.name` → `card_products
-///      .display_name` (Jaccard, bank-restricted then full), a product in the
-///      account's currency first, `confidence` set.
+///      .display_name` (Jaccard, bank-restricted then full; a tie goes to the
+///      account's currency), `confidence` set.
 ///   4. **unmatched** — no row written; the Identify Card sheet (B5) is the
 ///      affordance.
 ///
@@ -305,19 +305,20 @@ class CardLinkService {
 
     // Bank-restricted pass first (issuer ↔ provider loose match, 0.30), then
     // the full catalog at the strict 0.50 floor to avoid cross-issuer
-    // false positives. Each pass tries the cards in the account's currency
-    // first: one card can be sold in two countries under one name.
+    // false positives. Among equally good names, each pass takes the card in
+    // the account's currency: one name can be sold in two countries. A better
+    // name wins over the currency, which a bank may report wrong.
     ({CardProduct product, double score})? pick(
       Iterable<({CardProduct product, List<String> tokens})> pool,
       double threshold,
     ) {
-      final sameCurrency = country == null
-          ? null
-          : pickWithin(
-              pool.where((s) => billingCountry(s.product) == country),
-              threshold,
-            );
-      return sameCurrency ?? pickWithin(pool, threshold);
+      final best = pickWithin(pool, threshold);
+      if (best == null || country == null) return best;
+      return pickWithin(
+            pool.where((s) => billingCountry(s.product) == country),
+            best.score,
+          ) ??
+          best;
     }
 
     if (userProvider != null) {

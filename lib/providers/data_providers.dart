@@ -650,6 +650,9 @@ final currentCountryProvider = FutureProvider<String?>((ref) async {
 /// → false.
 final travelIsForeignProvider = FutureProvider<bool>((ref) async {
   ref.watch(walletGenerationProvider);
+  // Home can come from the cards' countries.
+  ref.watch(cardsProvider);
+  ref.watch(catalogGenerationProvider);
   final auth = ref.watch(sessionProvider);
   if (!auth.isLoggedIn) return false;
   final repo = ref.watch(dataRepositoryProvider);

@@ -125,6 +125,22 @@ void main() {
   RewardRankingResult ranked(List<CategoryRewardRanking> rows) =>
       RewardRankingResult(general: rows, brandBonuses: const []);
 
+  testWidgets('a card that costs more than it earns tops no filter', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      ranking: ranked([
+        row('c', 'Cash Card', RewardKind.cash, 2, 2, isBest: true),
+        row('p', 'Points Card', RewardKind.points, 1, -1.6),
+      ]),
+    );
+    await tester.tap(find.text('Points').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Costs ≈ 1.6¢ per \$1 after fees'), findsOneWidget);
+    expect(find.text('Top points'), findsNothing);
+  });
+
   testWidgets('a card that costs more than it earns is nobody\'s best', (
     tester,
   ) async {

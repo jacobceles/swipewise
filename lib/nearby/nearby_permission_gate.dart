@@ -355,16 +355,8 @@ class NearbyPermissionGate {
   /// missing grants and re-checks after this returns. The banner press is
   /// the opt-in; only battery adds a dialog, to say what to tap.
   ///
-  /// A second tap while one is running shares it: permission_handler throws on
-  /// a second request.
-  static Future<void> requestReliability(BuildContext context) =>
-      _reliability ??= _requestReliability(
-        context,
-      ).whenComplete(() => _reliability = null);
-
-  static Future<void>? _reliability;
-
-  static Future<void> _requestReliability(BuildContext context) async {
+  /// A double tap is caught by what it opens: [_request] and the dialog.
+  static Future<void> requestReliability(BuildContext context) async {
     final alarmBefore = await Permission.scheduleExactAlarm.status;
     if (!alarmBefore.isGranted) {
       final after = await _request(Permission.scheduleExactAlarm);

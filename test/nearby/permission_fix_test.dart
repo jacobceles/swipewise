@@ -116,6 +116,21 @@ void main() {
     });
   });
 
+  testWidgets('the Stores banner works again after an unanswered request', (
+    tester,
+  ) async {
+    final before = NearbyPermissionGate.doubleTap;
+    addTearDown(() => NearbyPermissionGate.doubleTap = before);
+    NearbyPermissionGate.doubleTap = Duration.zero;
+    perms.answer = Completer();
+    await tester.tapping(NearbyPermissionGate.requestReliability);
+    expect(perms.requests, 1);
+    perms.answer = null;
+    final again = await tester.tapping(NearbyPermissionGate.requestReliability);
+    await again();
+    expect(perms.requests, 2);
+  });
+
   group('location', () {
     testWidgets('the disclosure comes first; Not now asks nothing', (
       tester,

@@ -275,7 +275,10 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
       final topPillEntry = bestHidden
           ? firstVisible
                 .where(
-                  (e) => e.kind != RewardKind.other && e.refusedReason == null,
+                  (e) =>
+                      e.kind != RewardKind.other &&
+                      e.refusedReason == null &&
+                      !e.costs,
                 )
                 .firstOrNull
           : null;

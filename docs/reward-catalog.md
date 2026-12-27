@@ -146,8 +146,8 @@ card, highest precedence first:
 2. **manual** — a card added by hand is the product it was added as, which its id names
    (`manual:<card_product_id>`). It is never matched by name (`source = manual`).
 3. **heuristic** — fuzzy name match `cards.name` → `card_products.display_name` (Jaccard;
-   bank-restricted pass at 0.30, then full catalog at 0.50, each trying products in the
-   account's currency first when it is known), `confidence` stored.
+   bank-restricted pass at 0.30, then full catalog at 0.50; between equally good names the
+   product in the account's currency wins), `confidence` stored.
 4. **unmatched** — no row written; the Identify Card sheet is the user-facing affordance.
 
 A `user_confirmed` link (written by the Identify Card flow via `confirmLink`) is the top of
