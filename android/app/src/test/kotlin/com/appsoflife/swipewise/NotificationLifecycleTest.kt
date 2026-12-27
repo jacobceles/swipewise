@@ -42,6 +42,17 @@ class NotificationLifecycleTest {
         assertEquals("other", nm.activeNotifications.single().tag)
     }
 
+    @Test fun `an alert and its marked reply carry the app's own icon`() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val helper = NotificationHelper(context)
+        fun icon() = nm.activeNotifications.single().notification.smallIcon.resId
+        assertTrue(helper.postDwell(meta("A")))
+        assertEquals(R.drawable.ic_notification, icon())
+        helper.postMarked(false, 1L, AlertFeedback.Label.PASSING)
+        assertEquals(R.drawable.ic_notification, icon())
+    }
+
     @Test fun `expiry is anchored to original verification not a later post`() {
         val context = RuntimeEnvironment.getApplication() as Context
         SystemClock.sleep(1_000_000L)

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logo (assets/icon_foreground.png) in one colour, for the status bar:
+     no chip and one line instead of four, to stay readable at 24 dp. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- The card above its stripe. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M1.71,15.03L1.39,14.69A1.41,1.41 0 0 1 1.46,12.70L11.19,3.62A1.41,1.41 0 0 1 13.18,3.69L13.50,4.03Z" />
+    <!-- The card below it, with one line left out. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M2.82,16.22L14.61,5.22L18.42,9.31A1.41,1.41 0 0 1 18.35,11.30L8.62,20.38A1.41,1.41 0 0 1 6.63,20.31ZM7.30,17.50L10.78,14.26A0.59,0.59 0 0 1 11.62,14.29L11.66,14.34A0.59,0.59 0 0 1 11.63,15.18L8.16,18.42A0.59,0.59 0 0 1 7.32,18.39L7.27,18.34A0.59,0.59 0 0 1 7.30,17.50Z" />
+    <!-- The arrow. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M19.31,2.66L23.00,5.78L21.81,6.22C23.31,14.16 18.00,21.34 8.94,21.22C16.44,19.62 20.97,13.84 19.44,6.91L18.19,7.28Z" />
+</vector>

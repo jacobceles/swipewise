@@ -90,7 +90,7 @@ class NotificationHelper(private val context: Context) {
         )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_map)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -148,7 +148,7 @@ class NotificationHelper(private val context: Context) {
             putExtra(AlertFeedback.EXTRA_TOKEN, attemptToken)
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_map)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(when {
                 label == AlertFeedback.Label.PASSING -> "Marked as just passing"
                 cluster -> "Marked: none of these"
