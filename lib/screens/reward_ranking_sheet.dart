@@ -124,7 +124,7 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
         ? (merchantName != null ? category.label : 'Ranked by value per \$1')
         : [
             if (merchantName != null) category.label,
-            '$cardCount of your ${cardCount == 1 ? 'card' : 'cards'}',
+            cardCount == 1 ? '1 card' : '$cardCount of your cards',
           ].join(' · ');
     final subtitle = widget.locationUncertain
         ? ['Location uncertain', ?merchantName, rankingSubtitle].join(' · ')
