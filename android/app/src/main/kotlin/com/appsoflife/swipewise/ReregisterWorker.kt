@@ -14,6 +14,8 @@ import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** How a run ended. Only [WORKER_FAILED] counts as a failed registration here: Dart
  *  reports its own outcome before answering, so [DART_FALSE] was already counted. */
@@ -30,13 +32,20 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
     @Volatile private var stopRun: (() -> Unit)? = null
     /** What asked for this run (diagnostics only); Dart reports it with the registration. */
     @Volatile internal var runTrigger: DiagnosticsReport.RegistrationTrigger? = null
+    private val savedOnly = params.inputData.getBoolean(ReregisterScheduler.SAVED_ONLY, false)
 
     /// Never Result.retry(): WorkManager's retry ignores the backoff and the driving check.
     /// A failed or stopped run stays owed to [PendingReregister] and its fallback alarm.
     override fun doWork(): Result {
         WalkinLog.attach(applicationContext)
+        // A run on the saved list and one that may search are separate work: one engine at a time.
+        return engineLock.withLock { register() }
+    }
+
+    private fun register(): Result {
         val served = PendingReregister.generation(applicationContext)
-        if (isStopped) return workerFailed(served)
+        if (savedOnly && !PendingReregister.isPending(applicationContext)) return Result.success() // Registered meanwhile.
+        if (isStopped) return failed(served, count = true)
         runTrigger = ReregisterTrigger.forRun(applicationContext, tags)
         // Idempotent; re-asserts the activity subscription on every background
         // re-register while alerts are on, so an app update or a missed boot
@@ -44,10 +53,10 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
         ActivitySubscriber.startIfAlertsOn(applicationContext)
         // Never fence the road: the 12-hour validation run (or a boot) mid-drive
         // registered fences around a highway (2026-10-17). Leave it owed; the
-        // settle transition or the fallback alarm runs it on arrival.
-        if (ActivityState.isLikelyDriving(applicationContext)) {
-            WalkinLog.w("worker: driving -> defer until settled")
-            PendingReregister.request(applicationContext, FootReregister.COOLDOWN_MS, "driving")
+        // first slow look runs it.
+        if (Arrival.judge(applicationContext, "worker").state == Arrival.State.ON_WHEELS) {
+            PendingReregister.request(applicationContext, SearchLimit.COOLDOWN_MS)
+            Handler(Looper.getMainLooper()).post { Looks.startIfIdle(applicationContext) }
             try {
                 DiagnosticsController.get(applicationContext).observeRegistration(DiagnosticsReport.RegistrationHealth(
                     runTrigger, DiagnosticsReport.RegistrationOutcome.DEFERRED_DRIVING))
@@ -131,34 +140,38 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
         // A stop after Dart finished changes nothing: the registration is done.
         val result = when (outcome.get()) {
             RunOutcome.DART_OK -> Result.success()
-            RunOutcome.DART_FALSE -> retryLater(served)
-            else -> workerFailed(served)
+            RunOutcome.DART_FALSE -> failed(served, count = false)
+            else -> failed(served, count = true)
         }
         // Restored after the persisted retry: a blocking prefs commit would clear it.
         if (interrupted) Thread.currentThread().interrupt()
         return result
     }
 
-    /** No Dart outcome (timeout, stop, engine or channel failure): Dart counted nothing. */
-    private fun workerFailed(served: Long): Result {
-        DiagnosticsController.count(applicationContext, DiagnosticsController.RegistrationCount.FAILED)
-        return retryLater(served)
-    }
-
-    private fun retryLater(served: Long): Result {
-        PendingReregister.retryLater(applicationContext, "worker_failed", served)
+    /** [count]: no Dart outcome (timeout, stop, engine or channel failure), so Dart counted nothing.
+     *  A run on the saved list that found nothing changes nothing: the stores stay owed as they were. */
+    private fun failed(served: Long, count: Boolean): Result {
+        if (savedOnly) return Result.success()
+        if (count) DiagnosticsController.count(applicationContext, DiagnosticsController.RegistrationCount.FAILED)
+        PendingReregister.retryLater(applicationContext, served)
         return Result.success()
     }
 
     override fun onStopped() { stopRun?.invoke() }
 
-    /** Dart pulls its arguments with "ready", then reports "done" with status ok, false or error. */
+    /** Dart pulls its arguments with "ready", then reports "done" with status ok, false or error,
+     *  and whether it searched. */
     internal fun handshake(call: MethodCall, reply: MethodChannel.Result, done: MethodChannel.Result) {
         when (call.method) {
-            "ready" -> reply.success(mapOf("uiAlive" to (MainActivity.uiAlive.get() > 0),
-                "trigger" to runTrigger?.name?.lowercase(java.util.Locale.ROOT)))
+            "ready" -> {
+                val place = Looks.place(applicationContext)
+                reply.success(mapOf("uiAlive" to (MainActivity.uiAlive.get() > 0),
+                    "trigger" to runTrigger?.name?.lowercase(java.util.Locale.ROOT),
+                    "savedOnly" to savedOnly, "lat" to place?.lat, "lng" to place?.lng))
+            }
             "done" -> {
                 reply.success(null)
+                if (!savedOnly) call.argument<Boolean>("searched")?.let { SearchLimit.ended(applicationContext, it) }
                 when (call.argument<String>("status")) {
                     "ok" -> done.success(true)
                     "false" -> done.success(false)
@@ -213,6 +226,7 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
     }
 
     companion object {
+        private val engineLock = ReentrantLock()
         const val REREGISTER_ENTRYPOINT = "geofenceReregisterEntrypoint"
         const val REREGISTER_CHANNEL = "com.appsoflife/geofence-reregister"
     }

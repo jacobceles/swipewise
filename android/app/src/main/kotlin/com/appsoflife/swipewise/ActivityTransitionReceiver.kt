@@ -55,7 +55,7 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
             }
 
             if (sawVehicleExit && !PendingReregister.isPending(context) && GeofenceMetadataStore(context).readBoundary() != null) {
-                PendingReregister.request(context, FootReregister.COOLDOWN_MS, "post_drive")
+                PendingReregister.request(context, SearchLimit.COOLDOWN_MS)
             }
             // Leaving the vehicle is itself the arrival; no STILL/WALKING ENTER may follow.
             if (leftVehicle && PendingReregister.isPending(context)) {
@@ -86,6 +86,7 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
                 System.currentTimeMillis(),
             )
 
+            Arrival.sawActivity(context, event.activityType, event.transitionType, event.elapsedRealTimeNanos)
             WalkinLog.w("activity type=${event.activityType} transition=${event.transitionType} " +
                     "nanos=${event.elapsedRealTimeNanos} pending_reregister=${PendingReregister.isPending(context)}",
             )
@@ -93,21 +94,13 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
         if (sawVehicleExit) DiagnosticsController.count(context, DiagnosticsController.RegistrationCount.VEHICLE_EXIT)
 
         if (pendingReregisterNeeded) {
-            val reason = PendingReregister.reason(context)
-            val bypassCooldown = sawVehicleExit || reason in PendingReregister.BYPASS_REASONS
-            val now = SystemClock.elapsedRealtime()
-            // A bypass still waits 60 s since the last run: highway vehicle EXITs flap.
-            val due = if (bypassCooldown) {
-                FootReregister.remaining(context, now) <= FootReregister.COOLDOWN_MS - FootReregister.BYPASS_MIN_MS
-            } else {
-                FootReregister.remaining(context, now) == 0L && now >= PendingReregister.due(context, now)
-            }
-            if (currentActivity != DetectedActivity.IN_VEHICLE && due) {
-                // A failed retry's settle keeps backing off; only a new drive starts over.
+            val verdict = Arrival.judge(context, "activity")
+            if (verdict.state != Arrival.State.ON_WHEELS) {
+                // A failed retry keeps backing off; only a new drive starts over.
                 if (sawVehicleExit) PendingReregister.resetBackoff(context)
-                FootReregister.mark(context, now)
-                PendingReregister.defer(context, FootReregister.COOLDOWN_MS)
-                ReregisterScheduler.enqueue(context, if (sawVehicleExit) DiagnosticsReport.RegistrationTrigger.VEHICLE_EXIT else DiagnosticsReport.RegistrationTrigger.AR_SETTLE)
+                ReregisterScheduler.run(context, if (sawVehicleExit) DiagnosticsReport.RegistrationTrigger.VEHICLE_EXIT
+                    else DiagnosticsReport.RegistrationTrigger.AR_SETTLE, maySearch = verdict.arrived)
+                if (!verdict.arrived) Looks.startIfIdle(context)
             }
         }
         if (sawWalkingToStill && currentActivity == DetectedActivity.STILL) {

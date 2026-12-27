@@ -378,6 +378,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             latestMotionNanos = motion,
             entryFixNanos = attempt.entryObservation?.elapsedRealtimeNanos ?: attempt.entryReceiptNanos,
             mayRecheckAgain = mayRecheckAgain(meta, attempt),
+            onWheels = Arrival.onWheels(context),
         )
 
         QualificationObserver.emit(QualificationObserver.Event(QualificationObserver.Stage.DECISION,
@@ -622,7 +623,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                 androidx.core.content.ContextCompat.checkSelfPermission(context, "android.permission.ACCESS_FINE_LOCATION") != granted ->
                 FallbackRefusal.NoPermission
             attempt.quarantineNanos > 0L -> FallbackRefusal.Quarantine
-            ActivityState.isLikelyDriving(context) && !afterMotion -> FallbackRefusal.Driving
+            Arrival.onWheels(context) && !afterMotion -> FallbackRefusal.Driving
             attempt.motionRecheck && !afterMotion -> FallbackRefusal.MotionRecheck
             RecentMotionStore.boundary(context, attempt) > 0L && !afterMotion -> FallbackRefusal.RecentMotion
             else -> supportRefusal(context, meta, attempt, nowNanos)

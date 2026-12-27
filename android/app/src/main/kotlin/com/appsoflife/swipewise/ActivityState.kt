@@ -96,17 +96,6 @@ object ActivityState {
         return ActivityObservation(type, transition, eventNanos)
     }
 
-    /// True iff the latest reported activity is IN_VEHICLE ENTER within 2h.
-    fun isLikelyDriving(
-        context: Context,
-        nowElapsedNanos: Long = android.os.SystemClock.elapsedRealtimeNanos(),
-    ): Boolean {
-        val obs = getObservation(context, nowElapsedNanos) ?: return false
-        if (obs.type != DetectedActivity.IN_VEHICLE || obs.transitionType != ActivityTransition.ACTIVITY_TRANSITION_ENTER) return false
-        val ageNanos = nowElapsedNanos - obs.elapsedRealtimeNanos
-        return ageNanos < ArrivalPolicy.AR_DRIVE_LONG_WINDOW_NANOS
-    }
-
     fun diagnostic(
         context: Context,
         nowElapsedNanos: Long = android.os.SystemClock.elapsedRealtimeNanos(),

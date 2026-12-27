@@ -93,7 +93,7 @@
             android:name=".ReregisterFallbackReceiver"
             android:exported="false"/>
         <receiver
-            android:name=".SettleProbeReceiver"
+            android:name=".LookReceiver"
             android:exported="false"/>
         <receiver
             android:name=".BuzzReceiver"

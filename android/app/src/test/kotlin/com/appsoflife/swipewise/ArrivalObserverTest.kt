@@ -615,8 +615,8 @@ class ArrivalObserverTest {
     }
 
     @Test fun `driving refuses advice as driving even without support`() {
-        ActivityState.set(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
-            SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
+        Arrival.sawActivity(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+            SystemClock.elapsedRealtimeNanos())
         arriveWithoutFix()
         recheckWithoutFix()
         assertTrue(notifications.postedMetas.isEmpty())

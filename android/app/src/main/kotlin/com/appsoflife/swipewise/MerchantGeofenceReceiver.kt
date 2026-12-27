@@ -28,7 +28,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
             WalkinLog.w("fence: error code=${event.errorCode}")
             if (event.errorCode == GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE) {
                 PendingReregister.resetBackoff(context) // Lost fences: retry promptly, not at a stale backoff.
-                PendingReregister.request(context, 0L, "os_recovery", force = true)
+                PendingReregister.request(context, 0L, force = true)
                 ReregisterScheduler.enqueue(context, DiagnosticsReport.RegistrationTrigger.OS_RECOVERY)
             }
             return

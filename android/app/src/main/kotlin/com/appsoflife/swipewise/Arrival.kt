@@ -185,6 +185,9 @@ internal object Arrival {
         }
     }
 
+    fun onWheels(context: Context): Boolean =
+        evidence(context).judge(SystemClock.elapsedRealtimeNanos()).state == State.ON_WHEELS
+
     /// The state now, with one debug line saying what [asked] and why.
     fun judge(context: Context, asked: String, quietNanos: Long? = null): Verdict {
         val now = SystemClock.elapsedRealtimeNanos()

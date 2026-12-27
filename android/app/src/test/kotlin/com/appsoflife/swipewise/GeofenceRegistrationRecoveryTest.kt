@@ -256,7 +256,7 @@ class GeofenceRegistrationRecoveryTest {
         assertEquals(0, result.calls)
         assertEquals(setOf(gid, "synthetic-boundary"), client.addedIds())
         assertForcedPending(generation)
-        val newer = PendingReregister.request(context, 0L, "coverage")
+        val newer = PendingReregister.request(context, 0L)
 
         client.adds.first().completion.setException(IllegalStateException("synthetic GMS rejection"))
         client.completeAdds()
@@ -292,7 +292,7 @@ class GeofenceRegistrationRecoveryTest {
         val generation = PendingReregister.generation(context)
         val older = register()
         ShadowLooper.idleMainLooper()
-        val newer = PendingReregister.request(context, 0L, "coverage")
+        val newer = PendingReregister.request(context, 0L)
 
         client.completeAdds()
         ShadowLooper.idleMainLooper()
@@ -323,7 +323,6 @@ class GeofenceRegistrationRecoveryTest {
                 assertTrue(PendingReregister.generation(context) > generation)
                 assertForcedPending(PendingReregister.generation(context))
                 assertTrue(PendingReregister.due(context) <= SystemClock.elapsedRealtime())
-                assertEquals("boot", PendingReregister.reason(context))
                 assertEquals(meta, GeofenceMetadataStore(context).read(gid))
                 assertEquals(41L, GeofencePlugin.currentAccountEpoch(context))
                 DefaultBootWorkScheduler.scheduleBootReregister(context)
@@ -564,32 +563,24 @@ class GeofenceRegistrationRecoveryTest {
         assertEquals(SystemClock.elapsedRealtime() + 5 * minute, PendingReregister.due(context))
     }
 
-    /** Parking somewhere GPS is rough: the settle must still run the search, not wait out 5 min. */
-    @Test fun `a first partial registration stays owed with its reason, and lost fences are not lost twice`() {
+    @Test fun `a partial registration stays owed, and lost fences are not lost twice`() {
         registerInitialSet()
-        for (reason in PendingReregister.BYPASS_REASONS) {
-            context.getSharedPreferences("swipewise_reregister", Context.MODE_PRIVATE).edit().clear().commit()
-            PendingReregister.request(context, 0L, reason, force = true)
-            partialRun(registers = true)
-            assertTrue(PendingReregister.isPending(context))
-            assertEquals(reason, PendingReregister.reason(context))
-            assertFalse("the fences were added again", PendingReregister.forceRecovery(context))
-            partialRun(registers = true)
-            assertEquals("coverage", PendingReregister.reason(context))
-        }
+        PendingReregister.request(context, 0L, force = true)
+        partialRun(registers = true)
+        assertTrue(PendingReregister.isPending(context))
+        assertFalse("the fences were added again", PendingReregister.forceRecovery(context))
     }
 
     @Test fun `a partial registration does not answer a newer recovery`() {
         registerInitialSet()
-        val served = PendingReregister.request(context, 0L, "boundary")
-        PendingReregister.request(context, 1_000L, "os_recovery", force = true)
+        val served = PendingReregister.request(context, 0L)
+        PendingReregister.request(context, 1_000L, force = true)
         val result = register(needsRefresh = true, generation = served)
         ShadowLooper.idleMainLooper()
         client.completeAdds()
         ShadowLooper.idleMainLooper()
         assertEquals(1, result.value)
         assertTrue(PendingReregister.forceRecovery(context))
-        assertEquals("os_recovery", PendingReregister.reason(context))
     }
 
     @Test fun `coverage refresh keeps an earlier due from a newer boundary request`() {
@@ -597,7 +588,7 @@ class GeofenceRegistrationRecoveryTest {
         partialRun(registers = true)
         fallbackFiresAtDue()
         val served = PendingReregister.generation(context)
-        PendingReregister.request(context, 1_000L, "boundary")
+        PendingReregister.request(context, 1_000L)
         requestRefresh(served)
         assertEquals(SystemClock.elapsedRealtime() + 1_000L, PendingReregister.due(context))
     }
@@ -635,7 +626,7 @@ class GeofenceRegistrationRecoveryTest {
     @Test fun `sign-out before the add aborts registration and cleans up after it`() {
         registerInitialSet()
         client.clearCalls()
-        PendingReregister.request(context, 60_000L, "coverage")
+        PendingReregister.request(context, 60_000L)
         ActivityState.set(context, com.google.android.gms.location.DetectedActivity.STILL,
             com.google.android.gms.location.ActivityTransition.ACTIVITY_TRANSITION_ENTER,
             SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())

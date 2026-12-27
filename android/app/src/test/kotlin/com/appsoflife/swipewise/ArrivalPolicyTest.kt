@@ -527,8 +527,9 @@ class ArrivalPolicyTest {
             dense: Boolean = false,
             motion: Long = 0L,
             nextDoor: Boolean = false,
+            onWheels: Boolean = false,
         ) = ArrivalPolicy.evaluate(current, prior, fence, activity, recheck, nextDoor, now, dense = dense,
-            latestMotionNanos = motion)
+            latestMotionNanos = motion, onWheels = onWheels)
         val cases = listOf(
             Triple("stale_moving_fix", eval(current = fix(elapsedNanos = now - 20 * s, speedMps = 5f)), DiagnosticsReport.MotionRejectReason.SPEED),
             // Ordinary stores (policy 12): only the fix's own speed or motion seen after it.
@@ -541,7 +542,7 @@ class ArrivalPolicyTest {
             Triple("moving_rejected", eval(current = fix(speedMps = 2.5f), recheck = true, nextDoor = true),
                 DiagnosticsReport.MotionRejectReason.SPEED),
             Triple("stale_fix_while_driving", eval(current = fix(elapsedNanos = now - 20 * s),
-                activity = act(DetectedActivity.IN_VEHICLE, 1), nextDoor = true), DiagnosticsReport.MotionRejectReason.AR_DRIVING),
+                onWheels = true, nextDoor = true), DiagnosticsReport.MotionRejectReason.AR_DRIVING),
             Triple("dense_stop_unconfirmed", eval(current = fix(speedMps = 3f), dense = true), DiagnosticsReport.MotionRejectReason.SPEED),
             Triple("dense_stop_unconfirmed", eval(prior = away, dense = true), DiagnosticsReport.MotionRejectReason.DISPLACEMENT),
             Triple("dense_stop_unconfirmed", eval(activity = act(DetectedActivity.IN_VEHICLE, 60), dense = true),

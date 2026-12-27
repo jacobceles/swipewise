@@ -7,15 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 
-/// Safety net for the pending-reregister handoff. The normal flow is
-/// boundary EXIT (driving) → pending flag → activity-recognition settle →
-/// re-register. But AR transitions can lag by minutes or get dropped
-/// entirely, which would strand the pending flag forever. This alarm is
-/// armed at the persisted deadline and re-arms while recovery remains owed:
-///
-///   - pending gone (AR handled it)  → no-op
-///   - still driving                 → re-arm and wait another tick
-///   - settled (or AR state stale)   → enqueue, retain until its generation succeeds
+/// Safety net: whatever else was to register the owed stores (a look, an activity event, a run)
+/// may come late, fail or never happen. This alarm is armed at the persisted deadline and re-arms
+/// while the stores remain owed. On wheels it only makes sure that [Looks] is looking.
 ///
 /// Ticks are cheap receiver wakeups; no engine spins up until we actually
 /// run. Inexact alarm on purpose — a few minutes of slip is fine for a net,
@@ -31,18 +25,15 @@ class ReregisterFallbackReceiver : BroadcastReceiver() {
             arm(context)
             return
         }
-        if (ActivityState.isLikelyDriving(context) || SettleProbe.sawDriving(context, now)) {
-            PendingReregister.defer(context, FootReregister.COOLDOWN_MS)
+        if (Arrival.judge(context, "fallback").state == Arrival.State.ON_WHEELS) {
+            Looks.startIfIdle(context)
+            PendingReregister.defer(context, SearchLimit.COOLDOWN_MS)
             return
         }
-        val remaining = FootReregister.remaining(context, now)
-        if (remaining > 0L) {
-            PendingReregister.defer(context, remaining)
-            return
-        }
-        FootReregister.mark(context, now)
-        PendingReregister.defer(context, FootReregister.COOLDOWN_MS)
-        ReregisterScheduler.enqueue(context, DiagnosticsReport.RegistrationTrigger.FALLBACK)
+        ReregisterScheduler.run(context, DiagnosticsReport.RegistrationTrigger.FALLBACK, maySearch = true)
+        // Not allowed to search yet: again when it is.
+        if (PendingReregister.due(context, now) <= now)
+            PendingReregister.defer(context, maxOf(SearchLimit.remaining(context, now), SearchLimit.RUN_GAP_MS))
     }
 
     companion object {
