@@ -24,10 +24,15 @@ class _AlertTimingPageState extends ConsumerState<AlertTimingPage> {
     final messenger = ScaffoldMessenger.of(context);
     final userId = ref.read(sessionProvider).userId;
     if (userId == null) return;
+    var saved = false;
     try {
-      await ref.read(dataRepositoryProvider).unmuteMerchant(userId, merchantId);
+      saved = await ref
+          .read(dataRepositoryProvider)
+          .unmuteMerchant(userId, merchantId);
     } catch (e, st) {
       Log.e('alert-timing', 'unmute failed for $merchantId', e, st);
+    }
+    if (!saved) {
       messenger.showSnackBar(
         const SnackBar(content: Text("Couldn't unmute. Try again.")),
       );

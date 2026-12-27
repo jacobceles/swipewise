@@ -654,6 +654,27 @@ void main() {
     });
   }
 
+  testWidgets('a mute says so only when it was saved', (tester) async {
+    android.live.complete(_at(1));
+    await open(tester);
+    Future<void> mute() async {
+      await tester.tap(find.byTooltip('Mute alerts'));
+      await settle(tester);
+    }
+
+    repo.saves = false;
+    await mute();
+    expect(find.text("Couldn't mute. Try again."), findsOneWidget);
+    expect(find.textContaining('Alerts muted'), findsNothing);
+    ScaffoldMessenger.of(
+      tester.element(find.text('Saved Store')),
+    ).clearSnackBars();
+    await settle(tester);
+    repo.saves = true;
+    await mute();
+    expect(find.text('Alerts muted for Saved Store'), findsOneWidget);
+  });
+
   group('back in the app', () {
     // On screen and drawn, not only laid out.
     Finder drawn(String text) => find.text(text).hitTestable();
@@ -890,6 +911,17 @@ NearbySearchResult _result(List<String> names, double lat) =>
     );
 
 class _Repo extends Fake implements DataRepository {
+  /// What saving a mute answers: false for an account that left.
+  bool saves = true;
+
+  @override
+  Future<bool> muteMerchant(String userId, String id, String name) async =>
+      saves;
+
+  @override
+  Future<bool> unmuteMerchant(String userId, String id) async =>
+      throw Exception('disk full');
+
   final categoryCountries = <String?>{};
   final catchAllCountries = <String?>{};
   BestCardLookup lookup = BestCardLookup.empty;

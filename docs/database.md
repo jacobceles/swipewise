@@ -99,6 +99,10 @@ sign-out SQLite refuses a late write. `merchant_search_cache`, `muted_merchants`
 `DatabaseHelper.writeAs(userId, …)`, which checks the owner in the write's own transaction. Native has
 its own gate: the account epoch and the mirrored user.
 
+When a guest signs in, `reassignUserId` gives their rows to the account. A tap from a screen that still
+knows the guest's id is then written for that account: `writeAs` remembers the rename until the next
+sign-out. It returns whether it wrote, and only then may a screen say "saved".
+
 ### How an account leaves the phone
 
 Sign-out and account deletion are one sequence (`AuthNotifier._leave`), one at a time. A sign-in waits for it.

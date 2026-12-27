@@ -521,10 +521,25 @@ class _StoreRow extends ConsumerWidget {
     final placeId = merchant.merchant.id;
     final userId = ref.read(sessionProvider).userId;
     if (userId == null) return;
-    if (currentlyMuted) {
-      await repo.unmuteMerchant(userId, placeId);
-    } else {
-      await repo.muteMerchant(userId, placeId, merchant.name);
+    var saved = false;
+    try {
+      saved = currentlyMuted
+          ? await repo.unmuteMerchant(userId, placeId)
+          : await repo.muteMerchant(userId, placeId, merchant.name);
+    } catch (e, st) {
+      Log.e('nearby', 'mute change failed', e, st);
+    }
+    if (!saved) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            currentlyMuted
+                ? "Couldn't unmute. Try again."
+                : "Couldn't mute. Try again.",
+          ),
+        ),
+      );
+      return;
     }
     ref.invalidate(mutedMerchantIdsProvider);
     // Committed above, so native updates the registered fences in place: no

@@ -3,9 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:swipewise/api/catalog_repository.dart';
+import 'package:swipewise/api/data_repository.dart';
 import 'package:swipewise/api/reward_engine.dart';
 import 'package:swipewise/models/card.dart';
 import 'package:swipewise/models/reward_category.dart';
+import 'package:swipewise/providers/auth_provider.dart';
 import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/screens/bonus_category_picker_screen.dart';
 import 'package:swipewise/theme/app_theme.dart';
@@ -24,6 +26,8 @@ void main() {
     ];
     final container = ProviderContainer(
       overrides: [
+        authProvider.overrideWith(_Auth.new),
+        dataRepositoryProvider.overrideWithValue(_Repo()),
         cardsProvider.overrideWith(
           (ref) async => [
             CardSummary(
@@ -119,5 +123,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(picked(RewardCategory.travel), [true, false]);
     expect(picked(RewardCategory.dining), [false, true]);
+
+    // Nothing was saved, so the page stays and says so.
+    await tester.tap(find.textContaining('Save selection'));
+    await tester.pumpAndSettle();
+    expect(find.text("Couldn't save. Try again."), findsOneWidget);
+    expect(find.byType(BonusCategoryPickerScreen), findsOneWidget);
   });
+}
+
+class _Auth extends AuthNotifier {
+  @override
+  AuthState build() => AuthState(isLoggedIn: true, userId: 'u1');
+}
+
+class _Repo extends Fake implements DataRepository {
+  @override
+  final catalog = _Catalog();
+}
+
+/// Saves for an account that has left.
+class _Catalog extends Fake implements CatalogRepository {
+  @override
+  Future<bool> setBonusSelection({
+    required String userId,
+    required String groupId,
+    required String cardProductId,
+    required Iterable<RewardCategory> categories,
+    DateTime? at,
+  }) async => false;
 }

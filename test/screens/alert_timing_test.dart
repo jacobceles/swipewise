@@ -20,9 +20,10 @@ class _FakeRepo implements DataRepository {
   final unmuted = <String>[];
   bool fail = false;
   @override
-  Future<void> unmuteMerchant(String userId, String merchantId) async {
+  Future<bool> unmuteMerchant(String userId, String merchantId) async {
     if (fail) throw StateError('db locked');
     unmuted.add(merchantId);
+    return true;
   }
 
   @override

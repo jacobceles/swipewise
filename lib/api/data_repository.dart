@@ -516,9 +516,9 @@ class DataRepository {
   // Device-level per-store mute for dwell notifications. Keyed by the Google
   // place id. Native never reads this table: each registration marks muted
   // options, and a mute change is sent to native with `updateOption` (no
-  // re-registration).
+  // re-registration). Each returns whether it was saved.
 
-  Future<void> muteMerchant(String userId, String merchantId, String name) =>
+  Future<bool> muteMerchant(String userId, String merchantId, String name) =>
       DatabaseHelper().writeAs(
         userId,
         (txn) => txn.insert('muted_merchants', {
@@ -528,7 +528,7 @@ class DataRepository {
         }, conflictAlgorithm: ConflictAlgorithm.replace),
       );
 
-  Future<void> unmuteMerchant(String userId, String merchantId) =>
+  Future<bool> unmuteMerchant(String userId, String merchantId) =>
       DatabaseHelper().writeAs(
         userId,
         (txn) => txn.delete(

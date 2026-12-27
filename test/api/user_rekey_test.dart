@@ -526,6 +526,52 @@ END
     expect(await db.query('muted_merchants'), isEmpty);
   });
 
+  test('what a guest does while signing in lands in the account they become, '
+      'and nowhere after sign-out', () async {
+    final db = await DatabaseHelper().database;
+    await db.insert('users', {'id': 'local:g', 'identifier': 'You'});
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final auth = container.read(authProvider.notifier);
+    await auth.checkStatus();
+    await pumpEventQueue();
+    final google = FakeGoogle()..pick = fakeUser('uid-new', 'n@example.com');
+    final original = GoogleSignInPlatform.instance;
+    GoogleSignInPlatform.instance = google;
+    addTearDown(() => GoogleSignInPlatform.instance = original);
+    await auth.signInWithGoogle();
+    expect(container.read(authProvider).userId, 'uid-new');
+
+    // Taps from a screen that still knows the guest.
+    final repo = DataRepository();
+    Future<List<bool>> tap() async => [
+      await repo.muteMerchant('local:g', 'm', 'Store'),
+      await repo.catalog.setBonusSelection(
+        userId: 'local:g',
+        groupId: 'g',
+        cardProductId: 'p',
+        categories: [RewardCategory.dining],
+      ),
+    ];
+    expect(await tap(), [true, true]);
+    await repo.recordStorePick('local:g', 'm');
+    const tables = ['muted_merchants', 'user_bonus_selections', 'store_picks'];
+    for (final table in tables) {
+      expect(await db.query(table), hasLength(1), reason: table);
+    }
+
+    await auth.logout();
+    firebase.set(null);
+    expect(await tap(), [false, false]);
+    await auth.signInWithGoogle();
+    expect(container.read(authProvider).userId, 'uid-new');
+    expect(await tap(), [false, false], reason: 'also with the account back');
+    await repo.recordStorePick('local:g', 'm');
+    for (final table in tables) {
+      expect(await db.query(table), isEmpty, reason: table);
+    }
+  });
+
   test(
     'sign-out ends the session, wipes, clears native, then starts the guest; '
     'a sign-in meanwhile waits',

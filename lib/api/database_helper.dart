@@ -876,6 +876,10 @@ class DatabaseHelper {
   /// Throws — inside the transaction, so nothing partial lands — if [to]
   /// already holds rows that collide with [from] on a primary key. That is a
   /// merge, not a re-key, and there is no sane silent answer to it.
+  /// What [reassignUserId] renamed in this process, old id to new, until
+  /// [wipeAccount]: the owner stayed the same.
+  static final _renamed = <String, String>{};
+
   Future<void> reassignUserId({
     required String from,
     required String to,
@@ -900,6 +904,7 @@ class DatabaseHelper {
         );
       }
       await txn.delete('users', where: 'id = ?', whereArgs: [from]);
+      _renamed[from] = to;
     });
   }
 
@@ -922,14 +927,16 @@ class DatabaseHelper {
         await txn.delete(table);
       }
     });
+    _renamed.clear();
   }
 
   /// The one way to write account data into a table without a `user_id`
   /// (store lists, mutes, picks, bonus choices, bank names). [write] runs only
   /// while [userId] is still this phone's account, checked in the same
   /// transaction, so work that outlives a sign-out leaves nothing behind for
-  /// the next account. Tables with a `user_id` get the same from their foreign
-  /// key. Returns whether it ran.
+  /// the next account. What a guest does while signing in lands in the account
+  /// the guest became. Tables with a `user_id` get the same from their foreign
+  /// key. Returns whether it ran: only then may the screen say "saved".
   Future<bool> writeAs(
     String userId,
     Future<void> Function(Transaction txn) write,
@@ -937,8 +944,8 @@ class DatabaseHelper {
     final owner = await txn.query(
       'users',
       columns: ['id'],
-      where: 'id = ?',
-      whereArgs: [userId],
+      where: 'id IN (?, ?)',
+      whereArgs: [userId, _renamed[userId]],
     );
     if (owner.isEmpty) return false;
     await write(txn);
