@@ -93,7 +93,7 @@ void main() {
   ];
 
   Future<List<String>> pull() async {
-    container.read(foundStoresProvider.notifier).searchAgain();
+    container.read(foundStoresProvider.notifier).refresh(search: true);
     return list();
   }
 
@@ -123,14 +123,14 @@ void main() {
   test('a pull during a search that then fails still searches', () async {
     await visit(_syracuse, ['Salina']);
     final first = search.hold = Completer<void>();
-    container.read(foundStoresProvider.notifier).searchAgain();
+    container.read(foundStoresProvider.notifier).refresh(search: true);
     await pumpEventQueue(times: 200);
     expect(search.calls, 2);
     // The second pull waits for a location while the first search fails.
     final fix = android.fix;
     final location = Completer<Position>();
     android.pending = location.future;
-    container.read(foundStoresProvider.notifier).searchAgain();
+    container.read(foundStoresProvider.notifier).refresh(search: true);
     await pumpEventQueue(times: 200);
     search.fails = true;
     first.complete();
@@ -140,6 +140,47 @@ void main() {
       ..stores = ['Clinton'];
     location.complete(fix);
     expect(await list(), ['Clinton', 'Salina']);
+  });
+
+  test(
+    'a pull that fails at first still searches when it is tried again',
+    () async {
+      // Opened offline before, saved in the background since.
+      await cache.write(
+        userId: 'u',
+        lat: _syracuse.$1,
+        lng: _syracuse.$2,
+        queryKey: key,
+        result: NearbySearchResult(
+          merchants: const [],
+          centerLat: _syracuse.$1,
+          centerLng: _syracuse.$2,
+          coveredM: 1000,
+        ),
+      );
+      android.pending = Future.error(Exception('no signal'))..ignore();
+      final result = pull();
+      await pumpEventQueue(times: 200);
+      expect(android.requests, greaterThan(0));
+      android
+        ..pending = null
+        ..fix = positionAt(_syracuse);
+      search.stores = ['Clinton'];
+      expect(await result, ['Clinton']);
+      expect(search.calls, 1);
+    },
+  );
+
+  test('a pull is over with its last retry', () async {
+    android.fix = positionAt(_syracuse);
+    search.fails = true;
+    await expectLater(pull(), throwsException);
+    expect(search.calls, 3);
+    search.fails = false;
+    await visit(_syracuse, ['S']);
+    container.read(foundStoresProvider.notifier).refresh();
+    await list();
+    expect(search.calls, 4, reason: 'the saved list is enough again');
   });
 
   test('a pull without a location is over once it shows the saved list; the '
@@ -160,7 +201,7 @@ void main() {
       await visit(_syracuse, ['Salina']);
       first = Completer<Position>();
       android.pending = first.future;
-      container.read(foundStoresProvider.notifier).searchAgain();
+      container.read(foundStoresProvider.notifier).refresh(search: true);
       await pumpEventQueue(times: 200);
     });
 
@@ -179,17 +220,17 @@ void main() {
     // Not pulls: a new card, the end of a sync, coming back to the app.
     test('when refreshes replace it', () async {
       android.pending = Completer<Position>().future;
-      container.invalidate(foundStoresProvider);
+      container.read(foundStoresProvider.notifier).refresh();
       await pumpEventQueue(times: 200);
       await firstFails();
       android.pending = null;
-      container.invalidate(foundStoresProvider);
+      container.read(foundStoresProvider.notifier).refresh();
       await stillSearches();
     });
 
     test('when a second one comes while the list is off screen', () async {
       screen.pause();
-      container.read(foundStoresProvider.notifier).searchAgain();
+      container.read(foundStoresProvider.notifier).refresh(search: true);
       await firstFails();
       android.pending = null;
       screen.resume();

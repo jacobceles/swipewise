@@ -150,6 +150,20 @@ void main() {
     expect(await country(container), 'US');
   });
 
+  test('a fix stamped a few seconds ahead is one like any other', () async {
+    android.last = positionAt(_ottawa, const Duration(seconds: -3));
+    final container = openStores();
+    expect(await country(container), 'CA');
+    // Both ahead: the one measured later still wins.
+    android.fix = positionAt(_syracuse, const Duration(seconds: -3));
+    await container.read(nearbyMerchantsProvider.future);
+    expect(await country(container), 'US');
+    expect(
+      LocationService.fixAge(DateTime.now().add(const Duration(seconds: 30))),
+      isNull,
+    );
+  });
+
   // A phone clock that is behind, or was set back.
   group('a time in the future wins nothing:', () {
     const ahead = Duration(hours: -1);
@@ -194,7 +208,9 @@ void main() {
       container.invalidate(hereProvider);
       expect(await country(container), 'CA');
       // A store list from before it gives way too.
-      expect(leftPlace(before, at(_syracuse, DateTime.now())), isTrue);
+      final now = at(_syracuse, DateTime.now());
+      expect(leftPlace(before, now), isTrue);
+      expect(leftPlace(now, before), isFalse);
     });
   });
 
@@ -206,9 +222,122 @@ void main() {
     android.last = positionAt(_syracuse, const Duration(minutes: 8));
     container.invalidate(hereProvider);
     expect(await country(container), 'US');
-    // The list was asked for after that: no new one, let alone a loop.
-    await pumpEventQueue();
+    // So does the list, once: no loop.
+    await pumpEventQueue(times: 200);
+    final place = (await container.read(nearbyMerchantsProvider.future)).place!;
+    expect((place.lat, place.lng), _syracuse);
+    expect((android.requests, search.calls), (2, 2));
+  });
+
+  test('a location that Android only remembers is no newer place', () async {
+    // The app measured Syracuse itself 10 s ago; asked again, Android falls back
+    // to where it was 30 s ago.
+    android.last = positionAt(_ottawa, const Duration(seconds: 30));
+    android.pending = Future.error(TimeoutException('no signal'))..ignore();
+    final container = open();
+    container
+        .read(ownFixProvider.notifier)
+        .report(
+          at(_syracuse, DateTime.now().subtract(const Duration(seconds: 10))),
+        );
+    container.listen(nearbyMerchantsProvider, (_, _) {});
+    final (:place, stores: _) = await container.read(
+      nearbyMerchantsProvider.future,
+    );
+    expect((place!.lat, place.lng), _syracuse);
+    expect(await country(container), 'US');
+  });
+
+  test('after the clock was set back and a move, the list follows the country, '
+      'once', () async {
+    final before = at(_ottawa, DateTime.now().add(const Duration(hours: 1)));
+    final container = open(
+      also: [ownFixProvider.overrideWith(() => _OwnFix(before))],
+    );
+    container.listen(storesToShowProvider, (_, _) {});
+    // No new location: the list is for that old one.
+    android.pending = Future.error(Exception('no signal'))..ignore();
+    container.listen(foundStoresProvider, (_, _) {});
+    await expectLater(
+      container.read(foundStoresProvider.future),
+      throwsException,
+      reason: 'nothing is saved there',
+    );
+    android
+      ..pending = null
+      ..fix = positionAt(_syracuse);
+    container.read(foundStoresProvider.notifier).refresh();
+    await container.read(nearbyMerchantsProvider.future);
+    await pumpEventQueue(times: 200);
+    expect(await country(container), 'US');
+    expect(container.read(storesToShowProvider), hasLength(1));
+    expect(search.calls, 1);
+    final requests = android.requests;
+    // The phone's clock is still behind: the next fix counts all the same.
+    android.fix = positionAt(_ottawa, const Duration(hours: -1));
+    await container.read(locationServiceProvider).getOneShot();
+    await pumpEventQueue(times: 200);
+    expect(await country(container), 'CA');
+    expect(container.read(storesToShowProvider), hasLength(1));
+    final list = await container.read(nearbyMerchantsProvider.future);
+    expect((list.place!.lat, list.place!.lng), _ottawa);
+    expect((android.requests, search.calls), (requests + 1, 2));
+  });
+
+  test('a second move before the list was built again is not lost', () async {
+    android.fix = positionAt(_ottawa);
+    final container = open();
+    final screen = container.listen(nearbyMerchantsProvider, (_, _) {});
+    container.listen(hereProvider, (_, _) {});
+    await container.read(nearbyMerchantsProvider.future);
+    final own = container.read(ownFixProvider.notifier);
+    screen.pause();
+    for (final place in [_buffalo, _syracuse]) {
+      own.report(at(place, DateTime.now()));
+      await pumpEventQueue(times: 200);
+    }
+    screen.resume();
+    container.listen(storesToShowProvider, (_, _) {});
+    await pumpEventQueue(times: 200);
+    final list = await container.read(nearbyMerchantsProvider.future);
+    expect((list.place!.lat, list.place!.lng), _syracuse);
+    expect(container.read(storesToShowProvider), hasLength(1));
+    expect((android.requests, search.calls), (1, 2));
+  });
+
+  test('coming back to the app asks where the phone is, also after a move that '
+      'was not looked up yet', () async {
+    android.fix = positionAt(_ottawa);
+    final container = open();
+    final screen = container.listen(nearbyMerchantsProvider, (_, _) {});
+    container.listen(hereProvider, (_, _) {});
+    await container.read(nearbyMerchantsProvider.future);
+    screen.pause();
+    container
+        .read(ownFixProvider.notifier)
+        .report(at(_buffalo, DateTime.now()));
+    await pumpEventQueue(times: 200);
+    android.fix = positionAt(_syracuse);
+    container.read(foundStoresProvider.notifier).refresh();
+    screen.resume();
+    await pumpEventQueue(times: 200);
+    final list = await container.read(nearbyMerchantsProvider.future);
+    expect((list.place!.lat, list.place!.lng), _syracuse);
+    expect((android.requests, search.calls), (2, 2));
+  });
+
+  test('a position of unknown accuracy moves no list away', () async {
+    android.fix = positionAt(_ottawa);
+    final container = openStores();
+    await container.read(nearbyMerchantsProvider.future);
+    // 1 km away, or not.
+    final p = positionAt((_ottawa.$1 + 0.01, _ottawa.$2));
+    android.last = Position.fromMap({...p.toJson(), 'accuracy': 0.0});
+    container.invalidate(hereProvider);
+    await pumpEventQueue(times: 200);
+    expect((await container.read(hereProvider.future))!.lat, p.latitude);
     expect((android.requests, search.calls), (1, 1));
+    expect((await LocationService().lastKnown())!.accuracyM, double.infinity);
   });
 
   test('near a border the list waits for no geocoder, whose answer only ranks '

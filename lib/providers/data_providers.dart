@@ -637,16 +637,7 @@ class OwnFixNotifier extends Notifier<PhonePosition?> {
 
   void report(PhonePosition fix) {
     final known = state;
-    // It was measured just now, whatever its stamp says.
-    final own = LocationService.fixAge(fix.at) == null
-        ? (
-            lat: fix.lat,
-            lng: fix.lng,
-            accuracyM: fix.accuracyM,
-            at: DateTime.now(),
-          )
-        : fix;
-    if (known == null || LocationService.newer(own, known)) state = own;
+    if (known == null || LocationService.newer(fix, known)) state = fix;
   }
 }
 

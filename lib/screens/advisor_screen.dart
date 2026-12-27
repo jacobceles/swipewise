@@ -60,7 +60,8 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
         // bypass the circuit breaker so we genuinely hit Google Places again.
         await ref.read(merchantSearchProvider).resetCircuitBreaker();
         try {
-          final found = ref.read(foundStoresProvider.notifier)..searchAgain();
+          final found = ref.read(foundStoresProvider.notifier)
+            ..refresh(search: true);
           await ref.read(nearbyMerchantsProvider.future);
           if (found.refreshFailed && mounted) {
             ScaffoldMessenger.of(context).showSnackBar(

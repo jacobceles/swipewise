@@ -66,7 +66,7 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
       _wasBackgrounded = false;
       ref.invalidate(locationPermissionProvider);
       ref.invalidate(reliabilityGrantsProvider);
-      ref.invalidate(foundStoresProvider);
+      ref.read(foundStoresProvider.notifier).refresh();
     }
   }
 
@@ -184,7 +184,7 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
             await Geolocator.openLocationSettings();
             if (mounted) {
               ref.invalidate(locationPermissionProvider);
-              ref.invalidate(foundStoresProvider);
+              ref.read(foundStoresProvider.notifier).refresh();
             }
           },
           _ => _retry,
@@ -203,14 +203,14 @@ class _NearbyStoresViewState extends ConsumerState<NearbyStoresView>
   /// Asked for by the user, so past the circuit breaker, like a pull.
   Future<void> _retry() async {
     await ref.read(merchantSearchProvider).resetCircuitBreaker();
-    if (mounted) ref.invalidate(foundStoresProvider);
+    if (mounted) ref.read(foundStoresProvider.notifier).refresh();
   }
 
   Future<void> _allowLocation() async {
     await NearbyPermissionGate.allowForegroundLocation(context);
     if (!mounted) return;
     ref.invalidate(locationPermissionProvider);
-    ref.invalidate(foundStoresProvider);
+    ref.read(foundStoresProvider.notifier).refresh();
   }
 
   IconData _iconForError(Object e) {

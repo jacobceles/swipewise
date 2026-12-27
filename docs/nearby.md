@@ -48,10 +48,15 @@ service, including refinement centres, are rounded to four decimals (roughly 11 
   distances cannot manufacture completeness. The old tile cache is disposable during the
   v21→v22 migration; wallets, mutes, picks and account settings are preserved.
 - A pull to refresh on Stores skips the list saved for here, and saved lists stay until its search
-  succeeded. The pull is over once it was answered, also by a saved list; one that something newer
-  replaced is passed on, not lost. No pull deletes a list (until 1.0.58 it erased them all, in 1.0.59
+  succeeded. The pull is over once it was answered: by a search, a saved list, or the error after its last
+  retry (`FoundStoresNotifier` retries by itself, twice). One that something newer replaced is passed on, not
+  lost. No pull deletes a list (until 1.0.58 it erased them all, in 1.0.59
   those up to about 2 km away): they are still valid, and all there is to show there offline. A partial
   reply adds its stores to a complete list and leaves that list's coverage alone. Changing the kinds of places erases nothing.
+- After a move the open list and the registration of store alerts look around the same place at once. They run
+  in the same isolate, so the second waits for the first one's reply and takes it if it reaches far enough
+  (`GooglePlacesProvider.nearbyCovered`). The background worker has its own isolate and can't share a running
+  search, only the saved list after it; that would take a claim in the database that the other one waits for.
 - Network failures leave the shared circuit breaker alone. Upstream failures feed its
   three-failure/five-minute backoff. Authentication enforcement is not disabled for recovery.
 
@@ -194,6 +199,10 @@ While the Stores list waits for that fix it shows the saved stores around the la
 position (`savedStoresProvider`, at most five minutes old) in place of the loading circle. That
 only reads the cache; it never searches, so it costs no extra Places request. The new fix then
 replaces the list, or its error card does. An area with no saved list still shows the circle.
+**Where the phone is has one answer, `hereProvider`:** the newer of the app's own newest fix and Android's
+last-known position. The country and the Stores list both follow it; asking for a location only gives it
+something newer. `LocationService` alone reads what Android leaves open: a time more than 5 s ahead of the
+phone's clock can't be trusted (a fix just measured then counts as measured now), an accuracy of 0 is unknown.
 When the search fails, or no new fix comes, the stores saved for here stay on screen, whatever their
 age, with distances from here; after a pull a short message says they are not new. "Here" is the new
 fix, or without one the last known position. If nothing is saved for here, another place's list never
