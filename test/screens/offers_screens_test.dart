@@ -221,7 +221,7 @@ void main() {
         text: text,
         connections: {OfferBank.chase: connected},
       );
-      expect(find.text('4 offers'), findsOneWidget);
+      expect(find.text('3 offers'), findsOneWidget);
       expect(find.text('All 3'), findsOneWidget);
       expect(find.text('Corner Fuel'), findsNothing);
       await tester.tap(find.widgetWithText(ChoiceChip, 'In store'));

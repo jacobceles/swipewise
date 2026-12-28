@@ -33,7 +33,7 @@ class OfferBankRow extends ConsumerWidget {
     final connections = ref.watch(offerConnectionsProvider).value;
     final supported = ref.watch(offersSupportedProvider).value ?? false;
     final offers = ref.watch(offersProvider).value ?? const [];
-    final saved = offers.where((o) => o.offer.bank == bank).length;
+    final saved = offers.where((o) => o.offer.bank == bank && !o.isUsed).length;
     // On a phone that can't open a bank, only what a backup brought.
     if (connections == null || (!supported && saved == 0)) {
       return const SizedBox.shrink();

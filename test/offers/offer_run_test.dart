@@ -78,10 +78,13 @@ void main() {
 
   test('adds every offer on every card, the first one alone', () async {
     final bank = chase({_flex: many(25), _sapphire: many(3, prefix: 's')});
-    final run = runOf(bank);
+    final adding = <bool>{};
+    final run = runOf(bank, onChange: (r) => adding.add(r.isAdding));
     final r = await run.run();
     expect(r.outcome, OfferSyncOutcome.done);
     expect((r.ready, r.cards, r.added, r.total), (28, 2, 28, 28));
+    // Leaving the result page is not leaving in the middle.
+    expect((adding.contains(true), run.isAdding), (true, false));
     expect(bank.groups, [1, 10, 10, 4, 3]);
     expect(bank.closed, isTrue);
     expect(run.cards.map((c) => c.walletCardId), ['w1', 'w2']);

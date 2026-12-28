@@ -145,6 +145,7 @@ class OfferRun {
   int get total => cards.fold(0, (n, c) => n + c.total);
 
   bool _paused = false;
+  bool _ended = false;
   bool _pageReady = false;
   bool _wantsPerson = false;
   bool _readAll = false;
@@ -183,7 +184,7 @@ class OfferRun {
   /// The account it is for left the phone.
   void abandon() => _end(OfferSyncOutcome.interrupted);
 
-  bool get isAdding => step == OfferStep.adding;
+  bool get isAdding => !_ended && step == OfferStep.adding;
 
   /// Answers the first of [questions]. Null [walletCardId] = "another card",
   /// or "ask me again next time" with [skip].
@@ -338,6 +339,7 @@ class OfferRun {
       Log.e('offers', 'run failed', e, st);
       outcome = OfferSyncOutcome.unreadable;
     } finally {
+      _ended = true;
       await events.cancel();
       await view.close();
     }
