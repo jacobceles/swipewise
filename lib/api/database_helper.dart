@@ -23,6 +23,10 @@ const List<String> kUserScopedTables = [
   'sync_runs',
   'card_links',
   'rotating_activations',
+  'offer_connections',
+  'offer_bank_cards',
+  'bank_offers',
+  'bank_offer_status',
 ];
 
 /// The database on disk was written by a newer build (schema
@@ -212,7 +216,7 @@ class DatabaseHelper {
   }
 
   OpenDatabaseOptions _openOptions() => OpenDatabaseOptions(
-    version: 27,
+    version: 28,
     onConfigure: _onConfigureVersioned,
     onCreate: _onCreate,
     onUpgrade: _onUpgrade,
@@ -761,6 +765,8 @@ class DatabaseHelper {
         await db.delete('catalog_state');
       }
     }
+    // v28: bank offers.
+    if (oldVersion < 28 && newVersion >= 28) await _createOfferTables(db);
   }
 
   /// Re-points transactions stranded under a card id that no longer exists onto
@@ -1264,6 +1270,89 @@ class DatabaseHelper {
 
     await _createCatalogTables(db);
     await db.execute(_createCatalogStateSql);
+    await _createOfferTables(db);
+  }
+
+  /// Bank offers (`lib/offers/`), kept apart from `bank_connections`: the
+  /// aggregator's sync drops every connection it doesn't know.
+  ///
+  /// No foreign keys between the four. [reassignUserId] moves one table at a
+  /// time with foreign keys on, so a composite key holding `user_id` would
+  /// refuse it. `OfferRepository` deletes them together instead.
+  static Future<void> _createOfferTables(Database db) async {
+    // `profile` names this phone's WebView profile, null until it signs in.
+    // A disconnected bank keeps its row, so a backup can tell "disconnected"
+    // from "never seen on this phone".
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS offer_connections (
+        user_id TEXT NOT NULL,
+        connection_id TEXT NOT NULL,
+        profile TEXT,
+        connected_at INTEGER,
+        disconnected_at INTEGER,
+        last_synced_at INTEGER,
+        last_outcome TEXT,
+        added_count INTEGER,
+        total_count INTEGER,
+        PRIMARY KEY (user_id, connection_id),
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+      )
+    ''');
+    // `bank_card_id` is a hash of the bank's own id. `card_id` is the wallet
+    // card, without a foreign key like `card_overrides`.
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS offer_bank_cards (
+        user_id TEXT NOT NULL,
+        connection_id TEXT NOT NULL,
+        bank_card_id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        last_four TEXT,
+        card_id TEXT,
+        matched_by TEXT,
+        PRIMARY KEY (user_id, connection_id, bank_card_id),
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS bank_offers (
+        user_id TEXT NOT NULL,
+        connection_id TEXT NOT NULL,
+        offer_id TEXT NOT NULL,
+        store TEXT NOT NULL,
+        category TEXT,
+        reward_kind TEXT NOT NULL,
+        reward_value REAL NOT NULL,
+        max_back REAL,
+        min_spend REAL,
+        max_uses INTEGER,
+        starts_at INTEGER,
+        ends_at INTEGER,
+        ends_on TEXT,
+        channel TEXT NOT NULL,
+        subscription INTEGER NOT NULL DEFAULT 0,
+        terms TEXT,
+        PRIMARY KEY (user_id, connection_id, offer_id),
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+      )
+    ''');
+    // `bank_card_id` is '*' when the bank has one list for all eligible cards.
+    // `uses_count`, `last_used_on` and `last_used_amount` are spending history:
+    // never backed up.
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS bank_offer_status (
+        user_id TEXT NOT NULL,
+        connection_id TEXT NOT NULL,
+        offer_id TEXT NOT NULL,
+        bank_card_id TEXT NOT NULL,
+        state TEXT NOT NULL,
+        used_by_user INTEGER NOT NULL DEFAULT 0,
+        uses_count INTEGER,
+        last_used_on TEXT,
+        last_used_amount REAL,
+        PRIMARY KEY (user_id, connection_id, offer_id, bank_card_id),
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+      )
+    ''');
   }
 
   /// Which catalog `dataVersion` is hydrated into the catalog tables. One row,

@@ -279,9 +279,10 @@ class WalletBackupController {
       _ref.invalidate(backupNeedsAppUpdateProvider);
       return BackupStatus.needsAppUpdate;
     }
-    final status = await client.push(snapshot);
+    final upload = snapshot.keepingOffersOf(stored);
+    final status = await client.push(upload);
     if (status == BackupStatus.ok && _isCurrent(userId)) {
-      await _recordSynced(userId, snapshot);
+      await _recordSynced(userId, upload);
     }
     return status;
   }
@@ -332,10 +333,15 @@ class WalletBackupController {
         return AutoBackupOutcome.held;
       }
     }
-    if (await client.push(snapshot) != BackupStatus.ok) {
+    final upload = snapshot.keepingOffersOf(stored);
+    // The other phone's offers are the only difference: nothing to send.
+    if (upload.fingerprint == known && stored?.fingerprint == known) {
+      return AutoBackupOutcome.unchanged;
+    }
+    if (await client.push(upload) != BackupStatus.ok) {
       return AutoBackupOutcome.failed;
     }
-    if (_isCurrent(userId)) await _recordSynced(userId, snapshot);
+    if (_isCurrent(userId)) await _recordSynced(userId, upload);
     return AutoBackupOutcome.uploaded;
   }
 

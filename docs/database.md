@@ -91,6 +91,21 @@ like `card_overrides` — they survive the per-institution wipe and re-attach wh
 the same stable id reappears. A user's card reaches its rewards/perks through its one
 `card_links` row.
 
+### Bank offers
+
+Read from the bank's own page and kept by `OfferRepository` (`lib/offers/`). Apart from
+`bank_connections`, whose sync drops every connection it doesn't know.
+
+| Table | Purpose | Key columns |
+|---|---|---|
+| `offer_connections` | one row per bank whose offers were connected; kept after a disconnect | PK `(user_id, connection_id)`, `profile` (this phone's WebView profile), `disconnected_at`, `last_synced_at`, `last_outcome` |
+| `offer_bank_cards` | the bank's cards and the wallet card each is | PK `(user_id, connection_id, bank_card_id)`, `bank_card_id` = hash of the bank's id, `card_id`, `matched_by` |
+| `bank_offers` | one row per offer, however many cards have it | PK `(user_id, connection_id, offer_id)` |
+| `bank_offer_status` | the offer on one card | PK `(user_id, connection_id, offer_id, bank_card_id)`, `state` (`available`/`added`/`failed`/`used`); `bank_card_id` is `*` when the bank has one list for all eligible cards |
+
+They have no FKs between them: `reassignUserId` moves one table at a time with foreign keys on, and a
+composite key holding `user_id` would refuse it.
+
 ### Who may write account data
 
 Only the account that is on the phone. Tables with a `user_id` get this from their foreign key: after a

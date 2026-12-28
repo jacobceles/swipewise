@@ -188,6 +188,12 @@ void resetBrandRegistry() {
 String? brandDisplayNameFor(String brandId) =>
     _allBrandsById[brandId]?.displayName;
 
+/// Every name a brand_id slug goes by: its display name and its aliases.
+List<String> brandNames(String brandId) {
+  final brand = _allBrandsById[brandId];
+  return brand == null ? const [] : [brand.displayName, ...brand.aliases];
+}
+
 /// Default category for a brand_id slug (the category most reward rules
 /// for that brand list). `RewardCategory.other` when unknown.
 RewardCategory brandDefaultCategory(String brandId) =>

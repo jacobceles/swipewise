@@ -9,7 +9,7 @@ import '../api/settings_repository.dart';
 /// The portable half of a wallet: what a user would expect to find waiting on
 /// a new phone.
 ///
-/// Four tables, and deliberately only four. **Transactions are not here and
+/// The wallet's tables and the bank offers, and deliberately nothing else. **Transactions are not here and
 /// must never be** — moving spend history server-side would contradict the
 /// on-device privacy position the app is built and marketed on, and turn a
 /// recommendation app into a financial data processor. Nor are
@@ -30,6 +30,7 @@ class WalletSnapshot {
     required this.settings,
     this.mutedMerchants = const [],
     this.hasMutedMerchants = true,
+    this.offers,
   });
 
   /// Bumped when the shape changes incompatibly. The service stores it
@@ -59,6 +60,44 @@ class WalletSnapshot {
   /// rather than wiping it.
   final bool hasMutedMerchants;
 
+  /// Bank offers by table ([WalletBackupRepository.offerColumns]), for the
+  /// banks this phone connected or disconnected. Null for a backup written
+  /// before offers were carried, which leaves this phone's alone.
+  final Map<String, List<Map<String, Object?>>>? offers;
+
+  Set<Object?> get _offerBanks => {
+    for (final c in offers?['offer_connections'] ?? const [])
+      c['connection_id'],
+  };
+
+  /// This snapshot with [stored]'s offers for every bank this phone knows
+  /// nothing about. Two phones share one backup, and the one that never
+  /// connected a bank must not erase the other's offers. A disconnected bank
+  /// is known here, so disconnecting does reach the backup.
+  WalletSnapshot keepingOffersOf(WalletSnapshot? stored) {
+    final theirs = stored?.offers;
+    if (theirs == null) return this;
+    final known = _offerBanks;
+    return WalletSnapshot(
+      schemaVersion: schemaVersion,
+      capturedAt: capturedAt,
+      cards: cards,
+      cardOverrides: cardOverrides,
+      cardLinks: cardLinks,
+      settings: settings,
+      mutedMerchants: mutedMerchants,
+      hasMutedMerchants: hasMutedMerchants,
+      offers: {
+        for (final table in WalletBackupRepository.offerColumns.keys)
+          table: [
+            ...?offers?[table],
+            for (final row in theirs[table] ?? const <Map<String, Object?>>[])
+              if (!known.contains(row['connection_id'])) row,
+          ],
+      },
+    );
+  }
+
   /// Nothing worth restoring. Used to decide that a pulled backup should not
   /// overwrite a populated device with emptiness.
   bool get isEmpty =>
@@ -66,7 +105,8 @@ class WalletSnapshot {
       cardOverrides.isEmpty &&
       cardLinks.isEmpty &&
       settings.isEmpty &&
-      mutedMerchants.isEmpty;
+      mutedMerchants.isEmpty &&
+      _offerBanks.isEmpty;
 
   /// Identifies the content, ignoring [capturedAt]: two captures of an
   /// unchanged wallet match, so automatic backup can skip the upload, and a
@@ -94,13 +134,16 @@ class WalletSnapshot {
     'cardLinks': cardLinks,
     'settings': settings,
     'mutedMerchants': mutedMerchants,
+    'bankOffers': ?offers,
   };
 
   factory WalletSnapshot.fromJson(Map<String, Object?> json) {
-    List<Map<String, Object?>> rows(String key) => ((json[key] as List?) ?? [])
+    List<Map<String, Object?>> maps(Object? list) => (list as List? ?? [])
         .whereType<Map>()
         .map((r) => r.map((k, v) => MapEntry(k.toString(), v)))
         .toList();
+    List<Map<String, Object?>> rows(String key) => maps(json[key]);
+    final offers = json['bankOffers'];
 
     return WalletSnapshot(
       schemaVersion: (json['schemaVersion'] as num?)?.toInt() ?? 0,
@@ -114,6 +157,12 @@ class WalletSnapshot {
       // which is why schemaVersion does not move; see [hasMutedMerchants].
       mutedMerchants: rows('mutedMerchants'),
       hasMutedMerchants: json.containsKey('mutedMerchants'),
+      offers: offers is! Map
+          ? null
+          : {
+              for (final table in WalletBackupRepository.offerColumns.keys)
+                table: maps(offers[table]),
+            },
       settings: ((json['settings'] as Map?) ?? {}).map(
         (k, v) => MapEntry(k.toString(), v?.toString() ?? ''),
       ),
@@ -173,6 +222,52 @@ class WalletBackupRepository {
     'muted_at',
   ];
 
+  /// Not here on purpose: `profile` (this phone's bank sign-in), `terms`
+  /// (long, and read again at the next sync), and `uses_count`,
+  /// `last_used_on` and `last_used_amount`, which are spending history.
+  static const Map<String, List<String>> offerColumns = {
+    'offer_connections': [
+      'connection_id',
+      'connected_at',
+      'disconnected_at',
+      'last_synced_at',
+      'last_outcome',
+      'added_count',
+      'total_count',
+    ],
+    'offer_bank_cards': [
+      'connection_id',
+      'bank_card_id',
+      'label',
+      'last_four',
+      'card_id',
+      'matched_by',
+    ],
+    'bank_offers': [
+      'connection_id',
+      'offer_id',
+      'store',
+      'category',
+      'reward_kind',
+      'reward_value',
+      'max_back',
+      'min_spend',
+      'max_uses',
+      'starts_at',
+      'ends_at',
+      'ends_on',
+      'channel',
+      'subscription',
+    ],
+    'bank_offer_status': [
+      'connection_id',
+      'offer_id',
+      'bank_card_id',
+      'state',
+      'used_by_user',
+    ],
+  };
+
   /// Whether there is anything on this device worth protecting.
   ///
   /// Drives the one automatic decision this feature makes: a backup is pulled
@@ -231,6 +326,18 @@ class WalletBackupRepository {
       columns: mutedMerchantColumns,
     );
 
+    final offers = {
+      for (final MapEntry(:key, :value) in offerColumns.entries)
+        key: await table(key, value),
+    };
+    // Only banks with something to say: a sign-in that never got as far as a
+    // full read is this phone's own business.
+    final banks = {
+      for (final c in offers['offer_connections']!)
+        if (c['connected_at'] != null || c['disconnected_at'] != null)
+          c['connection_id'],
+    };
+
     return WalletSnapshot(
       schemaVersion: WalletSnapshot.currentSchemaVersion,
       capturedAt: DateTime.now().toUtc(),
@@ -238,6 +345,13 @@ class WalletBackupRepository {
       cardOverrides: await table('card_overrides', cardOverrideColumns),
       cardLinks: await table('card_links', cardLinkColumns),
       mutedMerchants: muted.map((r) => {...r}).toList(growable: false),
+      offers: {
+        for (final MapEntry(:key, :value) in offers.entries)
+          key: [
+            for (final row in value)
+              if (banks.contains(row['connection_id'])) row,
+          ],
+      },
       settings: {
         for (final row in settingRows)
           if (SettingsRepository.syncableSettingsKeys.contains(row['key']))
@@ -271,6 +385,10 @@ class WalletBackupRepository {
     final overrideCols = await columnsOf('card_overrides', cardOverrideColumns);
     final linkCols = await columnsOf('card_links', cardLinkColumns);
     final mutedCols = await columnsOf('muted_merchants', mutedMerchantColumns);
+    final offerCols = {
+      for (final MapEntry(:key, :value) in offerColumns.entries)
+        key: await columnsOf(key, value),
+    };
 
     // Restore can finish after an account was removed in another isolate.
     // In particular it must never replace the next guest's global mute list.
@@ -321,6 +439,36 @@ class WalletBackupRepository {
           mutedCols,
           scoped: false,
         );
+      }
+
+      if (snapshot.offers case final offers?) {
+        final profiles = await txn.query(
+          'offer_connections',
+          columns: ['connection_id', 'profile'],
+          where: '$_ownerColumn = ? AND profile IS NOT NULL',
+          whereArgs: [userId],
+        );
+        for (final MapEntry(key: table, value: columns) in offerCols.entries) {
+          await txn.delete(
+            table,
+            where: '$_ownerColumn = ?',
+            whereArgs: [userId],
+          );
+          await insertAll(table, offers[table] ?? const [], columns);
+        }
+        // This phone may already be signed in to a bank: that is not in the
+        // backup, and losing the name would leave the sign-in behind.
+        for (final p in profiles) {
+          final kept = await txn.update(
+            'offer_connections',
+            {'profile': p['profile']},
+            where: '$_ownerColumn = ? AND connection_id = ?',
+            whereArgs: [userId, p['connection_id']],
+          );
+          if (kept == 0) {
+            await txn.insert('offer_connections', {...p, _ownerColumn: userId});
+          }
+        }
       }
 
       // Filtered again on the way in. The payload arrives over the network,
