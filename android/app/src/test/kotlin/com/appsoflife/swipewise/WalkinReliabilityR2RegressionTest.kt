@@ -153,7 +153,7 @@ class WalkinReliabilityR2RegressionTest {
         fire(recheck, null)
         assertEquals(2, location.callCount)
         assertTrue("Losing the fix does not clear the observed motion", notifications.postedMetas.isEmpty())
-        assertNull(DwellAlarms.getAttempt(context, fence))
+        assertTrue(DwellAlarms.getAttempt(context, fence)!!.motionRecheck)
     }
 
     @Test fun `coarse EXIT preserves first attempt identity and deadline`() {

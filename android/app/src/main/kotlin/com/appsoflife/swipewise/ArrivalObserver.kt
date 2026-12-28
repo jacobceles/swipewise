@@ -185,25 +185,24 @@ internal object ArrivalObserver {
         recorder(context).observeHealed(token, healed, System.currentTimeMillis() - (now - fix.elapsedRealtimeNanos) / NANOS_PER_MS)
     }
 
-    /** The alert of attempt [token] was posted silently (PENDING), or its buzz ended as [buzz]. */
+    /** The alert of attempt [token] was posted quietly (PENDING), or its buzz ended as [buzz]. */
     fun buzz(context: Context, token: Long, buzz: DiagnosticsReport.Buzz) = guard {
         if (recorder(context).mayRecord()) recorder(context).observeBuzz(token, buzz)
     }
 
     /** [visit] is about to end by a departure: its alert goes unheard when it still owes its buzz. */
     fun buzzWithdrawn(context: Context, visit: VisitLock.Visit) = guard {
-        val token = visit.attemptToken ?: return@guard
-        if (visit.buzzDueNanos > 0L && SilentFirst.owed(context, token) != null) buzz(context, token, DiagnosticsReport.Buzz.WITHDRAWN)
+        if (Looks.waiting(context) == visit) visit.attemptToken?.let { buzz(context, it, DiagnosticsReport.Buzz.WITHDRAWN) }
     }
 
     /**
-     * The buzz of attempt [token] came due but [SilentFirst.owed] no longer wants it. Why is not
+     * The alert of attempt [token] no longer waits for its buzz ([Looks]). Why is not
      * recorded: it could say what the user did. Nothing when it buzzed already or a newer alert
      * took its place; a withdrawn one has its ending.
      */
     fun buzzUnwanted(context: Context, token: Long) = guard {
         val visit = VisitLock.read(context)
-        if (visit != null && (visit.attemptToken != token || visit.buzzDueNanos == 0L)) return@guard
+        if (visit != null && (visit.attemptToken != token || !visit.quiet)) return@guard
         buzz(context, token, DiagnosticsReport.Buzz.NOT_BUZZED)
     }
 
@@ -404,9 +403,28 @@ internal object ArrivalObserver {
             ms(attempt, SystemClock.elapsedRealtimeNanos()), outcome = Outcome.EXIT_QUARANTINED))
     }
 
+    /** What an ordinary arrival's look recorded so far, by attempt. Main looper only. */
+    private val held = mutableMapOf<Long, MutableList<DiagnosticsReport.Event>>()
+
+    /**
+     * A report holds 20 events per attempt. One of an ordinary arrival's looks ([DwellAttempt.looks])
+     * that only says "look again" leaves none; the one that ends the attempt leaves all of its own.
+     * An uncertain EXIT during a look stays either way, in its place: events are written in order.
+     */
     private fun event(context: Context, attempt: DwellAttempt, event: DiagnosticsReport.Event) = guard {
+        if (attempt.looks > 0) {
+            if (event.stage in LOOKING || event.outcome == Outcome.EXIT_QUARANTINED)
+                return@guard held.getOrPut(attempt.token) { mutableListOf() }.plusAssign(event)
+            val again = event.outcome == Outcome.RECHECK_SCHEDULED
+            held.remove(attempt.token)?.filter { !again || it.outcome == Outcome.EXIT_QUARANTINED }
+                ?.forEach { recorder(context).observeAttemptEvent(attempt.token, it) }
+            if (again) return@guard
+        }
         recorder(context).observeAttemptEvent(attempt.token, event)
     }
+
+    private val LOOKING = setOf(DiagnosticsReport.Stage.ALARM, DiagnosticsReport.Stage.ACQUISITION_RESULT,
+        DiagnosticsReport.Stage.FALLBACK)
 
     private inline fun guard(block: () -> Unit) {
         try {

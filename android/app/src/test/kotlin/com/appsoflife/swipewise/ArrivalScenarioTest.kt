@@ -98,7 +98,7 @@ class ArrivalScenarioTest {
         DwellCheckReceiver().onReceive(context, Intent(context, DwellCheckReceiver::class.java).apply {
             action = "com.appsoflife.swipewise.DWELL_CHECK:${attempt.geofenceId}"
             putExtra("token", attempt.token)
-            putExtra("recheck_index", attempt.phase.recheckIndex)
+            putExtra("recheck_index", attempt.alarmIndex)
             putExtra("next_door", attempt.isNextDoor)
         })
     }
@@ -167,8 +167,8 @@ class ArrivalScenarioTest {
         val attempt = enter(fix(speed = 8f, northM = -40.0))
         fire(attempt, fix(speed = 5f, northM = -20.0))
         fire(recheckOf(), fix(speed = 9f, northM = 60.0))
+        while (true) fire(DwellAlarms.getAttempt(context, sparse) ?: break, fix(speed = 5f, northM = 60.0))
         assertTrue(notifications.postedMetas.isEmpty())
-        assertNull(DwellAlarms.getAttempt(context, sparse))
     }
 
     @Test fun `a first check rolling below 2 m per s posts`() {

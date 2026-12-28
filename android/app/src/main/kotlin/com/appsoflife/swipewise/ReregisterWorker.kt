@@ -14,10 +14,13 @@ import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** How a run ended. Only [WORKER_FAILED] counts as a failed registration here: Dart
- *  reports its own outcome before answering, so [DART_FALSE] was already counted. */
-internal enum class RunOutcome { DART_OK, DART_FALSE, WORKER_FAILED }
+ *  reports its own outcome before answering, so [DART_FALSE] was already counted.
+ *  [NOT_RUN]: there was nothing to do, or not now. */
+internal enum class RunOutcome { DART_OK, DART_FALSE, WORKER_FAILED, NOT_RUN }
 
 internal interface ReregisterEngine {
     fun run(result: MethodChannel.Result)
@@ -30,37 +33,25 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
     @Volatile private var stopRun: (() -> Unit)? = null
     /** What asked for this run (diagnostics only); Dart reports it with the registration. */
     @Volatile internal var runTrigger: DiagnosticsReport.RegistrationTrigger? = null
+    private val savedOnly = params.inputData.getBoolean(ReregisterScheduler.SAVED_ONLY, false)
 
     /// Never Result.retry(): WorkManager's retry ignores the backoff and the driving check.
     /// A failed or stopped run stays owed to [PendingReregister] and its fallback alarm.
     override fun doWork(): Result {
         WalkinLog.attach(applicationContext)
-        val served = PendingReregister.generation(applicationContext)
-        if (isStopped) return workerFailed(served)
-        runTrigger = ReregisterTrigger.forRun(applicationContext, tags)
-        // Idempotent; re-asserts the activity subscription on every background
-        // re-register while alerts are on, so an app update or a missed boot
-        // can't leave it off.
-        ActivitySubscriber.startIfAlertsOn(applicationContext)
-        // Never fence the road: the 12-hour validation run (or a boot) mid-drive
-        // registered fences around a highway (2026-10-17). Leave it owed; the
-        // settle transition or the fallback alarm runs it on arrival.
-        if (ActivityState.isLikelyDriving(applicationContext)) {
-            WalkinLog.w("worker: driving -> defer until settled")
-            PendingReregister.request(applicationContext, FootReregister.COOLDOWN_MS, "driving")
-            try {
-                DiagnosticsController.get(applicationContext).observeRegistration(DiagnosticsReport.RegistrationHealth(
-                    runTrigger, DiagnosticsReport.RegistrationOutcome.DEFERRED_DRIVING))
-            } catch (_: Exception) {
-                // Diagnostics never affect registration.
-            }
-            return Result.success()
-        }
+        // A run on the saved list and one that may search are separate work: one engine at a time.
+        engineLock.withLock { register() }
+        return Result.success()
+    }
+
+    /// Waits here for a run on the main thread, which owns the engine, the evidence and what is owed.
+    private fun register() {
         val latch = completionLatch()
         val outcome = AtomicReference<RunOutcome?>(null)
         val main = Handler(Looper.getMainLooper())
-        // Only the main thread reads or replaces the owned engine.
+        // Only the main thread reads or replaces these.
         var engine: ReregisterEngine? = null
+        var served: Long? = null
 
         fun destroyEngine() {
             val owned = engine
@@ -75,7 +66,10 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
             // Always posted, even on the main thread: a "done" from Dart arrives inside the
             // engine's own channel callback, and the engine must not be destroyed under it.
             main.post {
-                try { destroyEngine() } finally { latch.countDown() }
+                try {
+                    destroyEngine()
+                    settle(ended, served ?: PendingReregister.generation(applicationContext))
+                } finally { latch.countDown() }
             }
         }
 
@@ -83,10 +77,10 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
 
         // A FlutterEngine must be created and driven on the MAIN thread.
         // doWork() runs on a WorkManager background thread, so post the whole
-        // engine lifecycle to the main looper and block here on a latch until
-        // Dart calls back. Previously the engine was constructed directly on
-        // this background thread, which threw before any Dart ran — that's why
-        // the background re-registration never actually executed.
+        // run to the main looper and block here on a latch until Dart calls
+        // back. Previously the engine was constructed directly on this
+        // background thread, which threw before any Dart ran — that's why the
+        // background re-registration never actually executed.
         if (isStopped) finish(RunOutcome.WORKER_FAILED)
         else main.post {
             if (outcome.get() != null || isStopped) {
@@ -94,6 +88,8 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
                 return@post
             }
             try {
+                served = PendingReregister.generation(applicationContext)
+                if (!isDue()) return@post finish(RunOutcome.NOT_RUN)
                 val createEngine = prepareEngine()
                 // Loader initialization may have outlived cancellation.
                 if (outcome.get() != null || isStopped) {
@@ -126,39 +122,63 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
         } catch (_: InterruptedException) {
             interrupted = true
         } finally {
+            // A stop or timeout after Dart finished changes nothing: the registration is done.
             finish(RunOutcome.WORKER_FAILED)
         }
-        // A stop after Dart finished changes nothing: the registration is done.
-        val result = when (outcome.get()) {
-            RunOutcome.DART_OK -> Result.success()
-            RunOutcome.DART_FALSE -> retryLater(served)
-            else -> workerFailed(served)
-        }
-        // Restored after the persisted retry: a blocking prefs commit would clear it.
         if (interrupted) Thread.currentThread().interrupt()
-        return result
     }
 
-    /** No Dart outcome (timeout, stop, engine or channel failure): Dart counted nothing. */
-    private fun workerFailed(served: Long): Result {
-        DiagnosticsController.count(applicationContext, DiagnosticsController.RegistrationCount.FAILED)
-        return retryLater(served)
+    /** Whether to start an engine now. */
+    private fun isDue(): Boolean {
+        val context = applicationContext
+        WalkinState.migrate(context)
+        if (savedOnly && !PendingReregister.isPending(context)) return false // Registered meanwhile.
+        runTrigger = ReregisterTrigger.forRun(context, tags)
+        // Idempotent; re-asserts the activity subscription on every background
+        // re-register while alerts are on, so an app update or a missed boot
+        // can't leave it off.
+        ActivitySubscriber.startIfAlertsOn(context)
+        // Never fence the road: the 12-hour validation run (or a boot) mid-drive
+        // registered fences around a highway (2026-10-17). Leave it owed; the
+        // first slow look runs it.
+        if (Arrival.judge(context, "worker").state != Arrival.State.ON_WHEELS) return true
+        if (!savedOnly) SearchLimit.ended(context, searched = false)
+        PendingReregister.request(context, SearchLimit.COOLDOWN_MS)
+        Looks.startIfIdle(context)
+        try {
+            DiagnosticsController.get(context).observeRegistration(DiagnosticsReport.RegistrationHealth(
+                runTrigger, DiagnosticsReport.RegistrationOutcome.DEFERRED_DRIVING))
+        } catch (_: Exception) {
+            // Diagnostics never affect registration.
+        }
+        return false
     }
 
-    private fun retryLater(served: Long): Result {
-        PendingReregister.retryLater(applicationContext, "worker_failed", served)
-        return Result.success()
+    /** What a failed run leaves owed. A worker failure (timeout, stop, engine or channel) had no Dart
+     *  to count it. A run on the saved list that found nothing changes nothing: the stores stay owed
+     *  as they were. */
+    private fun settle(outcome: RunOutcome, served: Long) {
+        if (outcome == RunOutcome.DART_OK || outcome == RunOutcome.NOT_RUN || savedOnly) return
+        if (outcome == RunOutcome.WORKER_FAILED)
+            DiagnosticsController.count(applicationContext, DiagnosticsController.RegistrationCount.FAILED)
+        PendingReregister.retryLater(applicationContext, served)
     }
 
     override fun onStopped() { stopRun?.invoke() }
 
-    /** Dart pulls its arguments with "ready", then reports "done" with status ok, false or error. */
+    /** Dart pulls its arguments with "ready", then reports "done" with status ok, false or error,
+     *  and whether it searched. */
     internal fun handshake(call: MethodCall, reply: MethodChannel.Result, done: MethodChannel.Result) {
         when (call.method) {
-            "ready" -> reply.success(mapOf("uiAlive" to (MainActivity.uiAlive.get() > 0),
-                "trigger" to runTrigger?.name?.lowercase(java.util.Locale.ROOT)))
+            "ready" -> {
+                val place = Looks.place(applicationContext)
+                reply.success(mapOf("uiAlive" to (MainActivity.uiAlive.get() > 0),
+                    "trigger" to runTrigger?.name?.lowercase(java.util.Locale.ROOT),
+                    "savedOnly" to savedOnly, "lat" to place?.lat, "lng" to place?.lng))
+            }
             "done" -> {
                 reply.success(null)
+                if (!savedOnly) call.argument<Boolean>("searched")?.let { SearchLimit.ended(applicationContext, it) }
                 when (call.argument<String>("status")) {
                     "ok" -> done.success(true)
                     "false" -> done.success(false)
@@ -213,6 +233,7 @@ open class ReregisterWorker(context: Context, params: WorkerParameters) :
     }
 
     companion object {
+        private val engineLock = ReentrantLock()
         const val REREGISTER_ENTRYPOINT = "geofenceReregisterEntrypoint"
         const val REREGISTER_CHANNEL = "com.appsoflife/geofence-reregister"
     }

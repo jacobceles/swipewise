@@ -17,7 +17,8 @@ void main() {
   /// Runs the handshake against a fake native side that answers 'ready' with
   /// [ready] (or throws [readyError]); returns the calls native saw.
   Future<List<MethodCall>> handshake(
-    Future<bool> Function(String trigger) run, {
+    Future<({bool ok, bool searched})> Function(ReregisterRequest request)
+    run, {
     Object? ready,
     PlatformException? readyError,
   }) async {
@@ -33,29 +34,51 @@ void main() {
 
   test('ready pulls the trigger and uiAlive, then done reports ok', () async {
     final triggers = <String>[];
-    final calls = await handshake((trigger) async {
-      triggers.add(trigger);
+    final calls = await handshake((request) async {
+      triggers.add(request.trigger);
       expect(DatabaseHelper.upgradeElsewhere, isTrue);
-      return true;
+      return (ok: true, searched: true);
     }, ready: {'trigger': 'vehicle_exit', 'uiAlive': true});
     expect(triggers, ['vehicle_exit']);
     expect(calls.map((c) => c.method), ['ready', 'done']);
-    expect(calls.last.arguments, {'status': 'ok'});
+    expect(calls.last.arguments, {'status': 'ok', 'searched': true});
   });
 
   test('missing arguments run as background with the UI not alive', () async {
-    final triggers = <String>[];
-    await handshake((trigger) async {
-      triggers.add(trigger);
-      return true;
+    final requests = <ReregisterRequest>[];
+    await handshake((request) async {
+      requests.add(request);
+      return (ok: true, searched: false);
     });
-    expect(triggers, ['background']);
+    expect(requests, [(trigger: 'background', savedOnly: false, at: null)]);
     expect(DatabaseHelper.upgradeElsewhere, isFalse);
   });
 
+  test('a run on the saved list gets the place native measured', () async {
+    final requests = <ReregisterRequest>[];
+    await handshake(
+      (request) async {
+        requests.add(request);
+        return (ok: true, searched: false);
+      },
+      ready: const {
+        'trigger': 'fallback',
+        'savedOnly': true,
+        'lat': 10.5,
+        'lng': 20.5,
+      },
+    );
+    expect(requests, [
+      (trigger: 'fallback', savedOnly: true, at: (lat: 10.5, lng: 20.5)),
+    ]);
+  });
+
   test('a run answering false reports false', () async {
-    final calls = await handshake((_) async => false, ready: const {});
-    expect(calls.last.arguments, {'status': 'false'});
+    final calls = await handshake(
+      (_) async => (ok: false, searched: false),
+      ready: const {},
+    );
+    expect(calls.last.arguments, {'status': 'false', 'searched': false});
   });
 
   test('an exception reports error at once instead of waiting for native '

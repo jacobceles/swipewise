@@ -7,6 +7,7 @@ import android.os.SystemClock
 import com.appsoflife.swipewise.DiagnosticsReport.Outcome
 import com.google.android.gms.location.ActivityTransition
 import com.google.android.gms.location.DetectedActivity
+import com.google.android.gms.location.Geofence
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -602,11 +603,98 @@ class ArrivalObserverTest {
         receive(attempt.token, recheck = true)
     }
 
+    /**
+     * The looks of a phone on its way, to the last one; [each] runs before every one. What [deliver]
+     * returns runs once the check has asked for its fix.
+     */
+    private fun lookOn(deliver: (DwellAttempt) -> (() -> Unit)? = { null }, each: () -> Location? = { null }): Int {
+        var looks = 0
+        while (true) {
+            val attempt = DwellAlarms.getAttempt(context, "obs") ?: return looks
+            SystemClock.sleep(maxOf(0L, attempt.scheduledDueElapsedNanos / 1_000_000L + 1 - SystemClock.elapsedRealtime()))
+            location.nextFix = each()
+            val meanwhile = deliver(attempt)
+            DwellCheckReceiver().onReceive(context, Intent(context, DwellCheckReceiver::class.java).apply {
+                action = "com.appsoflife.swipewise.DWELL_CHECK:obs"
+                putExtra("token", attempt.token)
+                putExtra("recheck_index", attempt.alarmIndex)
+            })
+            meanwhile?.invoke()
+            location.settle()
+            looks++
+        }
+    }
+
+    /** 20 events are all a report holds: only the look that ends the attempt is in it. */
+    @Test fun `looks that only look again leave no trace, the last one all of its own`() {
+        for (stops in listOf(true, false)) {
+            VisitLock.read(context)?.let { VisitLock.write(context, it.copy(departed = true)) }
+            CooldownStore.clear(context)
+            DwellAlarms.arm(context, "obs", 10, triggeringLocation = fix().apply { speed = 9f })!!
+            var n = 0
+            val checks = lookOn { fix().apply { speed = if (stops && ++n == 10) 0f else 5f } }
+            assertEquals("two checks and eight looks", 10, checks)
+            val attempt = attempts().getJSONObject(0)
+            assertFalse(attempt.getBoolean("incomplete"))
+            assertEquals(if (stops) "verified" else "rejected_motion", attempt.getString("outcome"))
+            assertEquals(listOf("enter", "arm") + List(2) { listOf("alarm", "acquisition_result", "decision") }.flatten() +
+                listOf("alarm", "acquisition_result") + (if (stops) listOf("notification_submission") else emptyList()) + "decision",
+                events(attempt).map { it.getString("stage") })
+            assertEquals(listOf("recheck_scheduled", "recheck_scheduled", attempt.getString("outcome")),
+                events(attempt).filter { it.getString("stage") == "decision" }.map { it.getString("outcome") })
+            assertEquals("when it looked last", 100, events(attempt).last().getInt("elapsedMs") / 1_000)
+        }
+    }
+
+    /** It comes while a look waits for its fix: one that only looks again leaves the EXIT alone, the last one all in order. */
+    @Test fun `an uncertain EXIT during a look is in the report, and in its place`() {
+        fun moving() = fix().apply { speed = 5f }
+        for ((during, last) in listOf(2 to listOf("cancellation", "alarm", "acquisition_result", "decision"),
+            8 to listOf("alarm", "cancellation", "acquisition_result", "decision"))) {
+            DwellAlarms.arm(context, "obs", 10, triggeringLocation = fix().apply { speed = 9f })!!
+            val checks = lookOn(deliver = { look ->
+                location.holdCallback = look.looks == during
+                if (look.looks != during) null else {
+                    {
+                        val release = location.heldSuccessCallback!!
+                        location.holdCallback = false
+                        SystemClock.sleep(1_000L)
+                        MerchantGeofenceReceiver().handleTransition(context, Geofence.GEOFENCE_TRANSITION_EXIT, listOf("obs"),
+                            fix(accuracy = 60f).apply { speed = 5f; latitude = 40.0008 })
+                        SystemClock.sleep(1_000L)
+                        release(moving())
+                    }
+                }
+            }) { moving() }
+            assertEquals(10, checks)
+            val attempt = attempts().getJSONObject(0)
+            assertFalse("during look $during", attempt.getBoolean("incomplete"))
+            assertEquals("during look $during", listOf("enter", "arm") +
+                List(2) { listOf("alarm", "acquisition_result", "decision") }.flatten() + last,
+                events(attempt).map { it.getString("stage") })
+        }
+    }
+
+    @Test fun `an EXIT during the looks is the one ending`() {
+        val attempt = DwellAlarms.arm(context, "obs", 10, triggeringLocation = fix().apply { speed = 9f })!!
+        var n = 0
+        lookOn {
+            if (++n == 5) MerchantGeofenceReceiver().handleTransition(context, Geofence.GEOFENCE_TRANSITION_EXIT, listOf("obs"),
+                fix().apply { speed = 9f; latitude = 40.002 })
+            fix().apply { speed = 5f }
+        }
+        assertNull(DwellAlarms.getAttemptRaw(context, attempt.geofenceId))
+        val reported = attempts().getJSONObject(0)
+        assertEquals("cancelled_exit", reported.getString("outcome"))
+        assertEquals("cancellation", events(reported).last().getString("stage"))
+    }
+
     @Test fun `recent motion refuses advice as motion even without support`() {
         RecentMotionStore.observe(context, fix().apply { speed = 5f }.observation())
         SystemClock.sleep(10_000L)
         arriveWithoutFix()
         recheckWithoutFix()
+        lookOn()
         assertTrue(notifications.postedMetas.isEmpty())
         assertNull(DwellAlarms.getAttempt(context, "obs"))
         val decision = decisions().single()
@@ -615,10 +703,15 @@ class ArrivalObserverTest {
     }
 
     @Test fun `driving refuses advice as driving even without support`() {
-        ActivityState.set(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
-            SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
+        Arrival.sawActivity(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+            SystemClock.elapsedRealtimeNanos())
         arriveWithoutFix()
         recheckWithoutFix()
+        lookOn {
+            Arrival.sawActivity(context, DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+                SystemClock.elapsedRealtimeNanos())
+            null
+        }
         assertTrue(notifications.postedMetas.isEmpty())
         assertNull(DwellAlarms.getAttempt(context, "obs"))
         val decision = decisions().single()
@@ -637,6 +730,7 @@ class ArrivalObserverTest {
         SystemClock.sleep((armed.scheduledDueElapsedNanos - SystemClock.elapsedRealtimeNanos()) / 1_000_000L)
         location.nextFix = null
         receive(attempt.token, recheck = true)
+        lookOn()
         assertTrue(notifications.postedMetas.isEmpty())
         val decision = events(attempts().getJSONObject(0)).last { it.getString("stage") == "decision" }
         assertEquals("rejected_motion", decision.getString("outcome"))

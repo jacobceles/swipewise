@@ -51,8 +51,14 @@ internal object DiagnosticsEnvironment {
      * 16: a verified alert at an ordinary store within 120 s of a car-speed fix is posted silently
      * and buzzes 25 s later unless the phone drove off; a later check corrects the visible list
      * (buzz: how the silent alert's sound ended).
+     * 17: one arrival model (Arrival). A verified alert at an ordinary store is posted quietly
+     * whenever the newest evidence is of wheels, not only for 120 s, and buzzes on proof of arrival:
+     * 10 steps, walking or having left the vehicle, or 40-60 s of staying (buzz as before). The
+     * stores ahead are registered from the saved list as soon as the phone slows down. An ordinary
+     * arrival still moving at its recheck looks on every 10 s, 8 times at most, instead of ending;
+     * a big store's second recheck is one of these. No new fields.
      */
-    private const val ARRIVAL_POLICY_VERSION = 16
+    private const val ARRIVAL_POLICY_VERSION = 17
 
     private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
         if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED

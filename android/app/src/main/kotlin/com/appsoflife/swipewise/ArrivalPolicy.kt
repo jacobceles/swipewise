@@ -86,7 +86,6 @@ object ArrivalPolicy {
     const val MAX_BASELINE_INTERVAL_NANOS = 150_000L * 1_000_000L // 150 seconds baseline ceiling
     const val AR_MOTION_WINDOW_NANOS = 30L * 60L * 1_000_000_000L // Walking transition may lag a stop.
     const val AR_WALK_WINDOW_NANOS = 2L * 60L * 1_000_000_000L // 2 minutes
-    const val AR_DRIVE_LONG_WINDOW_NANOS = 2L * 3600L * 1_000_000_000L // 2 hours
 
     fun isInvalidFix(fix: FixObservation): Boolean =
         fix.lat.isNaN() || fix.lng.isNaN() || !fix.lat.isFinite() || !fix.lng.isFinite() ||
@@ -175,8 +174,10 @@ object ArrivalPolicy {
         latestMotionNanos: Long = 0L,
         /// Sample time of the ENTER fix (its receipt when there was none).
         entryFixNanos: Long = entryReceiptNanos,
-        /// This attempt may still arm another recheck (a big store's or dense arrival's first recheck may).
+        /// This attempt may still arm another recheck ([DwellCheckReceiver.mayRecheckAgain]).
         mayRecheckAgain: Boolean = !isRecheck,
+        /// The newest evidence is of a drive ([Arrival]).
+        onWheels: Boolean = false,
     ): ArrivalDecision {
         if (fence == null || isInvalidFence(fence)) {
             return decision(ArrivalVerdict.REJECT, DwellOutcome.NO_META, "missing_or_invalid_fence_geometry")
@@ -206,10 +207,6 @@ object ArrivalPolicy {
         // stale path: a precise alert needs a sample taken after the user was seen entering.
         // With the 10 s wait the ENTER fix can be at most 10 s old, so its age alone proves nothing.
         val predatesEntry = !isNextDoor && currentFix.elapsedRealtimeNanos <= entryReceiptNanos
-        val isStaleDriving = activity != null &&
-            activity.type == DetectedActivity.IN_VEHICLE &&
-            activity.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
-            nowElapsedNanos - activity.elapsedRealtimeNanos in 0 until AR_DRIVE_LONG_WINDOW_NANOS
         val ordinary = !dense && !isNextDoor
         val denseArrival = dense && !isNextDoor
         // A pair proves a stop only if its first sample came after the latest motion.
@@ -218,24 +215,23 @@ object ArrivalPolicy {
         val maxAgeNanos = if (ordinary || denseArrival && stableAfterMotion) MAX_IN_FENCE_FIX_AGE_NANOS else MAX_FIX_AGE_NANOS
         val movingLimit = if (ordinary && isRecheck) SLOW_RECHECK_MPS else MOVING_SPEED_MPS
         if (currentFix.speedMps != null && currentFix.speedMps > movingLimit && ageNanos > MAX_FIX_AGE_NANOS) {
-            // Motion seen after ENTER earns the recheck owed to motion; only a big store's or
-            // dense arrival's first recheck earns another.
+            // Motion seen after ENTER earns the recheck owed to motion, while the attempt has one left.
             val recheck = mayRecheckAgain && !predatesEntry && ageNanos <= MAX_IN_FENCE_FIX_AGE_NANOS
             return decision(if (recheck) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT, DwellOutcome.MOVING_RECHECK,
                 "stale_moving_fix", distance, maxReach, motionRecheck = recheck,
                 motionReject = DiagnosticsReport.MotionRejectReason.SPEED)
         }
         if (predatesEntry || ageNanos > maxAgeNanos) {
-            // At an ordinary store a long IN_VEHICLE reading only refuses the fallback
+            // At an ordinary store a drive only refuses the fallback
             // when no slower support newer than the last movement exists (the receiver's call).
             return if (isNextDoor || dense) {
                 decision(
-                    if (dense && mayRecheckAgain && !isStaleDriving) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT,
-                    if (isStaleDriving) DwellOutcome.MOVING_RECHECK else DwellOutcome.STALE_FIX,
-                    if (isStaleDriving) "stale_fix_while_driving" else if (dense) "stale_fix_dense" else "stale_fix_next_door",
+                    if (dense && mayRecheckAgain && !onWheels) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT,
+                    if (onWheels) DwellOutcome.MOVING_RECHECK else DwellOutcome.STALE_FIX,
+                    if (onWheels) "stale_fix_while_driving" else if (dense) "stale_fix_dense" else "stale_fix_next_door",
                     distance,
                     maxReach,
-                    motionReject = if (isStaleDriving) DiagnosticsReport.MotionRejectReason.AR_DRIVING else null,
+                    motionReject = if (onWheels) DiagnosticsReport.MotionRejectReason.AR_DRIVING else null,
                 )
             } else {
                 decision(

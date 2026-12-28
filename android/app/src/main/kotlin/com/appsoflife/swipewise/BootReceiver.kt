@@ -33,6 +33,7 @@ object DefaultBootWorkScheduler : BootWorkScheduler {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         WalkinLog.attach(context)
+        WalkinState.migrate(context)
         if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             // After an update Play services may hold none of our fences (seen on a Pixel,
             // Dec 2026), so an unchanged payload must still re-add them, as after a boot.
@@ -41,7 +42,7 @@ class BootReceiver : BroadcastReceiver() {
             WalkinLog.w("update: enqueueing re-register")
             // An update can drop the activity subscription; re-assert it while alerts are on.
             ActivitySubscriber.startIfAlertsOn(context)
-            PendingReregister.request(context, 0L, "update", force = true)
+            PendingReregister.request(context, 0L, force = true)
             ReregisterTrigger.note(context, DiagnosticsReport.RegistrationTrigger.UPDATE)
             workScheduler.scheduleBootReregister(context)
             return
@@ -52,7 +53,7 @@ class BootReceiver : BroadcastReceiver() {
         ActivityState.clear(context)
         ActivitySubscriber.startIfAlertsOn(context)
         DwellAlarms.clearAll(context)
-        PendingReregister.request(context, 0L, "boot", force = true)
+        PendingReregister.request(context, 0L, force = true)
         ReregisterTrigger.note(context, DiagnosticsReport.RegistrationTrigger.BOOT)
         workScheduler.scheduleBootReregister(context)
     }

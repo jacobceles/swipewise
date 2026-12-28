@@ -250,8 +250,8 @@ class NearbyPermissionGate {
     return after.isGranted;
   }
 
-  /// Physical activity: tells driving from walking, so a store passed in the
-  /// car doesn't alert. Google lists it as health data, which needs its own
+  /// Physical activity and steps: tell driving from walking, so a store passed
+  /// in the car doesn't alert. Google lists it as health data, which needs its own
   /// prominent disclosure, so it is explained before every request.
   static Future<bool> askActivity(BuildContext context) async {
     final before = await Permission.activityRecognition.status;
@@ -346,17 +346,27 @@ class NearbyPermissionGate {
     (LucideIcons.eyeOff, 'SwipeWise does not keep a location history'),
   ];
 
-  static const activityTitle = 'SwipeWise uses your physical activity';
+  /// The same rules for physical activity and the step counter.
+  static const activityTitle =
+      'SwipeWise uses your physical activity and steps';
   static const activityCollect =
       'SwipeWise collects physical activity data — whether you are still, '
-      'walking or in a vehicle — to skip stores you only drive past, even when '
-      'the app is closed or not in use.';
+      'walking or in a vehicle, and your step count — to tell arriving at a '
+      'store from driving past, even when the app is closed or not in use.';
   static const activityPoints = <DisclosurePoint>[
-    (LucideIcons.smartphone, 'Your phone keeps only the latest reading'),
+    (
+      LucideIcons.footprints,
+      'Steps are read only while the app checks for store alerts, and step '
+          'counts never leave your phone',
+    ),
+    (
+      LucideIcons.smartphone,
+      'Your phone keeps only the latest readings, no history',
+    ),
     (
       LucideIcons.fileText,
-      'If you share alert reports, they say which of the three it was at each '
-          'alert check',
+      'If you share alert reports, they say whether you were still, walking '
+          'or in a vehicle at each alert check',
     ),
   ];
 

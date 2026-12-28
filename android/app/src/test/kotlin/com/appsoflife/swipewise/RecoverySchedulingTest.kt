@@ -23,6 +23,7 @@ class RecoverySchedulingTest {
         SystemClock.sleep(1_000_000L)
         BootIdentity.testBootCount = 1
         context.getSharedPreferences("swipewise_reregister", Context.MODE_PRIVATE).edit().clear().commit()
+        resetArrivalPersistence(context)
         ActivityState.clear(context)
         ReregisterScheduler.enqueueOverride = { enqueued++ }
     }
@@ -32,26 +33,26 @@ class RecoverySchedulingTest {
         BootIdentity.testBootCount = null
     }
     @Test fun `remaining cooldown and repeated crossings preserve earliest deadline`() {
-        FootReregister.mark(context, SystemClock.elapsedRealtime())
+        SearchLimit.ran(context, SystemClock.elapsedRealtime(), reserve = true)
         SystemClock.sleep(299_000L)
         val now = SystemClock.elapsedRealtime()
-        assertEquals(1000L, FootReregister.remaining(context, now))
-        PendingReregister.request(context, FootReregister.remaining(context), "boundary")
+        assertEquals(1000L, SearchLimit.remaining(context, now))
+        PendingReregister.request(context, SearchLimit.remaining(context))
         val deadline = PendingReregister.due(context)
-        PendingReregister.request(context, FootReregister.COOLDOWN_MS, "boundary")
+        PendingReregister.request(context, SearchLimit.COOLDOWN_MS)
         assertEquals(now + 1000L, deadline)
         assertEquals(deadline, PendingReregister.due(context))
     }
     @Test fun `older registration cannot clear newer recovery generation`() {
-        val old = PendingReregister.request(context, 1000L, "boundary")
-        val newer = PendingReregister.request(context, 2000L, "coverage")
+        val old = PendingReregister.request(context, 1000L)
+        val newer = PendingReregister.request(context, 2000L)
         assertFalse(PendingReregister.complete(context, old))
         assertTrue(PendingReregister.isPending(context))
         assertTrue(PendingReregister.complete(context, newer))
         assertFalse(PendingReregister.isPending(context))
     }
     @Test fun `due fallback enqueues without AR and remains owed until success`() {
-        val generation = PendingReregister.request(context, 1000L, "coverage")
+        val generation = PendingReregister.request(context, 1000L)
         ReregisterFallbackReceiver().onReceive(context, Intent())
         assertEquals(0, enqueued)
         SystemClock.sleep(1000L)
@@ -62,8 +63,8 @@ class RecoverySchedulingTest {
         assertTrue(PendingReregister.due(context) > SystemClock.elapsedRealtime())
     }
     @Test fun `OS recovery stays forced until its own successful registration`() {
-        val old = PendingReregister.request(context, 0L, "boundary")
-        val forced = PendingReregister.request(context, 0L, "os_recovery", force = true)
+        val old = PendingReregister.request(context, 0L)
+        val forced = PendingReregister.request(context, 0L, force = true)
         assertFalse(PendingReregister.complete(context, old))
         assertTrue(PendingReregister.forceRecovery(context))
         assertTrue(PendingReregister.complete(context, forced))
@@ -129,13 +130,13 @@ class RecoverySchedulingTest {
         assertEquals(1, calls)
     }
 
-    @Test fun `IN_VEHICLE EXIT followed by WALKING ENTER with boundary requests post_drive and enqueues despite cooldown`() {
+    @Test fun `leaving a vehicle and walking off registers, from the saved list within 5 min of a search`() {
         val store = GeofenceMetadataStore(context)
         store.writeBoundary(40.50, -74.85, 1000f)
 
-        FootReregister.mark(context, SystemClock.elapsedRealtime())
-        SystemClock.sleep(FootReregister.BYPASS_MIN_MS)
-        assertTrue(FootReregister.remaining(context) > 0L)
+        SearchLimit.ran(context, SystemClock.elapsedRealtime(), reserve = true)
+        SystemClock.sleep(SearchLimit.RUN_GAP_MS)
+        assertTrue(SearchLimit.remaining(context) > 0L)
 
         val baseNanos = 100_000_000_000L
         ActivityState.set(
@@ -161,7 +162,6 @@ class RecoverySchedulingTest {
 
         ActivityTransitionReceiver().handleTransitions(context, events, baseNanos + 3_000_000_000L)
 
-        assertEquals("post_drive", PendingReregister.reason(context))
         assertTrue(PendingReregister.isPending(context))
         assertEquals(1, enqueued)
     }
@@ -183,7 +183,6 @@ class RecoverySchedulingTest {
             listOf(vehicle(com.google.android.gms.location.ActivityTransition.ACTIVITY_TRANSITION_EXIT, now - 1_000_000_000L)), now)
 
         assertEquals(1, enqueued)
-        assertEquals("post_drive", PendingReregister.reason(context))
     }
 
     @Test fun `highway IN_VEHICLE EXIT flaps enqueue at most once a minute`() {
@@ -201,16 +200,16 @@ class RecoverySchedulingTest {
         flap(enter)
         flap(exit)
         assertEquals("Flaps within 60 s of the last run must not search again", 1, enqueued)
-        SystemClock.sleep(FootReregister.BYPASS_MIN_MS)
+        SystemClock.sleep(SearchLimit.RUN_GAP_MS)
         flap(enter)
         flap(exit)
         assertEquals(2, enqueued)
     }
 
     @Test fun `settle does not run a coverage refresh before its backoff is due`() {
-        val generation = PendingReregister.request(context, 0L, "coverage")
-        PendingReregister.retryLater(context, "coverage", generation)
-        SystemClock.sleep(FootReregister.COOLDOWN_MS - 1_000L)
+        val generation = PendingReregister.request(context, 0L)
+        PendingReregister.retryLater(context, generation)
+        SystemClock.sleep(SearchLimit.COOLDOWN_MS - 1_000L)
         val now = SystemClock.elapsedRealtimeNanos()
         ActivityTransitionReceiver().handleTransitions(context, listOf(com.google.android.gms.location.ActivityTransitionEvent(
             com.google.android.gms.location.DetectedActivity.WALKING,
@@ -220,13 +219,13 @@ class RecoverySchedulingTest {
 
     /// Advances the backoff twice so the next retry would wait 60 min unless reset.
     private fun backedOff(): Long {
-        repeat(2) { PendingReregister.retryLater(context, "coverage", PendingReregister.generation(context)) }
+        repeat(2) { PendingReregister.retryLater(context, PendingReregister.generation(context)) }
         return PendingReregister.generation(context)
     }
 
     private fun assertBackoffReset() {
-        PendingReregister.retryLater(context, "coverage", PendingReregister.generation(context))
-        assertEquals(SystemClock.elapsedRealtime() + FootReregister.COOLDOWN_MS, PendingReregister.due(context))
+        PendingReregister.retryLater(context, PendingReregister.generation(context))
+        assertEquals(SystemClock.elapsedRealtime() + SearchLimit.COOLDOWN_MS, PendingReregister.due(context))
     }
 
     @Test fun `settling after a drive resets the coverage backoff`() {
@@ -246,50 +245,30 @@ class RecoverySchedulingTest {
 
     /// The worker's failure path for the run that just went out.
     private fun workerFails() =
-        PendingReregister.retryLater(context, "worker_failed", PendingReregister.generation(context))
-
-    @Test fun `failed post-drive run is retried at the next settle after 60 s`() {
-        drivingWithFences()
-        val now = SystemClock.elapsedRealtimeNanos()
-        ActivityTransitionReceiver().handleTransitions(context,
-            listOf(vehicle(com.google.android.gms.location.ActivityTransition.ACTIVITY_TRANSITION_EXIT, now - 1L)), now)
-        assertEquals(1, enqueued)
-        workerFails()
-        assertEquals("post_drive", PendingReregister.reason(context))
-        SystemClock.sleep(FootReregister.BYPASS_MIN_MS)
-        settle(com.google.android.gms.location.DetectedActivity.STILL)
-        assertEquals(2, enqueued)
-    }
+        PendingReregister.retryLater(context, PendingReregister.generation(context))
 
     @Test fun `repeated failures keep backing off 5 then 15 then 60 minutes while the user flaps on foot`() {
         drivingWithFences()
         val now = SystemClock.elapsedRealtimeNanos()
         ActivityTransitionReceiver().handleTransitions(context,
             listOf(vehicle(com.google.android.gms.location.ActivityTransition.ACTIVITY_TRANSITION_EXIT, now - 1L)), now)
-        workerFails()
-        assertEquals(SystemClock.elapsedRealtime() + 5 * 60_000L, PendingReregister.due(context))
-        val walking = com.google.android.gms.location.DetectedActivity.WALKING
-        val still = com.google.android.gms.location.DetectedActivity.STILL
-        SystemClock.sleep(FootReregister.BYPASS_MIN_MS)
-        settle(still) // The first failure keeps its post-drive bypass.
-        assertEquals(2, enqueued)
-        workerFails()
-        assertEquals("worker_failed", PendingReregister.reason(context))
-        val secondDue = SystemClock.elapsedRealtime() + 15 * 60_000L
-        assertEquals(secondDue, PendingReregister.due(context))
-        // Flaps 60 s apart neither reset the backoff nor run before the due.
-        var type = walking
-        while (SystemClock.elapsedRealtime() + 60_000L < secondDue) {
+        assertEquals(1, enqueued)
+        val types = listOf(com.google.android.gms.location.DetectedActivity.STILL,
+            com.google.android.gms.location.DetectedActivity.WALKING)
+        for ((runs, minutes) in listOf(2 to 5, 3 to 15, 4 to 60)) {
+            workerFails()
+            val due = SystemClock.elapsedRealtime() + minutes * 60_000L
+            assertEquals(due, PendingReregister.due(context))
+            var flap = 0
+            while (SystemClock.elapsedRealtime() + 60_000L < due) {
+                SystemClock.sleep(60_000L)
+                settle(types[flap++ % 2])
+            }
+            assertEquals("not before $minutes min", runs - 1, enqueued)
             SystemClock.sleep(60_000L)
-            settle(type)
-            type = if (type == walking) still else walking
+            settle(types[flap % 2])
+            assertEquals(runs, enqueued)
         }
-        assertEquals(2, enqueued)
-        SystemClock.sleep(60_000L)
-        settle(type)
-        assertEquals(3, enqueued)
-        workerFails()
-        assertEquals(SystemClock.elapsedRealtime() + 60 * 60_000L, PendingReregister.due(context))
     }
 
     @Test fun `boot subscribes activity recognition only while alerts are on`() {
@@ -340,7 +319,7 @@ class RecoverySchedulingTest {
         }
     }
 
-    @Test fun `OS geofence recovery resets the backoff so its first failure keeps the bypass`() {
+    @Test fun `OS geofence recovery resets the backoff`() {
         val unavailable = Intent().putExtra("gms_error_code",
             com.google.android.gms.location.GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE)
         val receivers = listOf<(Intent) -> Unit>(
@@ -352,10 +331,8 @@ class RecoverySchedulingTest {
             backedOff()
             assertTrue(com.google.android.gms.location.GeofencingEvent.fromIntent(unavailable)!!.hasError())
             receive(unavailable)
-            assertEquals("os_recovery", PendingReregister.reason(context))
             workerFails()
-            assertEquals("The first failed recovery stays a settle-time retry", "os_recovery", PendingReregister.reason(context))
-            assertEquals(SystemClock.elapsedRealtime() + FootReregister.COOLDOWN_MS, PendingReregister.due(context))
+            assertEquals(SystemClock.elapsedRealtime() + SearchLimit.COOLDOWN_MS, PendingReregister.due(context))
         }
     }
 
@@ -406,7 +383,7 @@ class RecoverySchedulingTest {
             assertEquals("accuracy=$accuracy", 0, enqueued)
             assertTrue(PendingReregister.isPending(context))
             assertEquals(SystemClock.elapsedRealtime() + 60_000L, PendingReregister.due(context))
-            assertFalse("the foot wait has not started", FootReregister.tooSoon(context, SystemClock.elapsedRealtime()))
+            assertEquals("the wait has not started", 0L, SearchLimit.remaining(context))
         }
         boundaryExit(100f)
         assertEquals("a usable one searches at once", 1, enqueued)

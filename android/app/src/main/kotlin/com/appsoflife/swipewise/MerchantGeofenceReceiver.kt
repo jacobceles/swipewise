@@ -28,7 +28,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
             WalkinLog.w("fence: error code=${event.errorCode}")
             if (event.errorCode == GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE) {
                 PendingReregister.resetBackoff(context) // Lost fences: retry promptly, not at a stale backoff.
-                PendingReregister.request(context, 0L, "os_recovery", force = true)
+                PendingReregister.request(context, 0L, force = true)
                 ReregisterScheduler.enqueue(context, DiagnosticsReport.RegistrationTrigger.OS_RECOVERY)
             }
             return
@@ -47,6 +47,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
             triggeredGeofenceIds = event.triggeringGeofences?.map { it.requestId } ?: emptyList(),
             triggeringLocation = event.triggeringLocation,
         )
+        if (stage != null) Arrival.readStepsLast(context, stage.name.lowercase(java.util.Locale.ROOT), this)
     }
 
     fun handleTransition(
@@ -104,6 +105,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
                         triggeringLocation = triggeringLocation,
                     )
                 }
+                Looks.buzzIfArrived(context, observation)
             }
             Geofence.GEOFENCE_TRANSITION_EXIT -> {
                 VisitLock.observeDeparture(context, triggeringLocation)

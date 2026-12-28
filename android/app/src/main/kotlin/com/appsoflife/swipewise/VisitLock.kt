@@ -72,10 +72,8 @@ object VisitLock {
     /// taken decides what it shows (2026-12-23: Android delivered fixes 18-205 s late).
     const val DEPARTURE_MAX_ACCURACY_M = 100f
     const val DEPARTURE_MAX_FIX_AGE_NANOS = 120_000L * 1_000_000L
-    /// A car-speed departure fix must be at least this sharp.
-    const val CAR_SPEED_DEPARTURE_MAX_ACCURACY_M = 25f
 
-    /// How a visit ended: a fix well outside it, or a fix at car speed after its alert.
+    /// How a visit ended: a fix well outside it, or one that shows its alert drove off.
     enum class Departure { FAR, CAR_SPEED }
 
     /// A store the last alert named, with its own position: its fence may be replaced meanwhile.
@@ -86,8 +84,8 @@ object VisitLock {
 
     /// The last alert's visit. The anchor ([lat], [lng], [accuracyM]) is where the phone was
     /// measured, not a fence; its sample time [anchorNanos], [postedElapsedNanos], the
-    /// [sightings], [shownSampleMillis] and [buzzDueNanos] are only valid in the boot that wrote
-    /// them (0, empty or null otherwise).
+    /// [sightings], [shownSampleMillis] and [quiet] are only valid in the boot that wrote
+    /// them (0, empty, null or false otherwise).
     data class Visit(
         val lat: Double,
         val lng: Double,
@@ -110,8 +108,8 @@ object VisitLock {
         val shown: MerchantMeta? = null,
         /// The sample its lifetime and displayed time count from ([anchorNanos] moves on).
         val shownSampleMillis: Long? = null,
-        /// The alert was posted silently and still owes its buzz, due then ([SilentFirst]); 0: none.
-        val buzzDueNanos: Long = 0L,
+        /// The alert was posted quietly and still owes its buzz ([Looks]).
+        val quiet: Boolean = false,
     ) {
         val merchantIds: List<String> get() = stores.map { it.id }
     }
@@ -243,9 +241,10 @@ object VisitLock {
         if (visit.uncertain || visit.anchorNanos == 0L) maxOf(visit.anchorNanos, visit.postedElapsedNanos) else visit.anchorNanos
 
     /// The visit ends on a sharp fix sampled after [departureFloor] that is well outside it, or
-    /// (policy 12) at car speed: drove off from a red light or a quick stop. Far is checked
-    /// first. With no floor, car speed fails closed.
-    fun departure(visit: Visit, fix: FixObservation, nowNanos: Long): Departure? {
+    /// (policy 12) at car speed: drove off from a red light or a quick stop. A quiet alert also
+    /// goes on wheels once [leftFence]: slow traffic pulling away, not a lap of the parking lot.
+    /// Far is checked first. With no floor, speed fails closed.
+    fun departure(visit: Visit, fix: FixObservation, nowNanos: Long, leftFence: Boolean = false): Departure? {
         if (visit.departed) return null
         if (!fix.hasAccuracy || !fix.accuracyM.isFinite() || fix.accuracyM <= 0f ||
             !fix.lat.isFinite() || !fix.lng.isFinite()) return null
@@ -255,9 +254,17 @@ object VisitLock {
         if (fix.accuracyM <= DEPARTURE_MAX_ACCURACY_M &&
             distanceFromAnchor(visit, fix) > RADIUS_M + fix.accuracyM) return Departure.FAR
         val speed = fix.speedMps
-        if (floor > 0L && !ArrivalPolicy.isInvalidFix(fix) && fix.accuracyM <= CAR_SPEED_DEPARTURE_MAX_ACCURACY_M &&
-            speed != null && speed >= ArrivalPolicy.CAR_SPEED_MPS) return Departure.CAR_SPEED
+        if (floor > 0L && !ArrivalPolicy.isInvalidFix(fix) && fix.accuracyM <= Arrival.SHARP_M && speed != null &&
+            speed >= (if (visit.quiet && leftFence) Arrival.WHEELS_MPS else ArrivalPolicy.CAR_SPEED_MPS)) return Departure.CAR_SPEED
         return null
+    }
+
+    /// [fix], when it was taken, was reliably outside the store area the visit's alert came from (if
+    /// that is still registered).
+    fun leftFence(context: Context, visit: Visit, fix: FixObservation): Boolean {
+        val meta = visit.fenceId?.let { GeofenceMetadataStore(context).read(it) } ?: return false
+        if (meta.lat == null || meta.lng == null || meta.radiusM == null) return false
+        return ArrivalPolicy.reliableExit(fix, FenceGeometry(meta.lat, meta.lng, meta.radiusM), fix.elapsedRealtimeNanos)
     }
 
     /// Any fix the app receives (fence ENTER/EXIT, boundary EXIT, every check): ends the visit
@@ -267,7 +274,7 @@ object VisitLock {
         val visit = read(context) ?: return
         val observation = fix.observation()
         val now = SystemClock.elapsedRealtimeNanos()
-        val kind = departure(visit, observation, now) ?: return
+        val kind = departure(visit, observation, now, visit.quiet && leftFence(context, visit, observation)) ?: return
         ArrivalObserver.buzzWithdrawn(context, visit) // Reads the alert, so before it goes.
         write(context, visit.copy(departed = true, sightings = emptyList()))
         // Never coordinates: how it ended, when, and the fix's speed and accuracy.
@@ -298,7 +305,7 @@ object VisitLock {
             val visit = fromJson(o)
             if (sameBoot(o.getInt("boot"))) visit
             else visit.copy(anchorNanos = 0L, postedElapsedNanos = 0L, sightings = emptyList(), shownSampleMillis = null,
-                buzzDueNanos = 0L)
+                quiet = false)
         } catch (_: Exception) { null }
     }
 
@@ -326,7 +333,7 @@ object VisitLock {
         v.attemptToken?.let { put("attemptToken", it) }
         v.shown?.let { put("shown", AlertFeedback.metaJson(it)) }
         v.shownSampleMillis?.let { put("shownSample", it) }
-        put("buzzDue", v.buzzDueNanos)
+        put("quiet", v.quiet)
     }
 
     private fun <T> JSONArray.map(read: (Int) -> T) = (0 until length()).map(read)
@@ -347,7 +354,8 @@ object VisitLock {
         if (o.has("attemptToken")) o.getLong("attemptToken") else null,
         if (o.has("shown")) AlertFeedback.metaFrom(o.getString("shown")) else null,
         if (o.has("shownSample")) o.getLong("shownSample") else null,
-        o.optLong("buzzDue", 0L),
+        // 1.0.59 kept when its buzz was due.
+        o.optBoolean("quiet") || o.optLong("buzzDue") > 0L,
     )
 
     /// A visit saved by 1.0.53 or older, so an update mid-visit doesn't alert again: its anchor

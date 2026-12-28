@@ -193,6 +193,7 @@ class AlertFeedbackTest {
         CooldownStore(context).markNotified(single.primary, System.currentTimeMillis() - 1_000L)
         VisitLock.write(context, visitAt(40.0, -74.0, "a"))
         post(single, armed.token)
+        WalkinState.migrate(context)
         val before = arrivalState()
         press()
         assertEquals(before, arrivalState())

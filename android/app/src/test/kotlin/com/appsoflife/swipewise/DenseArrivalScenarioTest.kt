@@ -115,7 +115,7 @@ class DenseArrivalScenarioTest {
         Intent(context, DwellCheckReceiver::class.java).apply {
             action = "com.appsoflife.swipewise.DWELL_CHECK:${attempt.geofenceId}"
             putExtra("token", attempt.token)
-            putExtra("recheck_index", attempt.phase.recheckIndex)
+            putExtra("recheck_index", attempt.alarmIndex)
             putExtra("next_door", attempt.isNextDoor)
         })
 
@@ -176,6 +176,17 @@ class DenseArrivalScenarioTest {
         }
         assertNull(attempt())
         assertEquals("every look asks for a live fix", listOf(15_000L, 15_000L, 15_000L), location.requestedMaxAges)
+        assertEquals(0, posted)
+    }
+
+    /** An ordinary arrival still in a car looks on; a dense one, checked beside many shops, does not. */
+    @Test fun `a car without a fix gets three looks, not more, also after an uncertain EXIT`() {
+        enter(fix(northM = -80.0, speed = 9.5f))
+        look(1) { fix(speed = 5f) }
+        look(2) { null }
+        exit(fix(northM = 90.0, speed = 5f, accuracy = 60f))
+        look(3) { null }
+        assertNull(attempt())
         assertEquals(0, posted)
     }
 

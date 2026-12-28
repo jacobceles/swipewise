@@ -136,6 +136,10 @@ class GeofenceManager {
   /// retried — the background [ReregisterWorker] leaves it owed to the native
   /// 5/15/60 min backoff.
   ///
+  /// [savedOnly] never searches: where the saved stores don't cover the place
+  /// it changes nothing and returns false. [at] is where the phone was just
+  /// measured, instead of a new fix.
+  ///
   /// Calls in one isolate run one at a time: two interleaved `registerSet`s
   /// can leave the fences from one run and the metadata from the other
   /// (`no_meta`). The background worker's own isolate is serialised natively
@@ -147,6 +151,8 @@ class GeofenceManager {
     List<String> cardPreferenceOrder = const [],
     Set<String>? categoryIds,
     String trigger = 'app',
+    bool savedOnly = false,
+    ({double lat, double lng})? at,
   }) {
     final previous = _inFlight;
     final run = () async {
@@ -158,6 +164,8 @@ class GeofenceManager {
         cardPreferenceOrder: cardPreferenceOrder,
         categoryIds: categoryIds,
         trigger: trigger,
+        savedOnly: savedOnly,
+        at: at,
       );
     }();
     _inFlight = run;
@@ -168,6 +176,11 @@ class GeofenceManager {
   }
 
   Future<bool>? _inFlight;
+
+  /// Whether the last run asked for a search, which costs money even when it
+  /// fails.
+  bool get searched => _searched;
+  bool _searched = false;
 
   @visibleForTesting
   static String discoveryFailureClass(Object error) => switch (error) {
@@ -194,7 +207,10 @@ class GeofenceManager {
     required List<String> cardPreferenceOrder,
     required Set<String>? categoryIds,
     required String trigger,
+    required bool savedOnly,
+    required ({double lat, double lng})? at,
   }) async {
+    _searched = false;
     // Capture before any slow search/ranking work. Logout advances the native
     // epoch, so even a same-account re-login cannot accept this run's old advice.
     final accountEpoch = await GeofenceChannel.accountEpoch();
@@ -228,7 +244,9 @@ class GeofenceManager {
     String? source;
     var located = false;
     try {
-      final here = await location.getOneShot(sharp: true);
+      final here = at == null
+          ? await location.getOneShot(sharp: true)
+          : (lat: at.lat, lng: at.lng, accuracyM: 0.0);
       located = true;
       // A rough fix must not move the fences to a place the phone may never
       // have been (2026-12-23). Unless it shows the phone left their area,
@@ -256,8 +274,13 @@ class GeofenceManager {
       );
       source = 'cache';
       Object? searchError;
+      if (area == null && savedOnly) {
+        await _trace('trigger=$trigger not in the saved list');
+        return false;
+      }
       if (area == null) {
         source = 'search';
+        _searched = true;
         try {
           area = await search.nearbyCovered(
             lat: fix.lat,

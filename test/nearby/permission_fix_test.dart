@@ -333,9 +333,15 @@ void main() {
   group('physical activity', () {
     void expectExplanation() {
       expect(find.text(NearbyPermissionGate.activityTitle), findsOneWidget);
+      // What is collected and that it happens in the background, in one sentence.
       expect(
-        find.textContaining('still, walking or in a vehicle'),
-        findsWidgets,
+        find.textContaining(
+          RegExp(
+            'collects.*still, walking or in a vehicle.*step count'
+            '.*even when the app is closed or not in use',
+          ),
+        ),
+        findsOneWidget,
       );
       for (final (_, text) in NearbyPermissionGate.activityPoints) {
         expect(find.text(text), findsOneWidget);

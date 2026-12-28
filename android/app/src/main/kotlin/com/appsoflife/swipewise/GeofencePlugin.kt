@@ -98,7 +98,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 DiagnosticsChannel.revokeForSignOut(context)
                 clearRegistrationState()
                 for (name in listOf("swipewise_visit_lock", "swipewise_resident", "swipewise_reregister",
-                    "swipewise_recent_motion")) {
+                    "swipewise_recent_motion", "swipewise_arrival")) {
                     context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
                 }
                 optionPatches.clear()
@@ -157,8 +157,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                     AccountState.isCurrentUser(context, args["user_id"] as? String)
                 if (!owner) result.error("STALE_ACCOUNT", "Recovery owner changed", null)
                 else {
-                    PendingReregister.retryLater(context, "coverage",
-                        (args["recovery_generation"] as? Number)?.toLong() ?: -1L)
+                    PendingReregister.retryLater(context, (args["recovery_generation"] as? Number)?.toLong() ?: -1L)
                     result.success(null)
                 }
             }
@@ -479,6 +478,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
     }
 
     private fun clearRegistrationState() {
+        Looks.clear(context)
         ActivitySubscriber.stop(context)
         NotificationHelper.cancelDwell(context)
         // Cancels the fallback alarm too.
