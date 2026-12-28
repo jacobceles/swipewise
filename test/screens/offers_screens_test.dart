@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:swipewise/api/reward_category_mapper.dart';
 import 'package:swipewise/models/insights.dart';
@@ -156,10 +157,36 @@ void main() {
       sync.show(OfferSyncState(chase, run: run(OfferStep.reading)));
       await tester.pump();
       expect(bank.placed, isNull);
-      expect(find.text('Reading your offers'), findsOneWidget);
+      expect(find.text('Syncing Chase offers'), findsOneWidget);
     });
 
-    testWidgets('adding, and every card in it, $text', (tester) async {
+    testWidgets('finding offers says that nothing is added yet, $text', (
+      tester,
+    ) async {
+      sync.now = OfferSyncState(chase);
+      await show(tester, OfferSyncScreen(chase), text: text);
+      expect(find.text('Opening Chase'), findsOneWidget);
+      final reading = run(OfferStep.reading)
+        ..cards = [
+          OfferCardProgress('Freedom Flex', walletCardId: 'flex'),
+          OfferCardProgress('Sapphire Preferred', walletCardId: 'sap'),
+        ]
+        ..current = 1
+        ..found = 240;
+      sync.show(OfferSyncState(chase, run: reading));
+      await tester.pump();
+      expect(
+        find.text('Card 2 of 2 · 240 offers so far\nNothing is added yet'),
+        findsOneWidget,
+      );
+      expect(find.text('Starts once all are found'), findsOneWidget);
+      expect(find.text('Offers already added stay added'), findsNothing);
+      expect(find.byIcon(LucideIcons.circleCheck), findsNothing);
+    });
+
+    testWidgets('adding, with each offer as it is added, $text', (
+      tester,
+    ) async {
       final adding = run(OfferStep.adding)
         ..cards = [
           OfferCardProgress('Freedom Flex', walletCardId: 'flex')
@@ -171,16 +198,36 @@ void main() {
             ..added = 12,
           OfferCardProgress('Freedom Unlimited')..total = 20,
         ]
-        ..current = 1;
+        ..current = 1
+        ..found = 58
+        ..adding = [sampleOffer('Lumen Audio')];
+      adding.justAdded.addAll([
+        (offer: sampleOffer('Corner Fuel'), card: adding.cards[0]),
+        (offer: sampleOffer('Starbucks'), card: adding.cards[1]),
+      ]);
       sync.now = OfferSyncState(chase, run: adding);
       await show(tester, OfferSyncScreen(chase), text: text);
-      expect(find.text('52 of 96'), findsOneWidget);
-      expect(find.text('Card 2 of 3'), findsOneWidget);
-      expect(find.text('40 added'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Waiting'),
-        100,
-        scrollable: find.byType(Scrollable).first,
+      expect(find.text('58 offers on 3 cards'), findsOneWidget);
+      expect(
+        find.text('52 of 96 added\nCard 2 of 3: Sapphire Preferred'),
+        findsOneWidget,
+      );
+      // The one under way first, then the latest.
+      var last = 0.0;
+      for (final store in ['Lumen Audio', 'Starbucks', 'Corner Fuel']) {
+        await tester.scrollUntilVisible(find.text(store), 60);
+        await tester.pump();
+        final scrolled = tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position
+            .pixels;
+        final at = tester.getTopLeft(find.text(store)).dy + scrolled;
+        expect(at, greaterThan(last), reason: store);
+        last = at;
+      }
+      expect(
+        find.bySemanticsLabel(RegExp('Added.*Corner Fuel', dotAll: true)),
+        findsOneWidget,
       );
       await tester.tap(find.text('Stop'));
       expect(adding.stopping, isTrue);

@@ -44,7 +44,9 @@ class OfferNotifications {
     }
   });
 
-  static const _pausedId = 41001;
+  /// Also `OfferSyncService.CUT_OFF_ID`: the native side posts it when the app
+  /// is closed midway, and [clearSync] takes away either.
+  static const _syncId = 41001;
   static const _weeklyId = 41002;
 
   static const _details = NotificationDetails(
@@ -52,30 +54,28 @@ class OfferNotifications {
       'swipewise_offers',
       'Bank offers',
       channelDescription:
-          'When adding offers is paused, and the weekly reminder to sync.',
+          'When a sync is done or needs you, and the weekly reminder to sync.',
     ),
   );
 
   final _plugin = FlutterLocalNotificationsPlugin();
 
-  /// Posted when the app leaves the screen while adding, so that it is also
-  /// there when the app is swiped away: nothing of the app runs then.
-  Future<void> showPaused(
-    OfferLogin login, {
-    required int added,
-    required int total,
-  }) => _quietly(() async {
-    await PaymentReminderService.instance.ensureInit();
-    await _plugin.show(
-      id: _pausedId,
-      title: 'Adding offers is paused',
-      body: 'Tap to continue. $added of $total added.',
-      payload: '$pausedPayload${login.id}',
-      notificationDetails: _details,
-    );
-  });
+  /// About a sync whose app isn't on screen: paused, waiting for the person, or
+  /// done. With [goOn], a tap goes on with that login's sync if the app was
+  /// closed meanwhile.
+  Future<void> showSync(String title, String? body, {OfferLogin? goOn}) =>
+      _quietly(() async {
+        await PaymentReminderService.instance.ensureInit();
+        await _plugin.show(
+          id: _syncId,
+          title: title,
+          body: body,
+          payload: goOn == null ? null : '$pausedPayload${goOn.id}',
+          notificationDetails: _details,
+        );
+      });
 
-  Future<void> clearPaused() => _quietly(() => _plugin.cancel(id: _pausedId));
+  Future<void> clearSync() => _quietly(() => _plugin.cancel(id: _syncId));
 
   Future<bool> hasWeekly() async {
     try {

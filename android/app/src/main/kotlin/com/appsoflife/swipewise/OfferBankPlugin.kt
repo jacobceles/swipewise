@@ -142,7 +142,10 @@ class OfferBankPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHa
         onAttachedToActivity(binding)
 
     override fun onDetachedFromActivity() {
-        if (session != null) event("gone")
+        if (session != null) {
+            OfferSyncService.cutOff(context)
+            event("gone")
+        }
         close()
         activity = null
     }
@@ -170,6 +173,26 @@ class OfferBankPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHa
                 session?.awake(call.arguments == true)
                 result.success(null)
             }
+            "work" -> {
+                if (session != null) {
+                    OfferSyncService.work(
+                        context,
+                        OfferSyncService.Note(
+                            title = call.argument<String>("title").orEmpty(),
+                            body = call.argument<String>("body").orEmpty(),
+                            done = call.argument<Int>("done") ?: 0,
+                            total = call.argument<Int>("total") ?: 0,
+                            cutOff = call.argument("cutOff"),
+                        ),
+                    )
+                }
+                result.success(null)
+            }
+            "rest" -> {
+                OfferSyncService.rest(context)
+                result.success(null)
+            }
+            "isWorking" -> result.success(OfferSyncService.isRunning)
             "back" -> result.success(session?.back() ?: false)
             "send" -> result.success(session?.send(call.arguments as String) ?: false)
             "close" -> {
@@ -225,6 +248,7 @@ class OfferBankPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHa
     }
 
     private fun close() {
+        if (session != null) OfferSyncService.rest(context)
         session?.end()
         session = null
     }
@@ -263,6 +287,15 @@ class OfferBankPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHa
 
     private fun event(type: String, value: Any? = null) = channel.invokeMethod(type, value)
 
+    /**
+     * Tells its page that it is still on screen while a sync goes on without the
+     * app: a page that knows it is hidden slows down its own work.
+     */
+    private class PageView(activity: Activity) : WebView(activity) {
+        override fun onWindowVisibilityChanged(visibility: Int) =
+            super.onWindowVisibilityChanged(if (OfferSyncService.isRunning) VISIBLE else visibility)
+    }
+
     private inner class Session(private val activity: Activity, val site: OfferSite, val profile: String) {
         private val content: ViewGroup = activity.findViewById(android.R.id.content)
         private val flutter: View? = content.getChildAt(0)
@@ -271,7 +304,7 @@ class OfferBankPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHa
             // Behind, nothing that Flutter leaves over may reach the page.
             override fun dispatchTouchEvent(e: MotionEvent) = front && super.dispatchTouchEvent(e)
         }
-        val web = WebView(activity)
+        val web = PageView(activity)
         private var page: JavaScriptReplyProxy? = null
         private val script = activity.assets.open("offers/${site.id}.js").bufferedReader().use { it.readText() }
 

@@ -12,6 +12,7 @@ and shows each one where it helps. Free, on Android, US cards.
 | Order of a sync, tries, waits and how it ended | `lib/offers/offer_run.dart` |
 | What an offer's words mean | `lib/offers/offer_normalizer.dart` |
 | Which store it is for | `lib/offers/offer_matcher.dart`, `offer_advice.dart` |
+| Going on without the app on screen, with a progress notification | `OfferSyncService.kt`, `OfferSync` in `offer_providers.dart` |
 | Every message | `lib/screens/offers/offer_texts.dart` |
 
 - The person signs in on the bank's own page. The app never reads or stores a username, password or code. Saved cookies
@@ -21,7 +22,11 @@ and shows each one where it helps. Free, on Android, US cards.
 - **The bank's list decides** what is added, never that a button was pressed. Chase takes groups of 10 with a fresh list
   after each; U.S. Bank takes one at a time (10 together added 2).
 - An offer that still isn't added at the end is looked up once more before it is called failed; Chase's list can lag.
-- A sync runs only while its screen is open. Leaving pauses it, with a notification; a closed app goes on from there.
+- One page shows a whole sync: first finding the offers, when nothing is added yet, then each offer as it is added. An offer
+  is shown as added only once the bank's list says so.
+- A sync goes on when the person leaves the app or locks the phone. It stops and calls them when the bank wants a sign-in or
+  the app has a question. Where Android doesn't allow it, the sync pauses until they are back. Swiping the app away ends it;
+  the next sync goes on from there.
 
 ## More than one login at a bank
 
@@ -43,6 +48,8 @@ wallet. A card that is on no login gets "isn't included yet", which opens the si
 
 - Chase's sign-in form lies in a frame **over the dashboard, at the dashboard's address**. The address alone reads as
   signed in, so the script tells the app when the frame shows.
+- A page that knows it is hidden slows its own timers down: about 30 offers a minute instead of 150 (emulator). So the
+  WebView isn't told that the app left the screen while `OfferSyncService` runs.
 - Chase's offers page needs an `accountId` in its address. The script finds one in the signed-in page.
 - The same Chase offer has one id on every card, and is added on each by itself.
 - U.S. Bank has one list for all eligible cards and doesn't say which those are.

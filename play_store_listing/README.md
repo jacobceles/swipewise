@@ -196,11 +196,15 @@ Health apps / Activity recognition declaration).
 
 ### FOREGROUND_SERVICE_DATA_SYNC
 
-Declared as **Data sync → Network processing**, and as *user-initiated*: the service runs only
-during a bank connection the user started, holding the network open while the app polls for
-one-time-passcode prompts. It posts a visible progress notification for its entire lifetime and
-stops when the connection ends. There is no background data sync in the app — accounts refresh only
-when the user opens it and pulls to refresh.
+Declared as **Data sync → Network processing**, and as *user-initiated*. Two services, each only for
+something the user started, with a visible progress notification for as long as it runs:
+
+- `LinkSyncForegroundService`, during a bank connection: holds the network open while the app polls
+  for one-time-passcode prompts, and stops when the connection ends.
+- `OfferSyncService`, during a sync of bank offers: lets the app go on reading the offers and adding
+  them to the user's cards. It stops when the sync ends, needs the user, or the app is swiped away.
+
+Nothing syncs by itself: accounts and offers refresh only when the user asks for it.
 
 ### ACCESS_BACKGROUND_LOCATION
 

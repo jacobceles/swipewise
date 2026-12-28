@@ -133,10 +133,26 @@ class FakeBank implements OfferBankView {
   Future<void> place(Rect? at) async => placed = at;
   @override
   Future<void> awake(bool on) async => isAwake = on;
+
+  /// What the notification says while the sync may go on without the app.
+  OfferSyncNote? working;
+
+  /// Whether Android lets it.
+  bool letsWork = true;
+
+  @override
+  Future<void> work(OfferSyncNote note) async => working = note;
+  @override
+  Future<void> rest() async => working = null;
+  @override
+  Future<bool> isWorking() async => letsWork && working != null;
   @override
   Future<bool> back() async => false;
   @override
-  Future<void> close() async => closed = true;
+  Future<void> close() async {
+    closed = true;
+    working = null;
+  }
 
   @override
   Future<bool> send(String json) async {

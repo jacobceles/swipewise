@@ -175,6 +175,15 @@ class OfferRun {
   ({int saved, int? still, OfferLogin? sameAs})? difference;
   bool? _useNew;
 
+  /// Offers on the lists read so far, each counted once.
+  int found = 0;
+
+  /// The offers being added right now, all on the [current] card.
+  List<BankOffer> adding = const [];
+
+  /// What this run added so far, by the bank's list, oldest first.
+  final justAdded = <({BankOffer offer, OfferCardProgress card})>[];
+
   int get added => cards.fold(0, (n, c) => n + c.added);
   int get total => cards.fold(0, (n, c) => n + c.total);
 
@@ -210,7 +219,8 @@ class OfferRun {
     onChange();
   }
 
-  /// The app left the screen: Android cuts the page's network then.
+  /// The app left the screen and Android won't let the run go on: it cuts the
+  /// page's network then.
   void pause() {
     _paused = true;
     _interruptions++;
@@ -221,7 +231,18 @@ class OfferRun {
   /// The account it is for left the phone.
   void abandon() => _end(OfferSyncOutcome.interrupted);
 
+  bool get isRunning => !_ended && _abort == null;
+  bool get isPaused => _paused;
   bool get isAdding => !_ended && step == OfferStep.adding;
+
+  /// Going on by itself, without anything for the person to do.
+  bool get isWorking =>
+      isRunning &&
+      !_paused &&
+      switch (step) {
+        OfferStep.opening || OfferStep.reading || OfferStep.adding => true,
+        _ => false,
+      };
 
   /// Answers the first of [questions]. Null [walletCardId] = "another card",
   /// or "ask me again next time" with [skip].
@@ -494,6 +515,8 @@ class OfferRun {
         await _read(card, save: false);
         card.uses = await _uses({'key': card.key, 'label': card.label});
       }, OfferStep.reading);
+      found = {for (final c in read.take(i + 1)) ...c.offers.keys}.length;
+      onChange();
     }
     return read;
   }
@@ -772,6 +795,11 @@ class OfferRun {
         ].take(works ? settings.group : 1).toList();
         if (group.isEmpty) break;
         if (stopping) throw const _Stop(OfferSyncOutcome.stopped);
+        adding = [
+          for (final id in group)
+            if (card.offers[id] case final o?) o.offer,
+        ];
+        onChange();
         final interruptions = _interruptions;
         Object? kept;
         try {
@@ -803,6 +831,8 @@ class OfferRun {
           }
         }
         cards[i].added = wanted.length - wanted.where(open.contains).length;
+        adding = const [];
+        _listAdded(cards[i], card, wanted);
         await _saveProgress();
         onChange();
         if (failuresInARow >= _maxFailuresInARow) {
@@ -814,6 +844,7 @@ class OfferRun {
       }
       cards[i].added =
           wanted.length - card.open.where((o) => wanted.contains(o.id)).length;
+      _listAdded(cards[i], card, wanted);
       cards[i].done = true;
       onChange();
     }
@@ -824,15 +855,31 @@ class OfferRun {
       await _tick();
     }
     for (final (i, card) in read.indexed) {
-      final missing = card.failed.length;
-      if (missing == 0) continue;
+      final missing = {for (final o in card.failed) o.id};
+      if (missing.isEmpty) continue;
       await _retry(() => _read(card, fresh: true), OfferStep.adding);
-      cards[i].added += missing - card.failed.length;
+      cards[i].added += missing.length - card.failed.length;
+      _listAdded(cards[i], card, missing);
       onChange();
       await repository.saveOffers(userId, login, card.id, [
         for (final offer in card.failed)
           (offer: offer, state: OfferState.failed),
       ], complete: false);
+    }
+  }
+
+  /// Puts those of [wanted] that the bank now shows as added in [justAdded].
+  void _listAdded(OfferCardProgress on, _Card card, Set<String> wanted) {
+    final listed = {
+      for (final a in justAdded)
+        if (a.card == on) a.offer.id,
+    };
+    for (final o in card.offers.values) {
+      if (o.added &&
+          wanted.contains(o.offer.id) &&
+          !listed.contains(o.offer.id)) {
+        justAdded.add((offer: o.offer, card: on));
+      }
     }
   }
 
@@ -927,8 +974,11 @@ class OfferRun {
   Future<void> _waitOnline() async {
     while (!await isOnline()) {
       _interruptions++;
-      offline = true;
-      onChange();
+      // Said once: each change keeps the phone awake for longer.
+      if (!offline) {
+        offline = true;
+        onChange();
+      }
       for (var i = 0; i < 6; i++) {
         await _tick();
       }

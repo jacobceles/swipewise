@@ -10,6 +10,7 @@ import '../api/settings_repository.dart';
 import '../models/card.dart';
 import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
+import '../screens/offers/offer_texts.dart';
 import '../util/logger.dart';
 import 'offer_advice.dart';
 import 'offer_bank_view.dart';
@@ -193,6 +194,9 @@ class OfferSyncState {
 class OfferSync extends Notifier<OfferSyncState?> {
   OfferRun? _run;
 
+  /// The app is not on screen.
+  bool _away = false;
+
   @override
   OfferSyncState? build() {
     final lifecycle = AppLifecycleListener(onHide: _onHide, onShow: _onShow);
@@ -206,30 +210,65 @@ class OfferSync extends Notifier<OfferSyncState?> {
     return null;
   }
 
-  void _onHide() {
+  Future<void> _onHide() async {
+    _away = true;
     final run = state?.run;
-    if (run == null) return;
+    if (run == null || !run.isRunning) return;
+    if (run.isWorking && await ref.read(offerBankViewProvider).isWorking()) {
+      return;
+    }
+    // Back already, or over, while Android was asked.
+    if (!_away || !run.isRunning) return;
     run.pause();
+    // It may still be about to start.
+    unawaited(ref.read(offerBankViewProvider).rest());
     if (run.isAdding) {
+      final note = pausedNote(run);
       unawaited(
-        OfferNotifications.instance.showPaused(
-          state!.login,
-          added: run.added,
-          total: run.total,
+        OfferNotifications.instance.showSync(
+          note.title,
+          note.body,
+          goOn: run.login,
         ),
       );
     }
   }
 
   void _onShow() {
-    unawaited(OfferNotifications.instance.clearPaused());
-    state?.run?.resume();
+    _away = false;
+    unawaited(OfferNotifications.instance.clearSync());
+    final run = state?.run;
+    if (run == null || !run.isRunning) return;
+    run.resume();
+    _workOn(run);
+  }
+
+  /// Keeps the run going without the app on screen for as long as it can do
+  /// without the person, and calls them when it can't.
+  void _workOn(OfferRun run) {
+    final view = ref.read(offerBankViewProvider);
+    if (run.isWorking) {
+      unawaited(view.work(syncNote(run)));
+      return;
+    }
+    unawaited(view.rest());
+    if (!_away || !run.isRunning || run.isPaused) return;
+    run.pause();
+    unawaited(
+      OfferNotifications.instance.showSync(
+        '${run.bank.label} needs you',
+        run.step == OfferStep.signIn
+            ? 'Tap to sign in and go on.'
+            : 'Tap to answer a question and go on.',
+        goOn: run.login,
+      ),
+    );
   }
 
   Future<void> start(OfferLogin login) async {
     if (state?.isRunning ?? false) return;
     state = OfferSyncState(login);
-    unawaited(OfferNotifications.instance.clearPaused());
+    unawaited(OfferNotifications.instance.clearSync());
     OfferRunResult result;
     try {
       result = await _sync(login);
@@ -240,6 +279,11 @@ class OfferSync extends Notifier<OfferSyncState?> {
     if (!ref.mounted) return;
     ref.read(offerGenerationProvider.notifier).bump();
     state = OfferSyncState(login, run: state?.run, result: result);
+    // Interrupted: the app's screen is gone, and the native side said so.
+    if (_away && result.outcome != OfferSyncOutcome.interrupted) {
+      final said = syncMessage(login.bank, result);
+      unawaited(OfferNotifications.instance.showSync(said.title, said.body));
+    }
   }
 
   Future<OfferRunResult> _sync(OfferLogin login) async {
@@ -281,6 +325,7 @@ class OfferSync extends Notifier<OfferSyncState?> {
         final now = state;
         if (now?.run == null || now?.result != null) return;
         state = OfferSyncState(login, run: now!.run, changes: now.changes + 1);
+        _workOn(now.run!);
       },
     );
     state = OfferSyncState(login, run: run);

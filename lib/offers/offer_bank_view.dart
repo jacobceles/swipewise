@@ -33,6 +33,16 @@ class BankPageGone extends BankPageEvent {
   const BankPageGone();
 }
 
+/// What the notification of a sync under way says. [cutOff] takes its place when
+/// the app is closed midway.
+typedef OfferSyncNote = ({
+  String title,
+  String body,
+  int done,
+  int total,
+  String? cutOff,
+});
+
 /// The bank's own site beside the app's screen (`OfferBankPlugin.kt`).
 class OfferBankView {
   OfferBankView() {
@@ -99,6 +109,23 @@ class OfferBankView {
 
   /// Keeps the screen on while the script works.
   Future<void> awake(bool on) => _channel.invokeMethod('awake', on);
+
+  /// Lets the page and the app go on when the person leaves, with a notification
+  /// that says how far it is. Asked again with every step.
+  Future<void> work(OfferSyncNote note) => _channel.invokeMethod('work', {
+    'title': note.title,
+    'body': note.body,
+    'done': note.done,
+    'total': note.total,
+    'cutOff': note.cutOff,
+  });
+
+  /// Nothing to go on with until the person has done something.
+  Future<void> rest() => _channel.invokeMethod('rest');
+
+  /// Whether Android lets the sync go on without the app on screen.
+  Future<bool> isWorking() async =>
+      await _channel.invokeMethod<bool>('isWorking') ?? false;
 
   /// One page back at the bank. False when there is none.
   Future<bool> back() async =>

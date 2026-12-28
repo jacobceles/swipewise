@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../models/card.dart';
 import '../../offers/offer_advice.dart';
+import '../../offers/offer_bank_view.dart';
 import '../../offers/offer_models.dart';
 import '../../offers/offer_run.dart';
 import '../../offers/offer_settings.dart';
@@ -156,6 +157,42 @@ OfferMessage syncMessage(OfferBank bank, OfferRunResult r) {
     ),
   };
 }
+
+/// How far finding the offers is, and that it hasn't changed anything yet.
+String findingText(OfferBank bank, OfferRun? run) {
+  if (run == null || run.cards.isEmpty) return 'Opening ${bank.label}';
+  final cards = run.cards.length;
+  final found = count(run.found, 'offer');
+  if (run.isAdding) return cards > 1 ? '$found on $cards cards' : found;
+  final soFar = [
+    if (cards > 1) 'Card ${run.current + 1} of $cards',
+    if (run.found > 0) '$found so far',
+  ].join(' · ');
+  return [if (soFar.isNotEmpty) soFar, 'Nothing is added yet'].join('\n');
+}
+
+String _addedSoFar(OfferRun run) => '${run.added} of ${run.total} added';
+
+/// The notification of a sync that goes on without the app on screen.
+OfferSyncNote syncNote(OfferRun run) => (
+  title: 'Syncing ${run.bank.label} offers',
+  body: run.offline
+      ? "You're offline. We'll continue when you're back."
+      : run.isAdding
+      ? _addedSoFar(run)
+      : 'Finding your offers',
+  done: run.added,
+  total: run.isAdding ? run.total : 0,
+  cutOff: run.isAdding
+      ? 'Open SwipeWise to continue. ${_addedSoFar(run)}.'
+      : null,
+);
+
+/// The notification of a sync that stands still until the app is back.
+({String title, String body}) pausedNote(OfferRun run) => (
+  title: 'Adding offers is paused',
+  body: 'Tap to continue. ${_addedSoFar(run)}.',
+);
 
 typedef OfferRowText = ({
   IconData icon,

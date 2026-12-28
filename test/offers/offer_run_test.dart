@@ -89,7 +89,9 @@ void main() {
     final bank = chase({_flex: many(25), _sapphire: many(3, prefix: 's')});
     final adding = <bool>{};
     final run = runOf(bank, onChange: (r) => adding.add(r.isAdding));
+    expect(run.isWorking, isTrue);
     final r = await run.run();
+    expect(run.isWorking, isFalse);
     expect(r.outcome, OfferSyncOutcome.done);
     expect((r.ready, r.cards, r.added, r.total), (28, 2, 28, 28));
     // Leaving the result page is not leaving in the middle.
@@ -100,6 +102,47 @@ void main() {
     final c = await connection();
     expect((c.isConnected, c.lastOutcome), (true, OfferSyncOutcome.done));
     expect(c.lastSyncedAt, isNotNull);
+  });
+
+  test('lists what is being added, then what the bank says is added', () async {
+    final bank = chase({_flex: many(12)..['old'] = true, _sapphire: many(2)})
+      ..stubborn.add('o5')
+      ..slow.add('o7');
+    final adding = <List<String>>[];
+    final whileReading = <int>{};
+    final run = runOf(
+      bank,
+      onChange: (r) {
+        if (r.adding.isNotEmpty) {
+          adding.add([for (final o in r.adding) o.id]);
+          // Shown as added only after the bank said so.
+          expect(
+            r.justAdded
+                .where((a) => a.card == r.cards[r.current])
+                .map((a) => a.offer.id),
+            isNot(anyElement(isIn(r.adding.map((o) => o.id)))),
+          );
+        }
+        if (r.step == OfferStep.reading) whileReading.add(r.justAdded.length);
+      },
+    );
+    await run.run();
+    expect(whileReading, {0});
+    expect(run.found, 13);
+    expect(adding.map((g) => g.length), bank.groups);
+    expect(run.adding, isEmpty);
+    final flex = [
+      for (final a in run.justAdded)
+        if (a.card == run.cards.first) a.offer.id,
+    ];
+    expect(
+      flex,
+      unorderedEquals([
+        for (final id in many(12).keys)
+          if (id != 'o5') id,
+      ]),
+    );
+    expect(run.justAdded, hasLength(run.added));
   });
 
   test('says when they were already there, and when nothing is new', () async {

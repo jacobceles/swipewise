@@ -75,8 +75,7 @@ class _OfferSyncScreenState extends ConsumerState<OfferSyncScreen> {
                     // A new question starts without the last one's choice.
                     key: ValueKey(run.questions.first.id),
                   ),
-                  OfferStep.adding => _Adding(run!),
-                  _ => _Working(bank, run),
+                  _ => _Syncing(bank, run),
                 },
         ),
       ),
@@ -177,59 +176,249 @@ class _SignIn extends ConsumerWidget {
   );
 }
 
-/// Opening the bank or reading its list: nothing to do but wait.
-class _Working extends StatelessWidget {
-  const _Working(this.bank, this.run);
+/// Everything the app does by itself, on one page: finding the offers, then
+/// adding them, with each one as it is added.
+class _Syncing extends ConsumerWidget {
+  const _Syncing(this.bank, this.run);
 
   final OfferBank bank;
   final OfferRun? run;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final run = this.run;
-    final reading = run?.step == OfferStep.reading;
+    final offline = run?.offline ?? false;
+    final adding = run?.isAdding ?? false;
+    final many = (run?.cards.length ?? 0) > 1;
+    final wallet = ref.watch(offerWalletProvider);
+    String nameOf(OfferCardProgress c) =>
+        wallet[c.walletCardId]?.displayName ?? c.label;
+    final rows = <({BankOffer offer, OfferCardProgress card, bool added})>[
+      if (run != null) ...[
+        for (final o in run.adding)
+          (offer: o, card: run.cards[run.current], added: false),
+        for (final a in run.justAdded.reversed)
+          (offer: a.offer, card: a.card, added: true),
+      ],
+    ];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 34, 16, 20),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
-            child: Center(
-              child: SingleChildScrollView(
-                child: Column(
+            child: CustomScrollView(
+              slivers: [
+                SliverList.list(
                   children: [
-                    const CircularProgressIndicator(),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 34),
                     Text(
-                      reading ? 'Reading your offers' : 'Opening ${bank.label}',
-                      textAlign: TextAlign.center,
-                      style: AppText.titleLg(),
+                      'Syncing ${bank.label} offers',
+                      style: AppText.displayLg(),
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      run?.offline ?? false
+                      offline
                           ? _offlineText
-                          : reading && run!.cards.length > 1
-                          ? 'Card ${run.current + 1} of ${run.cards.length}. '
-                                '$_keepOpenText'
-                          : _keepOpenText,
-                      textAlign: TextAlign.center,
-                      style: AppText.bodyMd(color: AppColors.mutedFg),
+                          : "You can leave SwipeWise while this runs. Just don't "
+                                'swipe it away.',
+                      style: AppText.bodyMd(
+                        color: offline ? AppColors.amber : AppColors.mutedFg,
+                      ),
                     ),
+                    const SizedBox(height: 20),
+                    _Stage(
+                      number: 1,
+                      state: adding ? _StageState.done : _StageState.now,
+                      title: 'Find your offers',
+                      body: findingText(bank, run),
+                    ),
+                    _Stage(
+                      number: 2,
+                      state: adding ? _StageState.now : _StageState.next,
+                      title: 'Add them to your cards',
+                      body: !adding
+                          ? 'Starts once all are found'
+                          : [
+                              '${run!.added} of ${run.total} added',
+                              if (many)
+                                'Card ${run.current + 1} of '
+                                    '${run.cards.length}: '
+                                    '${nameOf(run.cards[run.current])}',
+                            ].join('\n'),
+                      bar: adding ? _Bar(run!.added, run.total) : null,
+                    ),
+                    if (rows.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      Text('Your offers', style: AppText.titleMd()),
+                      const SizedBox(height: 4),
+                    ],
                   ],
                 ),
-              ),
+                SliverList.builder(
+                  itemCount: rows.length,
+                  itemBuilder: (_, i) => _OfferInSync(
+                    rows[i].offer,
+                    card: many ? nameOf(rows[i].card) : null,
+                    added: rows[i].added,
+                  ),
+                ),
+              ],
             ),
           ),
-          OutlinedButton(onPressed: run?.stop, child: const Text('Stop')),
+          const SizedBox(height: 12),
+          OutlinedButton(
+            onPressed: run == null || run.stopping ? null : run.stop,
+            child: Text(run?.stopping ?? false ? 'Stopping…' : 'Stop'),
+          ),
+          if (adding) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Offers already added stay added',
+              textAlign: TextAlign.center,
+              style: AppText.bodySm(),
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
-const _keepOpenText = 'Keep SwipeWise open until this finishes.';
 const _offlineText = "You're offline. We'll continue when you're back.";
+
+enum _StageState { next, now, done }
+
+/// One of the two things a sync does, and how far it is.
+class _Stage extends StatelessWidget {
+  const _Stage({
+    required this.number,
+    required this.state,
+    required this.title,
+    required this.body,
+    this.bar,
+  });
+
+  final int number;
+  final _StageState state;
+  final String title;
+  final String body;
+  final Widget? bar;
+
+  @override
+  Widget build(BuildContext context) {
+    final next = state == _StageState.next;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: OfferBox(
+        border: state == _StageState.now ? AppColors.primary : null,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox.square(
+              dimension: 24,
+              child: switch (state) {
+                _StageState.done => const Icon(
+                  LucideIcons.circleCheck,
+                  size: 24,
+                  color: AppColors.green,
+                ),
+                _StageState.now => const Padding(
+                  padding: EdgeInsets.all(2),
+                  child: CircularProgressIndicator(strokeWidth: 2.5),
+                ),
+                _StageState.next => DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: AppColors.mutedFg),
+                  ),
+                  child: Center(
+                    child: Text(
+                      '$number',
+                      textScaler: TextScaler.noScaling,
+                      style: AppText.bodySm(),
+                    ),
+                  ),
+                ),
+              },
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    title,
+                    style: AppText.bodyMd(
+                      color: next ? AppColors.mutedFg : null,
+                    ).copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(body, style: AppText.bodySm()),
+                  if (bar case final bar?) ...[const SizedBox(height: 10), bar],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// An offer on its way to a card, or on it. [card] is null when there is only
+/// one card it can be.
+class _OfferInSync extends StatelessWidget {
+  const _OfferInSync(this.offer, {this.card, required this.added});
+
+  final BankOffer offer;
+  final String? card;
+  final bool added;
+
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          SizedBox.square(
+            dimension: 20,
+            child: added
+                ? const Icon(
+                    LucideIcons.check,
+                    size: 20,
+                    color: AppColors.green,
+                    semanticLabel: 'Added',
+                  )
+                : const Padding(
+                    padding: EdgeInsets.all(3),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      semanticsLabel: 'Adding',
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  offer.store,
+                  style: AppText.bodyMd().copyWith(fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  [offer.rewardText, ?card].join(' · '),
+                  style: AppText.bodySm(),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
 
 class _Match extends ConsumerStatefulWidget {
   const _Match(this.bank, this.run, {super.key});
@@ -541,79 +730,6 @@ class _Choice extends StatelessWidget {
   );
 }
 
-class _Adding extends ConsumerWidget {
-  const _Adding(this.run);
-
-  final OfferRun run;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final wallet = ref.watch(offerWalletProvider);
-    final many = run.cards.length > 1;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 34, 16, 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: ListView(
-              children: [
-                Text('Adding your offers', style: AppText.displayLg()),
-                const SizedBox(height: 6),
-                Text(
-                  run.offline
-                      ? _offlineText
-                      : 'This can take a few minutes. $_keepOpenText',
-                  style: AppText.bodyMd(
-                    color: run.offline ? AppColors.amber : AppColors.mutedFg,
-                  ),
-                ),
-                const SizedBox(height: 24),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '${run.added} of ${run.total}',
-                        style: AppText.titleMd(),
-                      ),
-                    ),
-                    if (many)
-                      Text(
-                        'Card ${run.current + 1} of ${run.cards.length}',
-                        style: AppText.bodySm(),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                _Bar(run.added, run.total),
-                const SizedBox(height: 20),
-                if (many)
-                  for (final (i, c) in run.cards.indexed)
-                    _CardProgress(
-                      c,
-                      card: wallet[c.walletCardId],
-                      current: i == run.current,
-                    ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton(
-            onPressed: run.stopping ? null : run.stop,
-            child: Text(run.stopping ? 'Stopping…' : 'Stop'),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Offers already added stay added',
-            textAlign: TextAlign.center,
-            style: AppText.bodySm(),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _Bar extends StatelessWidget {
   const _Bar(this.done, this.total);
 
@@ -628,74 +744,6 @@ class _Bar extends StatelessWidget {
     color: AppColors.primary,
     backgroundColor: AppColors.secondary,
   );
-}
-
-class _CardProgress extends StatelessWidget {
-  const _CardProgress(this.progress, {this.card, required this.current});
-
-  final OfferCardProgress progress;
-  final CardSummary? card;
-  final bool current;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = progress;
-    final waiting = !p.done && !current;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Opacity(
-        opacity: waiting ? 0.55 : 1,
-        child: OfferBox(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  if (card case final card?) ...[
-                    CardArtThumb(card: card),
-                    const SizedBox(width: 12),
-                  ],
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          card?.displayName ?? p.label,
-                          style: AppText.bodyMd().copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Text(
-                          p.total == 0
-                              ? 'Nothing to add'
-                              : p.done
-                              ? '${p.added} added'
-                              : waiting
-                              ? 'Waiting'
-                              : '${p.added} of ${p.total}',
-                          style: AppText.bodySm(),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (p.done)
-                    const Icon(
-                      LucideIcons.check,
-                      size: 20,
-                      color: AppColors.green,
-                    ),
-                ],
-              ),
-              if (!p.done && current) ...[
-                const SizedBox(height: 10),
-                _Bar(p.added, p.total),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _Result extends ConsumerWidget {
