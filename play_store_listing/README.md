@@ -87,7 +87,8 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
   rows above. Change the form together with that release, not before.
 - **What someone types at their bank is not collected.** They sign in on the bank's own site in a
   WebView; the app doesn't read the form, and nothing from the page is sent to us except through
-  backup.
+  backup. *Send report*, offered when a sync fails, sends the bank, the step and a fixed error word
+  through Crashlytics: inside Crash logs and Diagnostics.
 - **Store-alert diagnostics are inside the Diagnostics row.** Optional: setup asks new users (*Share
   alert reports* / *Not now*), installs from before that question default on, and Settings turns
   it off. Reports hold alert timing (each check's rough offset in minutes within one report,
