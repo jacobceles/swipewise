@@ -23,8 +23,19 @@ class OfferNotifications {
   final opened = ValueNotifier<String?>(null);
   bool _readLaunch = false;
 
-  /// Also finds the tap that started the app.
-  Future<void> readLaunch() => _quietly(() async {
+  /// Calls [onOpened] for a tap from now on and for one that came before: it
+  /// may have started the app, or reached it while Home wasn't there yet.
+  Future<void> listen(void Function() onOpened) async {
+    opened.addListener(onOpened);
+    if (opened.value == null) {
+      await _readLaunchTap();
+    } else {
+      _readLaunch = true;
+      onOpened();
+    }
+  }
+
+  Future<void> _readLaunchTap() => _quietly(() async {
     if (_readLaunch) return;
     _readLaunch = true;
     final launch = await _plugin.getNotificationAppLaunchDetails();

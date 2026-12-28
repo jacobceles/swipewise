@@ -78,8 +78,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         });
         // After setup and the restore: a sync needs the wallet's cards.
         if (!mounted) return;
-        OfferNotifications.instance.opened.addListener(_openFromOfferNote);
-        await OfferNotifications.instance.readLaunch();
+        await OfferNotifications.instance.listen(_openFromOfferNote);
       }();
     });
   }
