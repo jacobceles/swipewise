@@ -25,6 +25,7 @@ class RemoteAssetService {
   static String brandsUrl() => '$_kR2BaseUrl/brands.json';
   static String categoriesUrl() => '$_kR2BaseUrl/categories.json';
   static String catalogUrl() => '$_kR2BaseUrl/catalog.json';
+  static String offersConfigUrl() => '$_kR2BaseUrl/offers-config.json';
 
   /// Returns the JSON string for [key] if a local file cache exists, else null.
   /// Returns null on any error (plugin unavailable in tests, disk error, etc.).

@@ -3,9 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../models/card.dart';
 import '../models/insights.dart';
 import '../models/reward_category.dart';
 import '../nearby/merchant.dart';
+import '../offers/offer_advice.dart';
+import '../offers/offer_models.dart';
+import '../offers/offer_providers.dart';
 import '../providers/data_providers.dart';
 import '../providers/nearby_providers.dart';
 import '../providers/settings_provider.dart';
@@ -13,6 +17,9 @@ import '../theme/app_theme.dart';
 import '../util/logger.dart';
 import '../widgets/error_state.dart';
 import '../widgets/round_icon_button.dart';
+import 'offers/offer_bank_row.dart';
+import 'offers/offer_list.dart';
+import 'offers/offer_widgets.dart';
 import 'profile/store_filter_sheet.dart';
 import 'profile/profile_ui.dart';
 import 'reward_ranking_sheet.dart';
@@ -24,16 +31,19 @@ import '../util/units.dart';
 /// control; the search box runs one global lookup across all three (stores,
 /// categories, brands). The tune button (Stores mode only) pushes the Nearby
 /// Categories filter screen.
-/// Bumped to bring Advisor to its Stores list: the alert sheet's "Not listed?".
-class AdvisorStoresRequest extends Notifier<int> {
+/// Brings Advisor to one of its lists: Stores for the alert sheet's "Not
+/// listed?", Offers for the weekly reminder. [n] makes every request a new one.
+class AdvisorRequest extends Notifier<({int n, AdvisorView view})> {
   @override
-  int build() => 0;
+  ({int n, AdvisorView view}) build() => (n: 0, view: AdvisorView.stores);
 
-  void show() => state++;
+  void show(AdvisorView view) => state = (n: state.n + 1, view: view);
 }
 
-final advisorStoresRequestProvider =
-    NotifierProvider<AdvisorStoresRequest, int>(AdvisorStoresRequest.new);
+final advisorRequestProvider =
+    NotifierProvider<AdvisorRequest, ({int n, AdvisorView view})>(
+      AdvisorRequest.new,
+    );
 
 class AdvisorScreen extends ConsumerStatefulWidget {
   const AdvisorScreen({super.key});
@@ -84,6 +94,9 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
           final newFuture = ref.refresh(brandTilesProvider.future);
           await newFuture;
         } catch (_) {}
+      case AdvisorView.offers:
+        // New ones come only from a sync, which needs the bank's page.
+        ref.read(offerGenerationProvider.notifier).bump();
     }
   }
 
@@ -105,9 +118,9 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    ref.listen<int>(advisorStoresRequestProvider, (_, _) {
+    ref.listen(advisorRequestProvider, (_, request) {
       setState(() {
-        _viewOverride = AdvisorView.stores;
+        _viewOverride = request.view;
         _searchOpen = false;
         _query = '';
         _searchController.clear();
@@ -116,7 +129,9 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
     // Kept mounted off-screen in Home's IndexedStack. No sync watch needed:
     // the tile providers watch walletGenerationProvider, which a sync bumps.
     final tilesAsync = ref.watch(categoryTilesProvider);
-    final AdvisorView view = _viewOverride ?? ref.watch(advisorViewProvider);
+    final views = ref.watch(advisorViewsProvider);
+    final AdvisorView wanted = _viewOverride ?? ref.watch(advisorViewProvider);
+    final view = views.contains(wanted) ? wanted : AdvisorView.stores;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -160,6 +175,7 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 12 - _targetMargin, 20, 0),
               child: _ViewToggle(
+                views: views,
                 selected: view,
                 onChanged: (v) => setState(() => _viewOverride = v),
               ),
@@ -170,7 +186,7 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
               child: RefreshIndicator(
                 onRefresh: () => _onRefresh(view),
                 child: _query.trim().isNotEmpty
-                    ? _GlobalSearchResults(query: _query)
+                    ? _GlobalSearchResults(query: _query, view: view)
                     : switch (view) {
                         AdvisorView.stores => ListView(
                           physics: const AlwaysScrollableScrollPhysics(),
@@ -208,6 +224,7 @@ class _AdvisorScreenState extends ConsumerState<AdvisorScreen> {
                           ],
                         ),
                         AdvisorView.brands => const _BrandsView(),
+                        AdvisorView.offers => const _OffersView(),
                       },
               ),
             ),
@@ -269,15 +286,20 @@ class _TopBar extends StatelessWidget {
 }
 
 class _ViewToggle extends StatelessWidget {
-  const _ViewToggle({required this.selected, required this.onChanged});
+  const _ViewToggle({
+    required this.views,
+    required this.selected,
+    required this.onChanged,
+  });
 
+  final List<AdvisorView> views;
   final AdvisorView selected;
   final ValueChanged<AdvisorView> onChanged;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    // Large text needs more than a third of the screen per view.
+    // Large text needs more than the screen has per view.
     final largeText = MediaQuery.textScalerOf(context).scale(10) > 11;
     Widget segment(AdvisorView v) => _ToggleSeg(
       label: advisorViewLabel(v),
@@ -312,9 +334,7 @@ class _ViewToggle extends StatelessWidget {
                         ),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            for (final v in AdvisorView.values) segment(v),
-                          ],
+                          children: [for (final v in views) segment(v)],
                         ),
                       ),
                     ),
@@ -322,8 +342,15 @@ class _ViewToggle extends StatelessWidget {
                 )
               : Row(
                   children: [
-                    for (final v in AdvisorView.values)
-                      Expanded(child: segment(v)),
+                    for (final v in views)
+                      Expanded(
+                        // A longer word gets more room: four equal parts are
+                        // too narrow for "Categories".
+                        flex: views.length < 4
+                            ? 1
+                            : advisorViewLabel(v).length + 3,
+                        child: segment(v),
+                      ),
                   ],
                 ),
         ),
@@ -1141,12 +1168,102 @@ class _BrandsEmpty extends StatelessWidget {
   }
 }
 
+class _MoreHits extends StatelessWidget {
+  const _MoreHits(this.count);
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 2),
+    child: Text(
+      '+$count more — refine your search',
+      style: AppText.bodySm(color: AppPalette.of(context).muted),
+    ),
+  );
+}
+
+/// Every bank's offers in one list, then a row per bank to connect or sync.
+class _OffersView extends ConsumerWidget {
+  const _OffersView();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final offers = ref.watch(offersProvider);
+    if (offers.isLoading && !offers.hasValue) {
+      return ListView(
+        children: const [
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: 40),
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        ],
+      );
+    }
+    final list = offers.value ?? const <OfferWithCards>[];
+    final banks = ref.watch(offerBanksProvider);
+    final rows = [
+      for (final bank in banks)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: OfferBankRow(bank, named: true),
+        ),
+    ];
+    if (list.isNotEmpty) {
+      return OfferList(
+        list,
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 120),
+        bottom: [const SizedBox(height: 16), ...rows],
+      );
+    }
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(20, 48, 20, 120),
+      children: [
+        Center(
+          child: Container(
+            width: 60,
+            height: 60,
+            decoration: const BoxDecoration(
+              color: AppColors.offerBg,
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              LucideIcons.tag,
+              size: 28,
+              color: AppColors.offer,
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          'Get money back at stores you visit',
+          textAlign: TextAlign.center,
+          style: AppText.titleLg(),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          rows.isEmpty
+              ? 'SwipeWise can add the cash-back offers of Chase and U.S. Bank. '
+                    'Add one of their credit cards first.'
+              : 'Your bank has cash-back offers. SwipeWise adds them all and '
+                    'reminds you to use them.',
+          textAlign: TextAlign.center,
+          style: AppText.bodyMd(color: AppColors.mutedFg),
+        ),
+        const SizedBox(height: 26),
+        ...rows,
+      ],
+    );
+  }
+}
+
 /// Unified search results across nearby stores, reward categories, and brands.
 /// Shown in place of the active tab whenever the search box has a query, so the
 /// one bar searches everything — the user doesn't pick a tab first.
 class _GlobalSearchResults extends ConsumerWidget {
-  const _GlobalSearchResults({required this.query});
+  const _GlobalSearchResults({required this.query, required this.view});
   final String query;
+  final AdvisorView view;
 
   static const int _maxBrandHits = 40;
 
@@ -1185,7 +1302,33 @@ class _GlobalSearchResults extends ConsumerWidget {
           m,
     ];
 
-    if (catHits.isEmpty && brandHits.isEmpty && storeHits.isEmpty) {
+    final offers = ref.watch(offersProvider).value ?? <OfferWithCards>[];
+    final wallet = offers.isEmpty
+        ? const <String, CardSummary>{}
+        : ref.watch(offerWalletProvider);
+    final offerHits = [
+      for (final o in offers)
+        if (o.offer.store.toLowerCase().contains(q) ||
+            (o.offer.category ?? '').toLowerCase().contains(q) ||
+            o.offer.bank.label.toLowerCase().contains(q) ||
+            o.cardsToUse(wallet).any((c) => c.name.toLowerCase().contains(q)))
+          o,
+    ];
+    final offerSection = [
+      if (offerHits.isNotEmpty) ...[
+        const _SectionLabel('Offers'),
+        const SizedBox(height: 10),
+        for (final o in offerHits.take(_maxBrandHits)) OfferRow(o),
+        if (offerHits.length > _maxBrandHits)
+          _MoreHits(offerHits.length - _maxBrandHits),
+        const SizedBox(height: 14),
+      ],
+    ];
+
+    if (catHits.isEmpty &&
+        brandHits.isEmpty &&
+        storeHits.isEmpty &&
+        offerHits.isEmpty) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 120),
@@ -1212,6 +1355,8 @@ class _GlobalSearchResults extends ConsumerWidget {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 120),
       children: [
+        // The list someone searches from comes first.
+        if (view == AdvisorView.offers) ...offerSection,
         if (storeHits.isNotEmpty) ...[
           const _SectionLabel('Nearby stores'),
           const SizedBox(height: 10),
@@ -1231,6 +1376,7 @@ class _GlobalSearchResults extends ConsumerWidget {
             ),
           const SizedBox(height: 14),
         ],
+        if (view != AdvisorView.offers) ...offerSection,
         if (catHits.isNotEmpty) ...[
           const _SectionLabel('Categories'),
           const SizedBox(height: 10),
@@ -1265,13 +1411,7 @@ class _GlobalSearchResults extends ConsumerWidget {
               onTap: () => _openBrandSheet(context, p),
             ),
           if (brandHits.length > brandShown.length)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                '+${brandHits.length - brandShown.length} more — refine your search',
-                style: AppText.bodySm(color: palette.muted),
-              ),
-            ),
+            _MoreHits(brandHits.length - brandShown.length),
         ],
       ],
     );

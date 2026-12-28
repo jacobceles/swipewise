@@ -568,6 +568,26 @@ Future<void> _openBonusPicker(
   }
 }
 
+class _OffersTab extends StatelessWidget {
+  const _OffersTab(this.bank, this.offers);
+  final OfferBank bank;
+  final List<OfferWithCards> offers;
+
+  @override
+  Widget build(BuildContext context) => ListView(
+    padding: const EdgeInsets.symmetric(vertical: 12),
+    children: [
+      for (final o in offers)
+        if (!o.isUsed) OfferRow(o, onCard: true),
+      UsedOffers([
+        for (final o in offers)
+          if (o.isUsed) o,
+      ], onCard: true),
+      if (offers.isEmpty) OfferBankRow(bank),
+    ],
+  );
+}
+
 class _CreditsTab extends StatelessWidget {
   const _CreditsTab({
     required this.credits,

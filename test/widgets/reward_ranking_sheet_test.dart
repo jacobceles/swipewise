@@ -9,6 +9,8 @@ import 'package:swipewise/providers/data_providers.dart';
 import 'package:swipewise/screens/reward_ranking_sheet.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
+import '../support/offer_fakes.dart';
+
 /// The ranking sheet's reward-kind filter: it narrows the rows in place, and a
 /// kind nobody earns shows an empty state that leads back to All.
 void main() {
@@ -66,6 +68,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          ...noOffers,
           rewardRankingProvider((
             category: RewardCategory.dining,
             merchantName: merchantName,

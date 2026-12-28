@@ -19,9 +19,13 @@ import '../../providers/settings_provider.dart';
 import '../../providers/bank_sync_provider.dart';
 import '../../sync/sync_progress_event.dart';
 import '../../notifications/payment_reminder_service.dart';
+import '../../offers/offer_models.dart';
+import '../../offers/offer_providers.dart';
 import '../../theme/app_theme.dart';
 import '../bonus_category_picker_screen.dart';
 import '../due_date_sheet.dart';
+import '../offers/offer_bank_row.dart';
+import '../offers/offer_widgets.dart';
 import '../../util/logger.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/error_state.dart';
@@ -299,6 +303,19 @@ class _Body extends ConsumerWidget {
         );
       });
 
+    // One offers row per bank, also when it has a linked and a manual group.
+    final offerBankOf = <String, OfferBank>{};
+    for (final key in keys) {
+      final bank = groups[key]!
+          .where((c) => c.isCreditCard)
+          .map((c) => OfferBank.forIssuer(c.provider))
+          .nonNulls
+          .firstOrNull;
+      if (bank != null && !offerBankOf.containsValue(bank)) {
+        offerBankOf[key] = bank;
+      }
+    }
+
     // Free has no bank data: Used is always $0 and Available would repeat
     // the limit, so free shows only the limits the user typed (wireframe
     // "Cards, no limits entered").
@@ -379,6 +396,7 @@ class _Body extends ConsumerWidget {
               connection: connOf(keys[i]),
               cards: groups[keys[i]]!,
               autoExpand: keys.length == 1,
+              offerBank: offerBankOf[keys[i]],
             ),
             if (i < keys.length - 1) const SizedBox(height: 20),
           ],

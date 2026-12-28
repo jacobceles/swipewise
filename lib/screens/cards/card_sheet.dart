@@ -35,8 +35,8 @@ Future<void> _editLimit(
   }
 }
 
-/// Wireframe `iXeJr` - modal card sheet with 3-tab body (Rewards/Credits/
-/// Benefits) and an optional Delete button for manual cards.
+/// Wireframe `iXeJr` - modal card sheet with its tabs (Rewards/Credits/
+/// Benefits, and Offers for a bank that has them) and an optional Delete button for manual cards.
 ///
 /// Keyed on `cardId` rather than a [CardSummary] snapshot so the sheet
 /// re-renders when the user identifies / renames / re-attaches the
@@ -79,10 +79,18 @@ class _CardDetailsSheet extends ConsumerWidget {
         card.creditAvailable ??
         (card.creditLimit != null ? card.creditLimit! - card.balance : null);
 
+    final offerBank = card.isCreditCard && ref.watch(offersShownProvider)
+        ? OfferBank.forIssuer(card.provider)
+        : null;
+    final offers = [
+      for (final o in ref.watch(offersProvider).value ?? <OfferWithCards>[])
+        if (o.offer.bank == offerBank) ?o.on(card.cardId),
+    ];
     final largeText = MediaQuery.textScalerOf(context).scale(10) > 11;
+    final scrolls = largeText || offerBank != null;
 
     return DefaultTabController(
-      length: 3,
+      length: offerBank == null ? 3 : 4,
       child: Padding(
         padding: EdgeInsets.only(
           bottom: MediaQuery.of(context).viewInsets.bottom,
@@ -146,9 +154,11 @@ class _CardDetailsSheet extends ConsumerWidget {
               const SizedBox(height: 12),
               TabBar(
                 // Large text needs more than a third of the sheet per tab.
-                isScrollable: largeText,
-                tabAlignment: largeText ? TabAlignment.start : null,
-                labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                isScrollable: scrolls,
+                tabAlignment: scrolls ? TabAlignment.start : null,
+                labelPadding: EdgeInsets.symmetric(
+                  horizontal: offerBank == null ? 4 : 8,
+                ),
                 labelColor: AppColors.foreground,
                 unselectedLabelColor: palette.muted,
                 indicatorColor: AppColors.primary,
@@ -165,6 +175,11 @@ class _CardDetailsSheet extends ConsumerWidget {
                   ),
                   _TabLabel(label: 'Credits', count: credits.length),
                   _TabLabel(label: 'Benefits', count: benefits.length),
+                  if (offerBank != null)
+                    _TabLabel(
+                      label: 'Offers',
+                      count: offers.where((o) => !o.isUsed).length,
+                    ),
                 ],
               ),
               Flexible(
@@ -187,6 +202,7 @@ class _CardDetailsSheet extends ConsumerWidget {
                       async: perksAsync,
                       onRetry: retryPerks,
                     ),
+                    if (offerBank != null) _OffersTab(offerBank, offers),
                   ],
                 ),
               ),

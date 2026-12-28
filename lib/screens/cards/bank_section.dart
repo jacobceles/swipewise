@@ -9,7 +9,11 @@ class _BankSection extends ConsumerStatefulWidget {
     required this.connection,
     required this.cards,
     required this.autoExpand,
+    this.offerBank,
   });
+
+  /// The bank whose offers row this section carries.
+  final OfferBank? offerBank;
 
   /// Stable group identity (institution_id for Sophtron-sourced banks,
   /// the manual sentinel for the Manual bucket). Drives connection
@@ -254,6 +258,7 @@ class _BankSectionState extends ConsumerState<_BankSection> {
             ),
           ],
         ],
+        if (widget.offerBank case final bank?) OfferBankRow(bank),
         if (_expanded) ...[
           const SizedBox(height: 12),
           for (final c in widget.cards)

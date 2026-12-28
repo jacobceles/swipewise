@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swipewise/api/reward_category_mapper.dart';
+import 'package:swipewise/models/reward_category.dart';
+import 'package:swipewise/offers/offer_advice.dart';
 import 'package:swipewise/offers/offer_matcher.dart';
 import 'package:swipewise/offers/offer_models.dart';
 
@@ -14,19 +16,30 @@ void main() {
     String offerStore,
     String place, {
     String? category,
-    String? placeType,
-  }) => OfferMatcher().isSure(
-    BankOffer(
-      bank: OfferBank.chase,
-      id: '1',
-      store: offerStore,
-      isPercent: true,
-      value: 10,
-      category: category,
+    RewardCategory? kind,
+  }) => OfferIndex([
+    OfferWithCards(
+      BankOffer(
+        bank: OfferBank.chase,
+        id: '1',
+        store: offerStore,
+        isPercent: true,
+        value: 10,
+        category: category,
+      ),
+      const [
+        (
+          status: OfferStatus(
+            bank: OfferBank.chase,
+            offerId: '1',
+            bankCardId: 'a',
+            state: OfferState.added,
+          ),
+          card: null,
+        ),
+      ],
     ),
-    storeName: place,
-    placeType: placeType,
-  );
+  ]).at(storeName: place, category: kind).isNotEmpty;
 
   test('a brand offer fits every store of that brand', () {
     expect(sure('Starbucks', 'Starbucks Coffee Company'), isTrue);
@@ -40,7 +53,7 @@ void main() {
         'Hyatt Las Vegas Hotels',
         'Hyatt Regency Boston',
         category: 'TRAVEL',
-        placeType: 'hotel',
+        kind: RewardCategory.hotels,
       ),
       isFalse,
     );
@@ -53,21 +66,21 @@ void main() {
         bowl,
         'HARVEST BOWL KITCHEN',
         category: 'FOOD',
-        placeType: 'restaurant',
+        kind: RewardCategory.dining,
       ),
       isTrue,
     );
     expect(
-      sure(bowl, bowl, category: 'FOOD', placeType: 'gas_station'),
+      sure(bowl, bowl, category: 'FOOD', kind: RewardCategory.gas),
       isFalse,
     );
     expect(sure(bowl, bowl, category: 'FOOD'), isFalse);
     expect(
-      sure(bowl, bowl, category: 'OTHER', placeType: 'restaurant'),
+      sure(bowl, bowl, category: 'OTHER', kind: RewardCategory.dining),
       isFalse,
     );
     expect(
-      sure(bowl, '$bowl Annex', category: 'FOOD', placeType: 'restaurant'),
+      sure(bowl, '$bowl Annex', category: 'FOOD', kind: RewardCategory.dining),
       isFalse,
     );
   });

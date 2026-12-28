@@ -66,6 +66,15 @@ class AppColors {
   static const tabBar = Color(0xCC1A1A1A);
   static const tabBarShadow = Color(0x4D000000);
 
+  /// Bank offers: text and icon, and the box behind them.
+  static const offer = Color(0xFF5EEAD4);
+  static const offerBg = Color(0xFF134E4A);
+  static const offerBorder = Color(0xFF1F6B64);
+
+  /// The offer's box on a store's page, and quiet text in it.
+  static const offerSurface = Color(0xFF0F2B29);
+  static const offerMuted = Color(0xFFC4DEDB);
+
   /// "Card identified" toast (identify-card sheet): a green toast of its own,
   /// softer than [green] / [greenBg].
   static const successToastIcon = Color(0xFF6FCF97);

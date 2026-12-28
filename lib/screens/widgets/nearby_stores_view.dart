@@ -10,12 +10,14 @@ import '../../nearby/location_service.dart';
 import '../../nearby/merchant.dart';
 import '../../nearby/merchant_search_provider.dart';
 import '../../nearby/nearby_permission_gate.dart';
+import '../../offers/offer_providers.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/data_providers.dart';
 import '../../providers/nearby_providers.dart';
 import '../../providers/settings_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../util/category_icons.dart';
+import '../offers/offer_widgets.dart';
 import '../reward_ranking_sheet.dart';
 import '../../util/logger.dart';
 import '../../util/units.dart';
@@ -406,6 +408,12 @@ class _StoreRow extends ConsumerWidget {
           orElse: () => false,
         );
 
+    final offer = ref
+        .watch(offerIndexProvider)
+        .inStoreAt(
+          storeName: merchant.name,
+          category: merchant.resolvedCategory,
+        );
     final iconData = iconForCategory(merchant.category);
     final colors = colorsForCategory(
       merchant.category,
@@ -481,6 +489,10 @@ class _StoreRow extends ConsumerWidget {
                           color: AppColors.primary,
                         ).copyWith(fontSize: 12, fontWeight: FontWeight.w600),
                       ),
+                      if (offer != null) ...[
+                        const SizedBox(height: 3),
+                        OfferLine(offer),
+                      ],
                       if (merchant.isTemporarilyClosed) ...[
                         const SizedBox(height: 2),
                         Text(

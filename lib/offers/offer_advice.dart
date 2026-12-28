@@ -1,0 +1,180 @@
+import '../models/card.dart';
+import '../models/insights.dart';
+import '../models/reward_category.dart';
+import 'offer_matcher.dart';
+import 'offer_models.dart';
+
+/// The offers of a wallet, ready to be asked "what is there at this store?".
+///
+/// Sure or nothing: an offer named at the wrong store is worse than one left
+/// in the list. "Hyatt Las Vegas Hotels" is not every Hyatt. So either the
+/// offer's whole name is a brand's and the store is that brand, or the names
+/// are the same and the bank's category fits the place.
+class OfferIndex {
+  OfferIndex(this.all, [OfferMatcher? matcher])
+    : _matcher = matcher ?? OfferMatcher() {
+    for (final o in all) {
+      if (o.usable.isEmpty) continue;
+      final brand = _matcher.wholeBrand(o.offer.store);
+      if (brand != null) {
+        (_byBrand[brand] ??= []).add(o);
+      } else {
+        (_byName[OfferMatcher.key(o.offer.store)] ??= []).add(o);
+      }
+    }
+  }
+
+  static final empty = OfferIndex(const []);
+
+  final List<OfferWithCards> all;
+  final OfferMatcher _matcher;
+  final _byBrand = <String, List<OfferWithCards>>{};
+  final _byName = <String, List<OfferWithCards>>{};
+
+  bool get isEmpty => _byBrand.isEmpty && _byName.isEmpty;
+
+  /// Usable offers that are surely for this store, soonest end first.
+  List<OfferWithCards> at({
+    String? storeName,
+    String? brandId,
+    RewardCategory? category,
+  }) {
+    if (isEmpty) return const [];
+    final brand =
+        brandId ?? (storeName == null ? null : _matcher.brandOf(storeName));
+    return [
+      ...?_byBrand[brand],
+      if (storeName != null && category != null)
+        for (final o in _byName[OfferMatcher.key(storeName)] ?? const [])
+          if (OfferMatcher.agrees(o.offer.category, category)) o,
+    ];
+  }
+
+  /// The one to name in a line under a store: usable by walking in.
+  OfferWithCards? inStoreAt({
+    String? storeName,
+    String? brandId,
+    RewardCategory? category,
+  }) => at(
+    storeName: storeName,
+    brandId: brandId,
+    category: category,
+  ).where((o) => o.offer.worksInStore).firstOrNull;
+}
+
+/// A wallet or bank card an offer can be used with.
+typedef OfferCard = ({String name, String? lastFour, String? walletCardId});
+
+extension OfferCardNames on OfferWithCards {
+  /// The cards to pay with, by their name in the wallet when matched. Empty
+  /// for a list that covers every eligible card.
+  List<OfferCard> cardsToUse(Map<String, CardSummary> wallet) => [
+    for (final c in usable)
+      if (c.card case final card?)
+        (
+          name: wallet[card.walletCardId]?.displayName ?? card.label,
+          lastFour: card.lastFour ?? wallet[card.walletCardId]?.lastFour,
+          walletCardId: wallet[card.walletCardId]?.cardId,
+        ),
+  ];
+}
+
+/// "If you spend $20, you get about": the offer's card against the usual best.
+class OfferComparison {
+  const OfferComparison({
+    required this.amount,
+    required this.cardName,
+    required this.withOffer,
+    this.bestName,
+    this.best,
+  });
+
+  final double amount;
+  final String cardName;
+  final double withOffer;
+
+  /// Null when the offer is on the best card itself, or no card is best here.
+  final String? bestName;
+  final double? best;
+}
+
+/// One offer on a store's page.
+class StoreOffer {
+  const StoreOffer(this.offer, this.cards, this.comparison);
+
+  final OfferWithCards offer;
+  final List<OfferCard> cards;
+
+  /// Null when any part of it would be a guess.
+  final OfferComparison? comparison;
+}
+
+/// [offers] against the store's [ranking]: without the cards the store
+/// refuses, and with the comparison where every value in it is known.
+///
+/// The ranking itself never changes: an offer works once or a few times, the
+/// best card every time.
+List<StoreOffer> adviseOffers(
+  List<OfferWithCards> offers,
+  List<CategoryRewardRanking> ranking,
+  Map<String, CardSummary> wallet,
+) {
+  final byCard = {for (final r in ranking) r.cardId: r};
+  final best = ranking.firstOrNull;
+  final bestIsKnown =
+      best != null &&
+      best.kind != RewardKind.other &&
+      best.notAcceptedReason == null &&
+      !best.noForeignFee &&
+      costAfterFees(best.kind, best.effectiveCentsPerDollar) == null;
+  final out = <StoreOffer>[];
+  for (final o in offers) {
+    var cards = o.cardsToUse(wallet);
+    if (cards.isNotEmpty) {
+      cards = [
+        for (final c in cards)
+          if (byCard[c.walletCardId]?.notAcceptedReason == null) c,
+      ];
+      if (cards.isEmpty) continue;
+    }
+    // One list for all eligible cards, and the bank doesn't say which those
+    // are: only with a single card of that bank is it surely this one.
+    final payWith = o.coversAllCards
+        ? [
+            for (final c in wallet.values)
+              if (c.isCreditCard &&
+                  OfferBank.forIssuer(c.provider) == o.offer.bank)
+                c.cardId,
+          ]
+        : [for (final c in cards) ?c.walletCardId];
+    final known =
+        [
+          if (!o.coversAllCards || payWith.length == 1)
+            for (final id in payWith)
+              if (byCard[id] case final r?
+                  when r.kind != RewardKind.other &&
+                      r.notAcceptedReason == null)
+                r,
+        ]..sort(
+          (a, b) =>
+              b.effectiveCentsPerDollar.compareTo(a.effectiveCentsPerDollar),
+        );
+    OfferComparison? comparison;
+    if (known.firstOrNull case final card? when bestIsKnown) {
+      final min = o.offer.minSpend ?? 0;
+      final amount = min > 20 ? min : 20.0;
+      double reward(CategoryRewardRanking r) =>
+          amount * r.effectiveCentsPerDollar / 100;
+      final same = card.cardId == best.cardId;
+      comparison = OfferComparison(
+        amount: amount,
+        cardName: card.cardName ?? 'Card',
+        withOffer: o.offer.backOn(amount)! + reward(card),
+        bestName: same ? null : best.cardName ?? 'Card',
+        best: same ? null : reward(best),
+      );
+    }
+    out.add(StoreOffer(o, cards, comparison));
+  }
+  return out;
+}

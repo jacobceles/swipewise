@@ -17,6 +17,8 @@ import '../api/database_helper.dart';
 import '../api/settings_repository.dart';
 import '../util/logger.dart';
 import '../nearby/geofence_channel.dart';
+import '../offers/offer_bank_view.dart';
+import '../offers/offer_repository.dart';
 import 'backup_provider.dart';
 import 'bank_sync_provider.dart';
 import 'data_providers.dart';
@@ -222,6 +224,7 @@ class AuthNotifier extends Notifier<AuthState> {
     // App start, sign-in and the guest after sign-out. Not awaited: native
     // queues it behind any in-flight registration or sign-out cleanup.
     if (rows.isNotEmpty) unawaited(_syncNativeUser(rows.first['id'] as String));
+    unawaited(_clear('bank sign-ins', _eraseUnusedBankSignIns));
     // `build` kicks this off in an unawaited microtask, so the provider can
     // be gone by the time the database answers. Riverpod throws on a write to
     // a disposed Ref; the identity itself is already committed either way.
@@ -255,6 +258,12 @@ class AuthNotifier extends Notifier<AuthState> {
       Log.w('auth', 'Native user sync failed: ${e.code}');
     }
   }
+
+  /// The bank sign-ins no wallet here uses, for offers. Android can't always
+  /// finish deleting one at once, so it is asked again at each start.
+  Future<void> _eraseUnusedBankSignIns() async => OfferBankView.eraseAllBut(
+    await OfferRepository(_dbHelper).profilesInUse(),
+  );
 
   /// Mints the free tier's device-local identity. Called once, on the first
   /// launch that finds an empty `users` table; after that [checkStatus] finds

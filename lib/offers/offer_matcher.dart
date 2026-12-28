@@ -1,12 +1,8 @@
 import '../api/brand_resolver.dart';
 import '../api/reward_category_mapper.dart';
 import '../models/reward_category.dart';
-import 'offer_models.dart';
 
-/// Decides whether an offer is for the store at hand.
-///
-/// Sure or nothing: an offer named on arrival at the wrong store is worse than
-/// one left in the list. "Hyatt Las Vegas Hotels" is not every Hyatt.
+/// Compares store names the strict way, for `OfferIndex`.
 class OfferMatcher {
   OfferMatcher([BrandResolver? brands])
     : _brands = brands ?? BrandResolver.fromDefaultRegistry();
@@ -16,11 +12,15 @@ class OfferMatcher {
   /// Letters and digits only, without a trailing company form or `.com`.
   static String key(String name) => name
       .toLowerCase()
+      .replaceAll(RegExp(r'\.com\b'), '')
       .replaceAll(RegExp(r"[®™'’.]"), '')
       .replaceAll('&', ' and ')
       .replaceAll(RegExp('[^a-z0-9]+'), ' ')
       .trim()
       .replaceFirst(RegExp(r'\s+(?:inc|llc|co|usa|us)$'), '');
+
+  /// The brand a store is, however its name is written.
+  String? brandOf(String storeName) => _brands.resolve(storeName);
 
   /// The registry brand whose name or alias is the whole of [store].
   String? wholeBrand(String store) {
@@ -30,25 +30,9 @@ class OfferMatcher {
     return brandNames(id).any((n) => key(n) == wanted) ? id : null;
   }
 
-  /// [placeType] is Google's primary type, null when the place is a brand or
-  /// a merchant without one.
-  bool isSure(
-    BankOffer offer, {
-    required String storeName,
-    String? brandId,
-    String? placeType,
-  }) {
-    final offerBrand = wholeBrand(offer.store);
-    if (offerBrand != null) {
-      return offerBrand == (brandId ?? _brands.resolve(storeName));
-    }
-    if (key(offer.store) != key(storeName)) return false;
-    // Same name, no brand to confirm it: the kind of place has to agree.
-    final place = categoryForPlaceType(placeType);
-    return place != null && _agrees(offer.category, place);
-  }
-
-  static bool _agrees(String? offerCategory, RewardCategory place) {
+  /// Whether an offer the bank files under [offerCategory] can be for a [place]
+  /// of that kind. Needed when only the name says it is the same store.
+  static bool agrees(String? offerCategory, RewardCategory place) {
     final said = (offerCategory ?? '').toLowerCase();
     bool any(List<RewardCategory> kinds) => kinds.contains(place);
     if (said.contains('food') || said.contains('dining')) {

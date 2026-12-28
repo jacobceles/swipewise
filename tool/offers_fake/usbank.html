@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- A pretend U.S. Bank deals page with made-up stores (README.md). -->
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pretend U.S. Bank</title>
+<style>body{font:16px sans-serif;margin:16px}input,button{font:inherit;padding:12px;margin:6px 0;display:block;width:100%;box-sizing:border-box}</style>
+<main id="content"></main>
+<script>
+const SCENARIO = 'normal';
+const main = document.getElementById('content');
+const saved = (k, d) => JSON.parse(localStorage.getItem(k) ?? JSON.stringify(d));
+const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+const el = (tag, attrs = {}, text = '') => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  n.textContent = text;
+  return n;
+};
+const STORES = ['Corner Fuel', 'Marlow Kitchen', 'Tilden Books', "Dunkin'"];
+const deals = SCENARIO === 'no-offers' ? [] : Array.from({ length: 8 }, (_, i) => ({
+  offerId: `deal-${i}`,
+  ad: {
+    merchantName: STORES[i] ?? `Sample Deal ${i + 1}`,
+    categoryName: ['Gas', 'Food & Dining', 'Shopping', 'Food & Dining'][i % 4],
+    startDate: '2026-01-01T05:00:00Z',
+    endDate: '2031-01-01T04:59:59Z',
+    reward: {
+      rewardType: 'PERCENT_AMOUNT_PURCHASE',
+      rewardAmount: 5,
+      maxRewardAmount: 2,
+      purchaseRequirement: { purchaseChannels: i === 0 ? ['PAY_AT_THE_PUMP'] : ['IN_STORE'], purchaseTypes: [] },
+    },
+    assets: { copy: { value: { rewardCopy: '5% cash back', termsAndConditions: 'Pretend terms. Offer valid in-store.' } } },
+  },
+}));
+
+const at = location.pathname;
+if (!saved('in', false)) {
+  if (!at.startsWith('/auth/login')) location.replace('/auth/login/');
+  main.append(el('h2', {}, 'Pretend U.S. Bank'), el('p', {}, 'Any text signs you in.'));
+  const go = el('button', {}, 'Log in');
+  go.onclick = () => { save('in', true); location.href = '/digital/servicing/customer-dashboard'; };
+  main.append(el('input', { placeholder: 'Username' }), el('input', { placeholder: 'Password', type: 'password' }), go);
+} else if (at.startsWith('/auth/login')) {
+  location.replace('/digital/servicing/customer-dashboard');
+} else if (at.includes('/dominjection/')) {
+  if (!deals.length) main.append(el('p', {}, 'No deals right now. Check back soon.'));
+  for (const offer of deals) {
+    const box = el('div', { class: 'vicinityCard__wrapper' });
+    const open = el('button', { 'aria-label': `Offer from ${offer.ad.merchantName}` }, offer.ad.merchantName);
+    const show = () => {
+      open.__reactFiber$fake = {
+        memoizedProps: { offer, isActivated: saved('added', []).includes(offer.offerId) },
+        return: null,
+      };
+    };
+    if (SCENARIO !== 'unreadable') show();
+    const add = el('span', { 'data-testid': 'activate-offer' }, '+');
+    add.addEventListener('click', () => setTimeout(() => {
+      if (SCENARIO === 'all-fail' || (SCENARIO === 'some-fail' && offer.offerId === 'deal-5')) return;
+      save('added', [...saved('added', []), offer.offerId]);
+      show();
+    }, 400));
+    box.append(open, add);
+    main.append(box);
+  }
+} else {
+  main.append(el('h2', {}, 'Accounts'));
+}
+</script></html>

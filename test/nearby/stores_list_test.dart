@@ -25,6 +25,7 @@ import 'package:swipewise/screens/widgets/nearby_stores_view.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
 import '../real_font.dart';
+import '../support/offer_fakes.dart';
 
 /// Measured on a Pixel (2026-12-22): the saved list was on the phone, but every
 /// open waited 6-10 s for a new location before showing it.
@@ -58,6 +59,7 @@ void main() {
   }) async {
     final container = ProviderContainer(
       overrides: [
+        ...noOffers,
         sessionProvider.overrideWithValue(
           Session.from(AuthState(isLoggedIn: true, userId: 'u')),
         ),

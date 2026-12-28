@@ -38,6 +38,7 @@ class SettingsRepository {
   static const _kBackupFingerprint = 'backup_fingerprint';
   static const _kBackupHeldCards = 'backup_held_cards';
   static const _kBackupNeedsAppUpdate = 'backup_needs_app_update';
+  static const _kOffersConfig = 'offers_config';
 
   /// The user's explicit store-alert diagnostics choice, 'on' or 'off'.
   /// Absent until they make one. Backed up; the native state itself is not.
@@ -66,6 +67,7 @@ class SettingsRepository {
   ///   and bookkeeping about this device, meaningless on another.
   /// * [_kLastBackupAt] — when THIS phone last uploaded; restored onto another
   ///   phone it would claim a backup that phone never made.
+  /// * [_kOffersConfig] — fetched again by each phone.
   /// * [_kBackupFingerprint], [_kBackupHeldCards], [_kBackupNeedsAppUpdate] —
   ///   this phone's view of the
   ///   stored backup, for automatic backup; meaningless anywhere else.
@@ -96,7 +98,7 @@ class SettingsRepository {
   Future<void> setDefaultScreen(String userId, DefaultScreen screen) =>
       _repo.setSetting(userId, _kDefaultScreen, screen.name);
 
-  // Default advisor view (stores / categories / brands).
+  // Default advisor view (stores / categories / brands / offers).
   Future<AdvisorView> getDefaultAdvisorView(String userId) async {
     final raw = await _repo.getSetting(userId, _kDefaultAdvisorView);
     return AdvisorView.values.firstWhere(
@@ -436,6 +438,13 @@ class SettingsRepository {
   Future<void> setIncludeDebitAccounts(String userId, bool enabled) =>
       _repo.setSetting(userId, _kIncludeDebitAccounts, enabled.toString());
 
+  /// The newest signed bank-offer settings this phone has seen.
+  Future<String?> getOffersConfig(String userId) =>
+      _repo.getSetting(userId, _kOffersConfig);
+
+  Future<void> setOffersConfig(String userId, String json) =>
+      _repo.setSetting(userId, _kOffersConfig, json);
+
   /// JSON-encoded cache of top Sophtron search hits for the popular banks
   /// grid in the Add Bank picker - one entry per `kPopularBanks` row,
   /// keyed by `displayName`. Refreshed on app start and after every
@@ -450,4 +459,4 @@ class SettingsRepository {
 
 enum DefaultScreen { transactions, cards, advisor, profile }
 
-enum AdvisorView { stores, categories, brands }
+enum AdvisorView { stores, categories, brands, offers }

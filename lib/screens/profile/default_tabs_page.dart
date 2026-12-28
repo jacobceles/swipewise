@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../providers/entitlement_provider.dart';
+import '../../offers/offer_providers.dart';
 import '../../providers/settings_provider.dart';
 import '../../widgets/app_tab_bar.dart';
 import 'profile_ui.dart';
@@ -35,7 +36,7 @@ class DefaultTabsPage extends ConsumerWidget {
         const SizedBox(height: kGroupGap),
         const SectionHeader('When you open Advisor'),
         SegmentedChoice<AdvisorView>(
-          options: AdvisorView.values,
+          options: ref.watch(advisorViewsProvider),
           selected: ref.watch(advisorViewProvider),
           labelOf: advisorViewLabel,
           onChanged: (v) => ref.read(advisorViewProvider.notifier).set(v),

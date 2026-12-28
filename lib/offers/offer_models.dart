@@ -8,6 +8,30 @@ enum OfferBank {
   final String id;
   final String label;
 
+  /// The one site the offers are on.
+  String get host => _hosts[this]!;
+
+  static const _hosts = {
+    chase: 'secure.chase.com',
+    usBank: 'onlinebanking.usbank.com',
+  };
+
+  /// Where the script runs (`OfferSite.scriptArea` in `OfferBankPlugin.kt`).
+  bool hasScriptAt(String host, String place) =>
+      host == _hosts[this] &&
+      place.startsWith(switch (this) {
+        chase => '/web/auth/dashboard#/dashboard/',
+        usBank => '/digital/servicing/dominjection/',
+      });
+
+  /// Past the sign-in, on whatever page.
+  bool isSignedInAt(String host, String place) =>
+      host == _hosts[this] &&
+      place.startsWith(switch (this) {
+        chase => '/web/auth/dashboard#/dashboard/',
+        usBank => '/digital/servicing/',
+      });
+
   static OfferBank? byId(String? id) {
     for (final bank in values) {
       if (bank.id == id) return bank;
@@ -83,6 +107,12 @@ class BankOffer {
   /// Null after a restore: the terms are not backed up.
   final String? terms;
 
+  /// Its terms say that it works in person: what naming it at a store needs.
+  bool get worksInStore =>
+      !subscription &&
+      channel != OfferChannel.online &&
+      channel != OfferChannel.unknown;
+
   bool isCurrentAt(DateTime now) =>
       (startsAt == null || !now.isBefore(startsAt!)) &&
       (endsAt == null || now.isBefore(endsAt!));
@@ -132,7 +162,7 @@ class OfferBankCard {
   /// `auto`, `user`, or `skipped`; null = not decided yet.
   final String? matchedBy;
 
-  OfferBankCard matched(String? cardId, String by) => OfferBankCard(
+  OfferBankCard matched(String? cardId, String? by) => OfferBankCard(
     bank: bank,
     id: id,
     label: label,
@@ -182,7 +212,11 @@ enum OfferSyncOutcome {
   repeatedErrors,
   offline,
   signInNeeded,
-  unreadable;
+  unreadable,
+
+  /// Switched off from our server while the bank's page is broken for us.
+  turnedOff,
+  needsUpdate;
 
   /// The rest can be picked up where it ended.
   bool get canContinue => switch (this) {
@@ -230,6 +264,19 @@ class OfferWithCards {
   bool get isUsed => cards.isNotEmpty && cards.every((c) => c.status.isUsed);
   bool get coversAllCards =>
       cards.any((c) => c.status.bankCardId == kAllBankCards);
+
+  /// The same offer for one wallet card, or null when it isn't added to it nor
+  /// used on it. A list for every eligible card counts for each of them.
+  OfferWithCards? on(String walletCardId) {
+    final here = [
+      for (final c in cards)
+        if ((c.status.isUsable || c.status.isUsed) &&
+            (c.status.bankCardId == kAllBankCards ||
+                c.card?.walletCardId == walletCardId))
+          c,
+    ];
+    return here.isEmpty ? null : OfferWithCards(offer, here);
+  }
 
   Iterable<({OfferStatus status, OfferBankCard? card})> get usable =>
       cards.where((c) => c.status.isUsable);

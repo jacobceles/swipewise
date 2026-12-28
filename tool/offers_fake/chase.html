@@ -1,0 +1,140 @@
+<!doctype html>
+<!-- A pretend Chase offers page with made-up stores (README.md). -->
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pretend Chase</title>
+<style>body{font:16px sans-serif;margin:16px}input,button{font:inherit;padding:12px;margin:6px 0;display:block;width:100%;box-sizing:border-box}</style>
+<main id="content"></main>
+<script>
+const SCENARIO = 'normal';
+const main = document.getElementById('content');
+const saved = (k, d) => JSON.parse(localStorage.getItem(k) ?? JSON.stringify(d));
+const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+const later = (fn, ms) => setTimeout(fn, ms);
+const fiber = (n, props) => { n.__reactFiber$fake = { memoizedProps: props, return: null }; };
+const el = (tag, attrs = {}, text = '') => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  n.textContent = text;
+  return n;
+};
+
+const CARDS = SCENARIO === 'no-cards' ? [{ id: '700000001', label: 'Total Checking (...3333)' }] : [
+  { id: '700000001', label: 'Freedom Flex (...1234)' },
+  { id: '700000002', label: 'Sapphire Preferred (...5678)' },
+  { id: '700000003', label: 'Freedom (...4821)' },
+];
+const STORES = ['Starbucks', 'Harvest Bowl', 'Northside Outfitters', 'Lumen Audio', 'Pinecrest Hotels', 'Fern & Field'];
+const COUNT = SCENARIO === 'no-offers' ? 0 : 14;
+const isAdded = (card, id) => saved('added', []).includes(`${card.id}/${id}`);
+const offersOf = (card) => Array.from({ length: COUNT }, (_, i) => {
+  const online = i % 4 === 3;
+  // One id for the same offer on every card, added on each by itself.
+  const id = `offer-${i}`;
+  return {
+    offerIdentifier: id,
+    offerStatusName: isAdded(card, id) ? 'ACTIVATED' : 'NEW',
+    merchantDetails: { merchantName: i < STORES.length ? STORES[i] : `Sample Store ${i + 1}` },
+    offerCategories: [{ offerCategoryName: ['FOOD', 'FOOD', 'SHOPPING', 'SHOPPING', 'TRAVEL', 'HOME'][i % 6] }],
+    offerDisplayDetails: {
+      rewardDescriptionText: i % 3 === 2 ? '$10 cash back' : '10% cash back',
+      termsAndConditionsText: `Earn cash back${i % 3 === 2 ? ' when you spend $50 or more' : ', with a $5.00 back maximum'}. Offer valid ${online ? 'online only' : 'in-store only'}. Offer expires 12/31/2030. Pretend terms.`,
+    },
+    offerDetails: {
+      offerStartTimestamp: '2026-01-01T05:00:00Z',
+      offerEndTimestamp: '2031-01-01T04:59:59Z',
+      offerOptions: [i % 3 === 2
+        ? { offerRewardTypeCode: 'DOLLAR', offerAmount: 10, minimumSpendingAmount: 50 }
+        : { offerRewardTypeCode: 'PERCENTAGE', offerAmount: 10, maximumRewardOfferAmount: 5 }],
+    },
+  };
+});
+
+const accountId = () => location.hash.match(/accountId=(\d+)/)?.[1];
+const cardNow = () => CARDS.find((c) => c.id === accountId()) ?? CARDS[0];
+
+function picker() {
+  const trigger = el('button', { 'data-testid': 'account-selector-trigger' }, cardNow().label);
+  trigger.onclick = () => {
+    const sheet = el('div', { 'data-testid': 'account-selector-sheet' });
+    CARDS.forEach((c, i) => {
+      const o = el('div', { 'data-testid': `account-option-${i}`, role: 'option' }, c.label);
+      o.onclick = () => {
+        sheet.remove();
+        later(() => { location.hash = location.hash.replace(/accountId=\d+/, `accountId=${c.id}`); draw(); }, 200);
+      };
+      sheet.append(o);
+    });
+    main.append(sheet);
+  };
+  main.append(trigger);
+  const wallet = el('button', { 'data-testid': 'l2NavigationOffersWalletLink' }, 'Wallet');
+  wallet.onclick = () => { location.hash = `#/dashboard/merchantOffers/wallet?accountId=${accountId()}`; };
+  main.append(wallet);
+}
+
+function tiles() {
+  const card = cardNow();
+  const offers = offersOf(card);
+  if (!offers.length) main.append(el('p', {}, 'No offers available right now. Check back soon.'));
+  offers.forEach((o, i) => {
+    const added = o.offerStatusName === 'ACTIVATED';
+    const said = `${i + 1} of ${offers.length} ${o.merchantDetails.merchantName}${added ? ' offer added' : ', add offer'}`;
+    const t = el('div', { 'data-testid': 'commerce-tile', 'aria-label': said }, said);
+    if (SCENARIO !== 'unreadable') fiber(t, { moipMerchantOffer: o, maskedAccountNumber: `...${card.label.match(/\d{4}/)[0]}` });
+    const add = el('button', { 'data-testid': 'commerce-tile-button' }, '+');
+    add.onclick = () => {
+      fetch(`/svc/customer-interaction?o=${o.offerIdentifier}`);
+      const sticks = SCENARIO !== 'all-fail' && !(SCENARIO === 'some-fail' && i === 5);
+      if (sticks) save('added', [...new Set([...saved('added', []), `${card.id}/${o.offerIdentifier}`])]);
+      if (SCENARIO === 'signed-out' && saved('added', []).length === 11 && !saved('left', false)) {
+        save('left', true);
+        save('in', false);
+        later(route, 1500);
+      }
+    };
+    t.append(add);
+    main.append(t);
+  });
+}
+
+function wallet() {
+  const tab = el('button', { role: 'tab' }, 'Redeemed');
+  tab.onclick = () => {
+    const o = offersOf(cardNow())[1];
+    if (!o || !isAdded(cardNow(), o.offerIdentifier)) return;
+    const t = el('div', { 'data-testid': 'redeemed-tile' }, 'Used: ' + o.merchantDetails.merchantName);
+    fiber(t, { offer: { ...o, offerStatusName: 'REDEEMED', redemptions: [{ redemptionDate: '2026-12-20', redemptionAmount: 3.5 }] } });
+    main.append(t);
+  };
+  main.append(tab);
+}
+
+function draw() {
+  if (!saved('in', false) && !location.hash.startsWith('#/logon')) { route(); return; }
+  main.replaceChildren();
+  const at = location.hash;
+  if (at.startsWith('#/logon')) {
+    main.append(el('h2', {}, 'Pretend Chase'), el('p', {}, 'Any text signs you in.'));
+    const user = el('input', { placeholder: 'Username' });
+    const word = el('input', { placeholder: 'Password', type: 'password' });
+    const go = el('button', {}, 'Sign in');
+    go.onclick = () => { save('in', true); route(); };
+    main.append(user, word, go);
+  } else if (at.includes('/merchantOffers/')) {
+    if (SCENARIO === 'trouble') { main.append(el('p', {}, "We're having trouble with Chase Offers.")); return; }
+    picker();
+    if (at.includes('/offerCategoriesPage')) tiles();
+    if (at.includes('/wallet')) wallet();
+  } else {
+    main.append(el('h2', {}, 'Accounts'), el('a', { href: '#/dashboard/summary/700000001' }, 'A card'));
+  }
+}
+function route() {
+  if (!saved('in', false)) location.hash = '#/logon/logon/chaseOnline';
+  else if (!location.hash.startsWith('#/dashboard/')) location.hash = '#/dashboard/overview';
+  later(draw, 300);
+}
+addEventListener('hashchange', () => later(draw, 300));
+route();
+</script></html>

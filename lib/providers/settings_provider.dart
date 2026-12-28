@@ -28,6 +28,8 @@ String advisorViewLabel(AdvisorView v) {
       return 'Stores';
     case AdvisorView.categories:
       return 'Categories';
+    case AdvisorView.offers:
+      return 'Offers';
     case AdvisorView.brands:
       return 'Brands';
   }

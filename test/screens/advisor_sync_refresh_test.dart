@@ -16,6 +16,8 @@ import 'package:swipewise/theme/app_theme.dart';
 
 import '../support/nearby_fakes.dart' show noStores;
 
+import '../support/offer_fakes.dart';
+
 /// The Advisor stays mounted off-screen in Home's IndexedStack. A sync ends by
 /// bumping [walletGenerationProvider]; the category tiles depend on it, so the
 /// grid must re-read without the screen watching the sync state itself.
@@ -30,6 +32,7 @@ void main() {
     addTearDown(tester.view.reset);
     final container = ProviderContainer(
       overrides: [
+        ...noOffers,
         advisorViewProvider.overrideWith(_CategoriesView.new),
         categoryTilesProvider.overrideWith((ref) async {
           final gen = ref.watch(walletGenerationProvider);
@@ -87,6 +90,7 @@ void main() {
     addTearDown(tester.view.reset);
     final container = ProviderContainer(
       overrides: [
+        ...noOffers,
         // A fixed session: the real one queries the database in the background.
         authProvider.overrideWith(_Guest.new),
         advisorViewProvider.overrideWith(_CategoriesView.new),
@@ -120,7 +124,7 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
     expect(find.byType(NearbyStoresView), findsNothing);
 
-    container.read(advisorStoresRequestProvider.notifier).show();
+    container.read(advisorRequestProvider.notifier).show(AdvisorView.stores);
     await tester.pumpAndSettle();
     expect(find.byType(NearbyStoresView), findsOneWidget);
     expect(find.byType(TextField), findsNothing);

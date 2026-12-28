@@ -75,6 +75,16 @@ class OfferRepository {
     });
   }
 
+  /// The profiles of everyone in the database.
+  Future<List<String>> profilesInUse() async => [
+    for (final r in await (await _dbHelper.database).query(
+      'offer_connections',
+      columns: ['profile'],
+      where: 'profile IS NOT NULL',
+    ))
+      r['profile']! as String,
+  ];
+
   Future<List<OfferBankCard>> bankCards(String userId, OfferBank bank) async {
     final rows = await (await _dbHelper.database).query(
       'offer_bank_cards',
@@ -109,14 +119,15 @@ class OfferRepository {
   /// Saves what was read for one bank card (or [kAllBankCards]).
   ///
   /// [complete] says the whole list was read: only then may an offer missing
-  /// from it go. "Used" said by the user, and what was used when, are kept
-  /// until the bank itself says something about it.
+  /// from it go, unless the bank lists it as [used]. "Used" said by the user,
+  /// and what was used when, are kept until the bank says something about it.
   Future<void> saveOffers(
     String userId,
     OfferBank bank,
     String bankCardId,
     List<({BankOffer offer, OfferState state})> read, {
     required bool complete,
+    Set<String> used = const {},
   }) async {
     final db = await _dbHelper.database;
     await db.transaction((txn) async {
@@ -166,6 +177,7 @@ class OfferRepository {
         return;
       }
       for (final gone in before.keys) {
+        if (used.contains(gone)) continue;
         await txn.delete(
           'bank_offer_status',
           where: '$_ofBank AND bank_card_id = ? AND offer_id = ?',

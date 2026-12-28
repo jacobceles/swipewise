@@ -19,6 +19,7 @@ import 'package:swipewise/theme/app_theme.dart';
 
 import '../real_font.dart';
 import '../support/nearby_fakes.dart';
+import '../support/offer_fakes.dart';
 
 /// Crossing the border with the app open listed US stores with Canadian rates
 /// under "You're abroad" (emulator, 2026-12-26): the list took a new fix, the
@@ -58,6 +59,7 @@ void main() {
   ProviderContainer open({bool stores = true, List<Object> also = const []}) {
     final container = ProviderContainer(
       overrides: [
+        ...noOffers,
         sessionProvider.overrideWithValue(
           Session.from(AuthState(isLoggedIn: true, userId: 'u')),
         ),

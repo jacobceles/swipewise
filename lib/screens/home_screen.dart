@@ -8,6 +8,9 @@ import '../api/settings_repository.dart';
 import '../models/card.dart';
 import '../providers/entitlement_provider.dart';
 import '../nearby/geofence_channel.dart';
+import '../offers/offer_models.dart';
+import '../offers/offer_notifications.dart';
+import 'offers/offer_bank_row.dart';
 import '../providers/auth_provider.dart';
 import '../providers/backup_provider.dart';
 import '../providers/bank_sync_provider.dart';
@@ -73,8 +76,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         restore.whenComplete(() {
           if (mounted) _syncBanksIfDue();
         });
+        // After setup and the restore: a sync needs the wallet's cards.
+        if (!mounted) return;
+        OfferNotifications.instance.opened.addListener(_openFromOfferNote);
+        await OfferNotifications.instance.readLaunch();
       }();
     });
+  }
+
+  /// A tapped offers notification: goes on with a sync that was cut off when
+  /// the app was closed, or shows the list that the weekly reminder is about.
+  void _openFromOfferNote() {
+    final opened = OfferNotifications.instance.opened;
+    final payload = opened.value;
+    if (payload == null || !mounted) return;
+    opened.value = null;
+    // Something is open already, like the sync that goes on by itself.
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    if (payload == OfferNotifications.payload) {
+      setState(() => _userPicked = ShellTab.advisor);
+      ref.read(advisorRequestProvider.notifier).show(AdvisorView.offers);
+    } else if (payload.startsWith(OfferNotifications.pausedPayload)) {
+      final bank = OfferBank.byId(
+        payload.substring(OfferNotifications.pausedPayload.length),
+      );
+      if (bank != null) openOfferSync(context, bank);
+    }
   }
 
   Future<void> _enableDiagnostics() async {
@@ -307,6 +334,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    OfferNotifications.instance.opened.removeListener(_openFromOfferNote);
     super.dispose();
   }
 
@@ -373,7 +401,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           // The alert may have opened over a pushed page; the list is on the shell.
           Navigator.of(context).popUntil((route) => route.isFirst);
           setState(() => _userPicked = ShellTab.advisor);
-          ref.read(advisorStoresRequestProvider.notifier).show();
+          ref.read(advisorRequestProvider.notifier).show(AdvisorView.stores);
         }
         return;
       }

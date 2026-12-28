@@ -17,6 +17,7 @@ import 'package:swipewise/screens/advisor_screen.dart';
 import 'package:swipewise/theme/app_theme.dart';
 
 import '../real_font.dart';
+import '../support/offer_fakes.dart';
 
 /// Abroad, a foreign fee can take more than the top card earns. It is still
 /// the cheapest card there, but the Advisor may not show it as earning.
@@ -53,6 +54,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          ...noOffers,
           advisorViewProvider.overrideWith(() => _View(view)),
           nearbyEnabledProvider.overrideWith(_On.new),
           cardsProvider.overrideWith((_) async => const <CardSummary>[]),
@@ -119,6 +121,7 @@ void main() {
     Future<double?> cost(String country) async {
       final container = ProviderContainer(
         overrides: [
+          ...noOffers,
           sessionProvider.overrideWithValue(
             Session.from(AuthState(isLoggedIn: true, userId: 'u')),
           ),

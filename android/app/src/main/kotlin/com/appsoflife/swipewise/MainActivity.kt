@@ -54,6 +54,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         flutterEngine.plugins.add(GeofencePlugin())
         flutterEngine.plugins.add(LinkProgressPlugin())
+        flutterEngine.plugins.add(OfferBankPlugin())
     }
 
     private fun captureMerchantFromIntent(intent: Intent?) {

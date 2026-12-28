@@ -8,10 +8,14 @@ import '../api/brand_resolver.dart';
 import '../api/reward_category_mapper.dart';
 import '../models/insights.dart';
 import '../models/reward_category.dart';
+import '../offers/offer_advice.dart';
+import '../offers/offer_providers.dart';
 import '../providers/data_providers.dart';
 import '../theme/app_theme.dart';
 import '../util/logger.dart';
 import '../widgets/error_state.dart';
+import 'offers/offer_widgets.dart';
+import 'offers/store_offer_box.dart';
 
 /// Where the user entered the sheet from. Determines which section
 /// renders on top:
@@ -219,6 +223,22 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
     );
   }
 
+  /// Offers that are surely for this store. Not where the store itself is a
+  /// guess.
+  List<StoreOffer> _offersHere(RewardRankingResult result) {
+    if (widget.locationUncertain) return const [];
+    if (widget.merchantName == null && widget.brandId == null) return const [];
+    final offers = ref
+        .watch(offerIndexProvider)
+        .at(
+          storeName: widget.merchantName,
+          brandId: widget.brandId,
+          category: widget.category,
+        );
+    if (offers.isEmpty) return const [];
+    return adviseOffers(offers, result.general, ref.watch(offerWalletProvider));
+  }
+
   ({bool brandPrimary, _Entry? best}) _bestOf(
     List<_Entry> general,
     List<_Entry> brand,
@@ -269,6 +289,7 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
       onChanged: (k) => setState(() => _filter = k),
     );
     final header = _RankHeader(onInfo: () => _showHowWeRank(context));
+    final offers = _offersHere(result);
 
     final Widget body;
     if (visibleGeneral.isEmpty && visibleBrand.isEmpty) {
@@ -322,9 +343,9 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
           ? [brandSection, generalSection]
           : [generalSection, brandSection];
       final sections = <Widget>[];
-      for (final s in ordered.nonNulls) {
+      for (final (i, s) in ordered.nonNulls.indexed) {
         if (sections.isNotEmpty) sections.add(const SizedBox(height: 20));
-        sections.add(s);
+        sections.add(i == 0 && offers.isNotEmpty ? s.withOffers(offers) : s);
       }
       final anyOther = [
         ...visibleGeneral,
@@ -603,13 +624,26 @@ class _Section extends StatelessWidget {
     required this.entries,
     required this.best,
     required this.topPill,
+    this.offers = const [],
   });
 
   final String? title;
   final IconData? icon;
+
+  /// Shown right under the first card: they never change the ranking.
+  final List<StoreOffer> offers;
   final List<_Entry> entries;
   final _Entry? best;
   final _Entry? topPill;
+
+  _Section withOffers(List<StoreOffer> offers) => _Section(
+    title: title,
+    icon: icon,
+    entries: entries,
+    best: best,
+    topPill: topPill,
+    offers: offers,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -642,7 +676,11 @@ class _Section extends StatelessWidget {
           _SectionHeader(title: title!, icon: icon),
           const SizedBox(height: 8),
         ],
-        for (final e in valued) row(e),
+        if (valued.isEmpty) ...offers.map(StoreOfferBox.new),
+        for (final (i, e) in valued.indexed) ...[
+          row(e),
+          if (i == 0) ...offers.map(StoreOfferBox.new),
+        ],
         if (others.isNotEmpty) ...[
           if (valued.isNotEmpty) const _OtherDivider(),
           for (final e in others) row(e),

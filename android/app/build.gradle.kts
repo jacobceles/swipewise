@@ -195,6 +195,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("com.google.android.gms:play-services-location:21.4.0")
     implementation("androidx.core:core-ktx:1.20.0")
+    implementation("androidx.webkit:webkit:1.18.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     // Backports java.time etc. to the minSdk. Paired with isCoreLibraryDesugaringEnabled
     // above; flutter_local_notifications declares this requirement in its AAR metadata.

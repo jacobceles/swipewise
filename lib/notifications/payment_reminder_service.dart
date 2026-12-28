@@ -2,6 +2,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
+import '../offers/offer_notifications.dart';
 import '../util/logger.dart';
 import 'activation_reminder_service.dart';
 
@@ -48,6 +49,8 @@ class PaymentReminderService {
       settings: const InitializationSettings(
         android: AndroidInitializationSettings('@mipmap/ic_launcher'),
       ),
+      onDidReceiveNotificationResponse: (tap) =>
+          OfferNotifications.instance.opened.value = tap.payload,
     );
     _ready = true;
   }
@@ -146,10 +149,11 @@ class PaymentReminderService {
     DateTime? now,
   }) async {
     await ensureInit();
-    // Not `cancelAll`: that would also wipe the activation reminders, which
-    // share this plugin and reschedule on their own inputs.
+    // Not `cancelAll`: that would also wipe the activation and offer reminders,
+    // which share this plugin and are scheduled on their own.
     for (final p in await _plugin.pendingNotificationRequests()) {
-      if (p.payload != ActivationReminderService.payload) {
+      if (p.payload != ActivationReminderService.payload &&
+          p.payload != OfferNotifications.payload) {
         await _plugin.cancel(id: p.id);
       }
     }
