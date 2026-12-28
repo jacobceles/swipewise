@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
@@ -178,8 +180,11 @@ void main() {
     expect(first.read(setupPendingProvider), isTrue);
 
     final second = await launch();
-    second.read(setupPendingProvider);
-    await pumpEventQueue();
-    expect(second.read(setupPendingProvider), isTrue);
+    // The read answers from another isolate: wait for it, not for a number of event loop turns.
+    final pending = Completer<void>();
+    second.listen(setupPendingProvider, fireImmediately: true, (_, now) {
+      if (now) pending.complete();
+    });
+    await pending.future.timeout(const Duration(seconds: 10));
   });
 }
