@@ -1,14 +1,19 @@
 import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swipewise/api/remote_asset_service.dart';
 import 'package:swipewise/offers/offer_models.dart';
+import 'package:swipewise/offers/offer_providers.dart';
+import 'package:swipewise/offers/offer_repository.dart';
 import 'package:swipewise/offers/offer_settings.dart';
+import 'package:swipewise/providers/auth_provider.dart';
 
 import 'fake_bank.dart';
 
 /// Signed settings: a wrong one changes nothing, an older one is never taken.
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   String signed(Map<String, Object?> payload, {String signature = 'good'}) =>
       jsonEncode({'payload': jsonEncode(payload), 'signature': signature});
   Map<String, Object?> version(
@@ -77,6 +82,12 @@ void main() {
       {'path': '/a?b=c'},
       {'group': 0},
       {'read': 'no'},
+      {
+        'undo': {'from': 5},
+      },
+      {
+        'undo': {'from': 9, 'until': 5},
+      },
     ]) {
       expect(parse(bad), isNull, reason: '$bad');
     }
@@ -88,7 +99,87 @@ void main() {
     expect(ids['tile'], 'commerce-tile');
     expect(ids.containsKey('extra'), isFalse);
     expect(s[OfferBank.usBank].group, 1);
+    expect(s[OfferBank.chase].undo, isNull);
+    final undo = parse({
+      'undo': {'from': 5, 'until': 9},
+    })![OfferBank.chase].undo!;
+    expect(undo.until.difference(undo.from).inMilliseconds, 4);
   });
+
+  test('a signed undo takes back the syncs of that bank, once', () async {
+    final body = signed(
+      version(2, {
+        'undo': {'from': 5, 'until': 9},
+      }),
+    );
+    final repository = _Repository();
+    final c = ProviderContainer(
+      overrides: [
+        authProvider.overrideWith(_User.new),
+        offerRepositoryProvider.overrideWithValue(repository),
+        offerSettingsLoaderProvider.overrideWithValue(loader(served: body)),
+      ],
+    );
+    addTearDown(c.dispose);
+    c.listen(offerSettingsProvider, (_, _) {});
+    final before = c.read(offerGenerationProvider);
+    await c.read(offerSettingsProvider.future);
+    // The saved lists are shown again, which looks once more for an undo.
+    expect(c.read(offerGenerationProvider), before + 1);
+    await c.read(offerSettingsProvider.future);
+    expect(c.read(offerGenerationProvider), before + 1);
+    expect(repository.undone, ['chase 5 9', 'chase 5 9']);
+  });
+
+  test('an undo leaves a sync that is running alone', () async {
+    final body = signed(
+      version(2, {
+        'undo': {'from': 5, 'until': 9},
+      }),
+    );
+    final repository = _Repository();
+    final c = ProviderContainer(
+      overrides: [
+        authProvider.overrideWith(_User.new),
+        offerRepositoryProvider.overrideWithValue(repository),
+        offerSettingsLoaderProvider.overrideWithValue(loader(served: body)),
+        offerSyncProvider.overrideWith(_Running.new),
+      ],
+    );
+    addTearDown(c.dispose);
+    c
+      ..listen(offerSyncProvider, (_, _) {})
+      ..listen(offerSettingsProvider, (_, _) {});
+    await c.read(offerSettingsProvider.future);
+    expect(repository.undone, isEmpty);
+  });
+}
+
+class _Running extends OfferSync {
+  @override
+  OfferSyncState? build() => OfferSyncState(OfferLogin.first(OfferBank.chase));
+}
+
+class _User extends AuthNotifier {
+  @override
+  AuthState build() => AuthState(isLoggedIn: true, userId: 'u1');
+}
+
+class _Repository extends OfferRepository {
+  final undone = <String>[];
+  @override
+  Future<bool> undoSyncs(
+    String userId,
+    OfferBank bank, {
+    required DateTime from,
+    required DateTime until,
+  }) async {
+    undone.add(
+      '${bank.id} ${from.millisecondsSinceEpoch} '
+      '${until.millisecondsSinceEpoch}',
+    );
+    return undone.length == 1;
+  }
 }
 
 class _Remote extends RemoteAssetService {

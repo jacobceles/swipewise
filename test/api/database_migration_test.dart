@@ -29,7 +29,7 @@ void main() {
   // release before v22, v22 = the release before v23, v23 = the release
   // before v24), run the real _onUpgrade, and require the end state to
   // equal a fresh install's schema.
-  const currentVersion = 28;
+  const currentVersion = 29;
 
   Future<Map<String, String>> schemaOf(Database db) async {
     final rows = await db.rawQuery(
@@ -1160,6 +1160,17 @@ void main() {
     expect(cols, contains('version_note'));
     expect(await db.query('catalog_state'), isEmpty);
     await DatabaseHelper.runUpgrade(db, 26, 27); // re-runnable
+  });
+
+  test('v28→29 adds the earlier offer lists', () async {
+    final db = await _openDatabase(inMemoryDatabasePath);
+    await DatabaseHelper.bootstrapSchema(db);
+    final fresh = await db.rawQuery('PRAGMA table_info(offer_copies)');
+    await db.execute('DROP TABLE offer_copies');
+    await DatabaseHelper.runUpgrade(db, 28, 29);
+    await DatabaseHelper.runUpgrade(db, 28, 29); // re-runnable
+    expect(await db.rawQuery('PRAGMA table_info(offer_copies)'), fresh);
+    expect(fresh, isNotEmpty);
   });
 
   test('v27→28 adds the bank offer tables', () async {

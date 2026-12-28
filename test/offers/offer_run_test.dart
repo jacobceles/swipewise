@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:swipewise/api/database_helper.dart';
@@ -11,6 +13,8 @@ import 'fake_bank.dart';
 const _flex = 'Freedom Flex (...1234)';
 const _sapphire = 'Sapphire Preferred (...5678)';
 const _me = 'uid-owner';
+const _altitude = (id: 'alt', name: 'Altitude Connect', lastFour: null);
+const _triple = (id: 'tri', name: 'Triple Cash', lastFour: null);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -52,10 +56,8 @@ void main() {
 
   OfferRun runOf(
     FakeBank bank, {
-    List<WalletCard> wallet = const [
-      (id: 'w1', name: 'Freedom Flex', lastFour: '1234'),
-      (id: 'w2', name: 'Sapphire Preferred', lastFour: '5678'),
-    ],
+    List<WalletCard>? wallet,
+    OfferLogin? login,
     OfferBankSettings? settings,
     void Function(OfferRun)? onChange,
   }) {
@@ -64,9 +66,16 @@ void main() {
       view: bank,
       repository: repo,
       userId: _me,
-      bank: bank.bank,
+      login: login ?? OfferLogin.first(bank.bank),
       settings: settings ?? OfferSettings.bundled[bank.bank],
-      walletCards: wallet,
+      walletCards:
+          wallet ??
+          (bank.bank == OfferBank.usBank
+              ? const [_altitude]
+              : const [
+                  (id: 'w1', name: 'Freedom Flex', lastFour: '1234'),
+                  (id: 'w2', name: 'Sapphire Preferred', lastFour: '5678'),
+                ]),
       isOnline: () async => bank.online,
       onChange: () => onChange?.call(run),
       beat: Duration.zero,
@@ -102,10 +111,10 @@ void main() {
   });
 
   test('no offers, and no cards', () async {
-    var r = await runOf(chase({_flex: {}})).run();
-    expect(r.outcome, OfferSyncOutcome.noOffers);
-    r = await runOf(chase({})).run();
+    var r = await runOf(chase({})).run();
     expect(r.outcome, OfferSyncOutcome.noEligibleCards);
+    r = await runOf(chase({_flex: {}})).run();
+    expect(r.outcome, OfferSyncOutcome.noOffers);
   });
 
   test('an offer that never sticks is tried twice, then left', () async {
@@ -113,7 +122,7 @@ void main() {
     final r = await runOf(bank).run();
     expect(r.outcome, OfferSyncOutcome.someFailed);
     expect((r.added, r.total), (11, 12));
-    expect(r.failed.map((o) => o.id), ['o5']);
+    expect(r.failed.single.offer.id, 'o5');
     expect(bank.groups, [1, 10, 2]);
     final o = (await repo.offers(_me)).firstWhere((o) => o.offer.id == 'o5');
     expect(o.cards.single.status.state, OfferState.failed);
@@ -432,11 +441,261 @@ void main() {
         (OfferSyncOutcome.someFailed, 3, 4),
       );
       expect(bank.groups, [1, 1, 1, 1, 1]);
-      expect(bank.reloads, 1);
+      // After adding, and once more before o2 is called failed.
+      expect(bank.reloads, 2);
       final o = (await repo.offers(_me)).firstWhere((o) => o.offer.id == 'o0');
-      expect(o.coversAllCards, isTrue);
+      // The only U.S. Bank card in the wallet: nothing to ask.
+      expect(o.cards.single.card!.walletCardId, 'alt');
     },
   );
+
+  test('an offer the bank shows late is not called failed', () async {
+    final bank = chase({_flex: many(12), _sapphire: many(2, prefix: 's')})
+      ..slow.add('o5');
+    final r = await runOf(bank).run();
+    expect(
+      (r.outcome, r.added, r.failed.length),
+      (OfferSyncOutcome.done, 14, 0),
+    );
+  });
+
+  test('a failed offer says which card it is not on', () async {
+    final bank = chase({
+      _flex: {'o1': true, 'o2': true},
+      _sapphire: {'o1': false, 'o2': true},
+    })..stubborn.add('o1');
+    final r = await runOf(bank).run();
+    final f = r.failed.single;
+    expect(
+      (f.offer.id, f.notOn.single, f.onOthers),
+      ('o1', 'Sapphire Preferred', 1),
+    );
+  });
+
+  test("the bank's name of a card stays whole", () {
+    expect(OfferRun.cleanLabel(_flex), 'Freedom Flex');
+    expect(OfferRun.cleanLabel('Amazon Visa xxxx1234'), 'Amazon Visa');
+    expect(OfferRun.cleanLabel('Slate (•••• 1234)'), 'Slate');
+    expect(OfferRun.cleanLabel('Freedom Flex'), 'Freedom Flex');
+  });
+
+  group('U.S. Bank with two cards in the wallet', () {
+    final business = OfferLogin.other(OfferBank.usBank, 'abc');
+    const wallet = [_altitude, _triple];
+    FakeBank bank(String prefix) =>
+        FakeBank(OfferBank.usBank, {'': many(2, prefix: prefix)});
+    final asked = <List<String>>[];
+    setUp(asked.clear);
+    Future<OfferRunResult> sync(
+      FakeBank bank,
+      Set<String> answer, {
+      OfferLogin? login,
+      List<WalletCard> cards = wallet,
+    }) => runOf(
+      bank,
+      login: login,
+      wallet: cards,
+      onChange: (r) {
+        if (r.step != OfferStep.choosing || r.cardsToChoose.isEmpty) return;
+        expect(bank.groups, isEmpty);
+        asked.add([for (final c in r.cardsToChoose) c.id]);
+        r.choose(answer);
+      },
+    ).run();
+    Future<Set<String?>> cardsOf(String offer) async => {
+      for (final c in (await repo.offers(
+        _me,
+      )).firstWhere((o) => o.offer.id == offer).cards)
+        c.card?.walletCardId,
+    };
+
+    test('asks once, and the other login gets the card left over', () async {
+      await sync(bank('p'), {'alt'});
+      expect(asked, [
+        ['alt', 'tri'],
+      ]);
+      expect(await cardsOf('p0'), {'alt'});
+      await sync(bank('p'), {});
+      expect(asked, hasLength(1));
+
+      await sync(bank('b'), {}, login: business);
+      expect(asked, hasLength(1));
+      expect(await cardsOf('b0'), {'tri'});
+      expect(await cardsOf('p0'), {'alt'});
+      expect((await repo.offers(_me)), hasLength(4));
+    });
+
+    test('the same login again is not a second one', () async {
+      await sync(bank('p'), {'alt'});
+      late OfferRun run;
+      run = runOf(
+        FakeBank(OfferBank.usBank, {'': many(2, prefix: 'p', added: true)}),
+        login: business,
+        wallet: wallet,
+        onChange: (r) {
+          if (r.step != OfferStep.different) return;
+          expect(r.difference!.sameAs, OfferLogin.first(OfferBank.usBank));
+          r.useNewList(false);
+        },
+      );
+      expect((await run.run()).outcome, OfferSyncOutcome.kept);
+      expect(await cardsOf('p0'), {'alt'});
+      final c = (await repo.connections(_me))
+          .firstWhere((c) => c.login == business);
+      expect((c.isConnected, c.profile), (false, null));
+      expect(await repo.freeLogin(_me, OfferBank.usBank), business);
+    });
+
+    test('the other login with the same offers is noticed', () async {
+      final here = FakeBank(OfferBank.usBank, {'': many(12)});
+      await sync(here, {'alt'});
+      final r = await runOf(
+        FakeBank(OfferBank.usBank, {'': many(12)}),
+        wallet: wallet,
+        onChange: (r) {
+          if (r.step == OfferStep.different) r.useNewList(false);
+        },
+      ).run();
+      expect(r.outcome, OfferSyncOutcome.kept);
+    });
+
+    test('closed at the question: the login is there to go on with', () async {
+      late OfferConnection then;
+      final looked = Completer<void>();
+      final run = runOf(
+        bank('p'),
+        wallet: wallet,
+        onChange: (r) async {
+          if (r.step != OfferStep.choosing || r.cardsToChoose.isEmpty) return;
+          then = await connection();
+          looked.complete();
+          await r.choose({'alt'});
+        },
+      ).run();
+      await looked.future;
+      expect(then.isConnected, isTrue);
+      expect(then.lastOutcome, OfferSyncOutcome.interrupted);
+      await run;
+    });
+
+    test('asks again about a card that came later', () async {
+      await sync(bank('p'), {}, cards: const [_altitude]);
+      expect(asked, isEmpty);
+      expect(await cardsOf('p0'), {'alt'});
+      await sync(bank('p'), {'alt', 'tri'});
+      expect(asked, hasLength(1));
+      expect(await cardsOf('p0'), {'alt', 'tri'});
+    });
+  });
+
+  group('a list that looks wrong', () {
+    Future<OfferRunResult> sync(FakeBank bank, {bool? useNew}) => runOf(
+      bank,
+      onChange: (r) {
+        if (r.step != OfferStep.different) return;
+        expect(bank.groups, isEmpty);
+        if (useNew == null) fail('asked');
+        r.useNewList(useNew);
+      },
+    ).run();
+
+    test(
+      'is not saved, and nothing is added, when it is turned down',
+      () async {
+        await sync(chase({_flex: many(20)}));
+        final profile = (await connection()).profile;
+        final bank = chase({_flex: many(5, prefix: 'x')});
+        final r = await sync(bank, useNew: false);
+        expect(r.outcome, OfferSyncOutcome.kept);
+        expect(bank.groups, isEmpty);
+        expect(await repo.offers(_me), hasLength(20));
+        // It may have been the wrong login.
+        expect(profile, isNotNull);
+        expect((await connection()).needsSignIn, isTrue);
+      },
+    );
+
+    test('replaces the saved one when it is right after all', () async {
+      await sync(chase({_flex: many(20)}));
+      final r = await sync(chase({_flex: many(5, prefix: 'x')}), useNew: true);
+      expect((r.outcome, r.added), (OfferSyncOutcome.done, 5));
+      expect(await repo.offers(_me), hasLength(5));
+    });
+
+    test(
+      'an empty page is a wrong list too, a week of changes is not',
+      () async {
+        await sync(chase({_flex: many(20)}));
+        expect(
+          (await sync(chase({_flex: {}}), useNew: false)).outcome,
+          OfferSyncOutcome.kept,
+        );
+        final next = {...many(8, added: true), ...many(15, prefix: 'n')};
+        expect(
+          (await sync(chase({_flex: next}))).outcome,
+          OfferSyncOutcome.done,
+        );
+      },
+    );
+
+    test('offers that were never added are not missing', () async {
+      const reading = OfferBankSettings(add: false, group: 10, ids: {});
+      final offers = {_flex: many(20)};
+      await runOf(chase(offers), settings: reading).run();
+      final r = await runOf(
+        chase(offers),
+        settings: reading,
+        onChange: (r) => expect(r.step, isNot(OfferStep.different)),
+      ).run();
+      expect(r.outcome, OfferSyncOutcome.done);
+    });
+
+    test('going back from the question keeps the saved list too', () async {
+      await sync(chase({_flex: many(20)}));
+      final r = await runOf(
+        chase({_flex: many(5, prefix: 'x')}),
+        onChange: (r) {
+          if (r.step == OfferStep.different) r.stop();
+        },
+      ).run();
+      expect(r.outcome, OfferSyncOutcome.kept);
+      expect((await connection()).needsSignIn, isTrue);
+    });
+
+    test('other cards at Chase are another login', () async {
+      await sync(chase({_flex: many(3)}));
+      final r = await sync(chase({_sapphire: many(3)}), useNew: false);
+      expect(r.outcome, OfferSyncOutcome.kept);
+      expect(await repo.offers(_me), hasLength(3));
+    });
+
+    test('a card that is gone at the bank takes its offers along', () async {
+      final login = OfferLogin.first(OfferBank.chase);
+      await sync(chase({_flex: many(3), _sapphire: many(2, prefix: 's')}));
+      await sync(chase({_flex: many(3)}));
+      expect(await repo.offers(_me), hasLength(3));
+      expect(await repo.bankCards(_me, login), hasLength(1));
+      await sync(chase({_sapphire: many(2, prefix: 's')}), useNew: true);
+      expect(await repo.offers(_me), hasLength(2));
+      expect(
+        (await repo.bankCards(_me, login)).single.label,
+        'Sapphire Preferred',
+      );
+    });
+  });
+
+  test("a second Chase login doesn't take the first one's card", () async {
+    await runOf(chase({_flex: many(1)})).run();
+    const twin = 'Freedom Flex (...9999)';
+    final second = OfferLogin.other(OfferBank.chase, 'abc');
+    final r = await runOf(
+      chase({twin: many(1)}),
+      login: second,
+      wallet: const [(id: 'w1', name: 'Freedom Flex', lastFour: null)],
+    ).run();
+    expect(r.outcome, OfferSyncOutcome.done);
+    expect((await repo.bankCards(_me, second)).single.walletCardId, isNull);
+  });
 
   group('matching', () {
     OfferBankCard card(String id, String label, String four) => OfferBankCard(
@@ -529,7 +788,10 @@ void main() {
         },
       );
       expect((await run.run()).outcome, OfferSyncOutcome.done);
-      final c = (await repo.bankCards(_me, OfferBank.chase)).single;
+      final c = (await repo.bankCards(
+        _me,
+        OfferLogin.first(OfferBank.chase),
+      )).single;
       expect((c.label, c.walletCardId, c.matchedBy), ('Freedom', 'w2', 'user'));
     });
   });

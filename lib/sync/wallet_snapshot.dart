@@ -456,6 +456,12 @@ class WalletBackupRepository {
           );
           await insertAll(table, offers[table] ?? const [], columns);
         }
+        // Earlier lists of what was just replaced.
+        await txn.delete(
+          'offer_copies',
+          where: '$_ownerColumn = ?',
+          whereArgs: [userId],
+        );
         // This phone may already be signed in to a bank: that is not in the
         // backup, and losing the name would leave the sign-in behind.
         // Not for a bank that the backup says was disconnected.

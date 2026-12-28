@@ -185,8 +185,11 @@ class _Offers extends OfferRepository {
   _Offers(this.all);
   final List<OfferWithCards> all;
   @override
-  Future<List<OfferWithCards>> offers(String userId, {DateTime? now}) async =>
-      all;
+  Future<List<OfferWithCards>> offers(
+    String userId, {
+    OfferLogin? login,
+    DateTime? now,
+  }) async => all;
 }
 
 class _Manager extends Fake implements GeofenceManager {

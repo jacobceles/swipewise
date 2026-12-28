@@ -5,13 +5,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../offers/offer_models.dart';
 import '../../offers/offer_providers.dart';
 import '../../offers/offer_settings.dart';
+import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
 import 'offer_bank_page.dart';
 import 'offer_sync_screen.dart';
 import 'offer_texts.dart';
 import 'offer_widgets.dart';
 
-/// The one row a bank's offers have: connect it, then its state and Sync.
+/// A bank's offers: connect it, then the state and Sync of each login.
 class OfferBankRow extends ConsumerWidget {
   const OfferBankRow(
     this.bank, {
@@ -30,15 +31,63 @@ class OfferBankRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final all = ref.watch(offerConnectionsProvider).value;
+    if (all == null) return const SizedBox.shrink();
+    final first = OfferLogin.first(bank);
+    final connected = [
+      for (final c in all)
+        if (c.bank == bank && c.isConnected) c.login,
+    ];
+    if (connected.length < 2) {
+      return _LoginRow(
+        connected.firstOrNull ?? first,
+        opensPage: opensPage,
+        named: named,
+      );
+    }
+    final names = loginNames(
+      connected,
+      ref.watch(offerLoginCardsProvider).value ?? const {},
+      ref.watch(offerWalletProvider),
+    );
+    return Column(
+      children: [
+        for (final (i, login) in connected.indexed) ...[
+          if (i > 0) const SizedBox(height: 8),
+          _LoginRow(login, opensPage: opensPage, named: named, name: names[i]),
+        ],
+      ],
+    );
+  }
+}
+
+class _LoginRow extends ConsumerWidget {
+  const _LoginRow(
+    this.login, {
+    required this.opensPage,
+    required this.named,
+    this.name,
+  });
+
+  final OfferLogin login;
+  final bool opensPage;
+  final bool named;
+
+  /// Which login it is, where the bank has more than one.
+  final String? name;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final bank = login.bank;
     final connections = ref.watch(offerConnectionsProvider).value;
     final supported = ref.watch(offersSupportedProvider).value ?? false;
     final offers = ref.watch(offersProvider).value ?? const [];
-    final saved = offers.where((o) => o.offer.bank == bank && !o.isUsed).length;
+    final saved = offers.where((o) => o.isOf(login) && !o.isUsed).length;
     // On a phone that can't open a bank, only what a backup brought.
     if (connections == null || (!supported && saved == 0)) {
       return const SizedBox.shrink();
     }
-    final connection = connections[bank];
+    final connection = connections.where((c) => c.login == login).firstOrNull;
     final text = bankRowText(
       bank,
       connection,
@@ -47,10 +96,11 @@ class OfferBankRow extends ConsumerWidget {
           (ref.watch(offerSettingsProvider).value ??
           OfferSettings.bundled)[bank],
       now: DateTime.now(),
+      login: name,
     );
     final connected = connection?.isConnected ?? false;
     void sync() => connected
-        ? openOfferSync(context, bank)
+        ? openOfferSync(context, login)
         : showConnectOffers(context, bank);
     final button = supported ? text.button : null;
     return OfferBox(
@@ -134,9 +184,95 @@ class _RowButton extends StatelessWidget {
   }
 }
 
-Future<void> openOfferSync(BuildContext context, OfferBank bank) =>
+Future<void> openOfferSync(BuildContext context, OfferLogin login) =>
     Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => OfferSyncScreen(bank)));
+        .push(MaterialPageRoute<void>(builder: (_) => OfferSyncScreen(login)));
+
+/// Opens the sign-in of one more login at [bank].
+Future<void> addOfferLogin(
+  BuildContext context,
+  WidgetRef ref,
+  OfferBank bank, {
+  bool replace = false,
+}) async {
+  final userId = ref.read(authProvider).userId;
+  if (userId == null) return;
+  final navigator = Navigator.of(context);
+  final login = await ref.read(offerRepositoryProvider).freeLogin(userId, bank);
+  if (!navigator.mounted) return;
+  final route = MaterialPageRoute<void>(builder: (_) => OfferSyncScreen(login));
+  await (replace ? navigator.pushReplacement(route) : navigator.push(route));
+}
+
+/// "Triple Cash isn't on this login": shown while a wallet card of a connected
+/// bank is on none of its logins.
+class OfferCardsLeftOver extends ConsumerWidget {
+  const OfferCardsLeftOver(
+    this.bank, {
+    super.key,
+    this.cardId,
+    this.replace = false,
+  });
+
+  final OfferBank bank;
+
+  /// Only about this card.
+  final String? cardId;
+  final bool replace;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cards = ref
+        .watch(offerCardsLeftOverProvider(bank))
+        .where((c) => cardId == null || c.cardId == cardId)
+        .toList();
+    if (cards.isEmpty || !(ref.watch(offersSupportedProvider).value ?? false)) {
+      return const SizedBox.shrink();
+    }
+    final name = cards.length == 1
+        ? cards.single.displayName
+        : '${cards.length} ${bank.label} cards';
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: OfferBox(
+        onTap: () => addOfferLogin(context, ref, bank, replace: replace),
+        child: Row(
+          children: [
+            const Icon(
+              LucideIcons.creditCard,
+              size: 18,
+              color: AppColors.offer,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '$name ${cards.length == 1 ? "isn't" : "aren't"} included '
+                    'yet',
+                    style: AppText.bodyMd().copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    'On another ${bank.label} login? Add it',
+                    style: AppText.bodySm(),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(
+              LucideIcons.chevronRight,
+              size: 18,
+              color: AppColors.mutedFg,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 /// What people must know before the first sync, said once.
 Future<void> showConnectOffers(BuildContext context, OfferBank bank) async {
@@ -189,7 +325,9 @@ Future<void> showConnectOffers(BuildContext context, OfferBank bank) async {
       ),
     ),
   );
-  if (go == true && context.mounted) await openOfferSync(context, bank);
+  if (go == true && context.mounted) {
+    await openOfferSync(context, OfferLogin.first(bank));
+  }
 }
 
 class _Point extends StatelessWidget {

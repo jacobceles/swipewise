@@ -18,6 +18,10 @@ class FakeBank implements OfferBankView {
   /// Offers that never stick.
   final stubborn = <String>{};
 
+  /// Offers that stick, but that the list shows only at its third reading.
+  final slow = <String>{};
+  final _readings = <String, int>{};
+
   /// Card label → what its wallet lists as used.
   final used = <String, List<Map<String, Object?>>>{};
 
@@ -188,7 +192,7 @@ class FakeBank implements OfferBankView {
               {
                 'id': key,
                 'store': 'Store $key',
-                'added': value,
+                'added': value && !_lags(key),
                 'kind': 'percent',
                 'amount': 10,
                 'max': 5,
@@ -216,6 +220,9 @@ class FakeBank implements OfferBankView {
     }
     return {'error': 'script'};
   }
+
+  bool _lags(String id) =>
+      slow.contains(id) && (_readings[id] = (_readings[id] ?? 0) + 1) < 3;
 
   String? _shown;
   void show(String label) => _shown = label;

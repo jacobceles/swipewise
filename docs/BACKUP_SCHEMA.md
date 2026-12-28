@@ -25,8 +25,8 @@ Every exported table and column is allowlisted in `WalletBackupRepository.captur
 | `card_links` | Which catalog product each card maps to | `card_id`, `card_product_id`, `source`, `confidence` |
 | `settings` | Your preferences — **allowlisted, see below** | `key`, `value` (exported as a `{key: value}` map for the allowlisted keys below) |
 | `muted_merchants` | Stores you silenced for arrival alerts | `merchant_id` (Google Place ID), `name` (store display name), `muted_at` (mute timestamp) |
-| `offer_connections` | Which banks' offers you connected or disconnected | `connection_id` (the bank), `connected_at`, `disconnected_at`, `last_synced_at`, `last_outcome`, `added_count`, `total_count` |
-| `offer_bank_cards` | The bank's cards and the wallet card each one is | `connection_id`, `bank_card_id` (a hash, never the bank's own number), `label`, `last_four`, `card_id`, `matched_by` |
+| `offer_connections` | Which bank logins' offers you connected or disconnected | `connection_id` (the bank, with a random end for a second login), `connected_at`, `disconnected_at`, `last_synced_at`, `last_outcome`, `added_count`, `total_count` |
+| `offer_bank_cards` | The bank's cards and the wallet card each one is | `connection_id`, `bank_card_id` (a hash, never the bank's own number; or `*` and the wallet card's id where the bank doesn't name cards), `label`, `last_four`, `card_id`, `matched_by` |
 | `bank_offers` | The offers themselves | `connection_id`, `offer_id`, `store`, `category`, `reward_kind`, `reward_value`, `max_back`, `min_spend`, `max_uses`, `starts_at`, `ends_at`, `ends_on`, `channel`, `subscription` |
 | `bank_offer_status` | Whether an offer is added or used on a card | `connection_id`, `offer_id`, `bank_card_id`, `state`, `used_by_user` |
 | `rotating_activations` | Quarterly bonus activation records | *(not exported)* |
@@ -46,7 +46,8 @@ will not overwrite such a backup either; it pauses and Profile says why.
   password, and the cookies stay in a separate browser profile on this phone. A restored phone shows
   the offers and asks you to sign in to update them.
 - **What you bought with an offer.** The date, amount and number of uses stay on the phone; the
-  backup only says that an offer is used. An offer's full terms are left out too, for size.
+  backup only says that an offer is used. An offer's full terms are left out too, for size, and so are
+  the earlier offer lists the phone keeps to go back to.
 - **Full card numbers.** The app never has them — only the last four digits, which is all the
   bank ever provides.
 - **GPS history or coordinates.** Nearby-store lookups happen on the device and raw GPS
@@ -61,9 +62,9 @@ will not overwrite such a backup either; it pauses and Profile says why.
 > merging into it. A backup written before mutes were backed up has no mute list, and
 > restoring it leaves this device's mutes as they are.
 
-> Bank offers belong to a bank, not to a phone. A phone that never connected a bank keeps that
-> bank's offers in the stored backup when it uploads, so it can't erase another phone's.
-> Disconnecting a bank does remove them. A backup written before offers were backed up has none, and
+> Bank offers belong to a login, not to a phone. A phone that never connected a login keeps that
+> login's offers in the stored backup when it uploads, so it can't erase another phone's.
+> Disconnecting a login does remove them. A backup written before offers were backed up has none, and
 > restoring it leaves this phone's offers as they are.
 
 ## Settings: an allowlist, not a blocklist

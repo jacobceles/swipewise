@@ -569,7 +569,8 @@ Future<void> _openBonusPicker(
 }
 
 class _OffersTab extends StatelessWidget {
-  const _OffersTab(this.bank, this.offers);
+  const _OffersTab(this.bank, this.offers, this.cardId);
+  final String cardId;
   final OfferBank bank;
   final List<OfferWithCards> offers;
 
@@ -583,7 +584,10 @@ class _OffersTab extends StatelessWidget {
         for (final o in offers)
           if (o.isUsed) o,
       ], onCard: true),
-      if (offers.isEmpty) OfferBankRow(bank),
+      if (offers.isEmpty) ...[
+        OfferBankRow(bank),
+        OfferCardsLeftOver(bank, cardId: cardId),
+      ],
     ],
   );
 }

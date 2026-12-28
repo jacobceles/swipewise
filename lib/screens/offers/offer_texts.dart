@@ -133,6 +133,13 @@ OfferMessage syncMessage(OfferBank bank, OfferRunResult r) {
       body: r.ready > 0 ? 'Your saved offers are still here.' : null,
       action: OfferAction.again,
     ),
+    OfferSyncOutcome.kept => (
+      icon: LucideIcons.check,
+      tone: OfferTone.info,
+      title: 'Nothing changed',
+      body: 'Your saved offers are still here.',
+      action: null,
+    ),
     OfferSyncOutcome.turnedOff => (
       icon: LucideIcons.pause,
       tone: OfferTone.warn,
@@ -167,6 +174,9 @@ OfferRowText bankRowText(
   required int saved,
   required OfferBankSettings settings,
   required DateTime now,
+
+  /// Which login it is, where the bank has more than one.
+  String? login,
 }) {
   final offers = count(saved, 'offer');
   final synced = c?.lastSyncedAt == null
@@ -198,7 +208,7 @@ OfferRowText bankRowText(
       icon: LucideIcons.lock,
       warn: true,
       title: 'Sign in to update offers',
-      body: ['$saved saved', ?synced].join(' · '),
+      body: [?login, '$saved saved', ?synced].join(' · '),
       button: 'Sign in',
     );
   }
@@ -208,7 +218,10 @@ OfferRowText bankRowText(
       icon: LucideIcons.triangleAlert,
       warn: true,
       title: "We didn't finish",
-      body: total > 0 ? '${c.addedCount ?? 0} of $total added' : offers,
+      body: [
+        ?login,
+        total > 0 ? '${c.addedCount ?? 0} of $total added' : offers,
+      ].join(' · '),
       button: 'Continue',
     );
   }
@@ -217,7 +230,7 @@ OfferRowText bankRowText(
       icon: LucideIcons.triangleAlert,
       warn: true,
       title: "Couldn't update ${bank.label}",
-      body: ['$saved saved', ?synced].join(' · '),
+      body: [?login, '$saved saved', ?synced].join(' · '),
       button: 'Try again',
     );
   }
@@ -225,9 +238,51 @@ OfferRowText bankRowText(
     icon: LucideIcons.tag,
     warn: false,
     title: saved == 0 ? 'No offers right now' : offers,
-    body: synced ?? '',
+    body: [?login, ?synced].join(' · '),
     button: 'Sync',
   );
+}
+
+/// A login by its cards, as in "Altitude Connect" or "Freedom Flex + 2 more".
+/// Null when none of them is known.
+String? loginCardsText(
+  List<OfferBankCard> cards,
+  Map<String, CardSummary> wallet,
+) {
+  final names = [
+    for (final c in cards)
+      if (wallet[c.walletCardId] case final card?) card.displayName,
+  ];
+  return switch (names.length) {
+    0 => null,
+    1 => names.single,
+    _ => '${names.first} + ${names.length - 1} more',
+  };
+}
+
+/// What to call each of a bank's [logins]: by its cards, else by its place.
+List<String> loginNames(
+  List<OfferLogin> logins,
+  Map<OfferLogin, List<OfferBankCard>> cards,
+  Map<String, CardSummary> wallet,
+) => [
+  for (final (i, login) in logins.indexed)
+    loginCardsText(cards[login] ?? const [], wallet) ?? 'Login ${i + 1}',
+];
+
+/// The line about offers that weren't added, over the list of them.
+String failedTitle(List<FailedOffer> failed) =>
+    failed.every((f) => f.onOthers > 0)
+    ? '${count(failed.length, 'offer')} not on every card'
+    : "${failed.length} couldn't be added";
+
+/// "Not on Prime Visa. Added on 3 other cards."
+String? failedText(FailedOffer f) {
+  if (f.notOn.isEmpty) return null;
+  final others = f.onOthers == 0
+      ? ''
+      : ' Added on ${count(f.onOthers, 'other card')}.';
+  return 'Not on ${f.notOn.join(', ')}.$others';
 }
 
 /// "today", "yesterday", "6 days ago", by the calendar.
@@ -299,7 +354,7 @@ String cardsText(OfferWithCards o, Map<String, CardSummary> wallet) {
 
 /// "Freedom Flex ••1234, Sapphire ••5678 or Slate ••9012".
 String payWithText(StoreOffer o) {
-  if (o.offer.coversAllCards) {
+  if (o.offer.eligibleUnclear) {
     return 'an eligible ${o.offer.offer.bank.label} card';
   }
   final names = o.cards.map(cardText).toList();
@@ -321,7 +376,7 @@ String storeLine(OfferWithCards o, Map<String, CardSummary> wallet) {
     return '$reward if you spend ${offerMoney(offer.minSpend!)}';
   }
   final cards = o.cardsToUse(wallet);
-  return cards.isEmpty
+  return cards.isEmpty || o.eligibleUnclear
       ? '$reward, ${offer.bank.label}'
       : '$reward on ${cards.first.name}';
 }

@@ -169,10 +169,11 @@ class _OfferDetailsState extends ConsumerState<_OfferDetails> {
                 ),
                 const SizedBox(height: 8),
                 _Box([
-                  if (o.coversAllCards)
+                  if (o.eligibleUnclear)
                     Text(
-                      '${cardsText(o, wallet)}. ${offer.bank.label} doesn’t '
-                      'say which cards are eligible.',
+                      '${o.coversAllCards ? '${cardsText(o, wallet)}. ' : ''}'
+                      '${offer.bank.label} doesn’t say which cards are '
+                      'eligible.',
                       style: AppText.bodyMd(),
                     ),
                   for (final c in cards)

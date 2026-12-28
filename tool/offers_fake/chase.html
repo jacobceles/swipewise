@@ -30,7 +30,7 @@ const isAdded = (card, id) => saved('added', []).includes(`${card.id}/${id}`);
 const offersOf = (card) => Array.from({ length: COUNT }, (_, i) => {
   const online = i % 4 === 3;
   // One id for the same offer on every card, added on each by itself.
-  const id = `offer-${i}`;
+  const id = `${SCENARIO === 'changed' ? 'moved' : 'offer'}-${i}`;
   return {
     offerIdentifier: id,
     offerStatusName: isAdded(card, id) ? 'ACTIVATED' : 'NEW',

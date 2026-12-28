@@ -202,7 +202,8 @@ class _CardDetailsSheet extends ConsumerWidget {
                       async: perksAsync,
                       onRetry: retryPerks,
                     ),
-                    if (offerBank != null) _OffersTab(offerBank, offers),
+                    if (offerBank != null)
+                      _OffersTab(offerBank, offers, card.cardId),
                   ],
                 ),
               ),

@@ -5,5 +5,6 @@ import 'package:swipewise/offers/offer_providers.dart';
 final noOffers = [
   offersSupportedProvider.overrideWith((_) async => false),
   offersProvider.overrideWith((_) async => const []),
-  offerConnectionsProvider.overrideWith((_) async => const {}),
+  offerLoginCardsProvider.overrideWith((_) async => const {}),
+  offerConnectionsProvider.overrideWith((_) async => const []),
 ];

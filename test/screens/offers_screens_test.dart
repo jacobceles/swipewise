@@ -47,6 +47,7 @@ void main() {
     onCards(sampleOffer('Corner Fuel', bank: OfferBank.usBank), const []),
   ];
 
+  final chase = OfferLogin.first(OfferBank.chase);
   late FakeBank bank;
   late _Sync sync;
   setUp(() {
@@ -59,8 +60,9 @@ void main() {
     Widget home, {
     double text = 1,
     List<OfferWithCards>? list,
-    Map<OfferBank, OfferConnection> connections = const {},
+    List<OfferConnection> connections = const [],
     RewardRankingResult? ranking,
+    Map<OfferLogin, List<OfferBankCard>> logins = const {},
   }) async {
     tester.view.physicalSize = const Size(360, 780);
     tester.view.devicePixelRatio = 1;
@@ -71,6 +73,7 @@ void main() {
           cardsProvider.overrideWith((_) async => [flex, sapphire]),
           offersProvider.overrideWith((_) async => list ?? offers),
           offerConnectionsProvider.overrideWith((_) async => connections),
+          offerLoginCardsProvider.overrideWith((_) async => logins),
           offersSupportedProvider.overrideWith((_) async => true),
           offerSettingsProvider.overrideWith(
             (_) async => OfferSettings.bundled,
@@ -101,7 +104,7 @@ void main() {
     view: bank,
     repository: OfferRepository(),
     userId: 'me',
-    bank: OfferBank.chase,
+    login: chase,
     settings: OfferSettings.bundled[OfferBank.chase],
     walletCards: const [
       (id: 'flex', name: 'Freedom Flex', lastFour: null),
@@ -116,10 +119,10 @@ void main() {
       tester,
     ) async {
       sync.now = OfferSyncState(
-        OfferBank.chase,
+        chase,
         run: run(OfferStep.signIn)..host = 'secure.chase.com',
       );
-      await show(tester, const OfferSyncScreen(OfferBank.chase), text: text);
+      await show(tester, OfferSyncScreen(chase), text: text);
       await tester.pump();
       expect(find.text('secure.chase.com'), findsOneWidget);
       final at = bank.placed!;
@@ -150,7 +153,7 @@ void main() {
       tester.view.resetViewInsets();
 
       // On to reading: the page goes behind.
-      sync.show(OfferSyncState(OfferBank.chase, run: run(OfferStep.reading)));
+      sync.show(OfferSyncState(chase, run: run(OfferStep.reading)));
       await tester.pump();
       expect(bank.placed, isNull);
       expect(find.text('Reading your offers'), findsOneWidget);
@@ -169,8 +172,8 @@ void main() {
           OfferCardProgress('Freedom Unlimited')..total = 20,
         ]
         ..current = 1;
-      sync.now = OfferSyncState(OfferBank.chase, run: adding);
-      await show(tester, const OfferSyncScreen(OfferBank.chase), text: text);
+      sync.now = OfferSyncState(chase, run: adding);
+      await show(tester, OfferSyncScreen(chase), text: text);
       expect(find.text('52 of 96'), findsOneWidget);
       expect(find.text('Card 2 of 3'), findsOneWidget);
       expect(find.text('40 added'), findsOneWidget);
@@ -187,7 +190,7 @@ void main() {
       for (final outcome in OfferSyncOutcome.values) {
         sync = _Sync();
         sync.now = OfferSyncState(
-          OfferBank.chase,
+          chase,
           result: OfferRunResult(
             outcome,
             ready: 58,
@@ -195,11 +198,17 @@ void main() {
             added: 52,
             total: 96,
             failed: outcome == OfferSyncOutcome.someFailed
-                ? [offers.first.offer]
+                ? [
+                    (
+                      offer: offers.first.offer,
+                      notOn: ['Sapphire Preferred'],
+                      onOthers: 2,
+                    ),
+                  ]
                 : const [],
           ),
         );
-        await show(tester, const OfferSyncScreen(OfferBank.chase), text: text);
+        await show(tester, OfferSyncScreen(chase), text: text);
         expect(find.text('Done'), findsOneWidget, reason: '$outcome');
         await tester.pumpWidget(const SizedBox());
       }
@@ -209,7 +218,7 @@ void main() {
       tester,
     ) async {
       final connected = OfferConnection(
-        bank: OfferBank.chase,
+        login: chase,
         profile: 'p',
         connectedAt: DateTime.now(),
         lastSyncedAt: DateTime.now(),
@@ -219,7 +228,7 @@ void main() {
         tester,
         const OfferBankPage(OfferBank.chase),
         text: text,
-        connections: {OfferBank.chase: connected},
+        connections: [connected],
       );
       expect(find.text('3 offers'), findsOneWidget);
       expect(find.text('All 3'), findsOneWidget);
@@ -235,6 +244,120 @@ void main() {
     });
   }
 
+  for (final text in [1.0, 2.0]) {
+    testWidgets('"Which cards are on this login?", $text', (tester) async {
+      final asking = run(OfferStep.choosing)
+        ..cardsToChoose = const [
+          (id: 'flex', name: 'Freedom Flex', lastFour: '1234'),
+          (id: 'sap', name: 'Sapphire Preferred', lastFour: null),
+        ];
+      sync.now = OfferSyncState(chase, run: asking);
+      await show(tester, OfferSyncScreen(chase), text: text);
+      ElevatedButton go() =>
+          tester.widget(find.widgetWithText(ElevatedButton, 'Continue'));
+      expect(go().onPressed, isNull);
+      await tester.ensureVisible(find.text('Freedom Flex'));
+      await tester.tap(find.text('Freedom Flex'));
+      await tester.pump();
+      expect(go().onPressed, isNotNull);
+      await tester.tap(find.text('Freedom Flex'));
+      await tester.pump();
+      expect(go().onPressed, isNull);
+    });
+
+    testWidgets('a list that looks wrong, $text', (tester) async {
+      sync.now = OfferSyncState(
+        chase,
+        run: run(OfferStep.different)
+          ..difference = (saved: 58, still: 2, sameAs: null),
+      );
+      await show(tester, OfferSyncScreen(chase), text: text);
+      expect(find.textContaining('Only 2 of your 58'), findsOneWidget);
+      expect(find.text('Keep my saved offers'), findsOneWidget);
+    });
+
+    testWidgets('a list for other cards, $text', (tester) async {
+      sync.now = OfferSyncState(
+        chase,
+        run: run(OfferStep.different)
+          ..difference = (saved: 0, still: null, sameAs: null),
+      );
+      await show(tester, OfferSyncScreen(chase), text: text);
+      expect(find.textContaining('None of the cards'), findsOneWidget);
+    });
+
+    testWidgets('a new login that is an old one, $text', (tester) async {
+      final second = OfferLogin.other(OfferBank.chase, 'abc');
+      sync.now = OfferSyncState(
+        second,
+        run: run(OfferStep.different)
+          ..difference = (saved: 0, still: 0, sameAs: chase),
+      );
+      await show(
+        tester,
+        OfferSyncScreen(second),
+        text: text,
+        logins: {
+          chase: [
+            const OfferBankCard(
+              bank: OfferBank.chase,
+              id: 'b',
+              label: 'F',
+              walletCardId: 'flex',
+            ),
+          ],
+        },
+      );
+      expect(find.text('You already have this login'), findsOneWidget);
+      expect(find.textContaining('the login for Freedom Flex'), findsOneWidget);
+    });
+
+    testWidgets('two logins: a row each, and the card on neither, $text', (
+      tester,
+    ) async {
+      final second = OfferLogin.other(OfferBank.chase, 'abc');
+      OfferConnection at(OfferLogin login) => OfferConnection(
+        login: login,
+        profile: 'p',
+        connectedAt: DateTime.now(),
+        lastSyncedAt: DateTime.now(),
+        lastOutcome: OfferSyncOutcome.done,
+      );
+      OfferBankCard on(String id) => OfferBankCard(
+        bank: OfferBank.chase,
+        id: 'b$id',
+        label: id,
+        walletCardId: id,
+      );
+      await show(
+        tester,
+        const OfferBankPage(OfferBank.chase),
+        text: text,
+        list: const [],
+        connections: [at(chase), at(second)],
+        logins: {
+          chase: [on('flex')],
+          second: [on('gone')],
+        },
+      );
+      expect(find.text('Freedom Flex · Synced today'), findsOneWidget);
+      expect(find.text('Login 2 · Synced today'), findsOneWidget);
+      expect(find.text('Sync'), findsNWidgets(2));
+      expect(
+        find.text("Sapphire Preferred isn't included yet"),
+        findsOneWidget,
+      );
+      final add = find.text('Add another Chase login');
+      await tester.scrollUntilVisible(add, 200);
+      expect(add, findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Disconnect Login 2'), 200);
+      await tester.ensureVisible(find.text('Disconnect Freedom Flex'));
+      await tester.tap(find.text('Disconnect Freedom Flex'));
+      await tester.pumpAndSettle();
+      expect(find.text('Disconnect Freedom Flex?'), findsOneWidget);
+    });
+  }
+
   testWidgets('"Which card is this?" picks nothing by itself', (tester) async {
     final asking = run(OfferStep.matching)
       ..questions = const [
@@ -245,8 +368,8 @@ void main() {
           lastFour: '4821',
         ),
       ];
-    sync.now = OfferSyncState(OfferBank.chase, run: asking);
-    await show(tester, const OfferSyncScreen(OfferBank.chase));
+    sync.now = OfferSyncState(chase, run: asking);
+    await show(tester, OfferSyncScreen(chase));
     ElevatedButton go() =>
         tester.widget(find.widgetWithText(ElevatedButton, 'Continue'));
     expect(go().onPressed, isNull);
@@ -274,7 +397,7 @@ void main() {
     await tester.tap(find.text('Continue to Chase'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    expect(sync.started, OfferBank.chase);
+    expect(sync.started, chase);
   });
 
   testWidgets("a store's page: the best card first, then the offer", (
@@ -345,7 +468,7 @@ void main() {
 /// The sync's screen without a sync.
 class _Sync extends OfferSync {
   OfferSyncState? now;
-  OfferBank? started;
+  OfferLogin? started;
 
   void show(OfferSyncState next) => state = next;
 
@@ -353,5 +476,5 @@ class _Sync extends OfferSync {
   OfferSyncState? build() => now;
 
   @override
-  Future<void> start(OfferBank bank) async => started = bank;
+  Future<void> start(OfferLogin login) async => started = login;
 }

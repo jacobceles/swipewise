@@ -50,6 +50,31 @@ enum OfferBank {
   }
 }
 
+/// One sign-in at a bank. Someone can have two, like a personal and a business
+/// one, each with its own cards and list. The [id] is stored as
+/// `connection_id`: the bank's own for the first, the bank's and a random end
+/// for any other.
+class OfferLogin {
+  const OfferLogin._(this.bank, this.id);
+  OfferLogin.first(OfferBank bank) : this._(bank, bank.id);
+  OfferLogin.other(OfferBank bank, String end)
+    : this._(bank, '${bank.id}:$end');
+
+  final OfferBank bank;
+  final String id;
+
+  static OfferLogin? byId(String? id) {
+    final bank = OfferBank.byId(id?.split(':').first);
+    return bank == null ? null : OfferLogin._(bank, id!);
+  }
+
+  @override
+  bool operator ==(Object other) => other is OfferLogin && other.id == id;
+
+  @override
+  int get hashCode => id.hashCode;
+}
+
 /// Where an offer can be used, as its terms say. [unknown] when they don't, or
 /// when the bank's own field and its terms disagree.
 enum OfferChannel { inStore, online, both, pump, unknown }
@@ -58,7 +83,9 @@ enum OfferChannel { inStore, online, both, pump, unknown }
 enum OfferState { available, added, failed, used }
 
 /// The `bank_card_id` of a status that covers every eligible card of a login:
-/// U.S. Bank has one list and doesn't say which cards it is for.
+/// U.S. Bank has one list and doesn't say which cards it is for. Which wallet
+/// cards are on the login, the person says once: each is an [OfferBankCard]
+/// with this and the wallet card's id as its id.
 const String kAllBankCards = '*';
 
 class BankOffer {
@@ -175,7 +202,7 @@ class OfferBankCard {
 /// What one offer is on one bank card (or on [kAllBankCards]).
 class OfferStatus {
   const OfferStatus({
-    required this.bank,
+    required this.login,
     required this.offerId,
     required this.bankCardId,
     required this.state,
@@ -185,7 +212,7 @@ class OfferStatus {
     this.lastUsedAmount,
   });
 
-  final OfferBank bank;
+  final OfferLogin login;
   final String offerId;
   final String bankCardId;
   final OfferState state;
@@ -214,6 +241,9 @@ enum OfferSyncOutcome {
   signInNeeded,
   unreadable,
 
+  /// The list looked wrong, and the person kept the saved one.
+  kept,
+
   /// Switched off from our server while the bank's page is broken for us.
   turnedOff,
   needsUpdate;
@@ -227,7 +257,7 @@ enum OfferSyncOutcome {
 
 class OfferConnection {
   const OfferConnection({
-    required this.bank,
+    required this.login,
     this.profile,
     this.connectedAt,
     this.disconnectedAt,
@@ -237,7 +267,8 @@ class OfferConnection {
     this.totalCount,
   });
 
-  final OfferBank bank;
+  final OfferLogin login;
+  OfferBank get bank => login.bank;
 
   /// The WebView profile holding this phone's sign-in. Null after a restore.
   final String? profile;
@@ -262,8 +293,23 @@ class OfferWithCards {
   final List<({OfferStatus status, OfferBankCard? card})> cards;
 
   bool get isUsed => cards.isNotEmpty && cards.every((c) => c.status.isUsed);
+
+  /// A list for every eligible card, on a login whose cards nobody named.
   bool get coversAllCards =>
-      cards.any((c) => c.status.bankCardId == kAllBankCards);
+      cards.any((c) => c.status.bankCardId == kAllBankCards && c.card == null);
+
+  /// The bank has one list for several of these cards, or for one that isn't
+  /// in the wallet: it doesn't say which cards are eligible.
+  bool get eligibleUnclear {
+    final seen = <OfferLogin>{};
+    return cards.any(
+      (c) =>
+          c.status.bankCardId == kAllBankCards &&
+          (c.card?.walletCardId == null || !seen.add(c.status.login)),
+    );
+  }
+
+  bool isOf(OfferLogin login) => cards.any((c) => c.status.login == login);
 
   /// The same offer for one wallet card, or null when it isn't added to it nor
   /// used on it. A list for every eligible card counts for each of them.
@@ -271,7 +317,7 @@ class OfferWithCards {
     final here = [
       for (final c in cards)
         if ((c.status.isUsable || c.status.isUsed) &&
-            (c.status.bankCardId == kAllBankCards ||
+            (c.status.bankCardId == kAllBankCards && c.card == null ||
                 c.card?.walletCardId == walletCardId))
           c,
     ];

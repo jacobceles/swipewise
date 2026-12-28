@@ -11,14 +11,15 @@ import '../../theme/app_theme.dart';
 import '../../widgets/card_art_thumb.dart';
 import 'bank_page_window.dart';
 import 'offer_bank_page.dart';
+import 'offer_bank_row.dart';
 import 'offer_texts.dart';
 import 'offer_widgets.dart';
 
 /// One sync from sign-in to its result.
 class OfferSyncScreen extends ConsumerStatefulWidget {
-  const OfferSyncScreen(this.bank, {super.key});
+  const OfferSyncScreen(this.login, {super.key});
 
-  final OfferBank bank;
+  final OfferLogin login;
 
   @override
   ConsumerState<OfferSyncScreen> createState() => _OfferSyncScreenState();
@@ -32,7 +33,7 @@ class _OfferSyncScreenState extends ConsumerState<OfferSyncScreen> {
   }
 
   void _start() {
-    if (mounted) ref.read(offerSyncProvider.notifier).start(widget.bank);
+    if (mounted) ref.read(offerSyncProvider.notifier).start(widget.login);
   }
 
   Future<void> _back(OfferRun? run) async {
@@ -46,7 +47,10 @@ class _OfferSyncScreenState extends ConsumerState<OfferSyncScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final sync = ref.watch(offerSyncProvider);
+    // The sync before may still be there while this screen replaces its own.
+    final last = ref.watch(offerSyncProvider);
+    final sync = last?.login == widget.login ? last : null;
+    final bank = widget.login.bank;
     final run = sync?.run;
     final result = sync?.result;
     return PopScope(
@@ -58,17 +62,21 @@ class _OfferSyncScreenState extends ConsumerState<OfferSyncScreen> {
         backgroundColor: AppColors.background,
         body: SafeArea(
           child: result != null
-              ? _Result(bank: widget.bank, result: result, onAgain: _start)
+              ? _Result(bank: bank, result: result, onAgain: _start)
               : switch (run?.step) {
-                  OfferStep.signIn => _SignIn(widget.bank, run!),
+                  OfferStep.signIn => _SignIn(widget.login, run!),
+                  OfferStep.different when run!.difference != null =>
+                    _Different(bank, run),
+                  OfferStep.choosing when run!.cardsToChoose.isNotEmpty =>
+                    _WhichCards(bank, run),
                   OfferStep.matching when run!.questions.isNotEmpty => _Match(
-                    widget.bank,
+                    bank,
                     run,
                     // A new question starts without the last one's choice.
                     key: ValueKey(run.questions.first.id),
                   ),
                   OfferStep.adding => _Adding(run!),
-                  _ => _Working(widget.bank, run),
+                  _ => _Working(bank, run),
                 },
         ),
       ),
@@ -76,14 +84,29 @@ class _OfferSyncScreenState extends ConsumerState<OfferSyncScreen> {
   }
 }
 
-class _SignIn extends StatelessWidget {
-  const _SignIn(this.bank, this.run);
+class _SignIn extends ConsumerWidget {
+  const _SignIn(this.login, this.run);
 
-  final OfferBank bank;
+  final OfferLogin login;
   final OfferRun run;
 
+  /// Which login to use, for someone with more than one here.
+  String? _which(WidgetRef ref) {
+    final logins = ref.watch(offerLoginCardsProvider).value ?? const {};
+    if (!logins.keys.any((l) => l.bank == login.bank && l != login)) {
+      return null;
+    }
+    final cards = loginCardsText(
+      logins[login] ?? const [],
+      ref.watch(offerWalletProvider),
+    );
+    return cards == null
+        ? 'Sign in with your other ${login.bank.label} login'
+        : 'Sign in with the login for $cards';
+  }
+
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context, WidgetRef ref) => Column(
     children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(4, 4, 16, 8),
@@ -120,7 +143,7 @@ class _SignIn extends StatelessWidget {
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          run.host.isEmpty ? bank.host : run.host,
+                          run.host.isEmpty ? login.bank.host : run.host,
                           style: AppText.bodyMd().copyWith(fontSize: 13),
                         ),
                       ),
@@ -132,11 +155,20 @@ class _SignIn extends StatelessWidget {
           ],
         ),
       ),
+      if (_which(ref) case final which?)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          child: Text(
+            which,
+            textAlign: TextAlign.center,
+            style: AppText.bodyMd().copyWith(fontWeight: FontWeight.w600),
+          ),
+        ),
       const Expanded(child: BankPageWindow()),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Text(
-          "Your password goes to ${bank.label}. SwipeWise doesn't save it.",
+          "Your password goes to ${login.bank.label}. SwipeWise doesn't save it.",
           textAlign: TextAlign.center,
           style: AppText.bodySm(),
         ),
@@ -292,6 +324,153 @@ class _MatchState extends ConsumerState<_Match> {
   }
 }
 
+/// The new list has hardly anything of the saved one: nothing was saved or
+/// added yet.
+class _Different extends ConsumerWidget {
+  const _Different(this.bank, this.run);
+
+  final OfferBank bank;
+  final OfferRun run;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final d = run.difference!;
+    final same = d.sameAs;
+    final cards = same == null
+        ? null
+        : loginCardsText(
+            ref.watch(offerLoginCardsProvider).value?[same] ?? const [],
+            ref.watch(offerWalletProvider),
+          );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: ListView(
+              children: [
+                Text(
+                  same == null
+                      ? 'This list looks different'
+                      : 'You already have this login',
+                  style: AppText.titleLg(),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  same != null
+                      ? 'It has the same offers as '
+                            '${cards == null ? 'your other login' : 'the login for $cards'}.'
+                      : d.still == null
+                      ? 'None of the cards from your last sync are on it.'
+                      : d.still == 0
+                      ? 'None of your ${d.saved} saved offers are the same.'
+                      : 'Only ${d.still} of your ${d.saved} saved offers are '
+                            'the same.',
+                  style: AppText.bodyMd(),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  same != null
+                      ? 'To add another one, sign in with a different '
+                            '${bank.label} username.'
+                      : 'You may have signed in with another ${bank.label} '
+                            'login, or ${bank.label} changed its site. Nothing '
+                            'has been changed or added yet.',
+                  style: AppText.bodyMd(color: AppColors.mutedFg),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          ElevatedButton(
+            onPressed: () => run.useNewList(false),
+            child: Text(same == null ? 'Keep my saved offers' : 'OK'),
+          ),
+          TextButton(
+            onPressed: () => run.useNewList(true),
+            child: Text(same == null ? 'Use the new list' : 'Add it anyway'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// For a bank that doesn't say which cards its offers are for.
+class _WhichCards extends ConsumerStatefulWidget {
+  const _WhichCards(this.bank, this.run);
+
+  final OfferBank bank;
+  final OfferRun run;
+
+  @override
+  ConsumerState<_WhichCards> createState() => _WhichCardsState();
+}
+
+class _WhichCardsState extends ConsumerState<_WhichCards> {
+  late final _picked = {...widget.run.chosenBefore};
+  bool _saving = false;
+
+  Future<void> _answer(Set<String> cards) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    await widget.run.choose(cards);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wallet = ref.watch(offerWalletProvider);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: ListView(
+              children: [
+                Text(
+                  'Which cards are on this login?',
+                  style: AppText.titleLg(),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  "${widget.bank.label} doesn't say which cards its offers are "
+                  'for. Pick every card you see after signing in.',
+                  style: AppText.bodyMd(color: AppColors.mutedFg),
+                ),
+                const SizedBox(height: 16),
+                for (final c in widget.run.cardsToChoose)
+                  _Choice(
+                    name: c.name,
+                    under: c.lastFour == null ? null : '•••• ${c.lastFour}',
+                    card: wallet[c.id],
+                    many: true,
+                    selected: _picked.contains(c.id),
+                    onTap: () => setState(
+                      () => _picked.remove(c.id) || _picked.add(c.id),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          ElevatedButton(
+            onPressed: _picked.isEmpty || _saving
+                ? null
+                : () => _answer(_picked),
+            child: const Text('Continue'),
+          ),
+          TextButton(
+            onPressed: _saving ? null : () => _answer(const {}),
+            child: const Text('None of these'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _Choice extends StatelessWidget {
   const _Choice({
     required this.name,
@@ -299,7 +478,11 @@ class _Choice extends StatelessWidget {
     required this.onTap,
     this.under,
     this.card,
+    this.many = false,
   });
+
+  /// More than one can be picked.
+  final bool many;
 
   final String name;
   final String? under;
@@ -311,7 +494,7 @@ class _Choice extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 8),
     child: Semantics(
-      inMutuallyExclusiveGroup: true,
+      inMutuallyExclusiveGroup: !many,
       checked: selected,
       child: OfferBox(
         onTap: onTap,
@@ -341,7 +524,13 @@ class _Choice extends StatelessWidget {
               ),
             ),
             Icon(
-              selected ? LucideIcons.circleDot : LucideIcons.circle,
+              many
+                  ? selected
+                        ? LucideIcons.squareCheck
+                        : LucideIcons.square
+                  : selected
+                  ? LucideIcons.circleDot
+                  : LucideIcons.circle,
               size: 20,
               color: selected ? AppColors.primary : AppColors.mutedFg,
             ),
@@ -580,7 +769,7 @@ class _Result extends ConsumerWidget {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            "${failed.length} couldn't be added",
+                            failedTitle(failed),
                             style: AppText.bodyMd(),
                           ),
                         ),
@@ -594,8 +783,10 @@ class _Result extends ConsumerWidget {
                   ),
                   const SizedBox(height: 10),
                 ],
-                if (result.ready > 0 && action == OfferAction.seeOffers)
+                if (result.ready > 0 && action == OfferAction.seeOffers) ...[
                   const WeeklyReminder(),
+                  OfferCardsLeftOver(bank, replace: true),
+                ],
               ],
             ),
           ),
@@ -618,7 +809,7 @@ class _Result extends ConsumerWidget {
     );
   }
 
-  void _showFailed(BuildContext context, List<BankOffer> failed) =>
+  void _showFailed(BuildContext context, List<FailedOffer> failed) =>
       showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
@@ -633,7 +824,7 @@ class _Result extends ConsumerWidget {
               shrinkWrap: true,
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
               children: [
-                Text("Couldn't be added", style: AppText.titleLg()),
+                Text(failedTitle(failed), style: AppText.titleLg()),
                 const SizedBox(height: 4),
                 Text(
                   "We'll try them again at the next sync.",
@@ -646,8 +837,10 @@ class _Result extends ConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(o.store, style: AppText.titleMd()),
-                        Text(o.rewardText, style: AppText.bodySm()),
+                        Text(o.offer.store, style: AppText.titleMd()),
+                        Text(o.offer.rewardText, style: AppText.bodySm()),
+                        if (failedText(o) case final text?)
+                          Text(text, style: AppText.bodySm()),
                       ],
                     ),
                   ),

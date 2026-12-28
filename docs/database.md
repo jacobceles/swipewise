@@ -98,10 +98,11 @@ Read from the bank's own page and kept by `OfferRepository` (`lib/offers/`). Apa
 
 | Table | Purpose | Key columns |
 |---|---|---|
-| `offer_connections` | one row per bank whose offers were connected; kept after a disconnect | PK `(user_id, connection_id)`, `profile` (this phone's WebView profile), `disconnected_at`, `last_synced_at`, `last_outcome` |
-| `offer_bank_cards` | the bank's cards and the wallet card each is | PK `(user_id, connection_id, bank_card_id)`, `bank_card_id` = hash of the bank's id, `card_id`, `matched_by` |
+| `offer_connections` | one row per login at a bank; kept after a disconnect. `connection_id` is the bank's id, with `:` and a random end for a second login | PK `(user_id, connection_id)`, `profile` (this phone's WebView profile), `disconnected_at`, `last_synced_at`, `last_outcome` |
+| `offer_bank_cards` | the bank's cards and the wallet card each is | PK `(user_id, connection_id, bank_card_id)`, `bank_card_id` = hash of the bank's id, or `*` and the wallet card's id where the person said which cards a login has, `card_id`, `matched_by` |
 | `bank_offers` | one row per offer, however many cards have it | PK `(user_id, connection_id, offer_id)` |
 | `bank_offer_status` | the offer on one card | PK `(user_id, connection_id, offer_id, bank_card_id)`, `state` (`available`/`added`/`failed`/`used`); `bank_card_id` is `*` when the bank has one list for all eligible cards |
+| `offer_copies` | a login's earlier lists as JSON, to go back to when a bank's page was read wrongly; not backed up | PK `(user_id, connection_id, synced_at)` |
 
 They have no FKs between them: `reassignUserId` moves one table at a time with foreign keys on, and a
 composite key holding `user_id` would refuse it.

@@ -41,7 +41,7 @@ OfferWithCards onCards(
   OfferState state = OfferState.added,
 }) {
   OfferStatus status(String id) => OfferStatus(
-    bank: offer.bank,
+    login: OfferLogin.first(offer.bank),
     offerId: offer.id,
     bankCardId: id,
     state: state,

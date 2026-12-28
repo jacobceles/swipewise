@@ -27,6 +27,7 @@ const List<String> kUserScopedTables = [
   'offer_bank_cards',
   'bank_offers',
   'bank_offer_status',
+  'offer_copies',
 ];
 
 /// The database on disk was written by a newer build (schema
@@ -216,7 +217,7 @@ class DatabaseHelper {
   }
 
   OpenDatabaseOptions _openOptions() => OpenDatabaseOptions(
-    version: 28,
+    version: 29,
     onConfigure: _onConfigureVersioned,
     onCreate: _onCreate,
     onUpgrade: _onUpgrade,
@@ -767,6 +768,10 @@ class DatabaseHelper {
     }
     // v28: bank offers.
     if (oldVersion < 28 && newVersion >= 28) await _createOfferTables(db);
+    // v29: earlier offer lists, to go back to.
+    if (oldVersion < 29 && newVersion >= 29) {
+      await db.execute(_createOfferCopiesSql);
+    }
   }
 
   /// Re-points transactions stranded under a card id that no longer exists onto
@@ -1271,7 +1276,21 @@ class DatabaseHelper {
     await _createCatalogTables(db);
     await db.execute(_createCatalogStateSql);
     await _createOfferTables(db);
+    await db.execute(_createOfferCopiesSql);
   }
+
+  /// A login's offers as an earlier sync left them, as JSON: what
+  /// `OfferRepository.undoSyncs` goes back to. On this phone only.
+  static const String _createOfferCopiesSql = '''
+    CREATE TABLE IF NOT EXISTS offer_copies (
+      user_id TEXT NOT NULL,
+      connection_id TEXT NOT NULL,
+      synced_at INTEGER NOT NULL,
+      content TEXT NOT NULL,
+      PRIMARY KEY (user_id, connection_id, synced_at),
+      FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+    )
+  ''';
 
   /// Bank offers (`lib/offers/`), kept apart from `bank_connections`: the
   /// aggregator's sync drops every connection it doesn't know.

@@ -96,10 +96,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       setState(() => _userPicked = ShellTab.advisor);
       ref.read(advisorRequestProvider.notifier).show(AdvisorView.offers);
     } else if (payload.startsWith(OfferNotifications.pausedPayload)) {
-      final bank = OfferBank.byId(
+      final login = OfferLogin.byId(
         payload.substring(OfferNotifications.pausedPayload.length),
       );
-      if (bank != null) openOfferSync(context, bank);
+      if (login != null) openOfferSync(context, login);
     }
   }
 

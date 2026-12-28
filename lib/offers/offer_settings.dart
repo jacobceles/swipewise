@@ -14,6 +14,7 @@ class OfferBankSettings {
     this.add = true,
     this.minBuild = 0,
     this.path,
+    this.undo,
     required this.group,
     required this.ids,
   });
@@ -28,6 +29,10 @@ class OfferBankSettings {
   /// The offers page, for a bank that doesn't open it by itself. The native
   /// side refuses a path outside the bank's offers area.
   final String? path;
+
+  /// The app read the bank's page wrongly between these two times: what was
+  /// synced then goes back to the list from before.
+  final ({DateTime from, DateTime until})? undo;
 
   /// How many offers are added before the list is checked again.
   final int group;
@@ -86,6 +91,9 @@ class OfferSettings {
     }
   }
 
+  static DateTime _time(int ms) =>
+      DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+
   static OfferBankSettings _bank(
     OfferBankSettings base,
     Map<String, Object?>? json,
@@ -101,7 +109,14 @@ class OfferSettings {
       throw const FormatException('path');
     }
     if (!ids.values.every(_id.hasMatch)) throw const FormatException('ids');
+    final undo = json['undo'] as Map<String, Object?>?;
+    final from = undo?['from'] as int?;
+    final until = undo?['until'] as int?;
+    if (undo != null && (from == null || until == null || from >= until)) {
+      throw const FormatException('undo');
+    }
     return OfferBankSettings(
+      undo: undo == null ? null : (from: _time(from!), until: _time(until!)),
       read: json['read'] as bool? ?? base.read,
       add: json['add'] as bool? ?? base.add,
       minBuild: json['minBuild'] as int? ?? base.minBuild,

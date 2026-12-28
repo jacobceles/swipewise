@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../api/settings_repository.dart';
+import '../models/card.dart';
 import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
 import '../util/logger.dart';
@@ -48,12 +49,39 @@ String? _watchOwner(Ref ref) {
   return ref.watch(authProvider.select((s) => s.userId));
 }
 
-final offerConnectionsProvider =
-    FutureProvider<Map<OfferBank, OfferConnection>>((ref) async {
+final offerConnectionsProvider = FutureProvider<List<OfferConnection>>((
+  ref,
+) async {
+  final userId = _watchOwner(ref);
+  if (userId == null) return const [];
+  return ref.watch(offerRepositoryProvider).connections(userId);
+});
+
+/// The bank's cards of each connected login.
+final offerLoginCardsProvider =
+    FutureProvider<Map<OfferLogin, List<OfferBankCard>>>((ref) async {
       final userId = _watchOwner(ref);
       if (userId == null) return const {};
-      final all = await ref.watch(offerRepositoryProvider).connections(userId);
-      return {for (final c in all) c.bank: c};
+      return ref.watch(offerRepositoryProvider).cardsByLogin(userId);
+    });
+
+/// Wallet cards of a bank that none of its connected logins has. Empty until a
+/// login said which cards it has: before that, nothing is known to be missing.
+final offerCardsLeftOverProvider =
+    Provider.family<List<CardSummary>, OfferBank>((ref, bank) {
+      final logins = ref.watch(offerLoginCardsProvider).value ?? const {};
+      final found = [
+        for (final MapEntry(:key, :value) in logins.entries)
+          if (key.bank == bank) ...value,
+      ];
+      if (found.isEmpty) return const [];
+      return [
+        for (final c in ref.watch(cardsProvider).value ?? const <CardSummary>[])
+          if (c.isCreditCard &&
+              OfferBank.forIssuer(c.provider) == bank &&
+              !found.any((f) => f.walletCardId == c.cardId))
+            c,
+      ];
     });
 
 /// Every current offer of the wallet, soonest end first.
@@ -90,10 +118,10 @@ final advisorViewsProvider = Provider<List<AdvisorView>>(
 /// The banks to show a row for: a credit card in the wallet, or connected.
 final offerBanksProvider = Provider<List<OfferBank>>((ref) {
   final cards = ref.watch(cardsProvider).value ?? const [];
-  final connections = ref.watch(offerConnectionsProvider).value ?? const {};
+  final connections = ref.watch(offerConnectionsProvider).value ?? const [];
   return [
     for (final bank in OfferBank.values)
-      if ((connections[bank]?.isConnected ?? false) ||
+      if (connections.any((c) => c.bank == bank && c.isConnected) ||
           cards.any(
             (c) => c.isCreditCard && OfferBank.forIssuer(c.provider) == bank,
           ))
@@ -115,20 +143,51 @@ final offerSettingsLoaderProvider = Provider<OfferSettingsLoader?>((ref) {
 /// What this phone knows now, for "Syncing is paused" on the Cards screen.
 final offerSettingsProvider = FutureProvider<OfferSettings>((ref) async {
   ref.watch(offerGenerationProvider);
-  return await ref.watch(offerSettingsLoaderProvider)?.latest() ??
-      OfferSettings.bundled;
+  final loader = ref.watch(offerSettingsLoaderProvider);
+  final userId = ref.watch(authProvider.select((s) => s.userId));
+  if (loader == null || userId == null) return OfferSettings.bundled;
+  final repository = ref.watch(offerRepositoryProvider);
+  final settings = await loader.latest();
+  if (!ref.mounted) return settings;
+  // A sync under way looked for itself, and must not lose its list meanwhile.
+  // This is asked again when it ends.
+  if (ref.read(offerSyncProvider)?.isRunning ?? false) return settings;
+  final undone = await _undoSyncs(repository, userId, settings);
+  if (undone && ref.mounted) {
+    ref.read(offerGenerationProvider.notifier).bump();
+  }
+  return settings;
 });
+
+/// Takes back syncs that our server says went wrong.
+Future<bool> _undoSyncs(
+  OfferRepository repository,
+  String userId,
+  OfferSettings settings,
+) async {
+  var undone = false;
+  for (final bank in OfferBank.values) {
+    if (settings[bank].undo case (:final from, :final until)) {
+      if (await repository.undoSyncs(userId, bank, from: from, until: until)) {
+        undone = true;
+      }
+    }
+  }
+  return undone;
+}
 
 /// A sync on screen: its [run] while it goes, then its [result].
 class OfferSyncState {
-  const OfferSyncState(this.bank, {this.run, this.result, this.changes = 0});
+  const OfferSyncState(this.login, {this.run, this.result, this.changes = 0});
 
-  final OfferBank bank;
+  final OfferLogin login;
   final OfferRun? run;
   final OfferRunResult? result;
 
   /// [run] changes in place; this says that it did.
   final int changes;
+
+  bool get isRunning => result == null;
 }
 
 class OfferSync extends Notifier<OfferSyncState?> {
@@ -154,7 +213,7 @@ class OfferSync extends Notifier<OfferSyncState?> {
     if (run.isAdding) {
       unawaited(
         OfferNotifications.instance.showPaused(
-          state!.bank,
+          state!.login,
           added: run.added,
           total: run.total,
         ),
@@ -167,29 +226,33 @@ class OfferSync extends Notifier<OfferSyncState?> {
     state?.run?.resume();
   }
 
-  Future<void> start(OfferBank bank) async {
-    if (state != null && state!.result == null) return;
-    state = OfferSyncState(bank);
+  Future<void> start(OfferLogin login) async {
+    if (state?.isRunning ?? false) return;
+    state = OfferSyncState(login);
     unawaited(OfferNotifications.instance.clearPaused());
     OfferRunResult result;
     try {
-      result = await _sync(bank);
+      result = await _sync(login);
     } catch (e, st) {
       Log.e('offers', 'sync failed', e, st);
       result = const OfferRunResult(OfferSyncOutcome.unreadable);
     }
     if (!ref.mounted) return;
     ref.read(offerGenerationProvider.notifier).bump();
-    state = OfferSyncState(bank, run: state?.run, result: result);
+    state = OfferSyncState(login, run: state?.run, result: result);
   }
 
-  Future<OfferRunResult> _sync(OfferBank bank) async {
+  Future<OfferRunResult> _sync(OfferLogin login) async {
+    final bank = login.bank;
     final userId = ref.read(authProvider).userId;
     final loader = ref.read(offerSettingsLoaderProvider);
     if (userId == null || loader == null) {
       return const OfferRunResult(OfferSyncOutcome.signInNeeded);
     }
-    final settings = (await loader.latest())[bank];
+    final repository = ref.read(offerRepositoryProvider);
+    final latest = await loader.latest();
+    await _undoSyncs(repository, userId, latest);
+    final settings = latest[bank];
     if (!settings.read) {
       return const OfferRunResult(OfferSyncOutcome.turnedOff);
     }
@@ -204,9 +267,9 @@ class OfferSync extends Notifier<OfferSyncState?> {
     final cards = await ref.read(cardsProvider.future);
     final run = _run = OfferRun(
       view: ref.read(offerBankViewProvider),
-      repository: ref.read(offerRepositoryProvider),
+      repository: repository,
       userId: userId,
-      bank: bank,
+      login: login,
       settings: settings,
       walletCards: [
         for (final c in cards)
@@ -217,11 +280,15 @@ class OfferSync extends Notifier<OfferSyncState?> {
       onChange: () {
         final now = state;
         if (now?.run == null || now?.result != null) return;
-        state = OfferSyncState(bank, run: now!.run, changes: now.changes + 1);
+        state = OfferSyncState(login, run: now!.run, changes: now.changes + 1);
       },
     );
-    state = OfferSyncState(bank, run: run);
-    return run.run();
+    state = OfferSyncState(login, run: run);
+    final result = await run.run();
+    if (result.outcome == OfferSyncOutcome.kept) {
+      await OfferBankView.eraseAllBut(await repository.profilesInUse());
+    }
+    return result;
   }
 
   static Future<bool> _isOnline(OfferBank bank) async {
@@ -239,7 +306,7 @@ class OfferSync extends Notifier<OfferSyncState?> {
     final now = state;
     if (now?.result == null) return;
     await FirebaseCrashlytics.instance.recordError(
-      StateError('offers: ${now!.bank.id} ${now.result!.outcome.name}'),
+      StateError('offers: ${now!.login.bank.id} ${now.result!.outcome.name}'),
       StackTrace.current,
       reason: 'offers_unreadable',
       information: [
@@ -255,15 +322,15 @@ class OfferSync extends Notifier<OfferSyncState?> {
 final offerSyncProvider =
     NotifierProvider.autoDispose<OfferSync, OfferSyncState?>(OfferSync.new);
 
-/// Erases a bank's sign-in and offers from this phone.
+/// Erases a login's sign-in and offers from this phone.
 Future<void> disconnectOffers(
   ProviderContainer container,
-  OfferBank bank,
+  OfferLogin login,
 ) async {
   final userId = container.read(authProvider).userId;
   if (userId == null) return;
   final repository = container.read(offerRepositoryProvider);
-  await repository.disconnect(userId, bank);
+  await repository.disconnect(userId, login);
   await OfferBankView.eraseAllBut(await repository.profilesInUse());
   final left = await repository.connections(userId);
   if (!left.any((c) => c.isConnected)) {

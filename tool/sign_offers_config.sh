@@ -2,6 +2,9 @@
 # Signs a correction to how the app reads the banks' offer pages.
 #   tool/sign_offers_config.sh payload.json > offers-config.json
 # The payload: {"version": 2, "banks": {"chase": {"ids": {"add": "new-name"}}}}
+# To take back what phones synced while a bank's page was read wrongly, name the
+# time in ms, and leave it in every later version until those phones are gone:
+#   "usbank": {"undo": {"from": 1798761600000, "until": 1798848000000}}
 # Keys and limits: lib/offers/offer_settings.dart. The version must be higher
 # than any that was published: phones never go back.
 set -euo pipefail

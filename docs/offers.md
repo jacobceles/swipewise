@@ -7,7 +7,7 @@ and shows each one where it helps. Free, on Android, US cards.
 
 | Part | Where |
 |---|---|
-| Bank's page: a WebView in `MainActivity`, one cookie profile per bank, `FLAG_SECURE` while it is open | `OfferBankPlugin.kt` |
+| Bank's page: a WebView in `MainActivity`, one cookie profile per login, `FLAG_SECURE` while it is open | `OfferBankPlugin.kt` |
 | Script in that page: reads offers, presses the bank's own buttons | `assets/offers/chase.js`, `usbank.js` (Android assets) |
 | Order of a sync, tries, waits and how it ended | `lib/offers/offer_run.dart` |
 | What an offer's words mean | `lib/offers/offer_normalizer.dart` |
@@ -15,12 +15,29 @@ and shows each one where it helps. Free, on Android, US cards.
 | Every message | `lib/screens/offers/offer_texts.dart` |
 
 - The person signs in on the bank's own page. The app never reads or stores a username, password or code. Saved cookies
-  stay in the bank's profile; **Disconnect** deletes the profile, the offers, and with the next upload their backup.
+  stay in the login's profile; **Disconnect** deletes the profile, the offers, and with the next upload their backup.
 - Scripts run only in the pages `OfferSite` names, over https, and send no request of their own. A card leaves the page as
   a hash and its last four digits.
 - **The bank's list decides** what is added, never that a button was pressed. Chase takes groups of 10 with a fresh list
   after each; U.S. Bank takes one at a time (10 together added 2).
+- An offer that still isn't added at the end is looked up once more before it is called failed; Chase's list can lag.
 - A sync runs only while its screen is open. Leaving pauses it, with a notification; a closed app goes on from there.
+
+## More than one login at a bank
+
+A personal and a business sign-in are two `OfferLogin`s, each with its own cookies, cards, list and sync. An offer that
+both have is one offer with both cards. Chase names the cards of a login. U.S. Bank doesn't, so the app asks "Which cards
+are on this login?" once, only when more than one card is possible, and again when another U.S. Bank card is added to the
+wallet. A card that is on no login gets "isn't included yet", which opens the sign-in for another login.
+
+## When a bank changes its page
+
+1. **On the phone:** a whole list is read before anything is saved. If under a quarter of the saved offers are as they were
+   (from 10 saved), or none of the cards are, nothing is saved or added until the person chooses "Use the new list". This
+   also catches signing in with the other login. A card that is gone at the bank takes its offers along. A new login with the list of an old one is asked about too.
+2. **From our server:** a signed `undo` with a time span takes each login that last synced in it back to its last list from
+   before. The phone keeps five lists, at most one a day, in `offer_copies`; they are not in the backup. What was marked as
+   used stays marked. Offers that were added at the bank stay added there; they cost nothing.
 
 ## Traps
 

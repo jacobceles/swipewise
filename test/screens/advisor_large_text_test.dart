@@ -54,7 +54,7 @@ void main() {
           authProvider.overrideWith(_Auth.new),
           offersShownProvider.overrideWithValue(offers),
           offersProvider.overrideWith((_) async => const []),
-          offerConnectionsProvider.overrideWith((_) async => const {}),
+          offerConnectionsProvider.overrideWith((_) async => const []),
           offersSupportedProvider.overrideWith((_) async => offers),
           offerSettingsProvider.overrideWith(
             (_) async => OfferSettings.bundled,

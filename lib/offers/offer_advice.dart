@@ -90,6 +90,11 @@ class OfferIndex {
         if (cards.isEmpty || cards.any(takes)) return o;
         continue;
       }
+      if (o.eligibleUnclear) {
+        // Whole, or it would name one card as the sure one.
+        if (o.usable.any((c) => takes(wallet[c.card?.walletCardId]))) return o;
+        continue;
+      }
       final cards = [
         for (final c in o.usable)
           if (takes(wallet[c.card?.walletCardId])) c,
@@ -116,7 +121,7 @@ String offerAlertText(
   ].join(' ');
   final cards = o.cardsToUse(wallet);
   final String on;
-  if (o.coversAllCards) {
+  if (o.eligibleUnclear) {
     on = 'on an eligible ${offer.bank.label} card';
   } else if (bestCardId != null &&
       cards.any((c) => c.walletCardId == bestCardId)) {
@@ -140,15 +145,20 @@ typedef OfferCard = ({String name, String? lastFour, String? walletCardId});
 extension OfferCardNames on OfferWithCards {
   /// The cards to pay with, by their name in the wallet when matched. Empty
   /// for a list that covers every eligible card.
-  List<OfferCard> cardsToUse(Map<String, CardSummary> wallet) => [
-    for (final c in usable)
-      if (c.card case final card?)
-        (
-          name: wallet[card.walletCardId]?.displayName ?? card.label,
-          lastFour: card.lastFour ?? wallet[card.walletCardId]?.lastFour,
-          walletCardId: wallet[card.walletCardId]?.cardId,
-        ),
-  ];
+  List<OfferCard> cardsToUse(Map<String, CardSummary> wallet) {
+    // One card can be on two logins.
+    final seen = <String>{};
+    return [
+      for (final c in usable)
+        if (c.card case final card?
+            when card.walletCardId == null || seen.add(card.walletCardId!))
+          (
+            name: wallet[card.walletCardId]?.displayName ?? card.label,
+            lastFour: card.lastFour ?? wallet[card.walletCardId]?.lastFour,
+            walletCardId: wallet[card.walletCardId]?.cardId,
+          ),
+    ];
+  }
 }
 
 /// "If you spend $20, you get about": the offer's card against the usual best.
@@ -226,7 +236,7 @@ List<StoreOffer> adviseOffers(
     }
     final known =
         [
-          if (!o.coversAllCards || payWith.length == 1)
+          if (!o.eligibleUnclear || o.coversAllCards && payWith.length == 1)
             for (final id in payWith)
               if (byCard[id] case final r?
                   when r.kind != RewardKind.other &&

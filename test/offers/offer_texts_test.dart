@@ -81,7 +81,7 @@ void main() {
       int? added,
       int? total,
     }) => OfferConnection(
-      bank: OfferBank.chase,
+      login: OfferLogin.first(OfferBank.chase),
       profile: profile,
       connectedAt: now,
       lastSyncedAt: now.subtract(const Duration(days: 6)),

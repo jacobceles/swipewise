@@ -19,8 +19,14 @@ enum OfferStep {
   signIn,
   reading,
 
+  /// Waiting for "Use the new list?".
+  different,
+
   /// Waiting for "Which card is this?".
   matching,
+
+  /// Waiting for "Which cards are on this login?".
+  choosing,
   adding,
 }
 
@@ -40,6 +46,18 @@ class OfferCardProgress {
   int added = 0;
   bool done = false;
 }
+
+/// An offer that the bank kept on none or only some of its cards.
+typedef FailedOffer = ({
+  BankOffer offer,
+
+  /// Names of the cards it isn't on. Empty when the bank doesn't tell cards
+  /// apart.
+  List<String> notOn,
+
+  /// How many of the login's other cards have it.
+  int onOthers,
+});
 
 /// How a run ended, for the last page.
 class OfferRunResult {
@@ -61,7 +79,7 @@ class OfferRunResult {
   /// Of the [total] offers that weren't on the cards yet.
   final int added;
   final int total;
-  final List<BankOffer> failed;
+  final List<FailedOffer> failed;
 }
 
 class _Stop implements Exception {
@@ -85,7 +103,11 @@ class _Card {
 
   /// What the bank said last, by offer id.
   Map<String, ({BankOffer offer, bool added})> offers = {};
+  List<_Use> uses = const [];
   final tries = <String, int>{};
+
+  /// Tried, and still not added as far as the bank's list says.
+  Iterable<BankOffer> get failed => open.where((o) => tries.containsKey(o.id));
 
   Iterable<BankOffer> get open =>
       offers.values.where((o) => !o.added).map((o) => o.offer);
@@ -101,7 +123,7 @@ class OfferRun {
     required this.view,
     required this.repository,
     required this.userId,
-    required this.bank,
+    required this.login,
     required this.settings,
     required this.walletCards,
     required this.isOnline,
@@ -112,7 +134,8 @@ class OfferRun {
   final OfferBankView view;
   final OfferRepository repository;
   final String userId;
-  final OfferBank bank;
+  final OfferLogin login;
+  OfferBank get bank => login.bank;
   final OfferBankSettings settings;
   final List<WalletCard> walletCards;
   final Future<bool> Function() isOnline;
@@ -141,6 +164,17 @@ class OfferRun {
   /// The bank's cards that need an answer, first one first.
   List<OfferBankCard> questions = [];
 
+  /// The wallet cards to pick from while [step] is [OfferStep.choosing], and
+  /// the ones picked before.
+  List<WalletCard> cardsToChoose = [];
+  Set<String> chosenBefore = {};
+
+  /// While [step] is [OfferStep.different]: how many saved offers are still as
+  /// they were, null when all the cards are others, or for a new login, the one
+  /// that this seems to be.
+  ({int saved, int? still, OfferLogin? sameAs})? difference;
+  bool? _useNew;
+
   int get added => cards.fold(0, (n, c) => n + c.added);
   int get total => cards.fold(0, (n, c) => n + c.total);
 
@@ -167,11 +201,11 @@ class OfferRun {
     if (step == OfferStep.adding && !offline) {
       stopping = true;
     } else {
-      _end(
-        step == OfferStep.signIn || step == OfferStep.opening
-            ? OfferSyncOutcome.signInNeeded
-            : OfferSyncOutcome.stopped,
-      );
+      _end(switch (step) {
+        OfferStep.signIn || OfferStep.opening => OfferSyncOutcome.signInNeeded,
+        OfferStep.different => OfferSyncOutcome.kept,
+        _ => OfferSyncOutcome.stopped,
+      });
     }
     onChange();
   }
@@ -193,7 +227,7 @@ class OfferRun {
   /// or "ask me again next time" with [skip].
   Future<void> answer(String? walletCardId, {bool skip = false}) async {
     final card = questions.first.matched(walletCardId, skip ? null : 'user');
-    await repository.saveBankCards(userId, bank, [card]);
+    await repository.saveBankCards(userId, login, [card]);
     for (final p in cards) {
       if (p.id == card.id) p.walletCardId = walletCardId;
     }
@@ -205,12 +239,25 @@ class OfferRun {
     onChange();
   }
 
+  /// Answers "Which cards are on this login?" for all of [cardsToChoose].
+  Future<void> choose(Set<String> walletCardIds) async {
+    await _saveCardsOnLogin(cardsToChoose, walletCardIds, 'user');
+    cardsToChoose = [];
+    onChange();
+  }
+
+  /// Answers "Use the new list?".
+  void useNewList(bool yes) => _useNew = yes;
+
   /// The wallet cards the first of [questions] could be.
   List<WalletCard> get choices =>
       questions.isEmpty ? const [] : _choicesFor(questions.first);
 
+  /// The wallet cards that are on no other login.
+  late List<WalletCard> _free = walletCards;
+
   List<WalletCard> _choicesFor(OfferBankCard card) => [
-    for (final w in walletCards)
+    for (final w in _free)
       if (!cards.any((p) => p.walletCardId == w.id) &&
           (w.lastFour == null ||
               card.lastFour == null ||
@@ -326,32 +373,37 @@ class OfferRun {
 
   Future<OfferRunResult> run() async {
     final events = view.events.listen(_onEvent);
-    final before = {
-      for (final o in await repository.offers(userId))
-        if (o.offer.bank == bank) o.offer.id,
-    };
+    final before = await _saved(login);
     OfferSyncOutcome outcome;
-    var failed = <BankOffer>[];
+    var failed = <FailedOffer>[];
     try {
-      await view.open(bank, await repository.profileFor(userId, bank));
+      await view.open(bank, await repository.profileFor(userId, login));
       final read = await _readCards();
+      await _askIfDifferent(read, before);
+      await repository.keepCopy(userId, login);
+      for (final card in read) {
+        await _save(card);
+      }
+      await repository.keepBankCards(userId, login, {
+        for (final card in read) card.id,
+      });
+      _readAll = true;
+      // An app closed at a question below has a login to go on with.
+      await _saveProgress();
       await _match(read);
+      await _chooseCards(read);
       final open = {for (final c in read) ...c.open.map((o) => o.id)};
       if (settings.add) await _add(read);
-      failed = [
-        for (final id in {
-          for (final c in read)
-            for (final o in c.open)
-              if (c.tries.containsKey(o.id)) o.id,
-        })
-          read.firstWhere((c) => c.offers.containsKey(id)).offers[id]!.offer,
-      ];
+      failed = _failed(read);
       final all = {for (final c in read) ...c.offers.keys};
       outcome = switch (null) {
         _ when read.isEmpty => OfferSyncOutcome.noEligibleCards,
         _ when all.isEmpty => OfferSyncOutcome.noOffers,
         _ when failed.isNotEmpty => OfferSyncOutcome.someFailed,
-        _ when open.isEmpty && before.isNotEmpty && before.containsAll(all) =>
+        _
+            when open.isEmpty &&
+                before.isNotEmpty &&
+                all.every(before.containsKey) =>
           OfferSyncOutcome.nothingNew,
         _ => OfferSyncOutcome.done,
       };
@@ -365,17 +417,21 @@ class OfferRun {
       await events.cancel();
       await view.close();
     }
+    if (outcome == OfferSyncOutcome.kept) {
+      // It may have been the wrong login: don't stay signed in to it.
+      await repository.forgetSignIn(userId, login);
+    }
     await repository.finish(
       userId,
-      bank,
+      login,
       outcome,
       added: added,
       total: total,
       readAll: _readAll,
     );
     final ready = [
-      for (final o in await repository.offers(userId))
-        if (o.offer.bank == bank && o.usable.isNotEmpty) o,
+      for (final o in await repository.offers(userId, login: login))
+        if (o.usable.isNotEmpty) o,
     ];
     return OfferRunResult(
       outcome,
@@ -386,6 +442,29 @@ class OfferRun {
       failed: failed,
     );
   }
+
+  List<FailedOffer> _failed(List<_Card> read) {
+    final out = <FailedOffer>[];
+    for (final id in {for (final c in read) ...c.failed.map((o) => o.id)}) {
+      final without = [
+        for (final (i, c) in read.indexed)
+          if (c.failed.any((o) => o.id == id)) i,
+      ];
+      out.add((
+        offer: read[without.first].offers[id]!.offer,
+        notOn: [
+          for (final i in without)
+            if (_nameOf(cards[i]) case final name when name.isNotEmpty) name,
+        ],
+        onOthers: read.where((c) => c.offers[id]?.added ?? false).length,
+      ));
+    }
+    return out;
+  }
+
+  String _nameOf(OfferCardProgress card) =>
+      walletCards.where((w) => w.id == card.walletCardId).firstOrNull?.name ??
+      card.label;
 
   void _show(OfferStep next) {
     if (step == next) return;
@@ -411,18 +490,92 @@ class OfferRun {
     for (final (i, card) in read.indexed) {
       current = i;
       onChange();
-      await _retry(() => _read(card, withUsed: true), OfferStep.reading);
+      await _retry(() async {
+        await _read(card, save: false);
+        card.uses = await _uses({'key': card.key, 'label': card.label});
+      }, OfferStep.reading);
     }
-    _readAll = true;
     return read;
   }
 
+  /// The saved offers of a login, and whether each was added.
+  Future<Map<String, bool>> _saved(OfferLogin login) async => {
+    for (final o in await repository.offers(userId, login: login))
+      o.offer.id: o.cards.any((c) => c.status.state == OfferState.added),
+  };
+
+  /// A bank's page can change so that the script still reads it, but wrongly,
+  /// and someone with two logins can sign in with the other one. Both look the
+  /// same from here: hardly anything is as it was saved. Then nothing is saved
+  /// and nothing pressed before the person has seen it.
+  Future<void> _askIfDifferent(
+    List<_Card> read,
+    Map<String, bool> before,
+  ) async {
+    final now = <String, bool>{};
+    for (final c in read) {
+      c.offers.forEach((id, o) => now[id] = o.added || (now[id] ?? false));
+    }
+    final known = await _namedCards(login);
+    if (before.isEmpty && known.isEmpty) {
+      final same = await _loginWith(read, now);
+      if (same == null) return;
+      difference = (saved: 0, still: 0, sameAs: same);
+    } else {
+      final otherCards =
+          known.isNotEmpty && !read.any((c) => known.contains(c.id));
+      final still = before.entries
+          .where((e) => now.containsKey(e.key) && (now[e.key]! || !e.value))
+          .length;
+      if (!otherCards && (before.length < 10 || still * 4 >= before.length)) {
+        return;
+      }
+      difference = (
+        saved: before.length,
+        still: otherCards ? null : still,
+        sameAs: null,
+      );
+    }
+    _show(OfferStep.different);
+    while (_useNew == null) {
+      await _tick();
+    }
+    if (_useNew == false) throw const _Stop(OfferSyncOutcome.kept);
+    _show(OfferStep.reading);
+  }
+
+  /// The ids of the cards the bank named on a login.
+  Future<Set<String>> _namedCards(OfferLogin login) async => {
+    for (final c in await repository.bankCards(userId, login))
+      if (!c.id.startsWith(kAllBankCards)) c.id,
+  };
+
+  /// The connected login that was signed in to again instead of another one: it
+  /// has all these cards, or, where the bank names none, these offers, and all
+  /// of them were added before this app did anything here.
+  Future<OfferLogin?> _loginWith(
+    List<_Card> read,
+    Map<String, bool> now,
+  ) async {
+    if (now.isEmpty) return null;
+    for (final other in (await repository.cardsByLogin(userId)).keys) {
+      if (other.bank != bank || other == login) continue;
+      final cards = await _namedCards(other);
+      if (cards.isNotEmpty) {
+        if (read.every((c) => cards.contains(c.id))) return other;
+        continue;
+      }
+      final saved = await _saved(other);
+      final shared = now.keys.where(saved.containsKey).length;
+      if (!now.containsValue(false) && shared * 4 >= now.length * 3) {
+        return other;
+      }
+    }
+    return null;
+  }
+
   /// Reads one card's whole list and saves it.
-  Future<void> _read(
-    _Card card, {
-    bool fresh = false,
-    bool withUsed = false,
-  }) async {
+  Future<void> _read(_Card card, {bool fresh = false, bool save = true}) async {
     final args = {'key': card.key, 'label': card.label};
     var said = await _ask('list', {...args, 'fresh': fresh});
     if (said['reload'] == true) {
@@ -439,11 +592,14 @@ class OfferRun {
         if (OfferNormalizer.offer(bank, raw) case final offer?)
           offer.id: (offer: offer, added: raw['added'] == true),
     };
-    final uses = withUsed ? await _uses(args) : const <_Use>[];
+    if (save) await _save(card);
+  }
+
+  Future<void> _save(_Card card) async {
     await repository.saveOffers(
       userId,
-      bank,
-      id,
+      login,
+      card.id,
       [
         for (final o in card.offers.values)
           (
@@ -452,13 +608,13 @@ class OfferRun {
           ),
       ],
       complete: true,
-      used: {for (final u in uses) u.id},
+      used: {for (final u in card.uses) u.id},
     );
-    for (final u in uses) {
+    for (final u in card.uses) {
       await repository.saveUse(
         userId,
-        bank,
-        id,
+        login,
+        card.id,
         u.id,
         exhausted: u.exhausted,
         count: u.count,
@@ -485,7 +641,7 @@ class OfferRun {
 
   Future<void> _match(List<_Card> read) async {
     final known = {
-      for (final c in await repository.bankCards(userId, bank)) c.id: c,
+      for (final c in await repository.bankCards(userId, login)) c.id: c,
     };
     final found = [
       for (final c in read)
@@ -497,8 +653,19 @@ class OfferRun {
             lastFour: c.lastFour,
           ),
     ];
-    final matched = matchCards(found, known, walletCards);
-    await repository.saveBankCards(userId, bank, matched);
+    final ids = {for (final c in found) c.id};
+    // A wallet card that is on another login is not this one's too, unless the
+    // bank shows the same card on both.
+    final elsewhere = {
+      for (final c in await _cardsElsewhere())
+        if (!ids.contains(c.id)) c.walletCardId,
+    };
+    _free = [
+      for (final w in walletCards)
+        if (!elsewhere.contains(w.id)) w,
+    ];
+    final matched = matchCards(found, known, _free);
+    await repository.saveBankCards(userId, login, matched);
     for (final (i, c) in matched.indexed) {
       cards[i]
         ..id = c.id
@@ -518,6 +685,62 @@ class OfferRun {
       await _tick();
     }
   }
+
+  Future<List<OfferBankCard>> _cardsElsewhere() async => [
+    for (final MapEntry(:key, :value) in (await repository.cardsByLogin(
+      userId,
+    )).entries)
+      if (key.bank == bank && key != login) ...value,
+  ];
+
+  /// For a bank with one list and no cards named: which wallet cards it is
+  /// for. Asked once, and only when it isn't clear. The answer covers every
+  /// card asked about, so a card that comes later is asked about again.
+  Future<void> _chooseCards(List<_Card> read) async {
+    if (walletCards.isEmpty ||
+        !read.any((c) => c.id == kAllBankCards && c.offers.isNotEmpty)) {
+      return;
+    }
+    final known = {
+      for (final c in await repository.bankCards(userId, login))
+        c.id: c.walletCardId,
+    };
+    final elsewhere = {for (final c in await _cardsElsewhere()) c.walletCardId};
+    final free = [
+      for (final w in walletCards)
+        if (!elsewhere.contains(w.id)) w,
+    ];
+    final open = free.isEmpty ? walletCards : free;
+    if (open.every((w) => known.containsKey('$kAllBankCards${w.id}'))) return;
+    if (known.isEmpty && free.length == 1) {
+      return _saveCardsOnLogin(free, {free.single.id}, 'auto');
+    }
+    chosenBefore = {
+      for (final w in open)
+        if (known['$kAllBankCards${w.id}'] != null) w.id,
+    };
+    cardsToChoose = open;
+    _show(OfferStep.choosing);
+    while (cardsToChoose.isNotEmpty) {
+      await _tick();
+    }
+  }
+
+  Future<void> _saveCardsOnLogin(
+    List<WalletCard> asked,
+    Set<String> on,
+    String by,
+  ) => repository.saveBankCards(userId, login, [
+    for (final w in asked)
+      OfferBankCard(
+        bank: bank,
+        id: '$kAllBankCards${w.id}',
+        label: w.name,
+        lastFour: w.lastFour,
+        walletCardId: on.contains(w.id) ? w.id : null,
+        matchedBy: by,
+      ),
+  ]);
 
   Future<void> _add(List<_Card> read) async {
     for (final (i, card) in read.indexed) {
@@ -589,16 +812,27 @@ class OfferRun {
       if (!checked) {
         await _retry(() => _read(card, fresh: true), OfferStep.adding);
       }
-      final open = card.open.toList();
-      await repository.saveOffers(userId, bank, card.id, [
-        for (final offer in open)
-          if (card.tries.containsKey(offer.id))
-            (offer: offer, state: OfferState.failed),
-      ], complete: false);
-      final left = open.where((o) => wanted.contains(o.id)).length;
-      cards[i].added = wanted.length - left;
+      cards[i].added =
+          wanted.length - card.open.where((o) => wanted.contains(o.id)).length;
       cards[i].done = true;
       onChange();
+    }
+    // A bank's list can lag behind: look once more, a little later, before
+    // calling anything failed.
+    if (read.every((c) => c.failed.isEmpty)) return;
+    for (var i = 0; i < 10; i++) {
+      await _tick();
+    }
+    for (final (i, card) in read.indexed) {
+      final missing = card.failed.length;
+      if (missing == 0) continue;
+      await _retry(() => _read(card, fresh: true), OfferStep.adding);
+      cards[i].added += missing - card.failed.length;
+      onChange();
+      await repository.saveOffers(userId, login, card.id, [
+        for (final offer in card.failed)
+          (offer: offer, state: OfferState.failed),
+      ], complete: false);
     }
   }
 
@@ -610,7 +844,7 @@ class OfferRun {
     for (final offer in now) {
       card.offers[offer.id] = (offer: offer, added: true);
     }
-    await repository.saveOffers(userId, bank, card.id, [
+    await repository.saveOffers(userId, login, card.id, [
       for (final offer in now) (offer: offer, state: OfferState.added),
     ], complete: false);
   }
@@ -618,7 +852,7 @@ class OfferRun {
   /// Written while adding, so an app that is closed leaves the right message.
   Future<void> _saveProgress() => repository.finish(
     userId,
-    bank,
+    login,
     OfferSyncOutcome.interrupted,
     added: added,
     total: total,
@@ -743,7 +977,7 @@ class OfferRun {
 
   /// "Freedom Flex (...1234)" as "Freedom Flex".
   static String cleanLabel(String label) =>
-      label.replaceFirst(RegExp(r'[\s(.•*x…-]*\d{4}\)?$'), '').trim();
+      label.replaceFirst(RegExp(r'[\s(.•*…-]+[x.•*…-]*\d{4}\)?$'), '').trim();
 
   static String _nameKey(String name) => name
       .toLowerCase()

@@ -27,10 +27,10 @@ void main() {
         value: 10,
         category: category,
       ),
-      const [
+      [
         (
           status: OfferStatus(
-            bank: OfferBank.chase,
+            login: OfferLogin.first(OfferBank.chase),
             offerId: '1',
             bankCardId: 'a',
             state: OfferState.added,

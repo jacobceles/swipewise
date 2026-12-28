@@ -16,7 +16,7 @@ class OfferNotifications {
   /// that it is scheduled is the whole setting.
   static const payload = 'offers';
 
-  /// With the bank's id behind it.
+  /// With the login's id behind it.
   static const pausedPayload = 'offers_paused:';
 
   /// The payload of the notification that was tapped last, until Home took it.
@@ -61,7 +61,7 @@ class OfferNotifications {
   /// Posted when the app leaves the screen while adding, so that it is also
   /// there when the app is swiped away: nothing of the app runs then.
   Future<void> showPaused(
-    OfferBank bank, {
+    OfferLogin login, {
     required int added,
     required int total,
   }) => _quietly(() async {
@@ -70,7 +70,7 @@ class OfferNotifications {
       id: _pausedId,
       title: 'Adding offers is paused',
       body: 'Tap to continue. $added of $total added.',
-      payload: '$pausedPayload${bank.id}',
+      payload: '$pausedPayload${login.id}',
       notificationDetails: _details,
     );
   });
