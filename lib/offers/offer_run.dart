@@ -255,6 +255,14 @@ class OfferRun {
       _found();
       return;
     }
+    if (json['signin'] == true) {
+      // The bank's sign-in lies over a page whose address says nothing of it.
+      _pageReady = false;
+      _wantsPerson = true;
+      _interruptions++;
+      _fail(const _PageProblem('signed out'));
+      return;
+    }
     if (json['ready'] == true) {
       // A second one means a new page: the old one can't answer any more.
       _fail(const _PageProblem('new page'));

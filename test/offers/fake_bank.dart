@@ -22,6 +22,9 @@ class FakeBank implements OfferBankView {
   final used = <String, List<Map<String, Object?>>>{};
 
   bool signedIn = true;
+
+  /// Chase's sign-in form over the dashboard, at the dashboard's address.
+  bool signInOnTop = false;
   bool online = true;
   bool loads = true;
 
@@ -53,6 +56,9 @@ class FakeBank implements OfferBankView {
     if (closed) return;
     if (!online || !loads) {
       _events.add(const BankPageFailed());
+    } else if (!signedIn && signInOnTop) {
+      move('/web/auth/dashboard#/dashboard/overview');
+      _events.add(const BankPageMessage('{"signin":true}'));
     } else if (!signedIn) {
       move(
         bank == OfferBank.chase
@@ -85,6 +91,10 @@ class FakeBank implements OfferBankView {
   /// by itself.
   void signInOnSamePage() {
     signedIn = true;
+    if (signInOnTop) {
+      _events.add(const BankPageMessage('{"here":true}'));
+      return;
+    }
     move('/web/auth/dashboard#/dashboard/overview');
   }
 
@@ -124,12 +134,16 @@ class FakeBank implements OfferBankView {
     final op = c['op'] as String;
     if (op == 'hello') {
       scheduleMicrotask(
-        () => _events.add(const BankPageMessage('{"here":true}')),
+        () => _events.add(
+          BankPageMessage(
+            signInOnTop && !signedIn ? '{"signin":true}' : '{"here":true}',
+          ),
+        ),
       );
       return true;
     }
     asked.add(op);
-    if (onAsk?.call(op, c) ?? false) return true;
+    if (!signedIn || (onAsk?.call(op, c) ?? false)) return true;
     final reply = _answer(op, c);
     scheduleMicrotask(
       () => _events.add(BankPageMessage(jsonEncode({'n': c['n'], ...reply}))),

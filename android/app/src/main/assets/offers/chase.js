@@ -21,9 +21,12 @@
     return null;
   };
   const q = (id) => document.querySelector(`[data-testid="${id}"]`);
-  // Signed out midway, Chase shows its sign-in: nothing may lead away from it.
+  // Without a sign-in, Chase lays its sign-in form over the dashboard, in a
+  // frame and at the same address: only the page itself can tell.
+  const signIn = () => (document.querySelector('iframe#logonbox')?.offsetHeight ?? 0) > 0;
+  // Signed out midway, nothing may lead away from the sign-in.
   const go = (page) => {
-    if (!location.hash.startsWith('#/dashboard/')) throw new Error('left');
+    if (signIn() || !location.hash.startsWith('#/dashboard/')) throw new Error('left');
     location.hash = `#/dashboard/merchantOffers/${page}`;
   };
   const accountId = () => location.hash.match(/accountId=(\d+)/)?.[1];
@@ -210,11 +213,28 @@
     let c;
     try { c = JSON.parse(e.data); } catch { return; }
     // The app lost sight of the page, and it is still the same one.
-    if (c.op === 'hello') { port.postMessage('{"here":true}'); return; }
+    if (c.op === 'hello') { if (said) { said = ''; say(); } return; }
     ids = c.ids;
     let r;
     try { r = await ops[c.op](c); } catch { r = { error: 'script' }; }
     port.postMessage(JSON.stringify({ n: c.n, ...r }));
   };
-  port.postMessage('{"ready":true}');
+
+  // Tells the app when the page is ready, and whenever a sign-in comes or goes.
+  let said = '';
+  const say = () => {
+    const now = signIn() ? 'signin' : 'here';
+    if (now !== said) port.postMessage(`{"${now}":true}`);
+    said = now;
+  };
+  // The sign-in form takes a few seconds to show up. An account anywhere in
+  // the page means that there won't be one.
+  let looks = 0;
+  const start = () => {
+    if (!signIn() && !accounts().length && ++looks < 12) { setTimeout(start, 500); return; }
+    if (!signIn()) { said = 'here'; port.postMessage('{"ready":true}'); }
+    say();
+    setInterval(say, 500);
+  };
+  start();
 })();

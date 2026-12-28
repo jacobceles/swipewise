@@ -219,51 +219,67 @@ void main() {
     expect(r.outcome, OfferSyncOutcome.done);
   });
 
-  test('the bank page comes to the front to sign in, also midway', () async {
-    final bank = chase({_flex: many(25)})..signedIn = false;
-    final steps = <OfferStep>[];
-    var signedOut = false;
-    final r = await runOf(
-      bank,
-      onChange: (run) {
-        if (steps.isEmpty || steps.last != run.step) steps.add(run.step);
-        if (run.step == OfferStep.signIn && !bank.signedIn) {
-          Future<void>.delayed(Duration.zero, bank.signIn);
-        }
-        if (run.added == 11 && !signedOut) {
-          signedOut = true;
-          bank.signOut();
-        }
+  // 25 offers: one, ten, ten and four, each checked on a page loaded again.
+  const usualReloads = 4;
+  for (final (where, onTop) in [
+    ('on its own page', false),
+    ('over the dashboard', true),
+  ]) {
+    test(
+      'the bank page comes to the front to sign in, also midway, $where',
+      () async {
+        final bank = chase({_flex: many(25)})
+          ..signedIn = false
+          ..signInOnTop = onTop;
+        final steps = <OfferStep>[];
+        var signedOut = false;
+        final r = await runOf(
+          bank,
+          onChange: (run) {
+            if (steps.isEmpty || steps.last != run.step) steps.add(run.step);
+            if (run.step == OfferStep.signIn && !bank.signedIn) {
+              Future<void>.delayed(Duration.zero, bank.signIn);
+            }
+            if (run.added == 11 && !signedOut) {
+              signedOut = true;
+              bank.signOut();
+            }
+          },
+        ).run();
+        expect(steps, [
+          OfferStep.opening,
+          OfferStep.signIn,
+          OfferStep.reading,
+          OfferStep.adding,
+          OfferStep.signIn,
+          OfferStep.adding,
+        ]);
+        expect((r.outcome, r.added), (OfferSyncOutcome.done, 25));
+        expect(bank.reloads, usualReloads + 1);
       },
-    ).run();
-    expect(steps, [
-      OfferStep.opening,
-      OfferStep.signIn,
-      OfferStep.reading,
-      OfferStep.adding,
-      OfferStep.signIn,
-      OfferStep.adding,
-    ]);
-    expect((r.outcome, r.added), (OfferSyncOutcome.done, 25));
-  });
+    );
 
-  test('signed in again without a new page', () async {
-    final bank = chase({_flex: many(25)});
-    var signedOut = false;
-    final r = await runOf(
-      bank,
-      onChange: (run) {
-        if (run.step == OfferStep.signIn && !bank.signedIn) {
-          Future<void>.delayed(Duration.zero, bank.signInOnSamePage);
-        }
-        if (run.added == 11 && !signedOut) {
-          signedOut = true;
-          bank.signOut();
-        }
-      },
-    ).run();
-    expect((r.outcome, r.added), (OfferSyncOutcome.done, 25));
-  });
+    test('signed in again without a new page, $where', () async {
+      final bank = chase({_flex: many(25)})..signInOnTop = onTop;
+      var signedOut = false;
+      final r = await runOf(
+        bank,
+        onChange: (run) {
+          if (run.step == OfferStep.signIn && !bank.signedIn) {
+            Future<void>.delayed(Duration.zero, bank.signInOnSamePage);
+          }
+          if (run.added == 11 && !signedOut) {
+            signedOut = true;
+            bank.signOut();
+          }
+        },
+      ).run();
+      expect((r.outcome, r.added), (OfferSyncOutcome.done, 25));
+      // The check that the sign-in cut short, once more. Not after waiting for
+      // an answer and loading the page again.
+      expect(bank.reloads, usualReloads + 1);
+    });
+  }
 
   test('a card without offers is not asked about', () async {
     final r = await runOf(

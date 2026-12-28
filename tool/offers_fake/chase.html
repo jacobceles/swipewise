@@ -111,16 +111,20 @@ function wallet() {
 }
 
 function draw() {
-  if (!saved('in', false) && !location.hash.startsWith('#/logon')) { route(); return; }
   main.replaceChildren();
   const at = location.hash;
-  if (at.startsWith('#/logon')) {
-    main.append(el('h2', {}, 'Pretend Chase'), el('p', {}, 'Any text signs you in.'));
-    const user = el('input', { placeholder: 'Username' });
-    const word = el('input', { placeholder: 'Password', type: 'password' });
-    const go = el('button', {}, 'Sign in');
-    go.onclick = () => { save('in', true); route(); };
-    main.append(user, word, go);
+  if (!saved('in', false)) {
+    // Like Chase: a frame over the dashboard that shows up late, at the dashboard's address.
+    later(() => {
+      if (document.getElementById('logonbox')) return;
+      const box = el('iframe', { id: 'logonbox', style: 'position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff' });
+      box.srcdoc = document.querySelector('style').outerHTML + '<h2>Pretend Chase</h2><p>Any text signs you in.</p>'
+        + '<input placeholder="Username"><input placeholder="Password" type="password"><button>Sign in</button>';
+      box.onload = () => {
+        box.contentDocument.querySelector('button').onclick = () => { save('in', true); box.remove(); route(); };
+      };
+      document.body.append(box);
+    }, 2500);
   } else if (at.includes('/merchantOffers/')) {
     if (SCENARIO === 'trouble') { main.append(el('p', {}, "We're having trouble with Chase Offers.")); return; }
     picker();
@@ -131,8 +135,7 @@ function draw() {
   }
 }
 function route() {
-  if (!saved('in', false)) location.hash = '#/logon/logon/chaseOnline';
-  else if (!location.hash.startsWith('#/dashboard/')) location.hash = '#/dashboard/overview';
+  if (!location.hash.startsWith('#/dashboard/')) location.hash = '#/dashboard/overview';
   later(draw, 300);
 }
 addEventListener('hashchange', () => later(draw, 300));
