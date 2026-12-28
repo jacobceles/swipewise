@@ -42,7 +42,7 @@ class OfferNormalizer {
       value: value,
       category: _string(raw['category'], 60),
       maxBack: isPercent ? _maxBack(raw['max'], text) : null,
-      minSpend: _positive(raw['min']) ?? _money(_minimum, text),
+      minSpend: _minSpend(raw['min']) ?? _money(_minimum, text),
       maxUses: _uses(raw['multi'], text),
       startsAt: _date(raw['starts']),
       endsAt: endsAt,
@@ -79,6 +79,13 @@ class OfferNormalizer {
     r'(?:minimum of|when you spend) \$([\d,]+(?:\.\d+)?)',
     caseSensitive: false,
   );
+
+  /// U.S. Bank gives most offers without a minimum one of $0.20, the least that
+  /// earns a cent or two.
+  static double? _minSpend(Object? field) {
+    final min = _positive(field);
+    return min == null || min < 1 ? null : min;
+  }
 
   /// The lower of the field and the text: with several uses Chase's field is
   /// the total and the text is per use.

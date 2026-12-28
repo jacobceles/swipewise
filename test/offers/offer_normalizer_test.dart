@@ -91,6 +91,14 @@ void main() {
     expect(o.rewardText, '\$25 back');
   });
 
+  test("a bank's floor of a few cents is no minimum", () {
+    double? min(Object? field, [String terms = '']) =>
+        read(raw(min: field, terms: terms)).minSpend;
+    expect(min(0.2), isNull);
+    expect(min(0.2, 'Minimum of \$20 required.'), 20);
+    expect(min(3), 3);
+  });
+
   test('how often it can be used', () {
     int? uses(String terms, {bool? multi}) =>
         read(raw(terms: terms, multi: multi)).maxUses;
