@@ -8,6 +8,7 @@ WHAT YOU GET
 • Arrival nudges: optional notifications surface your best card when you arrive at a store, so you don't have to open the app or remember which card to use.
 • Add your wallet in seconds: choose your cards from a catalog of hundreds of US and Canadian credit cards. No forms, no card numbers.
 • Every category ranked: see which of your cards earns the most on dining, groceries, gas, travel and more, including rotating quarterly bonuses and store-specific offers.
+• Bank offers, added for you: connect Chase or U.S. Bank, and SwipeWise adds every cash-back offer to your cards and reminds you of them at the store. Free. Tap Sync for new ones.
 • Payment reminders: get an optional reminder before your credit card statement is due.
 
 PRIVATE BY DESIGN
@@ -15,7 +16,7 @@ PRIVATE BY DESIGN
 Privacy isn't a promise. It's the architecture:
 
 • No account needed. No sign-up, no email, no password — open the app and use it. Signing in with Google is optional; it creates an account with your email and name, and backup is separate (off by default unless your account already has an existing backup).
-• No bank connection in the free app. SwipeWise never asks for your bank login, card numbers, or transactions to recommend the right card.
+• Your bank login stays with your bank. SwipeWise needs no bank login to recommend a card. Bank offers is optional: you sign in on the bank's own site inside the app, and SwipeWise doesn't read or save your password, balances or transaction list.
 • Local wallet. Your wallet and rewards data are stored on your phone; enabling backup uploads your wallet and preferences, not your transactions.
 • No tracking, no ads. SwipeWise doesn't track which cards you view, which notifications fire, or what you tap. There is no advertising. Diagnostic and crash reports via Firebase Crashlytics carry an anonymous install ID and session starts with stack traces and device model — no wallet or location data is ever attached.
 • Location. Nearby searches send a location rounded to ~11 m through our service to Google Places. Travel mode may send precise coordinates to the OS geocoder; updated builds first check offline US/Canada country polygons. Nearby caches stay on your phone. Optional store-alert reports and a daily alert health check carry no account, store names or location.
@@ -24,5 +25,7 @@ Privacy isn't a promise. It's the architecture:
 OPEN SOURCE
 
 SwipeWise is open source, so you can audit exactly how it handles your data.
+
+SwipeWise is not affiliated with Chase, U.S. Bank or any other card issuer.
 
 Note: SwipeWise is in active development. Android today. iOS later.

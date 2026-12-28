@@ -49,6 +49,8 @@ class OfferSettings {
     OfferBank.chase: OfferBankSettings(
       group: 10,
       ids: {
+        // An element's id, not a `data-testid`: the frame with the sign-in.
+        'signIn': 'logonbox',
         'tile': 'commerce-tile',
         'add': 'commerce-tile-button',
         'trigger': 'account-selector-trigger',

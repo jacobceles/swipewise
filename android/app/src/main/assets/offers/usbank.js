@@ -104,8 +104,8 @@
     let c;
     try { c = JSON.parse(e.data); } catch { return; }
     // The app lost sight of the page, and it is still the same one.
-    if (c.op === 'hello') { port.postMessage('{"here":true}'); return; }
     ids = c.ids;
+    if (c.op === 'hello') { port.postMessage('{"here":true}'); return; }
     let r;
     try { r = await ops[c.op](c); } catch { r = { error: 'script' }; }
     port.postMessage(JSON.stringify({ n: c.n, ...r }));

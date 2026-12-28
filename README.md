@@ -42,6 +42,8 @@ Google Play is still the recommended way to install.
   Prime Visa (5%). Costco: a card Costco actually takes.
 - **A nudge when you arrive.** An optional notification shows your best card as you walk into
   a store, without opening the app.
+- **Your bank's offers, added for you.** Connect Chase or U.S. Bank, and every cash-back offer is
+  added to your cards and shown at the stores where it works.
 - **Your wallet in seconds.** Pick your cards from 400+ US and Canadian credit cards across
   23 issuers. No forms, no card numbers, no account.
 - **Every card ranked.** The Advisor ranks every card you own by nearby store, spend category
@@ -67,8 +69,10 @@ Google Play is still the recommended way to install.
 
 What leaves your phone, and what doesn't:
 
-- **The free app has no bank connection.** It never asks for your bank login, credentials,
-  or financial transaction history.
+- **The free app doesn't collect your bank login, balances or transactions.** Bank offers is
+  optional: you sign in at Chase or U.S. Bank on the bank's own site, opened in the app, and what
+  you type goes to the bank. The app reads the offers there, adds them to your cards and keeps
+  them on your phone ([how it works](docs/offers.md)).
 - **Signing in is optional.** Skip it and the app works the same, keyed to an id made on your
   phone that is never sent anywhere. Signing in creates an account with your email and name;
   backup is separate.
@@ -156,6 +160,7 @@ Full build, release and keys details: [docs/setup.md](docs/setup.md).
 | [Reward catalog & engine](docs/reward-catalog.md) | Catalog data and the reward engine and ranker |
 | Catalog API *(separate private repo)* | The Cloudflare Worker that serves the catalog. Server code lives outside this repo so user-data infrastructure never shares a deploy with the public catalog API; see [what a wallet backup stores](docs/BACKUP_SCHEMA.md) |
 | [Nearby & geofences](docs/nearby.md) | Google Places search, tile cache, geofences, notifications |
+| [Bank offers](docs/offers.md) | Reading and adding Chase and U.S. Bank offers, and fixing it from the server |
 | [Database](docs/database.md) | Full SQLite schema |
 | [Setup](docs/setup.md) | Keys, build flags, git hooks, troubleshooting |
 | [Privacy](https://jacobcelestine.com/swipewise/privacy_policy.html) | What's collected, where it goes, what's never stored |

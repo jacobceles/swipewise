@@ -290,7 +290,9 @@ class OfferRun {
     if (bank.hasScriptAt(host, place)) {
       // Back without a new page being loaded: the script is there already and
       // doesn't introduce itself again.
-      if (!_pageReady && loaded) unawaited(view.send('{"op":"hello"}'));
+      if (!_pageReady && loaded) {
+        unawaited(view.send(jsonEncode({'op': 'hello', 'ids': settings.ids})));
+      }
       return;
     }
     if (_pageReady) {

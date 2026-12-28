@@ -1,4 +1,6 @@
-// Runs in Chase's own signed-in page (OfferBankPlugin injects it there only).
+// Runs in Chase's dashboard page (OfferBankPlugin injects it there only). A
+// sign-in form there is in a frame of its own: this sees that it shows, never
+// what is in it.
 //
 // Reads the offers the page already holds and presses Chase's own "add"
 // button inside the tile it just read. It sends no request of its own, changes
@@ -23,7 +25,7 @@
   const q = (id) => document.querySelector(`[data-testid="${id}"]`);
   // Without a sign-in, Chase lays its sign-in form over the dashboard, in a
   // frame and at the same address: only the page itself can tell.
-  const signIn = () => (document.querySelector('iframe#logonbox')?.offsetHeight ?? 0) > 0;
+  const signIn = () => (document.getElementById(ids.signIn ?? 'logonbox')?.offsetHeight ?? 0) > 0;
   // Signed out midway, nothing may lead away from the sign-in.
   const go = (page) => {
     if (signIn() || !location.hash.startsWith('#/dashboard/')) throw new Error('left');
@@ -213,8 +215,8 @@
     let c;
     try { c = JSON.parse(e.data); } catch { return; }
     // The app lost sight of the page, and it is still the same one.
-    if (c.op === 'hello') { if (said) { said = ''; say(); } return; }
     ids = c.ids;
+    if (c.op === 'hello') { if (said) { said = ''; say(); } return; }
     let r;
     try { r = await ops[c.op](c); } catch { r = { error: 'script' }; }
     port.postMessage(JSON.stringify({ n: c.n, ...r }));

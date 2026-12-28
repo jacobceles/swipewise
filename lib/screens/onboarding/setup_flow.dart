@@ -350,7 +350,7 @@ class _SetupFlowState extends ConsumerState<SetupFlow>
               title: 'Add your cards',
               body:
                   'SwipeWise only compares cards you own. Pick them by name — '
-                  'Chase, Amex, Citi, Capital One and more. No bank login.',
+                  'Chase, Amex, Citi, Capital One and more. No bank login needed.',
             ),
             ObSection(
               label: 'ONCE YOUR CARDS ARE IN',
