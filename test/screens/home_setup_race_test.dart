@@ -102,10 +102,7 @@ void main() {
         ),
       ),
     );
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(seconds: 1));
-    });
+    addTearDown(() => _closeApp(tester));
     for (
       var i = 0;
       i < 30 && !container.read(permissionGateCompleteProvider);
@@ -209,10 +206,7 @@ void main() {
         ),
       ),
     );
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(seconds: 1));
-    });
+    addTearDown(() => _closeApp(tester));
     for (
       var i = 0;
       i < 30 && !container.read(permissionGateCompleteProvider);
@@ -303,10 +297,7 @@ void main() {
         child: MaterialApp(theme: darkTheme(), home: const HomeScreen()),
       ),
     );
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(seconds: 1));
-    });
+    addTearDown(() => _closeApp(tester));
     for (
       var i = 0;
       i < 30 && !container.read(permissionGateCompleteProvider);
@@ -355,10 +346,7 @@ void main() {
         child: MaterialApp(theme: darkTheme(), home: const HomeScreen()),
       ),
     );
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(seconds: 1));
-    });
+    addTearDown(() => _closeApp(tester));
     for (var i = 0; i < 60; i++) {
       await tester.runAsync(() async {
         await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -436,10 +424,7 @@ void main() {
         child: MaterialApp(theme: darkTheme(), home: const HomeScreen()),
       ),
     );
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(seconds: 1));
-    });
+    addTearDown(() => _closeApp(tester));
     Future<void> settle(bool Function() done) async {
       for (var i = 0; i < 60 && !done(); i++) {
         await tester.runAsync(
@@ -531,6 +516,13 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 30));
   });
+}
+
+/// Outlasts the 10 s timer of a database read that Home still has under way
+/// when a test ends.
+Future<void> _closeApp(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.pump(const Duration(seconds: 30));
 }
 
 class _Guest extends AuthNotifier {
