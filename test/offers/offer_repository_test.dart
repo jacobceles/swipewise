@@ -262,6 +262,17 @@ void main() {
       expect((await repo.connections(me)).single.profile, profile);
     });
 
+    test('restoring a disconnected bank lets go of its sign-in', () async {
+      await connect();
+      await repo.disconnect(me, chase, now: now);
+      final snapshot = await captured();
+      await repo.profileFor(me, chase);
+      await backup.apply(snapshot, userId: me);
+      final c = (await repo.connections(me)).single;
+      expect((c.profile, c.disconnectedAt == null), (null, false));
+      expect(await repo.profilesInUse(), isEmpty);
+    });
+
     test('an old backup without offers leaves them alone', () async {
       await connect();
       await save('a', {'1': OfferState.added});

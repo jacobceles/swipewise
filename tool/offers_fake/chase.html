@@ -110,7 +110,14 @@ function wallet() {
   main.append(tab);
 }
 
+// The bank's next question, on another address in the same page.
+const code = el('div', {}, 'Enter your code');
+const next = el('button', {}, 'Next');
+next.onclick = () => { save('in', true); route(); };
+code.append(next);
+
 function draw() {
+  if (location.hash === '#/logon/challenge') return;
   main.replaceChildren();
   const at = location.hash;
   if (!saved('in', false)) {
@@ -121,7 +128,10 @@ function draw() {
       box.srcdoc = document.querySelector('style').outerHTML + '<h2>Pretend Chase</h2><p>Any text signs you in.</p>'
         + '<input placeholder="Username"><input placeholder="Password" type="password"><button>Sign in</button>';
       box.onload = () => {
-        box.contentDocument.querySelector('button').onclick = () => { save('in', true); box.remove(); route(); };
+        box.contentDocument.querySelector('button').onclick = () => {
+          box.remove();
+          if (SCENARIO === 'code') { location.hash = '#/logon/challenge'; main.replaceChildren(code); } else { save('in', true); route(); }
+        };
       };
       document.body.append(box);
     }, 2500);

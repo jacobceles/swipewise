@@ -219,6 +219,11 @@ List<StoreOffer> adviseOffers(
                 c.cardId,
           ]
         : [for (final c in cards) ?c.walletCardId];
+    if (o.coversAllCards &&
+        payWith.isNotEmpty &&
+        payWith.every((id) => byCard[id]?.notAcceptedReason != null)) {
+      continue;
+    }
     final known =
         [
           if (!o.coversAllCards || payWith.length == 1)

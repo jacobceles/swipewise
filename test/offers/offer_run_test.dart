@@ -281,6 +281,58 @@ void main() {
     });
   }
 
+  test('a code the bank asks for after the password stays in front', () async {
+    final bank = chase({_flex: many(3)})
+      ..signedIn = false
+      ..signInOnTop = true;
+    final steps = <OfferStep>[];
+    var asked = false;
+    final r = await runOf(
+      bank,
+      onChange: (run) {
+        if (steps.isEmpty || steps.last != run.step) steps.add(run.step);
+        if (run.step != OfferStep.signIn || asked) return;
+        asked = true;
+        // The form is gone, but the bank's next question is on another page.
+        Future<void>(() async {
+          bank.move('/web/auth/dashboard#/logon/challenge');
+          bank.say('{"here":true}');
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+          expect(run.step, OfferStep.signIn);
+          expect((bank.asked.length, bank.reloads), (0, 0));
+          bank.signInOnSamePage();
+          bank.move('/web/auth/dashboard#/dashboard/overview');
+        });
+      },
+    ).run();
+    expect(steps, [
+      OfferStep.opening,
+      OfferStep.signIn,
+      OfferStep.reading,
+      OfferStep.adding,
+    ]);
+    expect((r.outcome, r.added), (OfferSyncOutcome.done, 3));
+  });
+
+  test("the script gets the page's names before it looks around", () async {
+    final bank = chase({_flex: many(1)});
+    final ids = {
+      ...OfferSettings.bundled[OfferBank.chase].ids,
+      'signIn': 'renamed',
+    };
+    final run = runOf(
+      bank,
+      settings: OfferBankSettings(group: 10, ids: ids),
+    ).run();
+    while (bank.profile == null) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    bank.toldIds = null;
+    bank.say('{"hello":true}');
+    expect(bank.toldIds, ids);
+    await run;
+  });
+
   test('a card without offers is not asked about', () async {
     final r = await runOf(
       chase({'Freedom (...4821)': {}}),

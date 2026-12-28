@@ -10,7 +10,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 case $scenario in
   off) adb -s "$serial" shell run-as "$app" rm -rf files/offers_fake; exit ;;
-  normal | some-fail | all-fail | no-offers | no-cards | unreadable | trouble | signed-out) ;;
+  normal | some-fail | all-fail | no-offers | no-cards | unreadable | trouble | signed-out | code) ;;
   *) echo "unknown scenario: $scenario" >&2; exit 1 ;;
 esac
 

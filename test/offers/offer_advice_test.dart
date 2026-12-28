@@ -130,6 +130,15 @@ void main() {
     expect(left.cards.map((c) => c.name), ['Sapphire Preferred']);
   });
 
+  test("a bank's offer is left out where the store refuses all its cards", () {
+    final o = [onCards(sampleOffer('A', bank: OfferBank.usBank), [])];
+    final only = {'altitude': altitude};
+    List<StoreOffer> at(String? refused) =>
+        adviseOffers(o, [ranked(altitude, 2, refused: refused)], only);
+    expect(at('Visa only'), isEmpty);
+    expect(at(null), hasLength(1));
+  });
+
   test('a store row names only what works by walking in', () {
     OfferWithCards? named(OfferWithCards o) => OfferIndex([o]).inStoreAt(
       wallet: wallet,

@@ -78,7 +78,7 @@ What leaves your phone, and what doesn't:
   backup is separate.
 - **Backup is opt-in and off by default.** Unless your account already has an existing server
   backup, nothing is uploaded unless you turn it on. When you do, it carries your cards, your edits
-  to them and your preferences, [documented field by field](docs/BACKUP_SCHEMA.md).
+  to them, your bank offers and your preferences, [documented field by field](docs/BACKUP_SCHEMA.md).
 - **No tracking, no ads.** Nothing records which cards you're shown or what you tap. Crash
   and diagnostic reports via Firebase Crashlytics (anonymous install ID, session starts); we
   don't attach wallet or location data.

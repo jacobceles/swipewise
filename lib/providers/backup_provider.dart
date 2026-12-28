@@ -5,6 +5,8 @@ import '../api/account_api.dart';
 import '../api/card_link_service.dart';
 import '../api/data_repository.dart';
 import '../api/settings_repository.dart';
+import '../offers/offer_bank_view.dart';
+import '../offers/offer_repository.dart';
 import '../screens/profile/diagnostics_page.dart';
 import '../sync/wallet_backup_client.dart';
 import '../sync/wallet_snapshot.dart';
@@ -393,6 +395,12 @@ class WalletBackupController {
     await _ref
         .read(walletBackupRepositoryProvider)
         .apply(snapshot, userId: userId);
+    // It may say that a bank was disconnected on another phone.
+    try {
+      await OfferBankView.eraseAllBut(await OfferRepository().profilesInUse());
+    } catch (e) {
+      Log.w('backup', 'unused bank sign-ins not erased', e);
+    }
     // A backup from another version may bind cards differently (see seedLinks).
     // The next launch binds them again, so a failure never fails the restore.
     try {

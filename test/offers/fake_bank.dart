@@ -50,6 +50,12 @@ class FakeBank implements OfferBankView {
   void move(String place) =>
       _events.add(BankPageMoved(_host, place, loaded: true));
 
+  /// What the script says by itself.
+  void say(String json) => _events.add(BankPageMessage(json));
+
+  /// The element names the app answered the script's `hello` with.
+  Object? toldIds;
+
   void gone() => _events.add(const BankPageGone());
 
   void _load() => scheduleMicrotask(() {
@@ -133,6 +139,7 @@ class FakeBank implements OfferBankView {
     final c = jsonDecode(json) as Map<String, Object?>;
     final op = c['op'] as String;
     if (op == 'hello') {
+      toldIds = c['ids'];
       scheduleMicrotask(
         () => _events.add(
           BankPageMessage(

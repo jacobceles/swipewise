@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -95,6 +96,21 @@ void main() {
       RestoreOutcome.restored,
     );
     expect(await db.query('cards'), hasLength(1));
+  });
+
+  test('a restore erases the bank sign-ins that are not used', () async {
+    const channel = MethodChannel('com.appsoflife/offers');
+    final calls = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (c) async {
+      calls.add(c);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await make().read(walletBackupControllerProvider).restoreNow();
+    expect(calls.single.method, 'keepOnly');
+    expect(calls.single.arguments, isEmpty);
   });
 
   test('a restore binds the restored cards', () async {

@@ -147,6 +147,9 @@ class OfferRun {
   bool _paused = false;
   bool _ended = false;
   bool _pageReady = false;
+
+  /// The page's address is one where the script works.
+  bool _atScript = false;
   bool _wantsPerson = false;
   bool _readAll = false;
   _Stop? _abort;
@@ -251,6 +254,10 @@ class OfferRun {
       return;
     }
     if (json is! Map<String, Object?>) return;
+    if (json['hello'] == true) {
+      _greet();
+      return;
+    }
     if (json['here'] == true) {
       _found();
       return;
@@ -276,7 +283,13 @@ class OfferRun {
     }
   }
 
+  void _greet() =>
+      unawaited(view.send(jsonEncode({'op': 'hello', 'ids': settings.ids})));
+
   void _found() {
+    // The script lives on while the bank moves within its page, say to ask for
+    // a code. Only the address tells that it is not the offers' page any more.
+    if (!_atScript) return;
     _pageReady = true;
     _wantsPerson = false;
     _pageLoads = 0;
@@ -287,12 +300,11 @@ class OfferRun {
       this.host = host;
       onChange();
     }
-    if (bank.hasScriptAt(host, place)) {
+    _atScript = bank.hasScriptAt(host, place);
+    if (_atScript) {
       // Back without a new page being loaded: the script is there already and
       // doesn't introduce itself again.
-      if (!_pageReady && loaded) {
-        unawaited(view.send(jsonEncode({'op': 'hello', 'ids': settings.ids})));
-      }
+      if (!_pageReady) _greet();
       return;
     }
     if (_pageReady) {

@@ -25,7 +25,7 @@
   const q = (id) => document.querySelector(`[data-testid="${id}"]`);
   // Without a sign-in, Chase lays its sign-in form over the dashboard, in a
   // frame and at the same address: only the page itself can tell.
-  const signIn = () => (document.getElementById(ids.signIn ?? 'logonbox')?.offsetHeight ?? 0) > 0;
+  const signIn = () => (document.getElementById(ids.signIn)?.offsetHeight ?? 0) > 0;
   // Signed out midway, nothing may lead away from the sign-in.
   const go = (page) => {
     if (signIn() || !location.hash.startsWith('#/dashboard/')) throw new Error('left');
@@ -214,29 +214,43 @@
   port.onmessage = async (e) => {
     let c;
     try { c = JSON.parse(e.data); } catch { return; }
-    // The app lost sight of the page, and it is still the same one.
+    const met = 'signIn' in ids;
     ids = c.ids;
-    if (c.op === 'hello') { if (said) { said = ''; say(); } return; }
+    if (c.op === 'hello') {
+      if (!met) start();
+      // The app lost sight of the page, and it is still the same one.
+      else if (said) { said = ''; say(); }
+      return;
+    }
     let r;
     try { r = await ops[c.op](c); } catch { r = { error: 'script' }; }
     port.postMessage(JSON.stringify({ n: c.n, ...r }));
   };
 
   // Tells the app when the page is ready, and whenever a sign-in comes or goes.
+  // Outside the dashboard, say where Chase asks for a code, it is neither.
   let said = '';
+  const place = () => (signIn() ? 'signin' : location.hash.startsWith('#/dashboard/') ? 'here' : 'away');
   const say = () => {
-    const now = signIn() ? 'signin' : 'here';
-    if (now !== said) port.postMessage(`{"${now}":true}`);
+    const now = place();
+    if (now !== said && now !== 'away') port.postMessage(`{"${now}":true}`);
     said = now;
   };
   // The sign-in form takes a few seconds to show up. An account anywhere in
   // the page means that there won't be one.
   let looks = 0;
   const start = () => {
-    if (!signIn() && !accounts().length && ++looks < 12) { setTimeout(start, 500); return; }
-    if (!signIn()) { said = 'here'; port.postMessage('{"ready":true}'); }
+    const now = place();
+    if (now === 'away' || (now === 'here' && !accounts().length && ++looks < 12)) { setTimeout(start, 500); return; }
+    if (now === 'here') { said = now; port.postMessage('{"ready":true}'); }
     say();
     setInterval(say, 500);
   };
-  start();
+  // The app answers with the names of the page's elements, which it can correct.
+  const greet = () => {
+    if ('signIn' in ids) return;
+    port.postMessage('{"hello":true}');
+    setTimeout(greet, 1000);
+  };
+  greet();
 })();

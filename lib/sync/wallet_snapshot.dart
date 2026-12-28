@@ -458,16 +458,20 @@ class WalletBackupRepository {
         }
         // This phone may already be signed in to a bank: that is not in the
         // backup, and losing the name would leave the sign-in behind.
+        // Not for a bank that the backup says was disconnected.
         for (final p in profiles) {
-          final kept = await txn.update(
+          await txn.insert('offer_connections', {
+            ...p,
+            _ownerColumn: userId,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+          await txn.update(
             'offer_connections',
             {'profile': p['profile']},
-            where: '$_ownerColumn = ? AND connection_id = ?',
+            where:
+                '$_ownerColumn = ? AND connection_id = ? '
+                'AND disconnected_at IS NULL',
             whereArgs: [userId, p['connection_id']],
           );
-          if (kept == 0) {
-            await txn.insert('offer_connections', {...p, _ownerColumn: userId});
-          }
         }
       }
 

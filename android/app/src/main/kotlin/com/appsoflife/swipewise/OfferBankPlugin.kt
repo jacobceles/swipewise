@@ -249,8 +249,7 @@ class OfferBankPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHa
                 // Only now: opening a profile is what makes it undeletable.
                 runCatching {
                     store.getProfile(name)?.run {
-                        cookieManager.removeAllCookies(null)
-                        cookieManager.flush()
+                        cookieManager.removeAllCookies { cookieManager.flush() }
                         webStorage.deleteAllData()
                     }
                 }
