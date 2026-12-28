@@ -79,6 +79,15 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
 - **Financial info is declared** because a backup carries last-four digits and the manual credit
   limit ([`docs/BACKUP_SCHEMA.md`](../docs/BACKUP_SCHEMA.md)), both reachable without a bank via
   `manual_card_flow_screen.dart`.
+- **Bank offers (first release that has them) add one row: Financial info → Purchase history**,
+  Collected, not Shared, Optional, App functionality, Linked. With backup on, it says which offers
+  are used, and an offer used at a named store is a purchase made there. The date, amount and
+  number of uses stay on the phone, but Google's definition is any "information about purchases".
+  The offers themselves, the bank's name and the cards' last four digits fit the two Financial info
+  rows above. Change the form together with that release, not before.
+- **What someone types at their bank is not collected.** They sign in on the bank's own site in a
+  WebView; the app doesn't read the form, and nothing from the page is sent to us except through
+  backup.
 - **Store-alert diagnostics are inside the Diagnostics row.** Optional: setup asks new users (*Share
   alert reports* / *Not now*), installs from before that question default on, and Settings turns
   it off. Reports hold alert timing (each check's rough offset in minutes within one report,
