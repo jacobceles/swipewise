@@ -10,6 +10,7 @@ import com.google.android.gms.location.Geofence
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -21,7 +22,7 @@ import org.robolectric.annotation.Config
 
 /**
  * Policy 12 at ordinary store areas ("suburb fast"), receiver level: a 10 s wait, a 10 s
- * motion recheck, a big store's second recheck at +15 s, the indoor fallback after a
+ * motion recheck, a look every 10 s while the phone is still on its way, the indoor fallback after a
  * drive, and a fast departure withdrawing the alert. Synthetic places and relative times only.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -95,7 +96,7 @@ class SuburbArrivalScenarioTest {
     private fun exit(source: Location?, gid: String = shop) =
         MerchantGeofenceReceiver().handleTransition(context, Geofence.GEOFENCE_TRANSITION_EXIT, listOf(gid), source)
 
-    private fun intent(attempt: DwellAttempt, index: Int = attempt.phase.recheckIndex) =
+    private fun intent(attempt: DwellAttempt, index: Int = attempt.alarmIndex) =
         Intent(context, DwellCheckReceiver::class.java).apply {
             action = "com.appsoflife.swipewise.DWELL_CHECK:${attempt.geofenceId}"
             putExtra("token", attempt.token)
@@ -154,46 +155,214 @@ class SuburbArrivalScenarioTest {
         assertEquals(1, notifications.postedMetas.size)
     }
 
-    @Test fun `still moving at the recheck of an ordinary store is no alert`() {
-        fire(enter(fix(speed = 10f, northM = -60.0))!!, fix(speed = 9f, northM = -30.0))
-        fire(attempt()!!, fix(speed = 4f, northM = 40.0))
+    // --- on its way: looks after the recheck ---
+
+    /** ENTER at car speed and two moving checks; the first look is armed. */
+    private fun twoMovingChecks(gid: String = shop, atM: Double = 0.0) {
+        fire(enter(fix(speed = 9.5f, northM = atM - 80.0), gid)!!, fix(speed = 5.9f, northM = atM - 21.0))
+        fire(attempt(gid)!!, fix(speed = 7.9f, northM = atM + 42.0))
         assertTrue(notifications.postedMetas.isEmpty())
+        assertNotNull("given up", attempt(gid))
+        assertEquals(1, attempt(gid)!!.looks)
+        assertEquals(10L, dueInSeconds(attempt(gid)!!))
+    }
+
+    /** 2026-12-27, a drive-through: 5.9 m/s at the first check, 7.9 at the second, then it stopped at the window. */
+    @Test fun `a car that stops in the store area after two moving checks still gets its alert`() {
+        twoMovingChecks()
+        val stopped = SystemClock.elapsedRealtimeNanos()
+        fire(attempt()!!, fix(speed = 0f, northM = 25.0))
+        assertFalse(notifications.postedMetas.single().approximate)
+        assertTrue(SystemClock.elapsedRealtimeNanos() - stopped <= 20 * second)
         assertNull(attempt())
     }
 
-    @Test fun `a big store gets a second recheck 15 seconds later and fits its deadline`() {
-        writeBigBox()
-        val armed = enter(fix(speed = 6f, northM = 900.0), big)!!
-        assertTrue(armed.deadlineElapsedNanos - armed.createdAtElapsedNanos >= (10 + 10 + 15) * second)
-        fire(armed, fix(speed = 5f, northM = 920.0))
-        fire(attempt(big)!!, fix(speed = 4f, northM = 950.0))
-        val second2 = attempt(big)!!
-        assertEquals(AttemptPhase.RECHECK2_ARMED, second2.phase)
-        assertEquals(15L, dueInSeconds(second2))
-        fire(second2, fix(speed = 1f, northM = 980.0))
+    @Test fun `a car that never stops gets no alert, eight looks and the deadline it always had`() {
+        twoMovingChecks()
+        val deadline = attempt()!!.deadlineElapsedNanos
+        assertEquals(160 * second, deadline - attempt()!!.createdAtElapsedNanos)
+        val indexes = mutableListOf<Int>()
+        while (attempt() != null) {
+            indexes += attempt()!!.alarmIndex
+            assertEquals(deadline, attempt()!!.deadlineElapsedNanos)
+            fire(attempt()!!, fix(speed = 4f, northM = if (indexes.size % 2 == 0) 30.0 else -30.0))
+        }
+        assertEquals("each alarm is for its own look", (3..10).toList(), indexes)
+        assertTrue(notifications.postedMetas.isEmpty())
+    }
+
+    @Test fun `late alarms get fewer looks, not a longer attempt`() {
+        twoMovingChecks()
+        val deadline = attempt()!!.deadlineElapsedNanos
+        var looks = 0
+        while (attempt() != null) {
+            SystemClock.sleep(45_000L)
+            fire(attempt()!!, fix(speed = 4f))
+            looks++
+        }
+        assertEquals(3, looks)
+        assertTrue(SystemClock.elapsedRealtimeNanos() <= deadline + DwellAlarms.OVERDUE_GRACE_NANOS)
+    }
+
+    @Test fun `driving on ends the looks, by the EXIT or by the first fix out of reach`() {
+        twoMovingChecks()
+        val calls = location.callCount
+        SystemClock.sleep(5_000L)
+        exit(fix(speed = 9f, northM = 130.0))
+        assertNull(attempt())
+        assertEquals("not one more fix", calls, location.callCount)
+
+        twoMovingChecks()
+        fire(attempt()!!, fix(speed = 9f, northM = 200.0))
+        assertNull(attempt())
+        assertTrue(notifications.postedMetas.isEmpty())
+    }
+
+    @Test fun `an uncertain EXIT ends no looks`() {
+        twoMovingChecks()
+        SystemClock.sleep(2_000L)
+        exit(fix(speed = 6f, accuracy = 60f, northM = 90.0))
+        fire(attempt()!!, null)
+        fire(attempt()!!, fix(speed = 5f, northM = 90.0))
+        fire(attempt()!!, fix(speed = 0f, northM = 20.0))
+        assertFalse(notifications.postedMetas.single().approximate)
+    }
+
+    @Test fun `an uncertain EXIT and no fix at the recheck start no looks`() {
+        fire(enter(fix(speed = 9.5f, northM = -80.0))!!, fix(speed = 5.9f, northM = -21.0))
+        SystemClock.sleep(2_000L)
+        exit(fix(speed = 6f, accuracy = 60f, northM = 90.0))
+        fire(attempt()!!, null)
+        assertNull(attempt())
+        assertTrue(notifications.postedMetas.isEmpty())
+    }
+
+    @Test fun `without the location permission the looks end`() {
+        twoMovingChecks()
+        org.robolectric.Shadows.shadowOf(context as android.app.Application)
+            .denyPermissions("android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION")
+        fire(attempt()!!, null)
+        assertNull(attempt())
+        assertTrue(notifications.postedMetas.isEmpty())
+    }
+
+    @Test fun `a look without a fix says nothing`() {
+        twoMovingChecks()
+        fire(attempt()!!, null)
+        fire(attempt()!!, fix(accuracy = 80f, speed = 5f))
+        fire(attempt()!!, fix(speed = 0f, northM = 20.0))
+        assertFalse(notifications.postedMetas.single().approximate)
+    }
+
+    @Test fun `no fix at the recheck of a car that was moving is not the end either`() {
+        fire(enter(fix(speed = 9.5f, northM = -80.0))!!, fix(speed = 5.9f, northM = -21.0))
+        fire(attempt()!!, null)
+        fire(attempt()!!, fix(speed = 0f, northM = 25.0))
+        assertFalse(notifications.postedMetas.single().approximate)
+    }
+
+    /** Standing at the entrance of the parking lot, 85 m from the store, then driving in. */
+    @Test fun `during the looks a stop at no store is not the end`() {
+        twoMovingChecks()
+        fire(attempt()!!, fix(speed = 0f, northM = 85.0))
+        assertTrue(notifications.postedMetas.isEmpty())
+        val waiting = attempt()!!
+        assertTrue("the movement still counts", waiting.motionRecheck && waiting.motionBoundaryNanos > 0L)
+        fire(waiting, fix(speed = 0.4f, northM = 30.0))
         assertEquals(1, notifications.postedMetas.size)
     }
 
-    @Test fun `a big store never arms a third check`() {
-        writeBigBox()
-        fire(enter(fix(speed = 6f, northM = 900.0), big)!!, fix(speed = 5f, northM = 920.0))
-        fire(attempt(big)!!, fix(speed = 4f, northM = 950.0))
-        fire(attempt(big)!!, fix(speed = 4f, northM = 980.0))
-        assertTrue(notifications.postedMetas.isEmpty())
-        assertNull(attempt(big))
+    @Test fun `a first check that finds the car standing at no store still ends the attempt`() {
+        fire(enter(fix(speed = 9.5f, northM = -90.0))!!, fix(speed = 0f, northM = -85.0))
+        assertNull(attempt())
     }
 
-    @Test fun `a replayed first-recheck alarm cannot run the second recheck`() {
-        writeBigBox()
-        fire(enter(fix(speed = 6f, northM = 900.0), big)!!, fix(speed = 5f, northM = 920.0))
-        fire(attempt(big)!!, fix(speed = 4f, northM = 950.0))
-        val armed2 = attempt(big)!!
-        SystemClock.sleep(16_000L)
+    /** The provider may offer the fix of the last look again: 10 s old, within its 15 s. */
+    @Test fun `a look needs a fix newer than the last one`() {
+        twoMovingChecks()
+        val standing = fix(speed = 0f, northM = 85.0)
+        fire(attempt()!!, standing)
+        val before = attempt()!!
+        SystemClock.sleep(10_000L)
+        location.nextFix = standing
+        location.highAccuracyFix = { fix(speed = 0f, northM = 20.0) }
+        DwellCheckReceiver().onReceive(context, intent(before))
+        location.settle()
+        assertEquals("the live one decides", 1, notifications.postedMetas.size)
+    }
+
+    @Test fun `on foot nothing looks on`() {
+        fire(enter(fix(speed = 3.5f, northM = -60.0))!!, fix(speed = 3.6f, northM = -20.0))
+        fire(attempt()!!, fix(speed = 3.6f, northM = 20.0))
+        assertNull(attempt())
+        assertTrue(notifications.postedMetas.isEmpty())
+    }
+
+    @Test fun `walking in from a parking space out of reach still gets the alert`() {
+        twoMovingChecks()
+        fire(attempt()!!, fix(speed = 0f, northM = 90.0))
+        Arrival.sawActivity(context, DetectedActivity.WALKING, ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+            SystemClock.elapsedRealtimeNanos())
+        fire(attempt()!!, fix(speed = 1.4f, northM = 75.0))
+        fire(attempt()!!, fix(speed = 1.4f, northM = 50.0))
+        assertEquals(1, notifications.postedMetas.size)
+    }
+
+    /** Three stores of one lot, given up in the same minute: whichever looks first, one alert. */
+    @Test fun `several stores on their way together give one alert`() {
+        for ((id, m) in listOf("sub_b" to 20.0, "sub_c" to -20.0)) store.write(MerchantMeta(id, listOf(
+            MerchantOption("${id}_m", "Synthetic $id", "Dining", "Synthetic Card", 3.0, lat = north(m), lng = lng)), north(m), lng, 100f))
+        val ids = listOf(shop, "sub_b", "sub_c")
+        ids.forEach { enter(fix(speed = 9f, northM = -70.0), it); SystemClock.sleep(3_000L) }
+        fun next() = ids.mapNotNull(::attempt).minByOrNull { it.scheduledDueElapsedNanos }
+        while (ids.any { (attempt(it)?.looks ?: 0) == 0 }) fire(next()!!, fix(speed = 5f, northM = 10.0))
+        var guard = 0
+        while (next() != null) { fire(next()!!, fix(speed = 0f, northM = 15.0)); check(guard++ < 20) }
+        assertEquals(1, notifications.postedMetas.size)
+    }
+
+    @Test fun `signing out, a reboot or a replaced area ends the looks`() {
+        for (end in listOf({ GeofencePlugin.incrementAccountEpoch(context); Unit }, { BootIdentity.testBootCount = 2 },
+            { store.write(store.read(shop)!!.copy(lat = north(5.0))) })) {
+            twoMovingChecks()
+            val waiting = attempt()!!
+            end()
+            assertNull(attempt())
+            val calls = location.callCount
+            fire(waiting, fix(speed = 0f, northM = 25.0))
+            assertEquals(calls, location.callCount)
+            assertTrue(notifications.postedMetas.isEmpty())
+            DwellAlarms.clearAll(context)
+        }
+    }
+
+    @Test fun `the looks are saved, and an attempt saved before they existed still runs`() {
+        twoMovingChecks()
+        fire(attempt()!!, fix(speed = 5f))
+        val saved = attempt()!!
+        assertEquals(2, saved.looks)
+        assertEquals(saved, DwellAttempt.fromJson(saved.toJson()))
+        val old = org.json.JSONObject(saved.toJson()).apply { remove("looks") }.toString()
+        assertEquals("the alarm of 1.0.60's second recheck", 2, DwellAttempt.fromJson(old)!!.alarmIndex)
+    }
+
+    @Test fun `a replayed alarm of an earlier look runs nothing`() {
+        twoMovingChecks()
+        fire(attempt()!!, fix(speed = 5f))
+        val waiting = attempt()!!
+        SystemClock.sleep(11_000L)
         val calls = location.callCount
-        DwellCheckReceiver().onReceive(context, intent(armed2, index = 1))
+        for (index in listOf(1, 2, 3)) DwellCheckReceiver().onReceive(context, intent(waiting, index = index))
         location.settle()
         assertEquals(calls, location.callCount)
-        assertEquals(AttemptPhase.RECHECK2_ARMED, attempt(big)!!.phase)
+        assertEquals(waiting, attempt())
+    }
+
+    @Test fun `a big store looks like any other`() {
+        writeBigBox()
+        twoMovingChecks(big, atM = 1_000.0)
+        fire(attempt(big)!!, fix(speed = 1f, northM = 980.0))
+        assertEquals(1, notifications.postedMetas.size)
     }
 
     @Test fun `indoors after a drive, slow support newer than the motion allows the approximate alert`() {

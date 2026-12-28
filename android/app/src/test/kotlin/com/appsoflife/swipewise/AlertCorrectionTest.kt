@@ -102,7 +102,7 @@ class AlertCorrectionTest {
             DwellCheckReceiver().onReceive(context, Intent(context, DwellCheckReceiver::class.java).apply {
                 action = "com.appsoflife.swipewise.DWELL_CHECK:${due.geofenceId}"
                 putExtra("token", due.token)
-                putExtra("recheck_index", due.phase.recheckIndex)
+                putExtra("recheck_index", due.alarmIndex)
             })
             location.settle()
         }

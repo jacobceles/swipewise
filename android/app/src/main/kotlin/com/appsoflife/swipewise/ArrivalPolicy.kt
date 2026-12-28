@@ -174,7 +174,7 @@ object ArrivalPolicy {
         latestMotionNanos: Long = 0L,
         /// Sample time of the ENTER fix (its receipt when there was none).
         entryFixNanos: Long = entryReceiptNanos,
-        /// This attempt may still arm another recheck (a big store's or dense arrival's first recheck may).
+        /// This attempt may still arm another recheck ([DwellCheckReceiver.mayRecheckAgain]).
         mayRecheckAgain: Boolean = !isRecheck,
         /// The newest evidence is of a drive ([Arrival]).
         onWheels: Boolean = false,
@@ -215,8 +215,7 @@ object ArrivalPolicy {
         val maxAgeNanos = if (ordinary || denseArrival && stableAfterMotion) MAX_IN_FENCE_FIX_AGE_NANOS else MAX_FIX_AGE_NANOS
         val movingLimit = if (ordinary && isRecheck) SLOW_RECHECK_MPS else MOVING_SPEED_MPS
         if (currentFix.speedMps != null && currentFix.speedMps > movingLimit && ageNanos > MAX_FIX_AGE_NANOS) {
-            // Motion seen after ENTER earns the recheck owed to motion; only a big store's or
-            // dense arrival's first recheck earns another.
+            // Motion seen after ENTER earns the recheck owed to motion, while the attempt has one left.
             val recheck = mayRecheckAgain && !predatesEntry && ageNanos <= MAX_IN_FENCE_FIX_AGE_NANOS
             return decision(if (recheck) ArrivalVerdict.RECHECK else ArrivalVerdict.REJECT, DwellOutcome.MOVING_RECHECK,
                 "stale_moving_fix", distance, maxReach, motionRecheck = recheck,

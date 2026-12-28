@@ -54,7 +54,9 @@ internal object DiagnosticsEnvironment {
      * 17: one arrival model (Arrival). A verified alert at an ordinary store is posted quietly
      * whenever the newest evidence is of wheels, not only for 120 s, and buzzes on proof of arrival:
      * 10 steps, walking or having left the vehicle, or 40-60 s of staying (buzz as before). The
-     * stores ahead are registered from the saved list as soon as the phone slows down. No new fields.
+     * stores ahead are registered from the saved list as soon as the phone slows down. An ordinary
+     * arrival still moving at its recheck looks on every 10 s, 8 times at most, instead of ending;
+     * a big store's second recheck is one of these. No new fields.
      */
     private const val ARRIVAL_POLICY_VERSION = 17
 

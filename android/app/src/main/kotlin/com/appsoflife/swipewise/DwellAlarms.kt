@@ -16,8 +16,8 @@ enum class AttemptPhase {
     FETCHING_INITIAL,
     RECHECK_ARMED,
     FETCHING_RECHECK,
-    /// The second recheck of a big store (policy 12) or a dense arrival (policy 15); never
-    /// followed by a third.
+    /// A dense arrival's second recheck (policy 15), never followed by a third, or one of an
+    /// ordinary arrival's [DwellAttempt.looks].
     RECHECK2_ARMED,
     FETCHING_RECHECK2,
     COMPLETED;
@@ -26,7 +26,7 @@ enum class AttemptPhase {
     val isWaiting: Boolean get() = this == ARMED || this == RECHECK_ARMED || this == RECHECK2_ARMED
     val isFetching: Boolean get() = this == FETCHING_INITIAL || this == FETCHING_RECHECK || this == FETCHING_RECHECK2
     val isRecheckWaiting: Boolean get() = this == RECHECK_ARMED || this == RECHECK2_ARMED
-    /// 0 for the first check, 1 and 2 for the rechecks; -1 when completed. Carried by the alarm.
+    /// 0 for the first check, 1 and 2 for the rechecks; -1 when completed.
     val recheckIndex: Int get() = when (this) {
         ARMED, FETCHING_INITIAL -> 0
         RECHECK_ARMED, FETCHING_RECHECK -> 1
@@ -71,8 +71,14 @@ data class DwellAttempt(
     val motionRecheck: Boolean = false,
     /// A confirmation's first reading: its own fix must be an independent one, sampled later.
     val sightingNanos: Long = 0L,
+    /// Looks armed after the recheck, while the phone was still on its way
+    /// ([DwellCheckReceiver.mayLookOn]).
+    val looks: Int = 0,
 ) {
     val isRecheck: Boolean get() = phase.recheckIndex >= 1
+
+    /// Which check the alarm is for, never the same twice.
+    val alarmIndex: Int get() = phase.recheckIndex + looks
 
     fun toJson(): String = JSONObject().apply {
         put("token", token)
@@ -101,6 +107,7 @@ data class DwellAttempt(
         put("stopProvenThroughNanos", stopProvenThroughNanos)
         put("motionRecheck", motionRecheck)
         put("sightingNanos", sightingNanos)
+        put("looks", looks)
     }.toString()
 
     companion object {
@@ -135,6 +142,7 @@ data class DwellAttempt(
                 motionRecheck = o.optBoolean("motionRecheck", false),
                 // Attempts armed by 1.0.53 or older keep it under their candidate.
                 sightingNanos = o.optLong("sightingNanos", o.optJSONObject("confirmationOf")?.optLong("sampleNanos") ?: 0L),
+                looks = o.optInt("looks", 0),
             )
         } catch (_: Exception) {
             null
@@ -335,8 +343,9 @@ object DwellAlarms {
         dwellSeconds + maxOf(dwellSeconds, MIN_RECHECK_BUDGET_SECONDS,
             DwellCheckReceiver.recheckBudgetSeconds(meta, nextDoor)) + LATE_ALARM_SLACK_SECONDS
 
-    /// Arms the first recheck from the first check, or, with [allowSecond], a big store's or
-    /// dense arrival's second recheck from the first recheck. Never a third.
+    /// Arms the first recheck from the first check, with [allowSecond] a dense arrival's second
+    /// from the first, or with [look] an ordinary arrival's next look from any recheck. The
+    /// deadline stays: [DwellCheckReceiver.mayLookOn] arms no look that would not fit it.
     fun armRecheck(
         context: Context,
         geofenceId: String,
@@ -346,11 +355,13 @@ object DwellAlarms {
         nowElapsedNanos: Long = SystemClock.elapsedRealtimeNanos(),
         motionRecheck: Boolean = false,
         allowSecond: Boolean = false,
+        look: Boolean = false,
     ): DwellAttempt? {
         val validated = validateAttempt(context, geofenceId, attempt.token, nowElapsedNanos) ?: return null
         val nextPhase = when {
             validated.phase == AttemptPhase.FETCHING_INITIAL -> AttemptPhase.RECHECK_ARMED
             validated.phase == AttemptPhase.FETCHING_RECHECK && allowSecond -> AttemptPhase.RECHECK2_ARMED
+            validated.phase.isFetching && look -> AttemptPhase.RECHECK2_ARMED
             else -> return null
         }
 
@@ -367,6 +378,7 @@ object DwellAlarms {
                 if (motionRecheck && priorObservation?.speedMps != null &&
                     priorObservation.speedMps > ArrivalPolicy.MOVING_SPEED_MPS) priorObservation.elapsedRealtimeNanos else 0L),
             motionRecheck = validated.motionRecheck || motionRecheck,
+            looks = validated.looks + if (look && nextPhase == AttemptPhase.RECHECK2_ARMED) 1 else 0,
         )
         saveAttempt(context, updated)
 
@@ -376,7 +388,7 @@ object DwellAlarms {
 
     private fun scheduleAlarm(context: Context, geofenceId: String, dwellSeconds: Int, attempt: DwellAttempt) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val pi = pendingIntent(context, geofenceId, attempt.token, attempt.phase.recheckIndex, attempt.isNextDoor)
+        val pi = pendingIntent(context, geofenceId, attempt.token, attempt.alarmIndex, attempt.isNextDoor)
         val at = SystemClock.elapsedRealtime() + dwellSeconds * 1000L
 
         val exact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -388,7 +400,7 @@ object DwellAlarms {
         } else {
             true
         }
-        WalkinLog.w("dwell arm $geofenceId: delay_s=$dwellSeconds exact=$exact recheck=${attempt.phase.recheckIndex} next_door=${attempt.isNextDoor} token=${attempt.token}",
+        WalkinLog.w("dwell arm $geofenceId: delay_s=$dwellSeconds exact=$exact recheck=${attempt.alarmIndex} next_door=${attempt.isNextDoor} token=${attempt.token}",
         )
         try {
             if (exact) {

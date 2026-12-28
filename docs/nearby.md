@@ -364,10 +364,11 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    the pending episode; an uncertain EXIT only quarantines it, so the check needs fresh
    evidence before posting. Tokens, phase, account epoch, metadata
    revision, boot count and in-flight process ownership guard late callbacks and retries.
-   Each alarm carries the index of the check it was armed for (first, recheck, second recheck),
-   so a replayed earlier alarm never runs a later check. An overdue episode is discarded. The
+   Each alarm carries the index of the check it was armed for (first, recheck, second recheck or
+   look), so a replayed earlier alarm never runs a later check. An overdue episode is discarded. The
    deadline covers every recheck the fence may arm plus 120 s for late alarms, and is never
-   shorter than before 1.0.47.
+   shorter than before 1.0.47. The looks of an arrival on its way (point 4) don't extend it: none
+   is armed that would not fit.
 3. Every check makes one location acquisition with an eight-second budget
    (`FreshLocationAcquisition`): a high-accuracy current-location request (2.5 s) that may
    return a cached fix up to the check's maximum age, then live high-accuracy updates (1 s,
@@ -394,15 +395,24 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    stop: activity readings (IN_VEHICLE, WALKING), displacement between samples and the old
    post-drive rule no longer veto it. Faster than 2 m/s, or a fix older than motion seen after
    it, earns one recheck 10 s later, which accepts up to 3 m/s (a slow walk, a cart, a
-   drive-through queue) anywhere in reach. A big store (a footprint; a mall's own pin counts only
-   when no store shares its area) may recheck once more, 15 s after that; nothing rechecks a third time. So a park-and-walk alert lands about 20 s
-   after ENTER, a big store's by 35 s. The accepted cost: stopped 10 s within reach of a store
+   drive-through queue) anywhere in reach. So a park-and-walk alert lands about 20 s after ENTER.
+   **On its way:** still moving at the recheck is "not there yet", not "not coming". Android sends no
+   second ENTER while the phone stays in the area, so ending there missed every car that stopped
+   later (a drive-through, 2026-12-27). While the phone has not arrived (see **Has the phone
+   arrived?**), the attempt looks again every 10 s, at most 8 times and only within the deadline it
+   already had, 160 s after ENTER. A look needs a fix at most 15 s old and newer than the last
+   look's. One that finds no usable fix, or a stop at no store (the entrance of the lot), is not an
+   ending; a slow fix at a store alerts, and a reliable EXIT, a fix out of reach, the last look,
+   sign-out, a reboot or a replaced fence ends it. An uncertain EXIT does not. A phone on foot at the
+   recheck gets no looks, so a walk past shops ends as before; walking in from the car during them
+   does not stop them. A car driving past usually leaves the area within a look or two.
+   The accepted cost: stopped 10 s within reach of a store
    (a red light, creeping traffic) alerts, quietly after a drive; driving off withdraws it (see **Has the phone arrived?**).
    Next door (from 1.0.48) the same, except the fix must be at most 15 s old and every check,
    recheck included, needs at most 2 m/s; **Visit identity** pairs it with the sample that
    named the store. A park-and-walk into the store next door was rejected on 2026-12-21 by the
    old post-drive and displacement rules. Motion at a sparse store is not evidence of absence:
-   a rejection for it ends the attempt and changes nothing else.
+   a rejection for it, on foot or after the last look, ends the attempt and changes nothing else.
    A fresh walking transition matters only in dense areas: a walk that began at or after the
    pair's first sample holds the alert back; a stable pair of samples after an older walk still
    posts.
@@ -445,13 +455,13 @@ coordinates excepted).
 | Sparse first check (one 8 s acquisition: a cached fix ≤ 120 s old within 2.5 s, else live high-accuracy updates) | Newer than the ENTER receipt (and any uncertain EXIT) and ≤ 120 s, evaluated as if fresh | A fix not newer than ENTER is never used for a precise alert, whatever its age. A coarse (> 50 m) fix, or no usable fix and no valid support, gets one recheck; with no usable fix but valid support, uncertain advice at once (unless driving or motion came after the support) |
 | Sparse next-door check | ≤ 15 s, 10 s after the sample that named the store | No alert (a confirmation rechecks once) |
 | Sparse recheck, no motion | Newer than the ENTER receipt and ≤ 120 s | Uncertain advice if eligible |
-| Sparse recheck after motion | ≤ 15 s and newer than the ENTER receipt | Uncertain advice only with support newer than the motion |
+| Sparse recheck after motion | ≤ 15 s and newer than the ENTER receipt | Uncertain advice only with support newer than the motion; else the next look while on its way |
+| Sparse look on its way | ≤ 15 s and newer than the last look's fix and any movement | As above |
 | Any check after an uncertain EXIT | ≤ 15 s and newer than that EXIT (a dense pair's second sample: ≤ 120 s) | The next recheck if one is left, never uncertain advice |
 | Dense arrival, each look | ≤ 15 s and newer than the ENTER receipt | ≤ 120 s only as the second sample of its pair; otherwise the next look, or no alert after the third. Never uncertain advice |
 | Dense next-door check | ≤ 15 s, 10 s after the sample that named the store | One recheck, then no alert |
 
-**Dense timing** (policy 15). A dense arrival looks 10, 20 and 35 s after ENTER, like a big
-store; the 60 s wait and 30 s recheck before it mostly never finished on phones that deliver
+**Dense timing** (policy 15). A dense arrival looks 10, 20 and 35 s after ENTER; the 60 s wait and 30 s recheck before it mostly never finished on phones that deliver
 alarms late. It needs proof of a stop, one of:
 
 - **Two samples** 25–150 s apart, both at most 25 m accurate, at most 20 m and 0.67 m/s apart, the
@@ -484,7 +494,8 @@ compatible with the fence, and at most 120 s old when the advice is posted. A ch
 replaces support only when it is newer, and a newer precise fix outside the fence or moving
 still rejects first. A sparse first check that only lacks support (also when driving or
 motion is the stated refusal) rechecks once; a recheck that cannot refresh the support ends
-the attempt without an alert. Support newer than every movement clears the attempt's motion
+the attempt without an alert, unless it was refused for movement and the phone is still on its way.
+Then, and at every look after it, the attempt looks on (point 4). Support newer than every movement clears the attempt's motion
 state before posting, as a verified fix does.
 A refusal for driving reports `rejected_motion` / `ar_driving`; one for a motion recheck
 or recent motion reports `rejected_motion` / `recent_motion`, with or without support.

@@ -465,6 +465,12 @@ evidence of arrival: steps, walking or having left the vehicle, or having stayed
   that a new one replaced.
 - `motionRejectReason` `ar_driving` now means that evidence of driving, from
   speed or activity, was the newest.
+- An ordinary arrival still moving at its recheck looks again every 10 s, up to
+  8 times within the attempt's 160 s. `rejected_motion` there means that it was
+  moving on foot at the recheck, or not seen to stop until the looks ended; a car
+  that drove on is mostly `cancelled_exit`. A look that only leads to the next one
+  adds no event: the events after the second `recheck_scheduled` are the last
+  look's, but for an uncertain EXIT during any of them.
 
 No field is added, and step counts are never reported. The same privacy holds.
 So `disclosureVersion` stays 2.

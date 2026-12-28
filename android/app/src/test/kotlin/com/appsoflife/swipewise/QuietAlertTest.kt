@@ -154,7 +154,7 @@ class QuietAlertTest {
             DwellCheckReceiver().onReceive(context, Intent(context, DwellCheckReceiver::class.java).apply {
                 action = "com.appsoflife.swipewise.DWELL_CHECK:${due.geofenceId}"
                 putExtra("token", due.token)
-                putExtra("recheck_index", due.phase.recheckIndex)
+                putExtra("recheck_index", due.alarmIndex)
             })
             location.settle()
         }
@@ -307,6 +307,27 @@ class QuietAlertTest {
                 alertAfterDriving { activity(DetectedActivity.IN_VEHICLE, ActivityTransition.ACTIVITY_TRANSITION_EXIT) } },
             "no wheels" to { stopAt(3.0) },
         )) { fresh(); drive(); assertLoudAtOnce(name) }
+    }
+
+    /** 2026-12-27, a drive-through: two moving checks, then the window. Its looks have their own alarm. */
+    @Test fun `a car that stops after two moving checks gets the quiet alert, and the looks for stores go on`() {
+        ReregisterScheduler.enqueueOverride = {}
+        Looks.start(context, null)
+        val search = alarm()!!.triggerAtMs
+        enter(3.0, fix(-90.0, 9.5f))
+        var checks = 0
+        var stoppedMs = 0L
+        runChecks {
+            if (++checks <= 6) fix(speed = 5f) // K and M are checked together: one fix each round
+            else fix(speed = 0f).also { if (stoppedMs == 0L) stoppedMs = SystemClock.elapsedRealtime() }
+        }
+        assertQuiet()
+        assertEquals("the stores are still owed at their time, or a tick comes first", true, alarm()!!.triggerAtMs <= search)
+        val postedMs = visit.postedElapsedNanos / 1_000_000L
+        assertTrue("at the first look that sees it stand", postedMs - stoppedMs < 1_000)
+        try { waitOut { fix() } } finally { ReregisterScheduler.enqueueOverride = null }
+        assertEquals(listOf("KM"), loud)
+        assertEquals("and after the buzz", true, alarm() != null)
     }
 
     /** Background ENTERs come late: the fix still says when the phone was in a car. */

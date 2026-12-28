@@ -80,7 +80,7 @@ class PlazaScenarioTest {
     private fun intent(attempt: DwellAttempt) = Intent(context, DwellCheckReceiver::class.java).apply {
         action = "com.appsoflife.swipewise.DWELL_CHECK:${attempt.geofenceId}"
         putExtra("token", attempt.token)
-        putExtra("recheck_index", attempt.phase.recheckIndex)
+        putExtra("recheck_index", attempt.alarmIndex)
     }
 
     /** Sleeps to the earliest waiting check and delivers its alarm only, with [at] as the phone's fix. */

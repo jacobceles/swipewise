@@ -13,6 +13,9 @@ class TimingCouplingTest {
             40.0, -74.0, 100f, dwellSeconds = dwell, dense = dense)
     private fun nextDoor() = DwellAttempt(1L, "coupling", 0L, 0L, 0, 0L, 0L, 0L, isNextDoor = true)
     private fun ordinary() = DwellAttempt(1L, "coupling", 0L, 0L, 0, 0L, 0L, 0L)
+    private fun mayRecheckAgain(m: MerchantMeta, attempt: DwellAttempt, atS: Int = 0, arrived: Boolean = false) =
+        DwellCheckReceiver.mayRecheckAgain(m, attempt.copy(deadlineElapsedNanos =
+            DwellAlarms.deadlineSeconds(m.dwellSeconds, m, attempt.isNextDoor) * nanosPerSecond), atS * nanosPerSecond, arrived)
 
     /**
      * Policy 15: a dense arrival looks 10, 20 and 35 s after ENTER. The third look comes exactly
@@ -25,8 +28,8 @@ class TimingCouplingTest {
         val second = DwellCheckReceiver.recheckSeconds(dense, at(AttemptPhase.FETCHING_RECHECK))
         assertEquals(listOf(10, 10, 15), listOf(dense.dwellSeconds, first, second))
         assertEquals(first + second, DwellCheckReceiver.recheckBudgetSeconds(dense, false))
-        assertTrue(DwellCheckReceiver.mayRecheckAgain(dense, at(AttemptPhase.FETCHING_RECHECK)))
-        assertEquals(false, DwellCheckReceiver.mayRecheckAgain(dense, at(AttemptPhase.FETCHING_RECHECK2)))
+        assertTrue(mayRecheckAgain(dense, at(AttemptPhase.FETCHING_RECHECK)))
+        assertEquals(false, mayRecheckAgain(dense, at(AttemptPhase.FETCHING_RECHECK2)))
 
         val budget = ArrivalPolicy.FIX_BUDGET_MS * 1_000_000L
         assertEquals(ArrivalPolicy.DENSE_MIN_PAIR_NANOS, (first + second) * nanosPerSecond)
@@ -41,7 +44,7 @@ class TimingCouplingTest {
         assertEquals(30, DwellCheckReceiver.confirmationSeconds(dense))
         assertEquals(30, DwellCheckReceiver.recheckSeconds(dense, nextDoor()))
         assertEquals(30, DwellCheckReceiver.recheckBudgetSeconds(dense, true))
-        assertEquals(false, DwellCheckReceiver.mayRecheckAgain(dense, nextDoor().copy(phase = AttemptPhase.FETCHING_RECHECK)))
+        assertEquals(false, mayRecheckAgain(dense, nextDoor().copy(phase = AttemptPhase.FETCHING_RECHECK)))
     }
 
     /** The last dense look waits for the pair's 25 s only when its 8 s can still reach them. */
@@ -60,18 +63,6 @@ class TimingCouplingTest {
         assertEquals("no first sample", 0L, DwellCheckReceiver.densePairFloorNanos(null, 1_025 * nanosPerSecond))
     }
 
-    /** A mall's own pin (80 m footprint) buys no second recheck for the small stores listed with it. */
-    @Test fun `a mall pin makes a store area big only on its own`() {
-        val shop = MerchantOption("m", "Store", "Dining", "Card", 1.0)
-        val mall = MerchantOption("mall", "Mall", "Shopping", "Card", 1.0, footprintM = 80.0, plaza = true)
-        val department = MerchantOption("d", "Department", "Retail", "Card", 1.0, footprintM = 80.0)
-        fun area(vararg options: MerchantOption) = meta(false, 10).copy(options = options.toList())
-        for ((m, big) in listOf(area(mall, shop) to false, area(mall) to true, area(mall, shop, department) to true)) {
-            assertEquals(big, m.isBigStore)
-            assertEquals(big, DwellCheckReceiver.mayRecheckAgain(m, at(AttemptPhase.FETCHING_RECHECK)))
-        }
-    }
-
     /** The oldest usable ENTER support must still be usable when the default dwell's first check falls back. */
     @Test fun `fallback support age covers the default dwell first check`() {
         val oldestFirstCheck = ArrivalEvidence.ENTRY_SUPPORT_AGE_NANOS +
@@ -84,31 +75,47 @@ class TimingCouplingTest {
     private fun at(phase: AttemptPhase) = ordinary().copy(phase = phase)
 
     /**
-     * Policy 12, ordinary stores: 10 s wait, a 10 s motion recheck, and for a big store one more
-     * 15 s later. The deadline's budget is exactly the rechecks the receiver can arm, and the
-     * whole path, with every acquisition's budget, ends before the deadline.
+     * Ordinary stores, big ones too: a check 10 s after ENTER, a recheck 10 s later, then a look every
+     * 10 s while the phone is on its way. None is armed that would not fit, with the whole budget
+     * for its fix, before the deadline the attempt always had.
      */
-    @Test fun `ordinary store checks and rechecks fit the attempt deadline`() {
-        val budgetMs = ArrivalPolicy.FIX_BUDGET_MS
-        for (m in listOf(meta(false, MerchantMeta.DEFAULT_DWELL_SECONDS), bigStore())) {
-            val first = DwellCheckReceiver.recheckSeconds(m, at(AttemptPhase.FETCHING_INITIAL))
-            val second = if (DwellCheckReceiver.mayRecheckAgain(m, at(AttemptPhase.FETCHING_RECHECK)))
-                DwellCheckReceiver.recheckSeconds(m, at(AttemptPhase.FETCHING_RECHECK)) else 0
-            assertEquals("big=${m.isBigStore}", first + second, DwellCheckReceiver.recheckBudgetSeconds(m, false))
-            val checks = if (second > 0) 3 else 2
-            val pathMs = (m.dwellSeconds + first + second) * 1_000L + checks * budgetMs
-            assertTrue("big=${m.isBigStore}", pathMs <= DwellAlarms.deadlineSeconds(m.dwellSeconds, m, false) * 1_000L)
+    @Test fun `ordinary store checks and looks fit the attempt deadline, which they don't extend`() {
+        val budgetS = (ArrivalPolicy.FIX_BUDGET_MS / 1_000L).toInt()
+        for (m in listOf(meta(false, MerchantMeta.DEFAULT_DWELL_SECONDS), bigStore())) for (fixS in listOf(0, budgetS)) {
+            assertEquals(160, DwellAlarms.deadlineSeconds(m.dwellSeconds, m, false))
+            assertEquals(10, DwellCheckReceiver.recheckSeconds(m, at(AttemptPhase.FETCHING_INITIAL)))
+            assertEquals(10, DwellCheckReceiver.recheckBudgetSeconds(m, false))
+            var atS = 10 + fixS + 10 + fixS // the recheck has decided
+            var attempt = at(AttemptPhase.FETCHING_RECHECK)
+            while (mayRecheckAgain(m, attempt, atS)) {
+                assertEquals(10, DwellCheckReceiver.recheckSeconds(m, attempt))
+                attempt = at(AttemptPhase.FETCHING_RECHECK2).copy(looks = attempt.looks + 1)
+                atS += 10 + fixS
+            }
+            assertTrue("fix=$fixS ended at $atS s", atS <= 160)
+            assertEquals("fix=$fixS", if (fixS == 0) DwellCheckReceiver.MAX_LOOKS else 6, attempt.looks)
         }
     }
 
-    /** Owner decision 2026-12-21: a park-and-walk alert lands about 20 s after ENTER, a big store's by 35 s. */
-    @Test fun `ordinary store alerts land within 20 seconds, a big store's within 35`() {
+    /** The 75 s it took the slowest logged car to stop after its second moving check (2026-12-27). */
+    @Test fun `the looks reach 75 s past the recheck`() {
+        assertTrue(DwellCheckReceiver.MAX_LOOKS * DwellCheckReceiver.SPARSE_RECHECK_SECONDS >= 75)
+    }
+
+    /** Owner decision 2026-12-21: a park-and-walk alert lands about 20 s after ENTER. */
+    @Test fun `ordinary store alerts land within 20 seconds`() {
         val m = meta(false, MerchantMeta.DEFAULT_DWELL_SECONDS)
         assertEquals(10, MerchantMeta.DEFAULT_DWELL_SECONDS)
         assertEquals(20, m.dwellSeconds + DwellCheckReceiver.recheckSeconds(m, at(AttemptPhase.FETCHING_INITIAL)))
-        assertEquals(35, bigStore().dwellSeconds + DwellCheckReceiver.recheckBudgetSeconds(bigStore(), false))
-        assertEquals(false, DwellCheckReceiver.mayRecheckAgain(m, at(AttemptPhase.FETCHING_RECHECK)))
-        assertEquals(false, DwellCheckReceiver.mayRecheckAgain(bigStore(), at(AttemptPhase.FETCHING_RECHECK2)))
+    }
+
+    @Test fun `only a phone on its way starts looks, and only at an ordinary arrival`() {
+        val m = meta(false, MerchantMeta.DEFAULT_DWELL_SECONDS)
+        val recheck = at(AttemptPhase.FETCHING_RECHECK)
+        assertTrue(mayRecheckAgain(m, recheck))
+        assertEquals("on foot", false, mayRecheckAgain(m, recheck, arrived = true))
+        assertTrue("walking in ends none", mayRecheckAgain(m, at(AttemptPhase.FETCHING_RECHECK2).copy(looks = 1), arrived = true))
+        assertEquals("next door", false, mayRecheckAgain(m, nextDoor().copy(phase = AttemptPhase.FETCHING_RECHECK)))
     }
 
     /** Late-alarm slack never shrinks: deadlines are at least what they were before 1.0.47. */
@@ -122,12 +129,12 @@ class TimingCouplingTest {
         assertEquals(240, DwellAlarms.deadlineSeconds(60, meta(true, 60), false)) // a 60 s wait stored by an older version
     }
 
-    /** ENTER support must still carry the approximate alert at a big store's last recheck. */
-    @Test fun `fallback support age covers a big store's last recheck`() {
-        val m = bigStore()
+    /** ENTER support must still carry the approximate alert at the recheck. */
+    @Test fun `fallback support age covers the recheck`() {
+        val m = meta(false, MerchantMeta.DEFAULT_DWELL_SECONDS)
         val oldest = ArrivalEvidence.ENTRY_SUPPORT_AGE_NANOS +
             (m.dwellSeconds + DwellCheckReceiver.recheckBudgetSeconds(m, false)) * nanosPerSecond +
-            3 * ArrivalPolicy.FIX_BUDGET_MS * 1_000_000L
+            2 * ArrivalPolicy.FIX_BUDGET_MS * 1_000_000L
         assertTrue(oldest <= ArrivalPolicy.MAX_FALLBACK_SUPPORT_AGE_NANOS)
     }
 
