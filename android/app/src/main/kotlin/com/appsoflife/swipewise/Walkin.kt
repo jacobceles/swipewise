@@ -223,7 +223,7 @@ object StoreResolver {
                 it.mainStore && it.brandId == option.brandId &&
                     it.bestCardName == option.bestCardName && it.bestRate == option.bestRate &&
                     it.bestCurrency == option.bestCurrency && it.bestCost == option.bestCost &&
-                    it.noCardReason == option.noCardReason
+                    it.noCardReason == option.noCardReason && it.offer == option.offer
             } ?: option
         }.distinctBy { it.merchantId }
     }

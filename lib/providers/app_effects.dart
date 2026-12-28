@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../offers/offer_models.dart';
+import '../offers/offer_providers.dart';
 import 'auth_provider.dart';
 import 'bank_sync_provider.dart';
 import 'data_providers.dart';
@@ -48,6 +50,7 @@ typedef NearbyBootstrapInputs = ({
   List<String> cardOrder,
   Set<String> placeTypeIds,
   bool hasCards,
+  String offers,
 });
 
 final nearbyBootstrapInputsProvider = Provider<NearbyBootstrapInputs>((ref) {
@@ -61,11 +64,30 @@ final nearbyBootstrapInputsProvider = Provider<NearbyBootstrapInputs>((ref) {
     radius: ref.watch(nearbyRadiusProvider),
     cardOrder: ref.watch(cardPreferenceOrderProvider).value ?? const [],
     placeTypeIds: ref.watch(nearbyPlaceTypesProvider),
+    offers: ref.watch(_alertOffersProvider),
   );
 });
 
+/// What the alerts say about bank offers comes from these: a finished sync,
+/// "Mark as used" or a disconnect changes it.
+final _alertOffersProvider = Provider<String>(
+  (ref) => [
+    for (final o in ref.watch(offersProvider).value ?? <OfferWithCards>[])
+      if (o.offer.worksInStore && o.usable.isNotEmpty)
+        [
+          o.offer.bank.id,
+          o.offer.store,
+          o.offer.rewardText,
+          o.offer.minSpend,
+          o.offer.channel.name,
+          o.offer.endsAt,
+          for (final c in o.usable) c.card?.walletCardId,
+        ].join('/'),
+  ].join('|'),
+);
+
 String _signature(NearbyBootstrapInputs i) =>
-    '${i.userId}|${i.enabled}|${i.radius}|${i.cardOrder.join(',')}|${i.placeTypeIds.join(',')}|${i.hasCards}';
+    '${i.userId}|${i.enabled}|${i.radius}|${i.cardOrder.join(',')}|${i.placeTypeIds.join(',')}|${i.hasCards}|${i.offers}';
 
 /// Re-registers native geofences when auth or nearby settings change, and
 /// after a successful sync (so dwell notifications use the fresh best card

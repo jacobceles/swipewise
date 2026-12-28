@@ -80,6 +80,29 @@ class NotificationConfidenceTest {
         assertEquals("Use Card for 1%", body(old))
     }
 
+    @Test fun `an offer follows the card at a certain store, until it ends`() {
+        val sent = mapOf("merchant_id" to "m", "name" to "Store", "best_card_name" to "Card", "best_rate" to 1.0,
+            "offer" to "$10 back on the same card", "offer_ends_at" to 5_000L)
+        val option = MerchantOption.fromChannelMap(sent)
+        assertEquals(option, JSONObject(option.toJson().toString()).toMerchantOption())
+        val clock = NotificationHelper.wallClock
+        try {
+            NotificationHelper.wallClock = { 4_999L }
+            assertEquals("Use Card for 1%\nOffer: $10 back on the same card", body(option))
+            assertEquals("Use Card for 1% · or Other — tap to switch",
+                body(option, option.copy(merchantId = "o", name = "Other"), usualFirst = true))
+            assertTrue(NotificationHelper(context).postDwell(MerchantMeta("fence", listOf(option), approximate = true)))
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            assertEquals("Use Card for 1%",
+                manager.activeNotifications.single().notification.extras.getCharSequence("android.text").toString())
+            NotificationHelper.wallClock = { 5_000L }
+            assertEquals("Use Card for 1%", body(option))
+            assertEquals("Use Card for 1%\nOffer: $10 back on the same card", body(option.copy(offerEndsAt = null)))
+        } finally {
+            NotificationHelper.wallClock = clock
+        }
+    }
+
     @Test fun `approximate single and cluster taps retain uncertainty in a versioned envelope`() {
         val helper = NotificationHelper(context)
         for (count in listOf(1, 2)) {

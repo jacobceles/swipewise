@@ -28,6 +28,7 @@ BankOffer sampleOffer(
   maxUses: maxUses,
   category: category,
   endsOn: endsOn,
+  endsAt: endsOn == null ? null : DateTime.parse('${endsOn}T23:59:59'),
   channel: channel,
   subscription: subscription,
   terms: terms,
@@ -67,12 +68,14 @@ CardSummary sampleCard(
   String name, {
   String provider = 'Chase',
   String? lastFour,
+  String? network,
 }) => CardSummary(
   cardId: id,
   source: 'manual',
   provider: provider,
   name: name,
   lastFour: lastFour,
+  network: network,
   institutionId: 'manual:${provider.toLowerCase()}',
   accountType: 'Credit_Card',
   txCount: 0,

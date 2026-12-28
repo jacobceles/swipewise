@@ -85,7 +85,8 @@ class NotificationHelper(private val context: Context) {
         } else {
             val opt = meta.primary
             title = "You're near ${opt.name}"
-            body = cardLine(opt)
+            // Only here: at a store that isn't certain, its offer isn't either.
+            body = cardLine(opt) + offerLine(opt)
         }
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -192,6 +193,9 @@ class NotificationHelper(private val context: Context) {
         val rate = opt.bestRate?.let { formatRate(it, opt.bestCurrency) }
         return if (rate != null) "Use ${opt.bestCardName} for $rate" else "Use ${opt.bestCardName}"
     }
+
+    private fun offerLine(opt: MerchantOption): String =
+        if (opt.offer == null || opt.offerEndsAt?.let { wallClock() >= it } == true) "" else "\nOffer: ${opt.offer}"
 
     private fun formatClusterBody(names: List<String>): String {
         if (names.size <= 2) return "${names.joinToString(" or ")} — tap to pick"

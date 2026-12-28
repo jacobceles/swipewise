@@ -1,3 +1,4 @@
+import '../api/reward_category_mapper.dart';
 import '../models/card.dart';
 import '../models/insights.dart';
 import '../models/reward_category.dart';
@@ -50,16 +51,82 @@ class OfferIndex {
     ];
   }
 
-  /// The one to name in a line under a store: usable by walking in.
+  /// The one to name in a line under a store: usable by walking in, and only
+  /// on the cards of [wallet] that the store takes.
   OfferWithCards? inStoreAt({
+    required Map<String, CardSummary> wallet,
     String? storeName,
     String? brandId,
     RewardCategory? category,
-  }) => at(
-    storeName: storeName,
-    brandId: brandId,
-    category: category,
-  ).where((o) => o.offer.worksInStore).firstOrNull;
+  }) {
+    if (isEmpty) return null;
+    final brand =
+        brandId ?? (storeName == null ? null : _matcher.brandOf(storeName));
+    final taken = brand == null ? null : brandAcceptedNetworks(brand, 'US');
+    bool takes(CardSummary? card) {
+      final network = normalizeCardNetwork(card?.network);
+      return taken == null ||
+          taken.isEmpty ||
+          network == null ||
+          taken.contains(network);
+    }
+
+    for (final o in at(
+      storeName: storeName,
+      brandId: brand,
+      category: category,
+    )) {
+      if (!o.offer.worksInStore) continue;
+      if (o.coversAllCards) {
+        final cards = wallet.values.where(
+          (c) =>
+              c.isCreditCard && OfferBank.forIssuer(c.provider) == o.offer.bank,
+        );
+        if (cards.isEmpty || cards.any(takes)) return o;
+        continue;
+      }
+      final cards = [
+        for (final c in o.usable)
+          if (takes(wallet[c.card?.walletCardId])) c,
+      ];
+      if (cards.isNotEmpty) return OfferWithCards(o.offer, cards);
+    }
+    return null;
+  }
+}
+
+/// What an arrival alert says after "Offer: ", as in "10% back, up to $5, on
+/// Freedom Flex ••1234". [bestCardId] is the card the alert names already.
+String offerAlertText(
+  OfferWithCards o,
+  Map<String, CardSummary> wallet, {
+  String? bestCardId,
+}) {
+  final offer = o.offer;
+  final min = offer.minSpend;
+  final what = [
+    offer.rewardText,
+    if (offer.channel == OfferChannel.pump) 'at the pump',
+    if (min != null) 'when you spend ${offerMoney(min)}',
+  ].join(' ');
+  final cards = o.cardsToUse(wallet);
+  final String on;
+  if (o.coversAllCards) {
+    on = 'on an eligible ${offer.bank.label} card';
+  } else if (bestCardId != null &&
+      cards.any((c) => c.walletCardId == bestCardId)) {
+    on = 'on the same card';
+  } else if (cards.isEmpty) {
+    on = 'on your ${offer.bank.label} card';
+  } else {
+    final first = cards.first;
+    final digits = first.lastFour == null ? '' : ' ••${first.lastFour}';
+    final more = cards.length - 1;
+    on =
+        'on ${first.name}$digits'
+        '${more == 0 ? '' : ' or $more more ${more == 1 ? 'card' : 'cards'}'}';
+  }
+  return what.contains(',') || min != null ? '$what, $on' : '$what $on';
 }
 
 /// A wallet or bank card an offer can be used with.

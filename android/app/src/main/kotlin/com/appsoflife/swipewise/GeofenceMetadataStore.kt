@@ -44,6 +44,10 @@ data class MerchantOption(
     val bestCost: Double? = null,
     // Why no card is named here ("Costco takes Visa only"). Null otherwise and from older builds.
     val noCardReason: String? = null,
+    // A bank offer that surely works at this store ("10% back, up to $5, on the same card"), and
+    // when it ends (epoch ms). Null when there is none and from older builds.
+    val offer: String? = null,
+    val offerEndsAt: Long? = null,
 ) {
     val walkinEligible: Boolean get() = isWalkinEligible(placeType, category)
     companion object {
@@ -71,6 +75,8 @@ data class MerchantOption(
             pickedAt = (opt["picked_at"] as? Number)?.toLong(),
             bestCost = (opt["best_cost"] as? Number)?.toDouble(),
             noCardReason = opt["no_card_reason"] as String?,
+            offer = opt["offer"] as String?,
+            offerEndsAt = (opt["offer_ends_at"] as? Number)?.toLong(),
         )
     }
 }
@@ -290,6 +296,8 @@ fun MerchantOption.toJson(): JSONObject = JSONObject().apply {
     if (pickedAt != null) put("picked_at", pickedAt)
     if (bestCost != null) put("best_cost", bestCost)
     if (noCardReason != null) put("no_card_reason", noCardReason)
+    if (offer != null) put("offer", offer)
+    if (offerEndsAt != null) put("offer_ends_at", offerEndsAt)
 }
 
 fun JSONObject.toMerchantOption(): MerchantOption = MerchantOption(
@@ -310,6 +318,8 @@ fun JSONObject.toMerchantOption(): MerchantOption = MerchantOption(
     pickedAt = if (has("picked_at") && !isNull("picked_at")) getLong("picked_at") else null,
     bestCost = if (has("best_cost") && !isNull("best_cost")) getDouble("best_cost") else null,
     noCardReason = nullableString("no_card_reason"),
+    offer = nullableString("offer"),
+    offerEndsAt = if (has("offer_ends_at") && !isNull("offer_ends_at")) getLong("offer_ends_at") else null,
 )
 
 private fun JSONObject.nullableString(key: String): String? {

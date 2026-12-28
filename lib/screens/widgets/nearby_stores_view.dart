@@ -408,12 +408,14 @@ class _StoreRow extends ConsumerWidget {
           orElse: () => false,
         );
 
-    final offer = ref
-        .watch(offerIndexProvider)
-        .inStoreAt(
-          storeName: merchant.name,
-          category: merchant.resolvedCategory,
-        );
+    final offers = ref.watch(offerIndexProvider);
+    final offer = offers.isEmpty
+        ? null
+        : offers.inStoreAt(
+            wallet: ref.watch(offerWalletProvider),
+            storeName: merchant.name,
+            category: merchant.resolvedCategory,
+          );
     final iconData = iconForCategory(merchant.category);
     final colors = colorsForCategory(
       merchant.category,

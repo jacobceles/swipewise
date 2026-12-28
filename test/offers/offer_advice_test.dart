@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swipewise/api/reward_category_mapper.dart';
+import 'package:swipewise/models/card.dart';
 import 'package:swipewise/models/insights.dart';
 import 'package:swipewise/models/reward_category.dart';
 import 'package:swipewise/offers/offer_advice.dart';
@@ -130,8 +131,11 @@ void main() {
   });
 
   test('a store row names only what works by walking in', () {
-    OfferWithCards? named(OfferWithCards o) => OfferIndex([o])
-        .inStoreAt(storeName: 'Harvest Bowl', category: RewardCategory.dining);
+    OfferWithCards? named(OfferWithCards o) => OfferIndex([o]).inStoreAt(
+      wallet: wallet,
+      storeName: 'Harvest Bowl',
+      category: RewardCategory.dining,
+    );
     OfferWithCards bowl(OfferChannel channel, {bool subscription = false}) =>
         onCards(
           sampleOffer(
@@ -146,6 +150,75 @@ void main() {
     expect(named(bowl(OfferChannel.online)), isNull);
     expect(named(bowl(OfferChannel.unknown)), isNull);
     expect(named(bowl(OfferChannel.inStore, subscription: true)), isNull);
+  });
+
+  test('a store row and an alert name only cards the store takes', () {
+    final master = sampleCard('m', 'Mastercard One', network: 'Mastercard');
+    final visa = sampleCard('v', 'Visa One', network: 'Visa Signature');
+    final usBank = sampleCard(
+      'u',
+      'Altitude Go',
+      provider: 'U.S. Bank',
+      network: 'Mastercard',
+    );
+    OfferWithCards? at(String store, OfferWithCards o, List<CardSummary> all) =>
+        OfferIndex([o]).inStoreAt(
+          wallet: {for (final c in all) c.cardId: c},
+          storeName: store,
+          category: RewardCategory.wholesale,
+        );
+    final costco = sampleOffer('Costco', category: 'WHOLESALE');
+    expect(at('Costco Wholesale', onCards(costco, [master]), [master]), isNull);
+    expect(
+      at('Costco Wholesale', onCards(costco, [master, visa]), [
+        master,
+        visa,
+      ])!.usable.map((c) => c.card!.walletCardId),
+      ['v'],
+    );
+    // The bank's one list for every eligible card.
+    final anyCard = sampleOffer('Costco', bank: OfferBank.usBank);
+    expect(at('Costco', onCards(anyCard, []), [usBank]), isNull);
+    expect(at('Costco', onCards(anyCard, []), [usBank, visa]), isNull);
+    // No rule about the store, or an unknown network, rules nothing out.
+    expect(
+      at('Starbucks', onCards(sampleOffer('Starbucks'), [master]), [master]),
+      isNotNull,
+    );
+    expect(at('Costco', onCards(costco, [flex]), [flex]), isNotNull);
+  });
+
+  test('what an alert says about an offer', () {
+    String says(OfferWithCards o, {String? best}) =>
+        offerAlertText(o, wallet, bestCardId: best);
+    final o = onCards(sampleOffer('A'), [flex]);
+    expect(says(o), '10% back, up to \$5, on Freedom Flex ••1234');
+    expect(says(o, best: 'sap'), says(o));
+    expect(says(o, best: 'flex'), '10% back, up to \$5, on the same card');
+    BankOffer ten({double? min, OfferChannel channel = OfferChannel.both}) =>
+        sampleOffer(
+          'A',
+          value: 10,
+          isPercent: false,
+          minSpend: min,
+          channel: channel,
+        );
+    expect(
+      says(onCards(ten(), [flex, sapphire])),
+      '\$10 back on Freedom Flex ••1234 or 1 more card',
+    );
+    expect(
+      says(onCards(ten(min: 50), [flex])),
+      '\$10 back when you spend \$50, on Freedom Flex ••1234',
+    );
+    expect(
+      says(onCards(ten(channel: OfferChannel.pump), [flex]), best: 'flex'),
+      '\$10 back at the pump on the same card',
+    );
+    expect(
+      says(onCards(sampleOffer('A', bank: OfferBank.usBank), []), best: 'alt'),
+      '10% back, up to \$5, on an eligible U.S. Bank card',
+    );
   });
 
   test('an offer that is used or not added is not named', () {

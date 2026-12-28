@@ -9,8 +9,11 @@ import '../api/reward_category_mapper.dart';
 import '../api/settings_repository.dart';
 import '../api/travel.dart';
 import '../api/types.dart';
+import '../models/card.dart';
 import '../models/insights.dart';
 import '../models/reward_category.dart';
+import '../offers/offer_advice.dart';
+import '../offers/offer_repository.dart';
 import '../util/logger.dart';
 import 'category_label_resolver.dart';
 import 'diagnostics_state.dart';
@@ -28,12 +31,14 @@ class GeofenceManager {
     required this.search,
     required this.location,
     required this.repo,
-  });
+    OfferRepository? offers,
+  }) : offers = offers ?? OfferRepository();
 
   final TileCache cache;
   final MerchantSearchProvider search;
   final LocationService location;
   final DataRepository repo;
+  final OfferRepository offers;
 
   static const int merchantCap = 50;
   static const int defaultMerchantRadiusM = 100;
@@ -232,7 +237,8 @@ class GeofenceManager {
     // ("Open SwipeWise to see the best card here", then nothing useful). And
     // no location is asked for on its behalf: the check runs before
     // getOneShot.
-    if ((await repo.queryAllCards(userId)).isEmpty) {
+    final cards = await repo.queryAllCards(userId);
+    if (cards.isEmpty) {
       await GeofenceChannel.unregisterAll(
         userId: userId,
         accountEpoch: accountEpoch,
@@ -374,6 +380,11 @@ class GeofenceManager {
         brandResolver,
         mutedIds: mutedIds,
         picks: picks,
+        // Bank offers work in the US only, so an unknown country gets none.
+        offers: currentCountry == 'US'
+            ? OfferIndex(await offers.offers(userId))
+            : OfferIndex.empty,
+        wallet: {for (final c in cards) c.cardId: c},
         merchantContext: resolveArrivalContext(
           merchants: merchants,
           evidence: area.arrivalContext,
@@ -682,6 +693,8 @@ class GeofenceManager {
     BrandResolver brandResolver, {
     Set<String> mutedIds = const {},
     Map<String, int> picks = const {},
+    OfferIndex? offers,
+    Map<String, CardSummary> wallet = const {},
     bool? dense = false,
     Map<String, bool?>? merchantContext,
   }) {
@@ -752,31 +765,42 @@ class GeofenceManager {
             (category.isTravelSubcategory
                 ? lookup.byCategory[RewardCategory.travel]
                 : null);
+        final String? bestId;
         final String? bestName;
         final double? bestRate;
         final String? bestCurrency;
         final double? bestCost;
         if (brandHit != null) {
+          bestId = brandHit.id;
           bestName = brandHit.name;
           bestRate = brandHit.rate;
           bestCurrency = brandHit.currency;
           bestCost = brandHit.cost;
         } else if (categoryBest != null && noCardReason == null) {
+          bestId = categoryBest.id;
           bestName = categoryBest.name;
           bestRate = categoryBest.rate;
           bestCurrency = categoryBest.currency;
           bestCost = categoryBest.cost;
         } else if (catchAll != null && noCardReason == null) {
+          bestId = catchAll.id;
           bestName = catchAll.name;
           bestRate = catchAll.rate;
           bestCurrency = catchAll.currency;
           bestCost = catchAll.cost;
         } else {
+          bestId = null;
           bestName = null;
           bestRate = null;
           bestCurrency = null;
           bestCost = null;
         }
+        final offer = offers?.inStoreAt(
+          wallet: wallet,
+          storeName: m.name,
+          brandId: brandId,
+          category: category,
+        );
         options.add({
           'merchant_id': m.id,
           'name': m.name,
@@ -807,6 +831,10 @@ class GeofenceManager {
           // named for its missing foreign fee.
           'best_cost': ?bestCost,
           'no_card_reason': ?noCardReason,
+          // Native leaves it out once it has ended.
+          if (offer != null)
+            'offer': offerAlertText(offer, wallet, bestCardId: bestId),
+          'offer_ends_at': ?offer?.offer.endsAt?.millisecondsSinceEpoch,
         });
       }
       out.add({
@@ -865,6 +893,8 @@ List<Map<String, dynamic>> buildPayloadForTest({
   BrandResolver? brandResolver,
   bool? dense = false,
   bool oneFence = false,
+  OfferIndex? offers,
+  Map<String, CardSummary> wallet = const {},
 }) {
   final clusters = oneFence
       ? [
@@ -885,6 +915,8 @@ List<Map<String, dynamic>> buildPayloadForTest({
     catchAll,
     brandResolver ?? BrandResolver.fromDefaultRegistry(),
     dense: dense,
+    offers: offers,
+    wallet: wallet,
   );
 }
 

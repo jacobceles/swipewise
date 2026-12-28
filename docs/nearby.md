@@ -629,6 +629,11 @@ If another linked card is known to charge no foreign fee there, it is named inst
 `best_cost` of 0: "X has no foreign fee here". A card whose reward has no known value is named without a rate.
 Where no linked card the store takes earns rewards, no card is named: the alert gives the reason instead
 ("Costco takes Visa only", `no_card_reason`), and so do the Stores list, search and the store picker.
+A bank offer adds a second line, "Offer: 10% back, up to $5, on Freedom Flex ••1234", or "on the same card" when
+the advised card has it (`offer`, `offer_ends_at`). It needs a sure match with the store (`OfferIndex`), terms that say
+it works in person, no subscription, a card the store takes, and a place known to be in the US. Native leaves it out
+once it has ended, and wherever the store itself is uncertain (approximate alerts and "one of these" lists). A finished
+sync, "Mark as used" or a disconnect registers the stores again.
 Geography/place type does not guarantee how the merchant ultimately codes a transaction.
 
 ## Notifications
