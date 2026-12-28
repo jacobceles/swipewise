@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../nearby/geofence_channel.dart';
 import '../offers/offer_models.dart';
 import '../offers/offer_providers.dart';
 import 'auth_provider.dart';
@@ -50,7 +51,7 @@ typedef NearbyBootstrapInputs = ({
   List<String> cardOrder,
   Set<String> placeTypeIds,
   bool hasCards,
-  String offers,
+  String? offers,
 });
 
 final nearbyBootstrapInputsProvider = Provider<NearbyBootstrapInputs>((ref) {
@@ -68,26 +69,19 @@ final nearbyBootstrapInputsProvider = Provider<NearbyBootstrapInputs>((ref) {
   );
 });
 
-/// What the alerts say about bank offers comes from these: a finished sync,
-/// "Mark as used" or a disconnect changes it.
-final _alertOffersProvider = Provider<String>(
-  (ref) => [
-    for (final o in ref.watch(offersProvider).value ?? <OfferWithCards>[])
-      if (o.offer.worksInStore && o.usable.isNotEmpty)
-        [
-          o.offer.bank.id,
-          o.offer.store,
-          o.offer.rewardText,
-          o.offer.minSpend,
-          o.offer.channel.name,
-          o.offer.endsAt,
-          for (final c in o.usable) c.card?.walletCardId,
-        ].join('/'),
-  ].join('|'),
+/// The offers an alert may name, one [OfferWithCards.alertKey] a line; null
+/// until they are read. A sync, "Mark as used" or a disconnect changes it.
+final _alertOffersProvider = Provider<String?>(
+  (ref) => ref
+      .watch(offersProvider)
+      .value
+      ?.where((o) => o.offer.worksInStore && o.usable.isNotEmpty)
+      .map((o) => o.alertKey)
+      .join('\n'),
 );
 
 String _signature(NearbyBootstrapInputs i) =>
-    '${i.userId}|${i.enabled}|${i.radius}|${i.cardOrder.join(',')}|${i.placeTypeIds.join(',')}|${i.hasCards}|${i.offers}';
+    '${i.userId}|${i.enabled}|${i.radius}|${i.cardOrder.join(',')}|${i.placeTypeIds.join(',')}|${i.hasCards}|${i.offers ?? ''}';
 
 /// Re-registers native geofences when auth or nearby settings change, and
 /// after a successful sync (so dwell notifications use the fresh best card
@@ -102,6 +96,7 @@ String _signature(NearbyBootstrapInputs i) =>
 final geofenceBootstrapProvider = Provider<void>((ref) {
   Timer? debounce;
   String? lastSig;
+  (String, String)? sentOffers;
   ref.onDispose(() => debounce?.cancel());
 
   void schedule(NearbyBootstrapInputs inputs, String trigger) {
@@ -122,6 +117,21 @@ final geofenceBootstrapProvider = Provider<void>((ref) {
 
   void onInputs() {
     final inputs = ref.read(nearbyBootstrapInputsProvider);
+    // At once and by itself: registering needs a place and may need a search,
+    // and an alert must not name an offer that was used meanwhile.
+    if ((inputs.userId, inputs.offers) case (final user?, final offers?)
+        when (user, offers) != sentOffers) {
+      sentOffers = (user, offers);
+      unawaited(
+        GeofenceChannel.currentOffers(
+          userId: user,
+          keys: [
+            for (final k in offers.split('\n'))
+              if (k.isNotEmpty) k,
+          ],
+        ),
+      );
+    }
     if (!ref.read(permissionGateCompleteProvider) || inputs.userId == null) {
       return;
     }

@@ -195,7 +195,8 @@ class NotificationHelper(private val context: Context) {
     }
 
     private fun offerLine(opt: MerchantOption): String =
-        if (opt.offer == null || opt.offerEndsAt?.let { wallClock() >= it } == true) "" else "\nOffer: ${opt.offer}"
+        if (opt.offer == null || opt.offerEndsAt?.let { wallClock() >= it } == true ||
+            !AlertOffers.has(context, opt.offerKey)) "" else "\nOffer: ${opt.offer}"
 
     private fun formatClusterBody(names: List<String>): String {
         if (names.size <= 2) return "${names.joinToString(" or ")} — tap to pick"

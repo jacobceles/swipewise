@@ -831,9 +831,11 @@ class GeofenceManager {
           // named for its missing foreign fee.
           'best_cost': ?bestCost,
           'no_card_reason': ?noCardReason,
-          // Native leaves it out once it has ended.
-          if (offer != null)
+          // Native leaves it out once it has ended or its key isn't current.
+          if (offer != null) ...{
             'offer': offerAlertText(offer, wallet, bestCardId: bestId),
+            'offer_key': offers!.alertKeyOf(offer),
+          },
           'offer_ends_at': ?offer?.offer.endsAt?.millisecondsSinceEpoch,
         });
       }

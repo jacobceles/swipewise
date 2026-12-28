@@ -98,7 +98,7 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 DiagnosticsChannel.revokeForSignOut(context)
                 clearRegistrationState()
                 for (name in listOf("swipewise_visit_lock", "swipewise_resident", "swipewise_reregister",
-                    "swipewise_recent_motion", "swipewise_arrival")) {
+                    "swipewise_recent_motion", "swipewise_arrival", AlertOffers.PREFS)) {
                     context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
                 }
                 optionPatches.clear()
@@ -163,6 +163,11 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
             }
             "updateOption" -> updateOption(call.arguments as Map<*, *>, result)
             "optionRevision" -> result.success(optionRevision)
+            "currentOffers" -> {
+                val args = call.arguments as Map<*, *>
+                AlertOffers.set(context, args["user_id"] as String, (args["keys"] as List<*>).map { it as String })
+                result.success(null)
+            }
             "consumePendingMerchant" -> result.success(PendingMerchantStore.consume())
             "startActivityUpdates" -> {
                 ActivitySubscriber.start(context)

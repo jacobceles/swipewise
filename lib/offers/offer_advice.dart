@@ -51,6 +51,11 @@ class OfferIndex {
     ];
   }
 
+  /// The [OfferWithCards.alertKey] of an offer [inStoreAt] returned, which may
+  /// have left cards out.
+  String alertKeyOf(OfferWithCards found) =>
+      all.firstWhere((o) => identical(o.offer, found.offer)).alertKey;
+
   /// The one to name in a line under a store: usable by walking in, and only
   /// on the cards of [wallet] that the store takes.
   OfferWithCards? inStoreAt({

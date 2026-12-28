@@ -88,6 +88,7 @@ void main() {
     final option = await registeredAt(39.74, -104.99);
     expect(option['offer'], '10% back, up to \$5, on Freedom Flex ••1234');
     expect(option['offer_ends_at'], cafe.offer.endsAt?.millisecondsSinceEpoch);
+    expect(option['offer_key'], cafe.alertKey);
   });
 
   test('a store abroad gets none', () async {
@@ -99,6 +100,22 @@ void main() {
   testWidgets('a new or used offer registers the stores again, an online one '
       'does not', (tester) async {
     final manager = _Manager();
+    final sent = <Object?>[];
+    const channel = MethodChannel('com.appsoflife/geofence');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'currentOffers') {
+        sent.add((call.arguments as Map)['keys']);
+      }
+      return null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
     var offers = [cafe];
     final container = ProviderContainer(
       overrides: [
@@ -136,6 +153,11 @@ void main() {
       onCards(sampleOffer('Harvest Bowl'), [flex], state: OfferState.used),
     ]);
     expect(manager.runs, 2);
+    // Also when that registration fails, the used one is off the list.
+    expect(sent, [
+      [cafe.alertKey],
+      <String>[],
+    ]);
   });
 }
 

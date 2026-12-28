@@ -280,4 +280,16 @@ class OfferWithCards {
 
   Iterable<({OfferStatus status, OfferBankCard? card})> get usable =>
       cards.where((c) => c.status.isUsable);
+
+  /// Changes with anything an arrival alert says about it.
+  String get alertKey => [
+    offer.bank.id,
+    offer.id,
+    offer.store,
+    offer.rewardText,
+    offer.minSpend,
+    offer.channel.name,
+    offer.endsAt,
+    for (final c in usable) c.card?.walletCardId,
+  ].join('/');
 }

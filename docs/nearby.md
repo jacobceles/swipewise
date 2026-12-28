@@ -633,7 +633,8 @@ A bank offer adds a second line, "Offer: 10% back, up to $5, on Freedom Flex •
 the advised card has it (`offer`, `offer_ends_at`). It needs a sure match with the store (`OfferIndex`), terms that say
 it works in person, no subscription, a card the store takes, and a place known to be in the US. Native leaves it out
 once it has ended, and wherever the store itself is uncertain (approximate alerts and "one of these" lists). A finished
-sync, "Mark as used" or a disconnect registers the stores again.
+sync, "Mark as used" or a disconnect registers the stores again. That can fail, so the app also sends the offers that
+may still be named (`AlertOffers`), and native checks the offer's key when it posts.
 Geography/place type does not guarantee how the merchant ultimately codes a transaction.
 
 ## Notifications

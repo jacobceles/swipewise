@@ -48,6 +48,8 @@ data class MerchantOption(
     // when it ends (epoch ms). Null when there is none and from older builds.
     val offer: String? = null,
     val offerEndsAt: Long? = null,
+    // Named only while [AlertOffers] still has it.
+    val offerKey: String? = null,
 ) {
     val walkinEligible: Boolean get() = isWalkinEligible(placeType, category)
     companion object {
@@ -76,6 +78,7 @@ data class MerchantOption(
             bestCost = (opt["best_cost"] as? Number)?.toDouble(),
             noCardReason = opt["no_card_reason"] as String?,
             offer = opt["offer"] as String?,
+            offerKey = opt["offer_key"] as String?,
             offerEndsAt = (opt["offer_ends_at"] as? Number)?.toLong(),
         )
     }
@@ -297,6 +300,7 @@ fun MerchantOption.toJson(): JSONObject = JSONObject().apply {
     if (bestCost != null) put("best_cost", bestCost)
     if (noCardReason != null) put("no_card_reason", noCardReason)
     if (offer != null) put("offer", offer)
+    if (offerKey != null) put("offer_key", offerKey)
     if (offerEndsAt != null) put("offer_ends_at", offerEndsAt)
 }
 
@@ -319,6 +323,7 @@ fun JSONObject.toMerchantOption(): MerchantOption = MerchantOption(
     bestCost = if (has("best_cost") && !isNull("best_cost")) getDouble("best_cost") else null,
     noCardReason = nullableString("no_card_reason"),
     offer = nullableString("offer"),
+    offerKey = nullableString("offer_key"),
     offerEndsAt = if (has("offer_ends_at") && !isNull("offer_ends_at")) getLong("offer_ends_at") else null,
 )
 

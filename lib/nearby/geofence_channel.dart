@@ -143,6 +143,24 @@ class GeofenceChannel {
     'picked_at': ?pickedAt,
   });
 
+  /// The bank offers an alert may still name. A registered store keeps its
+  /// offer's text until the next registration; without its key in here, native
+  /// leaves that line out. Best-effort like the alerts themselves: sent again
+  /// at every start.
+  static Future<void> currentOffers({
+    required String userId,
+    required List<String> keys,
+  }) async {
+    try {
+      await _channel.invokeMethod('currentOffers', {
+        'user_id': userId,
+        'keys': keys,
+      });
+    } catch (e) {
+      Log.w('geofence', 'current offers not sent: ${e.runtimeType}');
+    }
+  }
+
   /// Sends [message] to the native walk-in logcat line (`SW.walkin`, see
   /// `WalkinLog`), so registration lines sit beside the fence and dwell lines
   /// they explain. Debug builds also keep them in `walkin-debug.log`.

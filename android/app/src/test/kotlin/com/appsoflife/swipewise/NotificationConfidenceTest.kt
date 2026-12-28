@@ -82,7 +82,9 @@ class NotificationConfidenceTest {
 
     @Test fun `an offer follows the card at a certain store, until it ends`() {
         val sent = mapOf("merchant_id" to "m", "name" to "Store", "best_card_name" to "Card", "best_rate" to 1.0,
-            "offer" to "$10 back on the same card", "offer_ends_at" to 5_000L)
+            "offer" to "$10 back on the same card", "offer_ends_at" to 5_000L, "offer_key" to "k")
+        AccountState.sync(context, "me")
+        AlertOffers.set(context, "me", listOf("k", "other"))
         val option = MerchantOption.fromChannelMap(sent)
         assertEquals(option, JSONObject(option.toJson().toString()).toMerchantOption())
         val clock = NotificationHelper.wallClock
@@ -98,6 +100,12 @@ class NotificationConfidenceTest {
             NotificationHelper.wallClock = { 5_000L }
             assertEquals("Use Card for 1%", body(option))
             assertEquals("Use Card for 1%\nOffer: $10 back on the same card", body(option.copy(offerEndsAt = null)))
+            // Used or disconnected since the stores were registered, or another account's.
+            val open = option.copy(offerEndsAt = null)
+            AlertOffers.set(context, "me", listOf("other"))
+            assertEquals("Use Card for 1%", body(open))
+            AlertOffers.set(context, "someone", listOf("k"))
+            assertEquals("Use Card for 1%", body(open))
         } finally {
             NotificationHelper.wallClock = clock
         }
