@@ -43,7 +43,8 @@ Google Play is still the recommended way to install.
 - **A nudge when you arrive.** An optional notification shows your best card as you walk into
   a store, without opening the app.
 - **Your bank's offers, added for you.** Connect Chase or U.S. Bank, and every cash-back offer is
-  added to your cards and shown at the stores where it works.
+  added to your cards and shown at the stores where it works. SwipeWise is not affiliated with
+  Chase or U.S. Bank.
 - **Your wallet in seconds.** Pick your cards from 400+ US and Canadian credit cards across
   23 issuers. No forms, no card numbers, no account.
 - **Every card ranked.** The Advisor ranks every card you own by nearby store, spend category
