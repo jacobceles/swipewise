@@ -57,10 +57,11 @@ Google Play is still the recommended way to install.
   <tr>
     <td align="center"><img src="play_store_listing/screenshots/free/1-know-which-card-to-use.png" width="220"><br><sub><b>Know which card to use</b></sub></td>
     <td align="center"><img src="play_store_listing/screenshots/free/2-best-card-every-store.png" width="220"><br><sub><b>Best card, every store</b></sub></td>
-    <td align="center"><img src="play_store_listing/screenshots/free/3-every-card-ranked.png" width="220"><br><sub><b>Every card, ranked</b></sub></td>
-    <td align="center"><img src="play_store_listing/screenshots/free/4-best-card-per-category.png" width="220"><br><sub><b>Best card per category</b></sub></td>
-    <td align="center"><img src="play_store_listing/screenshots/free/5-add-your-cards-in-seconds.png" width="220"><br><sub><b>Add your cards in seconds</b></sub></td>
-    <td align="center"><img src="play_store_listing/screenshots/free/6-canadian-cards-too.png" width="220"><br><sub><b>Canadian cards too</b></sub></td>
+    <td align="center"><img src="play_store_listing/screenshots/free/3-bank-offers-added-for-you.png" width="220"><br><sub><b>Bank offers, added for you</b></sub></td>
+    <td align="center"><img src="play_store_listing/screenshots/free/4-every-card-ranked.png" width="220"><br><sub><b>Every card, ranked</b></sub></td>
+    <td align="center"><img src="play_store_listing/screenshots/free/5-best-card-per-category.png" width="220"><br><sub><b>Best card per category</b></sub></td>
+    <td align="center"><img src="play_store_listing/screenshots/free/6-add-your-cards-in-seconds.png" width="220"><br><sub><b>Add your cards in seconds</b></sub></td>
+    <td align="center"><img src="play_store_listing/screenshots/free/7-canadian-cards-too.png" width="220"><br><sub><b>Canadian cards too</b></sub></td>
   </tr>
 </table>
 </div>

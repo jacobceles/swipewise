@@ -22,17 +22,16 @@ one, change all three.
 | App name | — | `SwipeWise` |
 | App icon | `icon_512.png` | 512×512, opaque |
 | Feature graphic | `cover.png` | 1024×500 |
-| Phone screenshots | `screenshots/free/*.png` — all 6 | ≤2:1, 320–3840 px/side |
+| Phone screenshots | `screenshots/free/*.png` — all 7 | ≤2:1, 320–3840 px/side |
 | Short description | *Which credit card to use at every store — for maximum cashback and points.* | ≤80 |
 | Full description | `full_description.txt` | ≤4000 |
 | Category / tag | — | Finance / Personal finance |
 | Target audience | — | **18+ only** — any younger band triggers Families policy |
 
-⚠️ **Screenshots must match the build being listed.** `screenshots/free/` is exported from the
-`Play Store listing` section of `../wireframe.pen`: captioned frames around **real captures of the
-free build** (`screenshots/raw/`, a demo wallet, no personal data), not wireframes. Free shows three
-tabs (Cards, Advisor, Profile), as on the wireframe's `App` page; the four-tab screens are on its
-`Pro (built, switched off)` page.
+⚠️ **Screenshots must match the build being listed.** `screenshots/free/` holds captioned frames around
+**real captures of the free build** (`screenshots/raw/`, a demo wallet, no personal data), not wireframes.
+The offers and their shops are made up; the alert is a test alert. The `Play Store listing` section of
+`../wireframe.pen` is the older set. Free shows three tabs (Cards, Advisor, Profile).
 
 The Cards tab is not in the set: in the free tier it is a plain list of cards until the user types
 limits (`Cards, no limits entered` in `../wireframe.pen`).
@@ -261,7 +260,8 @@ rejected the release on 2026-12-21 because Android's prompt came first.
   reference; 1024×500, dark background, no baked-in text.
 - **Screenshots** — capture the free build on an emulator with a demo wallet (debug build, so App
   Check passes; `adb shell pm grant` background location and activity recognition, allow alarms and
-  unrestricted battery, so no banners show). Crop the status bar (it carries the DEBUG ribbon) into
-  `screenshots/raw/`, then export the 1080×1920 children of `Play Store listing` in
-  `../wireframe.pen` (Pencil MCP `Export`, scale 1) over `screenshots/free/`. The store alert is a
-  real notification from Profile's debug-only *Test store alert*.
+  unrestricted battery, so no banners show). Bank offers: the pretend bank in `tool/offers_fake/` with
+  made-up shops. The store alert is a real notification from Profile's debug-only *Test store alert*;
+  `settings put secure lock_screen_notification_minimalism 0` shows it in full on the lock screen. Cut
+  the top 132 px (status bar and DEBUG ribbon) off each capture except the lock screen, save them in
+  `screenshots/raw/` and run `python3 screenshots/frame.py path/to/Inter.ttf`.
