@@ -148,6 +148,9 @@ object PendingReregister {
     private const val PREFS = "swipewise_reregister"
     private const val KEY_PENDING = "pending"
     private const val KEY_BACKOFF = "backoff_step"
+    /// When the backoff ends, in [KEY_BACKOFF_BOOT]'s elapsed time. Not `due`, which every new request moves.
+    private const val KEY_BACKOFF_END = "backoff_end"
+    private const val KEY_BACKOFF_BOOT = "backoff_boot"
     private val BACKOFF_MS = longArrayOf(5L * 60_000L, 15L * 60_000L, 60L * 60_000L)
 
     fun generation(context: Context): Long = prefs(context).getLong("generation", 0L)
@@ -174,7 +177,8 @@ object PendingReregister {
 
     /// A partial search or a failed worker: retry at 5, then 15, then 60 min. The due
     /// replaces the placeholder of the run that just finished ([servedGeneration]); a
-    /// newer request that arrived meanwhile keeps its earlier due.
+    /// newer request that arrived meanwhile keeps its earlier due, for its search too: it
+    /// may be about another place than the one that failed.
     fun retryLater(context: Context, servedGeneration: Long,
         now: Long = android.os.SystemClock.elapsedRealtime()) {
         val p = prefs(context)
@@ -182,22 +186,27 @@ object PendingReregister {
         val delay = BACKOFF_MS[minOf(step, BACKOFF_MS.lastIndex)]
         val owed = isPending(context)
         val newer = owed && generation(context) != servedGeneration
+        val retryAt = if (newer) minOf(due(context, now), now + delay) else now + delay
+        val boot = BootIdentity.getBootCount(context)
         val edit = p.edit().putBoolean(KEY_PENDING, true)
-            .putLong("due", if (newer) minOf(due(context, now), now + delay) else now + delay)
-            .putInt("boot", BootIdentity.getBootCount(context))
-            .putInt(KEY_BACKOFF, step + 1)
+            .putLong("due", retryAt).putInt("boot", boot)
+            .putInt(KEY_BACKOFF, step + 1).putLong(KEY_BACKOFF_END, retryAt).putInt(KEY_BACKOFF_BOOT, boot)
         if (!owed) edit.putLong("generation", generation(context) + 1L)
         edit.commit()
         ReregisterFallbackReceiver.arm(context)
     }
 
-    /// Whether a failed search is waiting out its delay.
-    fun backingOff(context: Context, now: Long): Boolean =
-        isPending(context) && prefs(context).getInt(KEY_BACKOFF, 0) > 0 && now < due(context, now)
+    /// How long a failed search still waits out its delay; 0 when none does.
+    fun backoffRemaining(context: Context, now: Long): Long = prefs(context).let {
+        if (!isPending(context) || it.getInt(KEY_BACKOFF_BOOT, -1) != BootIdentity.getBootCount(context)) 0L
+        else maxOf(0L, it.getLong(KEY_BACKOFF_END, 0L) - now)
+    }
 
-    /// A healthy registration, a boundary EXIT or the end of a drive.
+    fun backingOff(context: Context, now: Long): Boolean = backoffRemaining(context, now) > 0L
+
+    /// A healthy registration, a boundary EXIT, a car speed or the end of a drive: another place, or a search that works.
     fun resetBackoff(context: Context) {
-        prefs(context).edit().remove(KEY_BACKOFF).commit()
+        prefs(context).edit().remove(KEY_BACKOFF).remove(KEY_BACKOFF_END).remove(KEY_BACKOFF_BOOT).commit()
     }
 
     fun defer(context: Context, delayMs: Long, now: Long = android.os.SystemClock.elapsedRealtime()) {

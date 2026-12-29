@@ -132,7 +132,9 @@ internal object DiagnosticsReport {
     }
     /** What ended the last alert's visit while it still held (policy 14). */
     enum class VisitBreak { PAIR, AWAY, OVER_UNCERTAIN }
-    /** How the buzz of an alert posted quietly first ended (policy 16 and 17); PENDING: not, or not known. */
+    /** What showed that the phone had arrived, when an ordinary alert made its sound (policy 18). */
+    enum class ArrivalProof { NO_WHEELS, ON_FOOT, STAYED }
+    /** How the buzz of an alert posted quietly first ended (policy 16 and later); PENDING: not, or not known. */
     enum class Buzz { BUZZED, BUZZED_LATE, WITHDRAWN, NOT_BUZZED, PENDING }
     /** What held a check as the same visit: [HoldRule] names, then the two re-arming rules.
      *  STALE_CONFIRMATION, SPENT_CANDIDATE and OTHER_CANDIDATE_PENDING: only in attempts stored before policy 14. */
@@ -425,6 +427,13 @@ internal object DiagnosticsReport {
         val healed: Boolean? = null,
         /** Alerts posted silently first only: see [Buzz]. */
         val buzz: Buzz? = null,
+        /** Ordinary alerts only, like the next two: see [ArrivalProof]. */
+        val arrivalProof: ArrivalProof? = null,
+        val stepsReadable: Boolean? = null,
+        /** Activity recognition missed the drive before the alert. */
+        val activitySilent: Boolean? = null,
+        /** With a [buzz] that buzzed: the phone had moved at a parking lot's speeds before the alert. */
+        val rolledIn: Boolean? = null,
     ) {
         init {
             require(uuid.matches(attemptId))
@@ -432,6 +441,8 @@ internal object DiagnosticsReport {
             require(stay == null || notification == Notification.SUBMITTED)
             require(healed == null || notification == Notification.SUBMITTED)
             require(buzz == null || notification == Notification.SUBMITTED)
+            require(arrivalProof == null && stepsReadable == null && activitySilent == null || notification == Notification.SUBMITTED)
+            require(rolledIn == null || buzz == Buzz.BUZZED || buzz == Buzz.BUZZED_LATE)
             require(unalertedStay == null || notification != Notification.SUBMITTED)
             require(startedOffsetSeconds in 0..MAX_OFFSET_SECONDS && startedOffsetSeconds % 60 == 0)
             require(effectiveDwellSeconds in 1..3600 && events.size <= 20)
@@ -446,6 +457,10 @@ internal object DiagnosticsReport {
             .apply { unalertedStay?.let { put("unalertedStayBucket", it.wire()) } }
             .apply { healed?.let { put("healed", it) } }
             .apply { buzz?.let { put("buzz", it.wire()) } }
+            .apply { arrivalProof?.let { put("arrivalProof", it.wire()) } }
+            .apply { stepsReadable?.let { put("stepsReadable", it) } }
+            .apply { activitySilent?.let { put("activitySilent", it) } }
+            .apply { rolledIn?.let { put("rolledIn", it) } }
             .put("effectiveDwellSeconds", effectiveDwellSeconds).put("verificationMode", verificationMode.wire())
             .put("entryQuality", entryQuality.wire()).put("capabilities", capabilities.json())
             .put("outcome", outcome.wire()).put("notification", notification.wire())
@@ -585,6 +600,10 @@ internal object DiagnosticsReport {
             if (json.has("unalertedStayBucket")) enumValue(json.getString("unalertedStayBucket")) else null,
             if (json.has("healed")) json.getBoolean("healed") else null,
             if (json.has("buzz")) enumValue(json.getString("buzz")) else null,
+            if (json.has("arrivalProof")) enumValue(json.getString("arrivalProof")) else null,
+            if (json.has("stepsReadable")) json.getBoolean("stepsReadable") else null,
+            if (json.has("activitySilent")) json.getBoolean("activitySilent") else null,
+            if (json.has("rolledIn")) json.getBoolean("rolledIn") else null,
         )
     }
 

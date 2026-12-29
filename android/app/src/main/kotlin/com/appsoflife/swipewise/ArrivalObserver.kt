@@ -185,9 +185,27 @@ internal object ArrivalObserver {
         recorder(context).observeHealed(token, healed, System.currentTimeMillis() - (now - fix.elapsedRealtimeNanos) / NANOS_PER_MS)
     }
 
-    /** The alert of attempt [token] was posted quietly (PENDING), or its buzz ended as [buzz]. */
-    fun buzz(context: Context, token: Long, buzz: DiagnosticsReport.Buzz) = guard {
-        if (recorder(context).mayRecord()) recorder(context).observeBuzz(token, buzz)
+    /** An ordinary store's precise alert was posted: what [Arrival] knew at [nowNanos]. Before its [buzz]. */
+    fun arrival(context: Context, token: Long, verdict: Arrival.Verdict, nowNanos: Long) = guard {
+        if (!recorder(context).mayRecord()) return@guard
+        val evidence = Arrival.evidence(context)
+        recorder(context).observeArrival(token, verdict.proof?.let(::proofOf), evidence.stepsReadable, evidence.activitySilent(nowNanos))
+    }
+
+    /** Steps and activity are one value: which of the two showed it is not disclosed. */
+    private fun proofOf(proof: Arrival.Proof): DiagnosticsReport.ArrivalProof = when (proof) {
+        Arrival.Proof.NO_WHEELS -> DiagnosticsReport.ArrivalProof.NO_WHEELS
+        Arrival.Proof.STEPS, Arrival.Proof.ACTIVITY -> DiagnosticsReport.ArrivalProof.ON_FOOT
+        Arrival.Proof.STAYED -> DiagnosticsReport.ArrivalProof.STAYED
+    }
+
+    /**
+     * The alert of attempt [token] was posted quietly (PENDING), or its buzz ended as [buzz].
+     * [proof] and [rolledIn]: why it buzzed.
+     */
+    fun buzz(context: Context, token: Long, buzz: DiagnosticsReport.Buzz, proof: Arrival.Proof? = null,
+        rolledIn: Boolean? = null) = guard {
+        if (recorder(context).mayRecord()) recorder(context).observeBuzz(token, buzz, proof?.let(::proofOf), rolledIn)
     }
 
     /** [visit] is about to end by a departure: its alert goes unheard when it still owes its buzz. */

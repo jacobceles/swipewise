@@ -475,6 +475,34 @@ evidence of arrival: steps, walking or having left the vehicle, or having stayed
 No field is added, and step counts are never reported. The same privacy holds.
 So `disclosureVersion` stays 2.
 
+## Arrival policy 18 details and privacy
+
+Reports with `arrivalPolicyVersion` 18 (after 1.0.62) say what the phone knew when
+an alert at an ordinary store was posted or buzzed. Four optional fields, all on
+the attempt, and only with `notification` `submitted`:
+
+| Field | Values | Meaning |
+|---|---|---|
+| `arrivalProof` | `no_wheels`, `on_foot`, `stayed` | what showed the arrival when the alert made its sound: no driving in the last 15 min, on foot since the drive, or still there after the wait |
+| `stepsReadable` | `true`, `false` | whether the last try to read the step counter before the alert got an answer |
+| `activitySilent` | `true`, `false` | whether activity recognition missed a drive that ended in the 15 min before the alert |
+| `rolledIn` | `true`, `false` | only with `buzz` `buzzed` or `buzzed_late`: the phone had moved at a parking lot's speeds before the alert |
+
+A field is left out when it is not known, never sent as a default: at dense and
+uncertain alerts, and in reports of older builds. `arrivalProof` is also left out
+when the alert never made its sound, or made it only because Android refused
+exact alarms or the quiet notifications were turned off; `stepsReadable` when no
+reading was tried since the phone started; `activitySilent` without a drive of at
+least a minute. The server checks each field's shape only, not how they go together.
+
+Two senses show `on_foot`, the step counter and activity recognition. The report
+does not say which one, and never holds a number of steps, a time, a speed or a
+place. "Walking" is already in `activityState`. So the same privacy holds and
+`disclosureVersion` stays 2.
+
+Since policy 18 a failed store search is also tried again after the next drive,
+instead of only after its full wait (5, 15, then 60 min).
+
 ## Daily health check and privacy
 
 Once a day, on a fixed schedule, the app sends a health check: whether the

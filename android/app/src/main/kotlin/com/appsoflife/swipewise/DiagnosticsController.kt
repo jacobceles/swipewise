@@ -709,13 +709,33 @@ internal class DiagnosticsController internal constructor(
 
     /**
      * The alert of attempt [token] was posted silently ([DiagnosticsReport.Buzz.PENDING]), or its
-     * buzz ended as [buzz]. Only the first ending counts, and only for an alert posted silently.
+     * buzz ended as [buzz], because of [proof]. Only the first ending counts, and only for an
+     * alert posted silently.
      */
-    fun observeBuzz(token: Long, buzz: DiagnosticsReport.Buzz) {
+    fun observeBuzz(token: Long, buzz: DiagnosticsReport.Buzz, proof: DiagnosticsReport.ArrivalProof? = null,
+        rolledIn: Boolean? = null) {
         enqueueObservation(DropKind.EVENT) { db, generation ->
             val before = if (buzz == DiagnosticsReport.Buzz.PENDING) "buzz IS NULL" else "buzz='pending'"
-            db.execSQL("UPDATE attempts SET buzz=? WHERE token=? AND generation=? AND $before",
-                arrayOf<Any>(buzz.name.lowercase(java.util.Locale.ROOT), token, generation))
+            db.update("attempts", ContentValues().apply {
+                put("buzz", buzz.name.lowercase(java.util.Locale.ROOT))
+                proof?.let { put("arrival_proof", it.name.lowercase(java.util.Locale.ROOT)) }
+                rolledIn?.let { put("rolled_in", it) }
+            }, "token=? AND generation=? AND $before", arrayOf(token.toString(), generation.toString()))
+        }
+    }
+
+    /**
+     * The alert of attempt [token] was posted at an ordinary store: the [proof] that made it loud
+     * at once, whether steps could be read, and whether activity recognition missed the drive.
+     */
+    fun observeArrival(token: Long, proof: DiagnosticsReport.ArrivalProof?, stepsReadable: Boolean?, activitySilent: Boolean?) {
+        if (proof == null && stepsReadable == null && activitySilent == null) return
+        enqueueObservation(DropKind.EVENT) { db, generation ->
+            db.update("attempts", ContentValues().apply {
+                proof?.let { put("arrival_proof", it.name.lowercase(java.util.Locale.ROOT)) }
+                stepsReadable?.let { put("steps_readable", it) }
+                activitySilent?.let { put("activity_silent", it) }
+            }, "token=? AND generation=?", arrayOf(token.toString(), generation.toString()))
         }
     }
 
@@ -841,7 +861,8 @@ internal class DiagnosticsController internal constructor(
         val labelled = AlertFeedback.labelledTokens(database.appContext)
         db.rawQuery(
             "SELECT id, captured_at, summary, outcome, notification, incomplete, dropped_events, posted_at, departure, token, stay, " +
-                "healed, fence_key, unalerted_stay, app_build, policy_version, buzz " +
+                "healed, fence_key, unalerted_stay, app_build, policy_version, buzz, " +
+                "arrival_proof, steps_readable, activity_silent, rolled_in " +
                 "$SENDABLE_ATTEMPTS ORDER BY id LIMIT ${DiagnosticsReport.MAX_ATTEMPTS}",
             sendableArgs(auth.generation, now),
         ).use { c ->
@@ -859,6 +880,10 @@ internal class DiagnosticsController internal constructor(
                     (c.getString(10) ?: "none".takeIf { over })?.let { stored.put("stayBucket", it) }
                     (if (c.isNull(11)) false.takeIf { over } else c.getInt(11) != 0)?.let { stored.put("healed", it) }
                     c.getString(16)?.let { stored.put("buzz", it) }
+                    c.getString(17)?.let { stored.put("arrivalProof", it) }
+                    if (!c.isNull(18)) stored.put("stepsReadable", c.getInt(18) != 0)
+                    if (!c.isNull(19)) stored.put("activitySilent", c.getInt(19) != 0)
+                    if (!c.isNull(20)) stored.put("rolledIn", c.getInt(20) != 0)
                 } else if (c.getString(4) != "submitted") {
                     // An unalerted attempt's stay: as seen, "none" once its window is over with its
                     // store area still watched, absent otherwise.

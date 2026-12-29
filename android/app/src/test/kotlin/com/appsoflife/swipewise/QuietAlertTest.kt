@@ -820,14 +820,15 @@ class QuietAlertTest {
     // --- what a report says about it ---
 
     /** Each alert's `buzz` in the newest report, frozen now; empty when that made none. */
-    private fun reported(): List<String> {
+    private fun reported(): List<String> = reportedAlerts().map { it.optString("buzz", "absent") }
+
+    private fun reportedAlerts(): List<JSONObject> {
         if (DiagnosticsController.get(context).freezePendingReports(header) == 0) return emptyList()
         return DiagnosticsDatabase(context).use { db ->
             db.readableDatabase.rawQuery("SELECT payload FROM outbox ORDER BY rowid DESC LIMIT 1", null).use {
                 it.moveToFirst()
                 val attempts = JSONObject(String(it.getBlob(0), Charsets.UTF_8)).getJSONObject("content").getJSONArray("attempts")
                 (0 until attempts.length()).map(attempts::getJSONObject).filter { a -> a.getString("notification") == "submitted" }
-                    .map { a -> a.optString("buzz", "absent") }
             }
         }
     }
@@ -867,6 +868,59 @@ class QuietAlertTest {
             stopAt(3.0)
             assertBuzzed()
         })
+    }
+
+    /** The last alert's proof, steps readable, activity silent and rolled in, as its report says them. */
+    private fun arrivalReported() = reportedAlerts().single().let { a ->
+        listOf("arrivalProof", "stepsReadable", "activitySilent", "rolledIn").map { a.opt(it) }
+    }
+
+    @Test fun `a report says what showed the arrival of a quiet alert`() {
+        fun after(prepare: () -> Unit = {}, then: () -> Unit): List<Any?> {
+            fresh()
+            prepare()
+            alertAfterDriving()
+            then()
+            return arrivalReported()
+        }
+        assertEquals("stayed", listOf("stayed", true, null, false), after { waitOut { fix() } })
+        assertEquals("steps", listOf("on_foot", true, null, false), after { steps.walked += 10; tick { null } })
+        assertEquals("activity, the same word", listOf("on_foot", true, null, false), after { activity(DetectedActivity.WALKING) })
+        assertEquals("no steps", listOf("stayed", false, null, false), after({ steps.readable = false }) { waitOut { fix() } })
+        assertEquals("never buzzed", listOf(null, true, null, null), after { waitOut { fix(60.0, 12f) } })
+        assertEquals("a drive activity recognition missed", listOf("stayed", true, true, false), after({
+            RecentMotionStore.observe(context, fix(-2000.0, 12f).observation())
+            SystemClock.sleep(60_000)
+        }) { waitOut { fix() } })
+        assertEquals("one it saw", listOf("stayed", true, false, false), after({
+            RecentMotionStore.observe(context, fix(-2000.0, 12f).observation())
+            activity(DetectedActivity.IN_VEHICLE)
+            SystemClock.sleep(60_000)
+        }) { waitOut { fix() } })
+        fresh()
+        alertAfterDriving(parked = {
+            repeat(3) { RecentMotionStore.observe(context, fix(3.0, 3f).observation()); SystemClock.sleep(10_000) }
+        })
+        waitOut { fix() }
+        assertEquals("rolled in", listOf("stayed", true, null, true), arrivalReported())
+    }
+
+    @Test fun `a report says what showed the arrival of a loud alert, and nothing it does not know`() {
+        fresh()
+        stopAt(3.0)
+        assertLoudAtOnce("walked in")
+        assertEquals(listOf("no_wheels", true, null, null), arrivalReported())
+
+        fresh()
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        alertAfterDriving()
+        assertLoudAtOnce("no exact alarms")
+        assertEquals("loud, but not because it had arrived", listOf(null, true, null, null), arrivalReported())
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+
+        fresh(dense = true)
+        stopAt(3.0)
+        assertEquals("dense", listOf(null, null, null, null), arrivalReported())
     }
 
     @Test fun `a report says withdrawn when the phone left before the buzz, not after it`() {

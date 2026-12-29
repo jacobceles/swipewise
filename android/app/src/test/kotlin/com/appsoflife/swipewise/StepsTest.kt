@@ -53,6 +53,8 @@ class StepsTest {
         var stepNanos = 0L
         var delayMs: Long? = 0L
         var absent = false
+        /** Answers inside [listen], before it returns. */
+        var atOnce = false
         var failure: Exception? = null
         var registered = 0
         var open = 0
@@ -64,6 +66,7 @@ class StepsTest {
             if (absent) return null
             this.event = event
             open++
+            if (atOnce) event(count, stepNanos)
             delayMs?.let { android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ event(count, stepNanos) }, it) }
             return { open-- }
         }
@@ -147,6 +150,31 @@ class StepsTest {
         sensor.event(101, ago(0))
         idle(Steps.LIMIT_MS)
         assertEquals("one answer", 1, got.size)
+    }
+
+    @Test fun `an answer that comes while registering also ends the listening, without a timeout`() {
+        sensor.atOnce = true
+        sensor.delayMs = null
+        assertEquals(100L, (readOnce() as Steps.Reading.Count).count)
+    }
+
+    @Test fun `evidence saved by an older build reads back, and its drive is not judged`() {
+        fun drive() = Arrival.sawFix(context, fix(speed = 12f).observation(), SystemClock.elapsedRealtimeNanos())
+        drive()
+        val prefs = context.getSharedPreferences("swipewise_arrival", Context.MODE_PRIVATE)
+        val old = org.json.JSONObject(prefs.getString("evidence", null)!!).apply { remove("driveStart"); remove("vehicle") }
+        prefs.edit().putString("evidence", old.toString()).commit()
+        val wheels = Arrival.evidence(context).wheels
+        assertTrue(wheels > 0L)
+        SystemClock.sleep(90_000)
+        drive()
+        assertTrue(Arrival.evidence(context).wheels > wheels)
+        assertNull(Arrival.evidence(context).activitySilent(SystemClock.elapsedRealtimeNanos()))
+        SystemClock.sleep(6 * 60_000L)
+        drive()
+        SystemClock.sleep(90_000)
+        drive()
+        assertEquals("the next drive", true, Arrival.evidence(context).activitySilent(SystemClock.elapsedRealtimeNanos()))
     }
 
     @Test fun `a silent sensor times out after 2 s and a late event is ignored`() {

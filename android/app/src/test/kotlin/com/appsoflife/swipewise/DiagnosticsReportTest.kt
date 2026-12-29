@@ -295,6 +295,27 @@ class DiagnosticsReportTest {
             DiagnosticsReport.RegistrationHealth.fromStored(health.registrationHealth!!.json().toString()))
     }
 
+    @Test fun `what showed the arrival serializes and reads back, and only where it can be true`() {
+        val fixture = fixture("valid-report-policy18.json").getJSONObject("content").getJSONArray("attempts").getJSONObject(0)
+        val id = fixture.getString("attemptId")
+        val attempt = DiagnosticsReport.attemptFromStored(fixture, id, 2400)
+        assertEquals(listOf(DiagnosticsReport.ArrivalProof.ON_FOOT, true, false, true),
+            listOf(attempt.arrivalProof, attempt.stepsReadable, attempt.activitySilent, attempt.rolledIn))
+        assertEquals(canonical(fixture), canonical(attempt.json()))
+        assertEquals(listOf("no_wheels", "on_foot", "stayed"),
+            DiagnosticsReport.ArrivalProof.entries.map { attempt.copy(arrivalProof = it).json().getString("arrivalProof") })
+        val none = attempt.copy(arrivalProof = null, stepsReadable = null, activitySilent = null, rolledIn = null)
+        for (key in listOf("arrivalProof", "stepsReadable", "activitySilent", "rolledIn")) assertFalse(key, none.json().has(key))
+        assertEquals(none, DiagnosticsReport.attemptFromStored(none.json(), id, 2400))
+        for (buzz in listOf(DiagnosticsReport.Buzz.WITHDRAWN, DiagnosticsReport.Buzz.NOT_BUZZED, DiagnosticsReport.Buzz.PENDING, null))
+            assertThrows(IllegalArgumentException::class.java) { attempt.copy(buzz = buzz) }
+        val unposted = none.copy(notification = DiagnosticsReport.Notification.NOT_ATTEMPTED, healed = null, stay = null,
+            departure = null, buzz = null)
+        assertThrows(IllegalArgumentException::class.java) { unposted.copy(arrivalProof = DiagnosticsReport.ArrivalProof.STAYED) }
+        assertThrows(IllegalArgumentException::class.java) { unposted.copy(stepsReadable = false) }
+        assertThrows(IllegalArgumentException::class.java) { unposted.copy(activitySilent = false) }
+    }
+
     @Test fun `every buzz ending serializes and reads back, an unknown one or an unposted alert's does not`() {
         val fixture = fixture("valid-report-policy16.json").getJSONObject("content").getJSONArray("attempts").getJSONObject(0)
         val id = fixture.getString("attemptId")

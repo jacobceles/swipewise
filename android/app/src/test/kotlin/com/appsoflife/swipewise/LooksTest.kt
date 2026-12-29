@@ -346,6 +346,21 @@ class LooksTest {
         assertEquals(listOf("saved", "search"), runs.drop(6))
     }
 
+    @Test fun `a car speed ends the backoff of the search that failed before this drive`() {
+        boundaryExit(fix(speed = 18f))
+        look(at = fix(speed = 0f))
+        look(at = fix(speed = 0f))
+        repeat(3) { PendingReregister.retryLater(context, PendingReregister.generation(context)) }
+        SystemClock.sleep(SearchLimit.COOLDOWN_MS)
+        look(at = fix(speed = 7f))
+        look(at = fix(speed = 0f))
+        assertEquals("slow traffic is no drive", listOf("saved", "search", "saved", "saved"), runs)
+        look(at = fix(speed = 15f))
+        look(at = fix(speed = 0f))
+        look(at = fix(speed = 0f))
+        assertEquals(listOf("saved", "search"), runs.drop(4))
+    }
+
     /** The alarm may come while the car waits at a light: no proof, no paid search. */
     @Test fun `the fallback at a red light uses the saved list and leaves the search to the looks`() {
         PendingReregister.request(context, 1_000)

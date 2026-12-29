@@ -13,9 +13,9 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
     File(context.noBackupFilesDir, "diagnostics-v1.db").absolutePath,
     null,
     // v1 (1.0.25–1.0.27), v2 (1.0.28), v3 (1.0.29–1.0.30), v4 (1.0.31–1.0.32), v5 (1.0.33), v6
-    // (1.0.34–1.0.43), v7 (1.0.44), v8 (1.0.45–1.0.46), v9 (1.0.47–1.0.49) and v10
-    // (1.0.50–1.0.56) shipped; onUpgrade migrates them.
-    11,
+    // (1.0.34–1.0.43), v7 (1.0.44), v8 (1.0.45–1.0.46), v9 (1.0.47–1.0.49), v10
+    // (1.0.50–1.0.56) and v11 (1.0.57–1.0.62) shipped; onUpgrade migrates them.
+    12,
     { throw SQLiteException("Diagnostics database corrupt") },
 ) {
     internal val appContext = context.applicationContext
@@ -128,6 +128,7 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
                 boot INTEGER, deadline_elapsed INTEGER, posted_at INTEGER, departure TEXT, stay TEXT,
                 healed INTEGER, fence_key TEXT, unalerted_stay TEXT,
                 app_build INTEGER, policy_version INTEGER, buzz TEXT,
+                arrival_proof TEXT, steps_readable INTEGER, activity_silent INTEGER, rolled_in INTEGER,
                 UNIQUE(token, generation)
             )""",
         )
@@ -170,6 +171,9 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
      * so a report from build 64 or later is exact and an earlier one is "that build or older".
      *
      * v10 → v11: adds attempts.buzz (how a silent alert's buzz ended, DiagnosticsReport.Buzz).
+     *
+     * v11 → v12: adds attempts.arrival_proof (DiagnosticsReport.ArrivalProof), steps_readable,
+     * activity_silent and rolled_in (1, 0 or not known); existing rows have none.
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
@@ -235,6 +239,11 @@ internal class DiagnosticsDatabase(context: Context) : SQLiteOpenHelper(
             db.execSQL("UPDATE attempts SET app_build=63, policy_version=13")
         }
         if (oldVersion < 11) db.execSQL("ALTER TABLE attempts ADD COLUMN buzz TEXT")
+        if (oldVersion < 12) {
+            db.execSQL("ALTER TABLE attempts ADD COLUMN arrival_proof TEXT")
+            for (column in listOf("steps_readable", "activity_silent", "rolled_in"))
+                db.execSQL("ALTER TABLE attempts ADD COLUMN $column INTEGER")
+        }
     }
 
     companion object {

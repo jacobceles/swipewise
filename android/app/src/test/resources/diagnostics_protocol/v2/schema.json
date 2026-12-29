@@ -651,6 +651,22 @@
             "pending"
           ]
         },
+        "arrivalProof": {
+          "enum": [
+            "no_wheels",
+            "on_foot",
+            "stayed"
+          ]
+        },
+        "stepsReadable": {
+          "type": "boolean"
+        },
+        "activitySilent": {
+          "type": "boolean"
+        },
+        "rolledIn": {
+          "type": "boolean"
+        },
         "effectiveDwellSeconds": {
           "type": "integer",
           "minimum": 1,

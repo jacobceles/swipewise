@@ -43,6 +43,15 @@ internal object Arrival {
     /// A look or check reads the steps and then looks for its fix: this far apart they are one look.
     private const val ONE_LOOK_NANOS = (Steps.LIMIT_MS + ArrivalPolicy.FIX_BUDGET_MS) * 1_000_000L
 
+    /// Reports only: car speeds further apart are two drives, a shorter drive is not judged, and
+    /// "in vehicle" may come this long before the first car speed: slow streets, or no fix until
+    /// the boundary.
+    private const val DRIVE_GAP_NANOS = 5 * 60 * SECOND
+    private const val DRIVE_NANOS = 60 * SECOND
+    private const val DRIVE_LEAD_NANOS = 15 * 60 * SECOND
+    /// The start of a drive that an older build saw: it can't be judged.
+    private const val UNKNOWN_START = Long.MAX_VALUE
+
     enum class State { ON_WHEELS, PAUSED, ARRIVED }
 
     enum class Proof { NO_WHEELS, STEPS, ACTIVITY, STAYED }
@@ -73,6 +82,10 @@ internal object Arrival {
         val last: Counted? = null,
         /// Whether the last try to read steps got an answer.
         val readable: Boolean = true,
+        /// Reports only ([activitySilent]): the first sharp fix at car speed of the drive [car] belongs to.
+        val driveStart: Long = 0L,
+        /// Reports only: the newest "in vehicle".
+        val vehicle: Long = 0L,
     ) {
         /// Steps certainly taken since the last wheels; null when not known.
         val walked: Long? get() = if (base == null || last == null) null else last.count - base.count
@@ -85,7 +98,7 @@ internal object Arrival {
             if (fix.accuracyM > SHARP_M) return slower
             val moved = if (speed >= WHEELS_MPS) slower.onWheels(at, at - ONE_LOOK_NANOS) else slower
             return when {
-                speed >= ArrivalPolicy.CAR_SPEED_MPS -> moved.copy(car = maxOf(car, at))
+                speed >= ArrivalPolicy.CAR_SPEED_MPS -> moved.drove(at)
                 speed >= ROLLING_MPS -> (rolling + at).distinct().sorted().let { all ->
                     moved.copy(rolling = all.filter { all.last() - it <= 2 * ROLL_LOOKBACK_NANOS })
                 }
@@ -96,7 +109,7 @@ internal object Arrival {
         fun saw(activityType: Int, transitionType: Int, atNanos: Long): Evidence {
             val entered = transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER
             return when {
-                activityType == DetectedActivity.IN_VEHICLE && entered -> onWheels(atNanos)
+                activityType == DetectedActivity.IN_VEHICLE && entered -> onWheels(atNanos).copy(vehicle = maxOf(vehicle, atNanos))
                 activityType == DetectedActivity.IN_VEHICLE || activityType == DetectedActivity.WALKING && entered ->
                     copy(onFoot = maxOf(onFoot, atNanos))
                 activityType == DetectedActivity.STILL && entered -> copy(slowed = maxOf(slowed, atNanos))
@@ -107,6 +120,9 @@ internal object Arrival {
         /// [baseFrom]: the last reading is the baseline when it is no older.
         private fun onWheels(at: Long, baseFrom: Long = at): Evidence =
             if (at <= wheels) this else copy(wheels = at, base = last?.takeIf { it.atNanos >= baseFrom })
+
+        private fun drove(at: Long): Evidence =
+            if (at <= car) this else copy(car = at, driveStart = if (car == 0L || at - car > DRIVE_GAP_NANOS) at else driveStart)
 
         fun read(reading: Steps.Reading): Evidence {
             if (reading !is Steps.Reading.Count) return copy(readable = false)
@@ -141,6 +157,16 @@ internal object Arrival {
             val rolled = rolling.filter { it > maxOf(car, quietNanos - ROLL_LOOKBACK_NANOS) }
             return rolled.size > 1 && rolled.last() - rolled.first() >= ROLL_NANOS
         }
+
+        // Reports only: no decision reads these.
+
+        /// Whether this phone's steps can be read; null when that was not tried since the boot.
+        val stepsReadable: Boolean? get() = if (last == null && readable) null else readable
+
+        /// Whether activity recognition missed the drive before [nowNanos]; null without one.
+        fun activitySilent(nowNanos: Long): Boolean? =
+            if (car - driveStart < DRIVE_NANOS || nowNanos - car > WHEELS_NANOS) null
+            else vehicle == 0L || vehicle < driveStart - DRIVE_LEAD_NANOS
     }
 
     // --- The store: this boot's and account's evidence. Main looper only. ---
@@ -172,7 +198,7 @@ internal object Arrival {
 
     /// A drive seen by 1.0.59, whose evidence lived elsewhere.
     fun sawCarBeforeUpdate(context: Context, atNanos: Long) =
-        update(context) { it.copy(wheels = maxOf(it.wheels, atNanos), car = maxOf(it.car, atNanos)) }
+        update(context) { it.copy(wheels = maxOf(it.wheels, atNanos), car = maxOf(it.car, atNanos), driveStart = UNKNOWN_START) }
 
     /// Reads the step counter into the evidence, then [done], at most [Steps.LIMIT_MS] later.
     /// Alarm receivers call it first: Android lets a background app read sensors only for a few
@@ -218,6 +244,7 @@ internal object Arrival {
     private fun json(e: Evidence) = JSONObject().put("wheels", e.wheels).put("car", e.car).put("slowed", e.slowed)
         .put("rolling", JSONArray(e.rolling)).put("onFoot", e.onFoot).put("readable", e.readable)
         .putOpt("base", e.base?.let(::json)).putOpt("last", e.last?.let(::json))
+        .put("driveStart", e.driveStart).put("vehicle", e.vehicle)
 
     private fun json(c: Counted) = JSONObject().put("count", c.count).put("at", c.atNanos).put("step", c.stepNanos)
 
@@ -225,5 +252,7 @@ internal object Arrival {
 
     private fun fromJson(o: JSONObject) = Evidence(o.getLong("wheels"), o.getLong("car"), o.getLong("slowed"),
         o.getJSONArray("rolling").let { a -> (0 until a.length()).map(a::getLong) }, o.getLong("onFoot"),
-        counted(o.optJSONObject("base")), counted(o.optJSONObject("last")), o.getBoolean("readable"))
+        counted(o.optJSONObject("base")), counted(o.optJSONObject("last")), o.getBoolean("readable"),
+        // Not kept by 1.0.62.
+        o.optLong("driveStart", UNKNOWN_START), o.optLong("vehicle"))
 }

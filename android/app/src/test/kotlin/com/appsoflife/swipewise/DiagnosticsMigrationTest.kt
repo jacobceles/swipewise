@@ -68,7 +68,7 @@ class DiagnosticsMigrationTest {
         val database = DiagnosticsDatabase(context)
         try {
             val db = database.writableDatabase
-            assertEquals(11, db.version)
+            assertEquals(12, db.version)
             val tables = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null)
                 .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
             assertTrue(tables.containsAll(setOf("outbox", "receipts", "upload_outcome")))
@@ -139,7 +139,7 @@ class DiagnosticsMigrationTest {
         val database = DiagnosticsDatabase(context)
         try {
             val db = database.writableDatabase
-            assertEquals(11, db.version)
+            assertEquals(12, db.version)
             val columns = db.rawQuery("PRAGMA table_info(authorization)", null)
                 .use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } }
             assertEquals(listOf("id", "preference", "disclosure_version", "eligible_version", "origin", "signed_out",
@@ -173,7 +173,7 @@ class DiagnosticsMigrationTest {
         }
         DiagnosticsDatabase(context).use { database ->
             val db = database.writableDatabase
-            assertEquals(11, db.version)
+            assertEquals(12, db.version)
             assertEquals(listOf("id", "sent_at"), db.rawQuery("PRAGMA table_info(health_check)", null)
                 .use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } })
             assertEquals(0, db.rawQuery("SELECT COUNT(*) FROM health_check", null).use { it.moveToFirst(); it.getInt(0) })
@@ -200,6 +200,32 @@ class DiagnosticsMigrationTest {
             PRIMARY KEY (attempt_id, seq))""")
     }
 
+    /** v11 (1.0.57–1.0.62) is the current schema without the policy 18 columns. */
+    @Test fun `v11 database keeps its attempts and gains empty arrival columns`() {
+        file.delete()
+        DiagnosticsDatabase(context).use { database ->
+            val db = database.writableDatabase
+            oldAttempts(db)
+            for (column in listOf("posted_at INTEGER", "departure TEXT", "stay TEXT", "healed INTEGER", "fence_key TEXT",
+                "unalerted_stay TEXT", "app_build INTEGER", "policy_version INTEGER", "buzz TEXT")) {
+                db.execSQL("ALTER TABLE attempts ADD COLUMN $column")
+            }
+            db.execSQL("INSERT INTO attempts (token, generation, captured_at, summary, outcome, notification, finished, " +
+                "app_build, policy_version, buzz) VALUES (7, 1, 1, '{}', 'verified', 'submitted', 1, 76, 17, 'buzzed')")
+            db.version = 11
+        }
+        DiagnosticsDatabase(context).use { database ->
+            val db = database.writableDatabase
+            assertEquals(12, db.version)
+            db.rawQuery("SELECT buzz, arrival_proof, steps_readable, activity_silent, rolled_in FROM attempts", null).use {
+                assertEquals(1, it.count)
+                assertTrue(it.moveToFirst())
+                assertEquals("buzzed", it.getString(0))
+                for (column in 1..4) assertTrue(it.isNull(column))
+            }
+        }
+    }
+
     /** v10 (1.0.50–1.0.56) is the current schema without attempts.buzz. */
     @Test fun `v10 database keeps its attempts and gains an empty buzz column`() {
         file.delete()
@@ -216,7 +242,7 @@ class DiagnosticsMigrationTest {
         }
         DiagnosticsDatabase(context).use { database ->
             val db = database.writableDatabase
-            assertEquals(11, db.version)
+            assertEquals(12, db.version)
             db.rawQuery("SELECT token, healed, app_build, policy_version, buzz FROM attempts", null).use {
                 assertEquals(1, it.count)
                 assertTrue(it.moveToFirst())
@@ -241,7 +267,7 @@ class DiagnosticsMigrationTest {
         }
         DiagnosticsDatabase(context).use { database ->
             val db = database.writableDatabase
-            assertEquals(11, db.version)
+            assertEquals(12, db.version)
             db.rawQuery("SELECT token, app_build, policy_version FROM attempts", null).use {
                 assertTrue(it.moveToFirst())
                 assertEquals(listOf(7, 63, 13), listOf(it.getInt(0), it.getInt(1), it.getInt(2)))
@@ -264,7 +290,7 @@ class DiagnosticsMigrationTest {
         }
         DiagnosticsDatabase(context).use { database ->
             val db = database.writableDatabase
-            assertEquals(11, db.version)
+            assertEquals(12, db.version)
             db.rawQuery("SELECT stay, healed, fence_key, unalerted_stay FROM attempts", null).use {
                 assertTrue(it.moveToFirst())
                 assertEquals("m1_3", it.getString(0))
@@ -287,7 +313,7 @@ class DiagnosticsMigrationTest {
         }
         DiagnosticsDatabase(context).use { database ->
             val db = database.writableDatabase
-            assertEquals(11, db.version)
+            assertEquals(12, db.version)
             db.rawQuery("SELECT departure, stay FROM attempts", null).use {
                 assertTrue(it.moveToFirst())
                 assertEquals("s0_60", it.getString(0))
@@ -308,7 +334,7 @@ class DiagnosticsMigrationTest {
         }
         DiagnosticsDatabase(context).use { database ->
             val db = database.writableDatabase
-            assertEquals(11, db.version)
+            assertEquals(12, db.version)
             db.rawQuery("SELECT token, posted_at, departure FROM attempts", null).use {
                 assertTrue(it.moveToFirst())
                 assertEquals(7L, it.getLong(0))
@@ -340,7 +366,7 @@ class DiagnosticsMigrationTest {
         }
         DiagnosticsDatabase(context).use { database ->
             val db = database.writableDatabase
-            assertEquals(11, db.version)
+            assertEquals(12, db.version)
             db.rawQuery("SELECT discovery, registration_detail FROM health_events", null).use {
                 assertTrue(it.moveToFirst())
                 assertEquals("available", it.getString(0))
@@ -362,7 +388,7 @@ class DiagnosticsMigrationTest {
         }
         DiagnosticsDatabase(context).use { database ->
             val db = database.writableDatabase
-            assertEquals(11, db.version)
+            assertEquals(12, db.version)
             assertEquals(listOf("id", "generation", "captured_at", "kind"),
                 db.rawQuery("PRAGMA table_info(registration_counters)", null)
                     .use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } })

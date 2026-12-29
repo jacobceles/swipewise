@@ -305,8 +305,9 @@ run stays owed to the fallback alarm. Late execution remains an OS limitation.
 
 A partial or failed search, and a failed worker, retry after 5, then 15, then 60 minutes, and no
 search runs sooner. Looks still register from the saved list meanwhile, which is free; settling on
-foot waits, since the failed run tried this place's saved stores too. A healthy registration, a boundary EXIT or leaving a vehicle resets that
-backoff, and an earlier deadline from a newer request is kept.
+foot waits, since the failed run tried this place's saved stores too. A healthy registration, a boundary EXIT, a look at car speed or leaving
+a vehicle resets that backoff. A request made after the failure does not shorten it, one made while
+the failed run was still going keeps its own time.
 
 **Two kinds of run.** A run that may search costs money, so receivers ask for one at most every
 5 min (`SearchLimit`; Dart reports whether it really searched, and gives the wait back when not).
@@ -570,7 +571,7 @@ Frequent legitimate visits are **not** evidence of residency.
 
 ### Has the phone arrived?
 
-[`Arrival.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/Arrival.kt) (policy 17) answers
+[`Arrival.kt`](../android/app/src/main/kotlin/com/appsoflife/swipewise/Arrival.kt) (since policy 17) answers
 one question for registering, alerting, buzzing and withdrawing: **since the phone last moved on
 wheels, what is the newest evidence?** The checks above decide *which store*; this decides *whether
 the phone has arrived*.
@@ -685,7 +686,10 @@ fixes carry `displacementBucket`. Since policy 16 an alert posted quietly first 
 buzz ended (`buzz`: `buzzed`, `buzzed_late`, `withdrawn`, `not_buzzed`, or `pending` when it never came;
 the v2 README defines them). `not_buzzed` covers every reason there was nothing left to buzz, which
 are deliberately not told apart. `buzz` is written as `pending` with the quiet post, and only
-the first ending replaces it. Reports are built every 6 h or on **Send now**, so one could fall
+the first ending replaces it. Since policy 18 an ordinary store's alert also carries what showed the
+arrival (`arrivalProof`: `no_wheels`, `on_foot` or `stayed`), whether steps could be read
+(`stepsReadable`), whether activity recognition missed the drive before it (`activitySilent`), and, when it
+buzzed, whether the car had rolled in (`rolledIn`); each is left out when not known. Reports are built every 6 h or on **Send now**, so one could fall
 between the two: an attempt still `pending` is held back until its alert's 30 min are over, and goes
 with the next run. Activity events
 use event monotonic time and ignore old/future-invalid batches; a saved old STILL is not

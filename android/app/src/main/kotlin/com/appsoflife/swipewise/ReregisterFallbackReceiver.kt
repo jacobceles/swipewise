@@ -37,7 +37,8 @@ class ReregisterFallbackReceiver : BroadcastReceiver() {
         }
         // Not allowed to search yet: again when it is.
         if (PendingReregister.due(context, now) <= now)
-            PendingReregister.defer(context, maxOf(SearchLimit.remaining(context, now), SearchLimit.RUN_GAP_MS))
+            PendingReregister.defer(context, maxOf(SearchLimit.remaining(context, now),
+                PendingReregister.backoffRemaining(context, now), SearchLimit.RUN_GAP_MS))
     }
 
     companion object {

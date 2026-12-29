@@ -130,6 +130,9 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
 - **Arrival policy 16 (after 1.0.56) adds one report field**: how the delayed sound of an alert posted
   silently ended, as one of five fixed words, never a time, a store or what the user did with the
   alert. Same Diagnostics row, same purpose and same opt-out as the other alert outcomes.
+- **Arrival policy 18 (after 1.0.62) adds four**: what showed the arrival (one of three fixed words), and
+  yes or no for steps being readable, activity recognition missing a drive, and the car having rolled in.
+  Same row; no answer changes. Steps and activity are deliberately one word, `on_foot`.
 
 ### Security
 
@@ -167,27 +170,27 @@ non-health use gets explained.
 >
 > The app subscribes to activity transitions for IN_VEHICLE, STILL and WALKING. When a
 > transition fires, the app records only the most recent activity type and the times of the
-> latest driving, stopping and walking. When it checks whether the user has arrived, it also
-> reads the phone's step counter once, for at most two seconds. After a drive, a notification
-> first waits without a sound; walking, steps since the drive, or having left the
-> vehicle shows that the user has arrived, and the notification then sounds. This stops alerts at a red light
-> beside a shop the user is not visiting. In busy shopping streets the activity is one of the signals
-> that must clear before a notification. The same signals are used to defer searching for stores
-> until the user has stopped driving, which avoids doing that work mid-journey.
+> latest driving, stopping and walking. While it checks whether the user has arrived, it also
+> reads the phone's step counter, for at most two seconds each time. After a drive, a
+> notification first waits without a sound; walking, steps since the drive, or having left the
+> vehicle shows that the user has arrived, and the notification then sounds. This stops alerts
+> at a red light beside a shop the user is not visiting. In busy shopping streets the activity
+> is one of the signals that must clear before a notification. The same signals are used to
+> defer searching for stores until the user has stopped driving, which avoids doing that work
+> mid-journey.
 >
 > SwipeWise does not provide health or fitness features. The app explains this use and asks the
 > user to agree before requesting the permission. Only the most recent readings are kept, in
 > local app storage, where the notification logic reads them back; there is no activity or step
-> history, and step counts never leave the phone. If
-> the user shares store-alert reports, which is optional, each alert check in a report says
-> whether the latest reading was still, walking or in a vehicle and roughly how old it was, along
-> with coarse outcomes (for example that an alert was deferred because the user appeared to be
-> driving). Reports are not linked to the user. The permission is optional; declining it only
-> makes arrival notifications less accurate.
+> history, and step counts never leave the phone. If the user shares store-alert reports, which
+> is optional, each alert check in a report says whether the latest reading was still, walking
+> or in a vehicle and roughly how old it was, along with coarse outcomes (for example that an
+> alert was deferred because the user appeared to be driving). Reports are not linked to the
+> user. The permission is optional; declining it only makes arrival notifications less accurate.
 
 Accurate against `Arrival.kt`, `Steps.kt`, `Looks.kt`, `ActivityState.kt`,
-`ActivityTransitionReceiver.kt`, `ArrivalPolicy.kt` and `DwellCheckReceiver.kt` (arrival policy 17,
-after 1.0.59): the proofs of arrival, the quiet alert, the dense rules, and SharedPreferences-only
+`ActivityTransitionReceiver.kt`, `ArrivalPolicy.kt` and `DwellCheckReceiver.kt` (arrival policy 18,
+after 1.0.62): the proofs of arrival, the quiet alert, the dense rules, and SharedPreferences-only
 storage. The in-app disclosure (`activityCollect`, `activityPoints`) and the privacy policy say the
 same about steps. **If that logic changes, change this.** The
 1.0.50 wording replaces a claim that the reading is never transmitted, which was wrong: reports carry

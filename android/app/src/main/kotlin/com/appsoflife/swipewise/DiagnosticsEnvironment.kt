@@ -57,8 +57,10 @@ internal object DiagnosticsEnvironment {
      * stores ahead are registered from the saved list as soon as the phone slows down. An ordinary
      * arrival still moving at its recheck looks on every 10 s, 8 times at most, instead of ending;
      * a big store's second recheck is one of these. No new fields.
+     * 18: a car speed ends the wait after a failed store search. Alerts at ordinary stores say what
+     * showed the arrival (arrivalProof, stepsReadable, activitySilent, rolledIn).
      */
-    private const val ARRIVAL_POLICY_VERSION = 17
+    private const val ARRIVAL_POLICY_VERSION = 18
 
     private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
         if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED

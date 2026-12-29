@@ -814,7 +814,8 @@ class DwellCheckReceiver : BroadcastReceiver() {
         val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
         val verifiedAt = (if (meta.approximate) nowElapsedNanos else minOf(observation.elapsedRealtimeNanos, nowElapsedNanos)) / 1_000_000L
         // Red light, drive-through or parking space: until that shows, the alert waits quietly.
-        val quiet = !meta.approximate && !meta.dense && !Arrival.judge(context, "alert").arrived && Looks.canWait(context)
+        val arrival = if (meta.approximate || meta.dense) null else Arrival.judge(context, "alert")
+        val quiet = arrival?.arrived == false && Looks.canWait(context)
         val posted = notificationPoster.postDwell(context, meta, verifiedAt, attempt.token, quiet)
         ArrivalObserver.submitted(context, attempt, posted)
         if (!posted) {
@@ -822,6 +823,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             done(context, attempt, meta, DwellOutcome.NOTIFICATIONS_OFF, fix, counted)
             return
         }
+        arrival?.let { ArrivalObserver.arrival(context, attempt.token, it, nowElapsedNanos) }
         if (quiet) ArrivalObserver.buzz(context, attempt.token, DiagnosticsReport.Buzz.PENDING)
         if (previous != null && VisitLock.leftSpot(previous, observation)) cooldown.left(previous.merchantIds, now)
         VisitLock.write(context, VisitLock.anchored(observation, now, meta.geofenceId, meta.options,

@@ -31,6 +31,37 @@ class ArrivalTest {
     private val paused = Verdict(State.PAUSED)
     private fun arrived(proof: Proof) = Verdict(State.ARRIVED, proof)
 
+    // --- reports only ---
+
+    @Test fun `activity recognition was silent when it saw none of the drive before`() {
+        fun drive(vararg at: Int) = at.fold(Evidence()) { e, t -> e.fix(t, 12f) }
+        val drive = drive(500, 560)
+        val inVehicle = DetectedActivity.IN_VEHICLE
+        assertEquals(true, drive.activitySilent(1000 * s))
+        assertEquals(false, drive.enter(inVehicle, 530).activitySilent(1000 * s))
+        val later = drive(2000, 2060)
+        assertEquals("15 min of slow streets first", false, later.enter(inVehicle, 1100).activitySilent(2100 * s))
+        assertEquals("an earlier drive's", true, later.enter(inVehicle, 1099).activitySilent(2100 * s))
+        assertEquals("walking is not the drive", true, drive.enter(DetectedActivity.WALKING, 570).activitySilent(1000 * s))
+        assertNull("no drive", Evidence().activitySilent(1000 * s))
+        assertNull("too short to judge", drive(500, 559).activitySilent(1000 * s))
+        assertNull("5 min apart are two drives", drive(100, 160, 461).activitySilent(1000 * s))
+        assertEquals("a pause of 5 min is one", true, drive(100, 400).activitySilent(1000 * s))
+        assertEquals("15 min ago", true, drive.activitySilent(1460 * s))
+        assertNull("longer ago", drive.activitySilent(1461 * s))
+        assertEquals("a fix that came late moves nothing", 500 * s, drive.fix(100, 12f).driveStart)
+        val updated = Evidence(wheels = 500 * s, car = 500 * s, driveStart = Long.MAX_VALUE)
+        assertNull("begun before an update", updated.fix(620, 12f).activitySilent(1000 * s))
+        assertEquals("the next one", true, updated.fix(1000, 12f).fix(1060, 12f).activitySilent(1100 * s))
+    }
+
+    @Test fun `steps are readable or not only once they were tried`() {
+        assertNull(Evidence().stepsReadable)
+        assertEquals(false, Evidence().noSteps().stepsReadable)
+        assertEquals(true, Evidence().steps(900, 100, 800).stepsReadable)
+        assertEquals("the last try counts", false, Evidence().steps(900, 100, 800).noSteps().stepsReadable)
+    }
+
     @Test fun `no wheels means on foot, whatever else is missing`() {
         assertEquals(arrived(Proof.NO_WHEELS), Evidence().at(1000))
         assertEquals(arrived(Proof.NO_WHEELS), Evidence().noSteps().at(1000))

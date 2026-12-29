@@ -30,6 +30,8 @@ EVENT_DETAILS_8 = ("entrySpeedBucket", "fixPostEnterBucket", "supportSpeedBucket
 EVENT_DETAILS_9 = ("lastCarSpeedBucket", "storeApproach")
 # Arrival policy 10 (1.0.45): finer speed, accuracy and distance, plus stay, fence radius and runner-up gap.
 SPEED_SPLIT_10 = ("mps2_5", "mps5_8", "over8")
+# Arrival policy 18 (after 1.0.62), all on the attempt.
+ATTEMPT_DETAILS_18 = ("arrivalProof", "stepsReadable", "activitySilent", "rolledIn")
 CAR_SPEED_GAPS = ("s0_60", "m1_3", "m3_10", "m10_30", "none")
 SUMMARY_KEYS = ("ok", "partial", "deferredDriving", "failed", "boundaryExits", "vehicleExits")
 
@@ -370,6 +372,7 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         validate_body((PROTOCOL_V2 / "valid-report-details.json").read_bytes(), "reportRequest", SCHEMA_V2)
         validate_body((PROTOCOL_V2 / "valid-report-policy4.json").read_bytes(), "reportRequest", SCHEMA_V2)
         validate_body((PROTOCOL_V2 / "valid-report-policy16.json").read_bytes(), "reportRequest", SCHEMA_V2)
+        validate_body((PROTOCOL_V2 / "valid-report-policy18.json").read_bytes(), "reportRequest", SCHEMA_V2)
         for name in ("valid-report.json", "valid-feedback-only.json"):
             with self.subTest(name=name):
                 validate_body((PROTOCOL_V2 / name).read_bytes(), "reportRequest", SCHEMA_V2)
@@ -459,6 +462,8 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
             del mutant["attempt"]["properties"][field]
         del mutant["event"]["properties"]["visitBreak"]  # arrival policy 14
         del mutant["attempt"]["properties"]["buzz"]  # arrival policy 16
+        for field in ATTEMPT_DETAILS_18:
+            del mutant["attempt"]["properties"][field]
         for bucket in ("m0_10", "m10_25"):
             mutant["event"]["properties"]["fixAccuracyBucket"]["enum"].remove(bucket)
         mutant["reportRequest"]["properties"]["schemaVersion"] = {"const": 1}
@@ -561,6 +566,24 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
                 self.body(value)
         del attempt["buzz"]  # Loud alerts and older builds.
         self.body(value)
+
+    def test_arrival_policy_18_arrival_details(self):
+        value = load("valid-report-policy18.json", PROTOCOL_V2)
+        attempt = value["content"]["attempts"][0]
+        self.assertEqual(set(ATTEMPT_DETAILS_18), set(ATTEMPT_DETAILS_18) & set(attempt))
+        for proof in ("no_wheels", "on_foot", "stayed"):
+            attempt["arrivalProof"] = proof
+            self.body(value)
+        for field in ATTEMPT_DETAILS_18[1:]:
+            for known in (True, False):
+                attempt[field] = known
+                self.body(value)
+        for field in ATTEMPT_DETAILS_18:  # Not known, or an older build.
+            for bad in ("steps", 12, None):
+                with self.assertRaises(ValueError):
+                    self.body({**value, "content": {**value["content"], "attempts": [{**attempt, field: bad}]}})
+            del attempt[field]
+            self.body(value)
 
     def test_arrival_policy_14_visit_break(self):
         value = load("valid-report.json", PROTOCOL_V2)

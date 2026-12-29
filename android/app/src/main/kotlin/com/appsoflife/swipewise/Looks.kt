@@ -169,6 +169,7 @@ internal object Looks {
         val verdict = Arrival.judge(context, "look")
         if (speed != null && speed >= ArrivalPolicy.CAR_SPEED_MPS) {
             WalkinLog.w("look ${search.count + 1}: speed=$speed -> still driving")
+            PendingReregister.resetBackoff(context) // A failed search says nothing about where this drive ends.
             return save(context) {
                 putInt(KEY_COUNT, 0).putLong(KEY_AT, now + intervalMs(context)).putLong(KEY_SEEN, fix.elapsedRealtimeNanos).remove(KEY_SLOW)
             }
@@ -222,13 +223,16 @@ internal object Looks {
         val verdict = Arrival.judge(context, "buzz", visit.postedElapsedNanos)
         if (!verdict.arrived) return
         if (!verdict.onFoot && prefs(context)?.getBoolean(KEY_AWAY, false) == true) return
-        val due = Arrival.evidence(context).stayedAt(visit.postedElapsedNanos)
-        buzz(context, visit, if (sinceNanos - due > LATE_NANOS) DiagnosticsReport.Buzz.BUZZED_LATE else DiagnosticsReport.Buzz.BUZZED)
+        val evidence = Arrival.evidence(context)
+        val late = sinceNanos - evidence.stayedAt(visit.postedElapsedNanos) > LATE_NANOS
+        buzz(context, visit, if (late) DiagnosticsReport.Buzz.BUZZED_LATE else DiagnosticsReport.Buzz.BUZZED,
+            verdict.proof, evidence.rolledIn(visit.postedElapsedNanos))
     }
 
     /// The same alert again with its sound: same stores (less any muted since), time and lifetime.
-    /// [ending]: what a report says when it posts.
-    private fun buzz(context: Context, visit: VisitLock.Visit, ending: DiagnosticsReport.Buzz) {
+    /// [ending], [proof] and [rolledIn]: what a report says when it posts.
+    private fun buzz(context: Context, visit: VisitLock.Visit, ending: DiagnosticsReport.Buzz, proof: Arrival.Proof? = null,
+        rolledIn: Boolean? = null) {
         val shown = visit.shown ?: return
         val sample = visit.shownSampleMillis ?: return
         val token = visit.attemptToken ?: return
@@ -241,7 +245,8 @@ internal object Looks {
         arm(context)
         val posted = meta != null && DwellCheckReceiver.notificationPoster.postDwell(context, meta, sample, token)
         WalkinLog.w("buzz: posted=$posted first_muted=${meta == null}")
-        ArrivalObserver.buzz(context, token, if (posted) ending else DiagnosticsReport.Buzz.NOT_BUZZED)
+        if (posted) ArrivalObserver.buzz(context, token, ending, proof, rolledIn)
+        else ArrivalObserver.buzz(context, token, DiagnosticsReport.Buzz.NOT_BUZZED)
     }
 
     /// False once the alert was withdrawn, opened, dismissed, replaced or timed out; then its ticks end.

@@ -81,6 +81,7 @@ internal object Steps {
             return end(Reading.None(Missing.REFUSED, waited()))
         }
         if (listening == null) return end(Reading.None(Missing.NO_SENSOR, waited()))
+        if (ended) return listening() // Answered before there was anything to stop.
         stop = listening
         handler.postDelayed(timeout, LIMIT_MS)
     }

@@ -75,5 +75,10 @@
   {"name": "incomplete registration summary", "base": "valid-report-policy4.json", "definition": "reportRequest", "path": ["content", "health", "registrationSummary", "vehicleExits"], "remove": true},
   {"name": "unknown buzz ending", "base": "valid-report-policy16.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "buzz"], "value": "silent"},
   {"name": "raw buzz delay forbidden", "base": "valid-report-policy16.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "buzz"], "value": 25},
-  {"name": "buzz time forbidden", "base": "valid-report-policy16.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "buzzDelaySeconds"], "value": 25}
+  {"name": "buzz time forbidden", "base": "valid-report-policy16.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "buzzDelaySeconds"], "value": 25},
+  {"name": "unknown arrival proof", "base": "valid-report-policy18.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "arrivalProof"], "value": "steps"},
+  {"name": "step count forbidden", "base": "valid-report-policy18.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "stepsReadable"], "value": 12},
+  {"name": "activity silent as text", "base": "valid-report-policy18.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "activitySilent"], "value": "in_vehicle"},
+  {"name": "rolled in as text", "base": "valid-report-policy18.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "rolledIn"], "value": "yes"},
+  {"name": "raw step field forbidden", "base": "valid-report-policy18.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "steps"], "value": 12}
 ]

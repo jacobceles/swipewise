@@ -389,6 +389,44 @@ class RecoverySchedulingTest {
         assertEquals("a usable one searches at once", 1, enqueued)
     }
 
+    @Test fun `a newer request does not shorten a running backoff, and a reboot ends it`() {
+        backedOff()
+        val now = SystemClock.elapsedRealtime()
+        PendingReregister.request(context, 1_000L)
+        assertEquals(now + 1_000L, PendingReregister.due(context))
+        assertTrue(PendingReregister.backingOff(context, now + 15 * 60_000L - 1))
+        assertFalse(PendingReregister.backingOff(context, now + 15 * 60_000L))
+        val boot = BootIdentity.testBootCount
+        BootIdentity.testBootCount = 99
+        try {
+            assertFalse(PendingReregister.backingOff(context, now + 1))
+            PendingReregister.request(context, 1_000L)
+            assertFalse("its end is on the old clock", PendingReregister.backingOff(context, now + 1))
+        } finally {
+            BootIdentity.testBootCount = boot
+        }
+    }
+
+    @Test fun `the fallback of a newer request runs once, then waits for the backoff`() {
+        backedOff()
+        val end = SystemClock.elapsedRealtime() + 15 * 60_000L
+        PendingReregister.request(context, 1_000L)
+        SystemClock.sleep(SearchLimit.COOLDOWN_MS)
+        ReregisterFallbackReceiver().onReceive(context, Intent())
+        assertEquals("the saved list", 1, enqueued)
+        assertEquals("not every minute", end, PendingReregister.due(context))
+    }
+
+    @Test fun `a request that came during the failed run keeps its own time to search`() {
+        val served = PendingReregister.request(context, 0L)
+        PendingReregister.defer(context, SearchLimit.COOLDOWN_MS) // That run went out.
+        PendingReregister.request(context, 60_000L)
+        val now = SystemClock.elapsedRealtime()
+        PendingReregister.retryLater(context, served)
+        assertTrue(PendingReregister.backingOff(context, now))
+        assertFalse(PendingReregister.backingOff(context, now + 60_000L))
+    }
+
     @Test fun `a rough boundary EXIT leaves a running backoff alone`() {
         backedOff()
         val prefs = context.getSharedPreferences("swipewise_reregister", Context.MODE_PRIVATE)
