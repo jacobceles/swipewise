@@ -128,7 +128,7 @@ internal object DiagnosticsEnvironment {
             (app.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(app.packageName)
         }
         // A mode a later Android adds is left out, like one that can't be read.
-        val locationPowerSave = if (api < 28) null else try {
+        val locationPowerSave = if (Build.VERSION.SDK_INT < 28) null else try {
             DiagnosticsReport.LocationPowerSave.entries.getOrNull(
                 (app.getSystemService(Context.POWER_SERVICE) as PowerManager).locationPowerSaveMode)
         } catch (_: Exception) {
