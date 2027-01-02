@@ -45,9 +45,12 @@ internal class Trip(private val context: Context, private val stores: List<Store
     }
 
     private val legs = mutableListOf<Leg>()
+    private val moments = mutableListOf<Pair<Int, () -> Unit>>()
     private var startM = 0.0
 
     fun from(m: Double) = apply { startM = m }
+    /** At the end of the trip so far. */
+    fun then(what: () -> Unit) = apply { moments += (legs.lastOrNull()?.endS ?: 0) to what }
     fun drive(seconds: Int, toM: Double, sky: Sky = Sky.OPEN) = leg(seconds, toM, By.CAR, sky)
     fun walk(seconds: Int, toM: Double, sky: Sky = Sky.OPEN) = leg(seconds, toM, By.FOOT, sky)
     fun rest(seconds: Int, sky: Sky = Sky.OPEN) = leg(seconds, legs.lastOrNull()?.toM ?: startM, By.REST, sky)
@@ -61,6 +64,9 @@ internal class Trip(private val context: Context, private val stores: List<Store
     private val story = mutableListOf<String>()
     private var startMs = 0L
     private var searches = 0
+    /** Alarms that woke the phone. */
+    var alarms = 0
+        private set
     private var lastOpen: Location? = null
 
     private fun nowS() = (SystemClock.elapsedRealtime() - startMs) / 1000.0
@@ -129,6 +135,7 @@ internal class Trip(private val context: Context, private val stores: List<Store
                 fix()?.let { if (legAt(nowS()).sky.accuracyM != null) lastOpen = it }
                 (done + 1..s).flatMap { events[it].orEmpty().map { e -> it to e } }.groupBy({ it.first }, { it.second }).forEach { (_, e) -> report(e) }
                 cross(inside, entered)
+                moments.filter { it.first in done + 1..s }.forEach { it.second() }
                 fireDue()
                 val showing = NotificationHelper.isShowing(context)
                 if (shown && !showing) say("gone")
@@ -168,15 +175,16 @@ internal class Trip(private val context: Context, private val stores: List<Store
         entered += came
     }
 
-    private val alarms get() = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    private val alarmManager get() = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
     private fun fireDue() {
         while (true) {
-            val due = shadowOf(alarms).scheduledAlarms.filter { it.triggerAtMs <= SystemClock.elapsedRealtime() && receiver(it) != null }
+            val due = shadowOf(alarmManager).scheduledAlarms.filter { it.triggerAtMs <= SystemClock.elapsedRealtime() && receiver(it) != null }
                 .minByOrNull { it.triggerAtMs } ?: return
             val receiver = receiver(due)!!
             val intent = Intent(shadowOf(due.operation!!).savedIntent)
-            alarms.cancel(due.operation!!)
+            alarmManager.cancel(due.operation!!)
+            alarms++
             location.nextFix = fix()
             location.highAccuracyFix = { nowS().let { s -> legAt(s).sky.accuracyM?.let { measured(s, it) } } }
             receiver.onReceive(context, intent)

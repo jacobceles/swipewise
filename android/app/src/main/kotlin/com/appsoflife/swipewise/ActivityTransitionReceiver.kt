@@ -110,6 +110,7 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
             }
         }
         Looks.buzzIfArrived(context)
+        if (currentActivity == DetectedActivity.STILL) Looks.still(context, atNanos)
         if (sawWalkingToStill && currentActivity == DetectedActivity.STILL) {
             armNextDoorCheck(context)
         }

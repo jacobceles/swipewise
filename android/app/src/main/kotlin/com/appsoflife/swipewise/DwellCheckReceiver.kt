@@ -377,7 +377,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             dense = meta.dense,
             entryReceiptNanos = attempt.entryReceiptNanos,
             latestMotionNanos = motion,
-            entryFixNanos = attempt.entryObservation?.elapsedRealtimeNanos ?: attempt.entryReceiptNanos,
+            entryFixNanos = attempt.entryNanos,
             mayRecheckAgain = mayRecheckAgain(context, meta, attempt),
             onWheels = Arrival.onWheels(context),
         )
@@ -761,6 +761,8 @@ class DwellCheckReceiver : BroadcastReceiver() {
             return
         }
 
+        // A stop, whatever comes of it: nothing here is left to come back for.
+        Looks.stopped(context)
         if (found.options.isEmpty() || isOptionMuted(found.primary) || found.options.all(::isOptionMuted)) {
             DwellAlarms.cancel(context, attempt.geofenceId, attempt.token)
             QualificationObserver.emit(QualificationObserver.Event(QualificationObserver.Stage.OUTCOME,
@@ -875,6 +877,8 @@ class DwellCheckReceiver : BroadcastReceiver() {
     ) {
         ArrivalObserver.decided(context, attempt, outcome, detail)
         ArrivalDiagnostics.outcome(context, outcome)
+        if (outcome in UNPROVEN && isDenseArrival(meta, attempt) && !DwellAlarms.isArmed(context, attempt.geofenceId))
+            Looks.unproven(context, attempt)
         WalkinLog.w("dwell ${meta.geofenceId}: ${outcome.wire} " +
                 meta.options.joinToString("|") { it.name } +
                 (fix?.let { " dist=${it.distanceM.toInt()}m acc=${it.accuracyM.toInt()}m" } ?: ""),
@@ -888,6 +892,9 @@ class DwellCheckReceiver : BroadcastReceiver() {
         /// Nearest stores kept per alert in the debug alert record.
         private const val ALERT_RECORD_ROWS = 12
         private const val MIN_CONFIRMATION_SECONDS = 15
+        /// Endings that say neither "stopped here" nor "not here".
+        private val UNPROVEN = setOf(DwellOutcome.STALE_FIX, DwellOutcome.NO_FIX_NULL, DwellOutcome.NO_FIX_TIMEOUT,
+            DwellOutcome.NO_FIX_ERROR, DwellOutcome.COARSE_RECHECK, DwellOutcome.MOVING_RECHECK)
 
         /// Arms the confirmation of a reading at [meta]'s store when its batch ends, up to 16 s
         /// later: not if that store area, the account or the store's own waiting check says otherwise.

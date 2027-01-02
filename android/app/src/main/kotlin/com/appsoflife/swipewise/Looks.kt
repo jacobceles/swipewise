@@ -11,10 +11,11 @@ import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.content.edit
 import com.google.android.gms.tasks.CancellationTokenSource
+import org.json.JSONArray
 import org.json.JSONObject
 
-/// Looks again, by alarm, while something waits for the answer [Arrival] can't give yet. Two things
-/// can wait, each on its own, with one alarm for the earlier:
+/// Looks again, by alarm, while something waits for the answer [Arrival] can't give yet. Three things
+/// can wait, each on its own, with one alarm for the earliest:
 ///
 /// **Stores to register** after leaving the fenced area on wheels: a look every [intervalMs]. The
 /// first below car speed registers the saved stores around it, which is free. Where they don't cover
@@ -24,6 +25,11 @@ import org.json.JSONObject
 /// **A quiet alert to buzz** ([VisitLock.Visit.quiet]): every [TICK_MS] the steps, every second time
 /// and always before deciding also a fix. It buzzes when the phone has arrived; [VisitLock] withdraws
 /// it when it drove off. Alarms can be late or lost, so every ENTER, check and activity asks as well.
+///
+/// **A dense area to come back to**: its checks are over 35 s after the ENTER, when someone who walked in is
+/// often still walking or has no fix yet, and no second ENTER comes while they sit there. So the
+/// same checks run again for the newest such area, [RETURN_MS] after it was entered or as soon as the phone is still.
+/// Someone walking on keeps entering areas, which keeps putting it off.
 ///
 /// Not tracking: only the newest slow fix is kept, on the phone, until the stores are registered.
 internal object Looks {
@@ -46,6 +52,9 @@ internal object Looks {
     /// Reports only: a buzz this long after its time was late.
     private const val LATE_NANOS = 10_000L * 1_000_000L
     private const val SLACK_MS = 1_000L
+    /// After this the person has sat down or stands at a counter; past the last, the alert is of no more use.
+    private val RETURN_MS = longArrayOf(2 * 60_000L, 5 * 60_000L)
+    private const val MAX_RETURN_NANOS = 10 * 60_000L * 1_000_000L
 
     private const val PREFS = "swipewise_looks"
     private const val KEY_TOKEN = "search_token"
@@ -58,6 +67,7 @@ internal object Looks {
     private const val KEY_TICK = "buzz_at"
     private const val KEY_FIX = "buzz_fix"
     private const val KEY_AWAY = "buzz_away"
+    private const val KEY_RETURN = "return"
     private const val REQ_LOOK = 3004
 
     private data class Search(val token: Long, val startMs: Long, val atMs: Long, val count: Int, val slow: FixObservation?,
@@ -110,6 +120,7 @@ internal object Looks {
         if (search != null && now - search.startMs >= MAX_DRIVE_MS) stopSearch(context)
         val searching = search != null && now - search.startMs < MAX_DRIVE_MS
         val ticking = tickAt(context)?.let { now >= it - SLACK_MS } == true && stillQuiet(context)
+        val returning = owed(context)?.takeIf { it.atMs != null && now >= it.atMs - SLACK_MS }
         // The next ones already, in case the process dies during this one.
         save(context) {
             if (searching) putLong(KEY_AT, now + intervalMs(context))
@@ -117,11 +128,13 @@ internal object Looks {
                 val over = nowNanos - it.postedElapsedNanos >= MAX_TICKING_MS * 1_000_000L
                 putLong(KEY_TICK, if (over) expiresMs(it) else nextTick(context, it, now))
             }
+            if (returning != null) putString(KEY_RETURN, returning.copy(atMs = now + INTERVAL_MS).json().toString())
         }
         arm(context)
-        if (!searching && !ticking) return finish()
+        if (!searching && !ticking && returning == null) return finish()
         val epoch = GeofencePlugin.currentAccountEpoch(context)
         Arrival.readSteps(context, if (ticking) "buzz" else "probe") {
+            if (returning != null && GeofencePlugin.currentAccountEpoch(context) == epoch) comeBack(context)
             // On foot needs no fix; staying does: the car may be pulling away right now.
             val decides = ticking && waiting(context)?.let { Arrival.evidence(context).judge(nowNanos, it.postedElapsedNanos) }
                 ?.also { if (it.onFoot) buzzIfArrived(context, sinceNanos = nowNanos) }?.arrived == true
@@ -271,6 +284,87 @@ internal object Looks {
 
     private fun expiresMs(visit: VisitLock.Visit): Long = (visit.shownSampleMillis ?: 0L) + NotificationHelper.ARRIVAL_TTL_MS
 
+    // --- A dense area to come back to ---
+
+    /// [areas] left without an answer, [rounds] returns so far, the next at [atMs]: null while one runs.
+    private data class Owed(val areas: List<Area>, val rounds: Int, val atMs: Long?) {
+        val newest: Area get() = areas.maxBy { it.enteredNanos }
+
+        fun json() = JSONObject().put("rounds", rounds).putOpt("at", atMs).put("areas", JSONArray(areas.map {
+            JSONObject().put("id", it.fenceId).put("generation", it.generation).put("entered", it.enteredNanos)
+        }))
+    }
+
+    private data class Area(val fenceId: String, val generation: Long, val enteredNanos: Long)
+
+    private fun owed(context: Context): Owed? = prefs(context)?.getString(KEY_RETURN, null)?.let { JSONObject(it) }?.let { o ->
+        val areas = o.getJSONArray("areas")
+        Owed((0 until areas.length()).map(areas::getJSONObject).map { Area(it.getString("id"), it.getLong("generation"), it.getLong("entered")) },
+            o.getInt("rounds"), if (o.has("at")) o.getLong("at") else null)
+    }
+
+    private fun owe(context: Context, owed: Owed?) {
+        save(context) { if (owed == null || owed.areas.isEmpty()) remove(KEY_RETURN) else putString(KEY_RETURN, owed.json().toString()) }
+        arm(context)
+    }
+
+    /// The checks of a dense arrival ended without showing a stop or its absence. An area entered
+    /// after the others is a new place, with its own returns.
+    fun unproven(context: Context, attempt: DwellAttempt) {
+        if (Arrival.onWheels(context)) return
+        val before = owed(context)
+        val area = Area(attempt.geofenceId, attempt.metadataGeneration, attempt.entryNanos)
+        val areas = before?.areas.orEmpty().filter { it.fenceId != area.fenceId } + area
+        when {
+            before == null || area.enteredNanos > before.newest.enteredNanos -> returnLater(context, areas, 0)
+            // The return that was running, or an area whose checks ended during it.
+            before.atMs == null -> returnLater(context, areas, before.rounds)
+            else -> owe(context, before.copy(areas = areas))
+        }
+    }
+
+    private fun returnLater(context: Context, areas: List<Area>, rounds: Int) {
+        val newest = areas.maxByOrNull { it.enteredNanos }
+        owe(context, if (newest == null || rounds >= RETURN_MS.size) null else Owed(areas, rounds,
+            maxOf(SystemClock.elapsedRealtime(), newest.enteredNanos / 1_000_000L + RETURN_MS[rounds])))
+    }
+
+    /// Runs the arrival's own checks again, for the newest area still there: one proof, one visit,
+    /// one alert, whichever area's check finds the store. Someone still in the car, perhaps at a
+    /// red light, is left for the next return.
+    private fun comeBack(context: Context) {
+        val owed = owed(context) ?: return
+        val store = GeofenceMetadataStore(context)
+        val now = SystemClock.elapsedRealtimeNanos()
+        val areas = owed.areas.filter { store.generation(it.fenceId) == it.generation && now - it.enteredNanos <= MAX_RETURN_NANOS }
+        val arrival = Arrival.judge(context, "return")
+        if (areas.isEmpty() || arrival.state == Arrival.State.ON_WHEELS) return owe(context, null)
+        if (!arrival.arrived) return returnLater(context, areas, owed.rounds + 1)
+        val next = Owed(areas, owed.rounds + 1, null)
+        owe(context, next)
+        WalkinLog.w("dwell return ${next.newest.fenceId}: round=${next.rounds} entered_s=${(now - next.newest.enteredNanos) / 1_000_000_000L}")
+        DwellAlarms.arm(context, next.newest.fenceId, ArrivalPolicy.DENSE_MIN_DWELL_SECONDS, enteredNanos = next.newest.enteredNanos,
+            returnRound = next.rounds)
+    }
+
+    /// Activity recognition says still since [atNanos].
+    fun still(context: Context, atNanos: Long) {
+        val owed = owed(context) ?: return
+        if (owed.atMs != null && atNanos > owed.newest.enteredNanos && Arrival.judge(context, "still").arrived) comeBack(context)
+    }
+
+    /// A check showed the phone stopped at a store.
+    fun stopped(context: Context) { if (owed(context) != null) owe(context, null) }
+
+    /// A reliable EXIT of [fenceId], measured at [atNanos].
+    fun leftArea(context: Context, fenceId: String, atNanos: Long) {
+        val owed = owed(context) ?: return
+        val areas = owed.areas.filterNot { it.fenceId == fenceId && it.enteredNanos < atNanos }
+        if (areas.size == owed.areas.size) return
+        // Left during its own return: the others are still owed theirs.
+        if (owed.atMs == null) returnLater(context, areas, owed.rounds) else owe(context, owed.copy(areas = areas))
+    }
+
     // --- This boot's and account's state, and its one alarm. Main looper only. ---
 
     /// An app with unrestricted battery use has no such limit.
@@ -316,7 +410,7 @@ internal object Looks {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pi = PendingIntent.getBroadcast(context, REQ_LOOK, Intent(context, LookReceiver::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val at = listOfNotNull(search(context)?.atMs, tickAt(context)).minOrNull() ?: return true.also { am.cancel(pi) }
+        val at = listOfNotNull(search(context)?.atMs, tickAt(context), owed(context)?.atMs).minOrNull() ?: return true.also { am.cancel(pi) }
         try {
             if (canBeExact(context)) {
                 am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)

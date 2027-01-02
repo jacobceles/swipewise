@@ -74,7 +74,14 @@ data class DwellAttempt(
     /// Looks armed after the recheck, while the phone was still on its way
     /// ([DwellCheckReceiver.mayLookOn]).
     val looks: Int = 0,
+    /// A dense area come back to ([Looks.comeBack]): when it was really entered, and which return
+    /// this is. 0 for an arrival of its own.
+    val enteredNanos: Long = 0L,
+    val returnRound: Int = 0,
 ) {
+    /// The sample time of the ENTER fix, or when the ENTER came without one.
+    val entryNanos: Long get() = entryObservation?.elapsedRealtimeNanos ?: enteredNanos.takeIf { it > 0L } ?: entryReceiptNanos
+
     val isRecheck: Boolean get() = phase.recheckIndex >= 1
 
     /// Which check the alarm is for, never the same twice.
@@ -108,6 +115,8 @@ data class DwellAttempt(
         put("motionRecheck", motionRecheck)
         put("sightingNanos", sightingNanos)
         put("looks", looks)
+        put("enteredNanos", enteredNanos)
+        put("returnRound", returnRound)
     }.toString()
 
     companion object {
@@ -143,6 +152,8 @@ data class DwellAttempt(
                 // Attempts armed by 1.0.53 or older keep it under their candidate.
                 sightingNanos = o.optLong("sightingNanos", o.optJSONObject("confirmationOf")?.optLong("sampleNanos") ?: 0L),
                 looks = o.optInt("looks", 0),
+                enteredNanos = o.optLong("enteredNanos", 0L),
+                returnRound = o.optInt("returnRound", 0),
             )
         } catch (_: Exception) {
             null
@@ -267,6 +278,8 @@ object DwellAlarms {
         confirmation: Boolean = false,
         sightingNanos: Long = 0L,
         nowElapsedNanos: Long = SystemClock.elapsedRealtimeNanos(),
+        enteredNanos: Long = 0L,
+        returnRound: Int = 0,
     ): DwellAttempt? {
         val bootCount = BootIdentity.getBootCount(context)
         if (bootCount == BootIdentity.UNKNOWN_BOOT_COUNT) {
@@ -327,6 +340,8 @@ object DwellAlarms {
             entryReceiptNanos = nowElapsedNanos,
             supportingObservation = support,
             sightingNanos = sightingNanos,
+            enteredNanos = enteredNanos,
+            returnRound = returnRound,
         )
 
         saveAttempt(context, attempt)

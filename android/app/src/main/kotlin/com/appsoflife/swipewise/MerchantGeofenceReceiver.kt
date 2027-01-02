@@ -114,6 +114,8 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
                     val meta = store.read(gid)
                     val fence = if (meta?.lat != null && meta.lng != null && meta.radiusM != null)
                         FenceGeometry(meta.lat, meta.lng, meta.radiusM) else null
+                    if (fence != null && ArrivalPolicy.reliableExit(observation, fence, now))
+                        Looks.leftArea(context, gid, observation!!.elapsedRealtimeNanos)
                     val attempt = DwellAlarms.getAttempt(context, gid) ?: continue
                     val lastEntry = maxOf(attempt.supportingObservation?.elapsedRealtimeNanos ?: 0L,
                         attempt.entryObservation?.elapsedRealtimeNanos ?: 0L)

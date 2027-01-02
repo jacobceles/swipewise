@@ -483,6 +483,17 @@ bus stop) can alert once; walking straight in without one sharp fix 25 s after t
 silent; a third look that runs late can alert someone who stood there and has just left.
 `TimingCouplingTest` pins these numbers.
 
+**Coming back** (policy 19). Those checks are over 35–43 s after the ENTER. Someone who walks in and looks for a
+table is still walking then, or has no fix indoors yet, and Android sends no second ENTER while they sit there: in
+one city trip, 62 stays of over 3 min got no alert (January 2027). So when they end without an answer (no usable fix, or a
+stop not proven; not when outside, at no store, muted, held by a visit or on wheels), `Looks` remembers the area and
+runs the same checks again 2 and 5 min after its ENTER, or as soon as activity recognition says still. They are
+an ordinary dense attempt: same proof, same visit rules, one alert at most. Only STILL counts from the real ENTER,
+every fix must be newer than the return. Of several areas only the newest is come back to, and entering another
+one starts the wait again, so someone walking on gets none. The phone must have arrived (**Has the
+phone arrived?**): a car at a red light is no customer. It ends with a proven stop, a sure EXIT, wheels, a replaced
+area, sign-out, a reboot, or after the second return. Cost: at most eight more alarms per stay (Battery Saver allows 72 an hour).
+
 **Uncertain** ("location uncertain") advice is used only without a usable fix (none, timed
 out, stale as above, or coarse on the recheck). It is never used on dense fences or on
 next-door checks. Being on wheels, a motion recheck or recent motion refuse it only when the
