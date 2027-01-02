@@ -84,7 +84,7 @@ class MerchantGeofenceReceiver : BroadcastReceiver() {
                     }
                     if (WalkinLog.isActive) logEntrySupport(context, gid, meta, observation, now)
                     val existing = DwellAlarms.getAttempt(context, gid)
-                    if (existing != null) {
+                    if (existing != null && !DwellAlarms.makeWay(context, gid)) {
                         val support = ArrivalEvidence.support(context, meta, observation, now)
                         if (support != null && ArrivalPolicy.isFresh(support, now) &&
                             support.elapsedRealtimeNanos > existing.quarantineNanos &&

@@ -53,7 +53,7 @@ class DiagnosticsFixtureTest {
 
     @Test fun `v2 manifest pins every fixture and the v1 freeze it extends`() {
         val manifestBytes = fixture("manifest.json", "v2")
-        assertEquals("24e64f6b7bf0f5be12d347759c4a28665a010eac9caccce13fe885c4e0d54162", digest(manifestBytes))
+        assertEquals("92d511f687dea3f87e2ffb15326443760c2b5b4baa76f2d75ef44ea749a91c08", digest(manifestBytes))
         val manifest = JSONObject(String(manifestBytes, Charsets.UTF_8))
         assertEquals(digest(fixture("manifest.json")), manifest.getString("v1FreezeId"))
         val files = manifest.getJSONObject("files")

@@ -319,7 +319,7 @@ internal object ArrivalObserver {
             // The first check's fix-age limit (DwellCheckReceiver): 15 s dense, 120 s after ENTER otherwise.
             verificationMode = when {
                 meta == null -> DiagnosticsReport.VerificationMode.UNKNOWN
-                meta.dense -> DiagnosticsReport.VerificationMode.FRESH_REQUIRED
+                meta.dense || attempt.returnRound > 0 -> DiagnosticsReport.VerificationMode.FRESH_REQUIRED
                 else -> DiagnosticsReport.VerificationMode.BALANCED
             },
             entryQuality = entryQuality(entry, attempt.entryReceiptNanos),

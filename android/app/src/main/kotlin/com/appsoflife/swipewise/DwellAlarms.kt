@@ -74,7 +74,7 @@ data class DwellAttempt(
     /// Looks armed after the recheck, while the phone was still on its way
     /// ([DwellCheckReceiver.mayLookOn]).
     val looks: Int = 0,
-    /// A dense area come back to ([Looks.comeBack]): when it was really entered, and which return
+    /// An area come back to ([Looks.comeBack]): when it was really entered, and which return
     /// this is. 0 for an arrival of its own.
     val enteredNanos: Long = 0L,
     val returnRound: Int = 0,
@@ -427,6 +427,15 @@ object DwellAlarms {
             WalkinLog.w("dwell arm $geofenceId: exact permission revoked -> inexact")
             am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
         }
+    }
+
+    /// Whether [geofenceId] is free for a check of its own, from an ENTER or next door. Another one
+    /// keeps its place; a return ([Looks.comeBack]) to an ordinary store gives way, being slower.
+    fun makeWay(context: Context, geofenceId: String): Boolean {
+        val existing = getAttempt(context, geofenceId) ?: return true
+        if (existing.returnRound == 0 || GeofenceMetadataStore(context).read(geofenceId)?.dense != false) return false
+        cancel(context, geofenceId)
+        return true
     }
 
     /// Ends the attempt. It says nothing about any store or the visit: only a reading does.

@@ -117,13 +117,18 @@ class DwellCheckReceiver : BroadcastReceiver() {
     /// A check taken off its alarm: the attempt as it waited, as it now fetches, and its fence.
     private class Started(val waited: DwellAttempt, val fetching: DwellAttempt, val meta: MerchantMeta)
 
+    /// [attempt]'s fence. Coming back, every area is checked as a dense one: someone passing the store
+    /// a minute later is no arrival, and a proven stop needs no uncertain advice.
+    private fun fenceOf(context: Context, attempt: DwellAttempt): MerchantMeta? =
+        GeofenceMetadataStore(context).read(attempt.geofenceId)?.let { if (attempt.returnRound > 0) it.copy(dense = true) else it }
+
     private fun begin(context: Context, attempt: DwellAttempt, nowNanos: Long): Started? {
         val geofenceId = attempt.geofenceId
         val token = attempt.token
         val fetchingAttempt = DwellAlarms.updatePhase(context, geofenceId, token, attempt.phase.fetching) ?: return null
         ArrivalObserver.alarm(context, attempt, nowNanos)
 
-        val meta = GeofenceMetadataStore(context).read(geofenceId)
+        val meta = fenceOf(context, attempt)
         if (meta == null) {
             WalkinLog.w("dwell $geofenceId: no_meta (fence set replaced mid-dwell)")
             DwellAlarms.cancel(context, geofenceId, token)
@@ -552,7 +557,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         seen: FixObservation?,
     ) {
         val current = DwellAlarms.validateAttempt(context, attempt.geofenceId, attempt.token) ?: return
-        val meta = GeofenceMetadataStore(context).read(attempt.geofenceId) ?: return
+        val meta = fenceOf(context, current) ?: return
         val refusal = fallbackRefusal(context, meta, current, SystemClock.elapsedRealtimeNanos(), seen)
         if (refusal != null) {
             if (WalkinLog.isActive) WalkinLog.w("fallback refused ${attempt.geofenceId} reason=$refusal")
@@ -888,9 +893,13 @@ class DwellCheckReceiver : BroadcastReceiver() {
     ) {
         ArrivalObserver.decided(context, attempt, outcome, detail)
         ArrivalDiagnostics.outcome(context, outcome)
-        if (outcome !in UNPROVEN) {
+        // Away from every store, in an ordinary area: in a parking lot the person is often still on the way to one.
+        val onTheWay = outcome == DwellOutcome.NOT_AT_STORE && !attempt.isNextDoor &&
+            GeofenceMetadataStore(context).read(attempt.geofenceId)?.dense == false
+        if (outcome !in UNPROVEN && !onTheWay) {
             if (attempt.returnRound > 0) Looks.leftArea(context, attempt.geofenceId, SystemClock.elapsedRealtimeNanos())
-        } else if (isDenseArrival(meta, attempt) && !DwellAlarms.isArmed(context, attempt.geofenceId)) Looks.unproven(context, attempt)
+        } else if ((isDenseArrival(meta, attempt) || onTheWay) && !DwellAlarms.isArmed(context, attempt.geofenceId))
+            Looks.unproven(context, attempt)
         WalkinLog.w("dwell ${meta.geofenceId}: ${outcome.wire} " +
                 meta.options.joinToString("|") { it.name } +
                 (fix?.let { " dist=${it.distanceM.toInt()}m acc=${it.accuracyM.toInt()}m" } ?: ""),
@@ -916,7 +925,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             val generation = store.generation(meta.geofenceId)
             return {
                 if (GeofencePlugin.currentAccountEpoch(context) == epoch && store.generation(meta.geofenceId) == generation &&
-                    !DwellAlarms.isArmed(context, meta.geofenceId))
+                    DwellAlarms.makeWay(context, meta.geofenceId))
                     DwellAlarms.arm(context, meta.geofenceId, confirmationSeconds(meta), nextDoor = true,
                         confirmation = true, sightingNanos = sampleNanos)
             }

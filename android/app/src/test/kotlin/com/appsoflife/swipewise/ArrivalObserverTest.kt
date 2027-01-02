@@ -278,6 +278,18 @@ class ArrivalObserverTest {
         assertEquals(listOf(1, 2), (1..2).map { recorded.getJSONObject(it).getInt("returnRound") })
     }
 
+    @Test fun `a return to an ordinary store keeps its context and says it needs a fresh fix`() {
+        for (round in 0..1) {
+            val attempt = DwellAlarms.arm(context, "obs", 10, returnRound = round)!!
+            ArrivalObserver.cancelled(context, attempt, Outcome.CANCELLED_INVALIDATED)
+            DwellAlarms.clearAll(context)
+        }
+        val recorded = attempts()
+        assertEquals(listOf("baseline balanced", "baseline fresh_required"), (0..1).map { i ->
+            recorded.getJSONObject(i).let { "${it.getString("context")} ${it.getString("verificationMode")}" } })
+        assertEquals(1, recorded.getJSONObject(1).getInt("returnRound"))
+    }
+
     @Test fun `the attempt names where its fence context came from`() {
         store.write(meta.copy(contextSource = ContextSource.SEARCH))
         val searched = DwellAlarms.arm(context, "obs", 60, triggeringLocation = fix())!!

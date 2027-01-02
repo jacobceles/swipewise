@@ -503,6 +503,13 @@ phone arrived?**): a car at a red light is no customer. The second return is set
 costs only itself. It ends with a proven stop, a sure EXIT, a return that finds no store there, wheels, a replaced
 area, sign-out, a reboot, or after the second return. Cost: at most eight more alarms per stay (Battery Saver allows 72 an hour).
 
+An **ordinary store** is come back to as well, 60 and 150 s after its ENTER, when its check showed a stop but no store there:
+someone who parked at the far end of the lot or waited at the corner is still on the way in, and in made-up trips half of the
+visits on foot never got that store's alert. The way a dense area is checked is used here too (two samples, fresh fixes, never uncertain
+advice): passing the store a minute later is no arrival. Unlike in a dense area, a first return that finds no store
+leaves the second. An ordinary store's own check is quicker than a return, so a new ENTER or a next-door check takes a running return's place
+(`DwellAlarms.makeWay`). `SecondLookTripTest` has the trips.
+
 **Uncertain** ("location uncertain") advice is used only without a usable fix (none, timed
 out, stale as above, or coarse on the recheck). It is never used on dense fences or on
 next-door checks. Being on wheels, a motion recheck or recent motion refuse it only when the
@@ -713,7 +720,7 @@ the first ending replaces it. Since policy 18 an ordinary store's alert also car
 arrival (`arrivalProof`: `no_wheels`, `on_foot` or `stayed`), whether steps could be read
 (`stepsReadable`), whether activity recognition missed the drive before it (`activitySilent`), and, when it
 buzzed, whether the car had rolled in (`rolledIn`); each is left out when not known. Since policy 19 a return to a
-crowded place says which one it is (`returnRound`, 1 or 2), and capabilities say what Battery Saver does to the location
+place says which one it is (`returnRound`, 1 or 2), and capabilities say what Battery Saver does to the location
 (`locationPowerSave`). Reports are built every 6 h or on **Send now**, so one could fall
 between the two: an attempt still `pending` is held back until its alert's 30 min are over, and goes
 with the next run. Activity events

@@ -121,7 +121,7 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
         if (visit == null || !VisitLock.holds(visit, System.currentTimeMillis())) return
         val fenceId = visit.fenceId ?: return
         val meta = GeofenceMetadataStore(context).read(fenceId) ?: return
-        if (DwellAlarms.isArmed(context, fenceId)) return
+        if (!DwellAlarms.makeWay(context, fenceId)) return
         val seconds = DwellCheckReceiver.confirmationSeconds(meta)
         DwellAlarms.arm(context, fenceId, seconds, nextDoor = true)
         WalkinLog.w("visit: still after walking -> next-door check $fenceId in ${seconds}s")

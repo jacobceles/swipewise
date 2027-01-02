@@ -505,17 +505,19 @@ instead of only after its full wait (5, 15, then 60 min).
 
 ## Arrival policy 19 details and privacy
 
-Reports with `arrivalPolicyVersion` 19 (after 1.0.63) come from a build that comes back to a crowded
-place: when a dense arrival's checks end without showing a stop or its absence, the same checks run
-again 2 and 5 min after the ENTER, or once activity recognition says still. Two optional fields:
+Reports with `arrivalPolicyVersion` 19 (after 1.0.63) come from a build that comes back to a place.
+When a dense arrival's checks end without showing a stop or its absence, the same checks run again 2 and
+5 min after the ENTER, or once activity recognition says still. When any other arrival's check shows
+a stop but no store there, a dense arrival's checks run 1 and 2.5 min after the ENTER, or at that still; such a return
+has `verificationMode` `fresh_required` with its own `context`. Two optional fields:
 
 | Field | Where | Values | Meaning |
 |---|---|---|---|
-| `returnRound` | attempt, `context` `dense` | `1`, `2` | these checks were that first or second return; left out for the arrival's own |
+| `returnRound` | attempt | `1`, `2` | these checks were that first or second return; left out for the arrival's own |
 | `locationPowerSave` | every `capabilities` | `unchanged`, `gps_off`, `all_off`, `foreground_only`, `throttled` | what Battery Saver does to the location at that moment, as Android names it; `unchanged` with it off |
 
 A return is an attempt of its own, and nothing ties it to the one it follows. It says that the phone had not surely
-left after 2 or 5 min, which `unalertedStayBucket` says already. `locationPowerSave` is left out before Android 9 and when it can't be read; it is
+left after 1 to 5 min, which `unalertedStayBucket` says already. `locationPowerSave` is left out before Android 9 and when it can't be read; it is
 set by the phone's maker, and explains a check without a fix. So the same privacy holds and
 `disclosureVersion` stays 2.
 

@@ -324,7 +324,9 @@ class DiagnosticsReportTest {
         assertEquals(DiagnosticsReport.LocationPowerSave.UNCHANGED, attempt.capabilities.locationPowerSave)
         assertEquals(canonical(fixture), canonical(attempt.json()))
         for (bad in listOf(0, 3)) assertThrows(IllegalArgumentException::class.java) { attempt.copy(returnRound = bad) }
-        assertThrows(IllegalArgumentException::class.java) { attempt.copy(context = DiagnosticsReport.Context.BASELINE) }
+        // Since policy 19 an ordinary store is come back to as well.
+        val ordinary = attempt.copy(context = DiagnosticsReport.Context.BASELINE, returnRound = 2)
+        assertEquals(ordinary, DiagnosticsReport.attemptFromStored(ordinary.json(), id, 2400))
         // As stored by 1.0.63.
         val older = attempt.copy(returnRound = null, capabilities = attempt.capabilities.copy(locationPowerSave = null))
         assertFalse(older.json().has("returnRound") || older.json().getJSONObject("capabilities").has("locationPowerSave"))

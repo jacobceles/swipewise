@@ -18,7 +18,7 @@ internal object DiagnosticsReport {
     enum class LocationPermission { NONE, FOREGROUND_COARSE, FOREGROUND_PRECISE, BACKGROUND_COARSE, BACKGROUND_PRECISE, UNKNOWN }
     enum class Manufacturer { GOOGLE, SAMSUNG, ONEPLUS, OPPO, VIVO, XIAOMI, MOTOROLA, SONY, NOTHING, OTHER, UNKNOWN }
     enum class Context { BASELINE, DENSE, GAS, UNKNOWN }
-    /** How old a fix the first check accepts: FRESH_REQUIRED 15 s (dense), BALANCED 120 s after ENTER (sparse). Wire names are frozen. */
+    /** How old a fix the first check accepts: FRESH_REQUIRED 15 s (dense, or coming back), BALANCED 120 s after ENTER (sparse). Wire names are frozen. */
     enum class VerificationMode { BALANCED, FRESH_REQUIRED, NONE, UNKNOWN }
     enum class EntryQuality { COMPATIBLE, MISSING, INVALID, FUTURE, STALE, COARSE, UNKNOWN }
     enum class Notification { NOT_ATTEMPTED, SUBMITTED, DISABLED, FAILED, UNKNOWN }
@@ -440,7 +440,7 @@ internal object DiagnosticsReport {
         val activitySilent: Boolean? = null,
         /** With a [buzz] that buzzed: the phone had moved at a parking lot's speeds before the alert. */
         val rolledIn: Boolean? = null,
-        /** Which coming back to a crowded place these checks were (policy 19); null for the arrival's own. */
+        /** Which coming back to a place these checks were (policy 19); null for the arrival's own. */
         val returnRound: Int? = null,
     ) {
         init {
@@ -451,7 +451,7 @@ internal object DiagnosticsReport {
             require(buzz == null || notification == Notification.SUBMITTED)
             require(arrivalProof == null && stepsReadable == null && activitySilent == null || notification == Notification.SUBMITTED)
             require(rolledIn == null || buzz == Buzz.BUZZED || buzz == Buzz.BUZZED_LATE)
-            require(returnRound == null || returnRound in 1..2 && context == Context.DENSE)
+            require(returnRound == null || returnRound in 1..2)
             require(unalertedStay == null || notification != Notification.SUBMITTED)
             require(startedOffsetSeconds in 0..MAX_OFFSET_SECONDS && startedOffsetSeconds % 60 == 0)
             require(effectiveDwellSeconds in 1..3600 && events.size <= 20)

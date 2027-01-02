@@ -26,10 +26,10 @@ import org.json.JSONObject
 /// and always before deciding also a fix. It buzzes when the phone has arrived; [VisitLock] withdraws
 /// it when it drove off. Alarms can be late or lost, so every ENTER, check and activity asks as well.
 ///
-/// **A dense area to come back to**: its checks are over 35 s after the ENTER, when someone who walked in is
-/// often still walking or has no fix yet, and no second ENTER comes while they sit there. So the
-/// same checks run again for the newest such area, [RETURN_MS] after it was entered or as soon as the phone is still.
-/// Someone walking on keeps entering areas, which keeps putting it off.
+/// **An area to come back to**: its checks are over before someone still crossing the parking lot is at the
+/// store, or someone in a dense area has sat down or has a fix, and no second ENTER comes while they stay. So
+/// a dense area's checks run again for the newest such area, [returnMs] after it was entered or as soon as the
+/// phone is still. Someone walking on keeps entering areas, which keeps putting it off.
 ///
 /// Not tracking: only the newest slow fix is kept, on the phone, until the stores are registered.
 internal object Looks {
@@ -53,7 +53,9 @@ internal object Looks {
     private const val LATE_NANOS = 10_000L * 1_000_000L
     private const val SLACK_MS = 1_000L
     /// After this the person has sat down or stands at a counter; past the last, the alert is of no more use.
-    private val RETURN_MS = longArrayOf(2 * 60_000L, 5 * 60_000L)
+    private val DENSE_RETURN_MS = longArrayOf(2 * 60_000L, 5 * 60_000L)
+    /// After this the person has crossed the parking lot.
+    private val ORDINARY_RETURN_MS = longArrayOf(60_000L, 150_000L)
     private const val MAX_RETURN_NANOS = 10 * 60_000L * 1_000_000L
 
     private const val PREFS = "swipewise_looks"
@@ -284,7 +286,7 @@ internal object Looks {
 
     private fun expiresMs(visit: VisitLock.Visit): Long = (visit.shownSampleMillis ?: 0L) + NotificationHelper.ARRIVAL_TTL_MS
 
-    // --- A dense area to come back to ---
+    // --- An area to come back to ---
 
     /// [areas] left without an answer, [rounds] returns so far, the next at [atMs].
     private data class Owed(val areas: List<Area>, val rounds: Int, val atMs: Long) {
@@ -297,6 +299,9 @@ internal object Looks {
 
     private data class Area(val fenceId: String, val generation: Long, val enteredNanos: Long)
 
+    private fun returnMs(context: Context, area: Area) =
+        if (GeofenceMetadataStore(context).read(area.fenceId)?.dense == true) DENSE_RETURN_MS else ORDINARY_RETURN_MS
+
     private fun owed(context: Context): Owed? = prefs(context)?.getString(KEY_RETURN, null)?.let { JSONObject(it) }?.let { o ->
         val areas = o.getJSONArray("areas")
         Owed((0 until areas.length()).map(areas::getJSONObject).map { Area(it.getString("id"), it.getLong("generation"), it.getLong("entered")) },
@@ -308,9 +313,9 @@ internal object Looks {
         arm(context)
     }
 
-    /// The checks of a dense arrival ended without showing a stop or its absence. An area entered
-    /// after the others is a new place, with its own returns. A return owes nothing itself: the
-    /// next one was set before it ran.
+    /// The checks of an arrival ended without showing a stop at a store or its absence. An area
+    /// entered after the others is a new place, with its own returns. A return owes nothing itself:
+    /// the next one was set before it ran.
     fun unproven(context: Context, attempt: DwellAttempt) {
         if (attempt.returnRound > 0 || Arrival.onWheels(context)) return
         val before = owed(context)
@@ -321,11 +326,12 @@ internal object Looks {
 
     private fun returnLater(context: Context, areas: List<Area>, rounds: Int) {
         val newest = areas.maxByOrNull { it.enteredNanos }
-        owe(context, if (newest == null || rounds >= RETURN_MS.size) null else Owed(areas, rounds,
-            maxOf(SystemClock.elapsedRealtime(), newest.enteredNanos / 1_000_000L + RETURN_MS[rounds])))
+        val afterMs = newest?.let { returnMs(context, it).getOrNull(rounds) }
+        owe(context, if (afterMs == null) null else Owed(areas, rounds,
+            maxOf(SystemClock.elapsedRealtime(), newest.enteredNanos / 1_000_000L + afterMs)))
     }
 
-    /// Runs the arrival's own checks again, for the newest area still there: one proof, one visit,
+    /// Runs a dense arrival's checks, for the newest area still there: one proof, one visit,
     /// one alert, whichever area's check finds the store. Someone still in the car, perhaps at a
     /// red light, is left for the next return. That one is set first: a check can be lost with its
     /// alarm or its process, and nothing would end it.
