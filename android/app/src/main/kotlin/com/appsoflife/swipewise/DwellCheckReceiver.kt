@@ -19,6 +19,7 @@ private sealed class FallbackRefusal {
     data object NoSupport : FallbackRefusal()
     data class SupportExpired(val ageMs: Long) : FallbackRefusal()
     data class SupportIncompatible(val accM: Float, val distM: Int) : FallbackRefusal()
+    data object MovedAway : FallbackRefusal()
 }
 
 interface NotificationPoster {
@@ -270,9 +271,10 @@ class DwellCheckReceiver : BroadcastReceiver() {
                     // for permission does not. At an ordinary store a motion or driving refusal
                     // without usable support is still missing support (policy 12): rolling in and
                     // losing the sky indoors earns the 10 s recheck.
-                    val noSupport = when (fallbackRefusal(context, meta, supported, now)) {
+                    val poorFix = result.fix?.observation()
+                    val noSupport = when (fallbackRefusal(context, meta, supported, now, poorFix)) {
                         FallbackRefusal.NoSupport, is FallbackRefusal.SupportExpired,
-                        is FallbackRefusal.SupportIncompatible -> true
+                        is FallbackRefusal.SupportIncompatible, FallbackRefusal.MovedAway -> true
                         FallbackRefusal.Driving, FallbackRefusal.MotionRecheck, FallbackRefusal.RecentMotion ->
                             !supported.isNextDoor && supportRefusal(context, meta, supported, now) != null
                         else -> false
@@ -285,7 +287,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
                         quarantineRecheck(context, meta, supported, outcome, seen)
                         return@finishOnce
                     }
-                    verdictWithoutFix(context, meta, supported, outcome, seen)
+                    verdictWithoutFix(context, meta, supported, outcome, seen, poorFix)
                 }
             }
         }
@@ -391,7 +393,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         )
 
         when (decision.verdict) {
-            ArrivalVerdict.FALLBACK -> fallbackAdvice(context, attempt, decision.outcome, detail)
+            ArrivalVerdict.FALLBACK -> fallbackAdvice(context, attempt, decision.outcome, detail, currentObs)
             ArrivalVerdict.RECHECK -> {
                 // Null keeps the sample the attempt has.
                 val prior = currentObs.takeUnless {
@@ -506,6 +508,8 @@ class DwellCheckReceiver : BroadcastReceiver() {
         attempt: DwellAttempt,
         outcome: DwellOutcome,
         detail: ArrivalObserver.Detail,
+        /** The fix the check got but could not use. */
+        poorFix: FixObservation? = null,
     ) {
         WalkinLog.w("dwell no fix $outcome ${ActivityState.diagnostic(context)}")
         if (attempt.confirmation && outcome != DwellOutcome.NO_FIX_SECURITY) {
@@ -518,7 +522,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
         } else if (attempt.quarantineNanos > 0L) {
             quarantineRecheck(context, meta, attempt, outcome, detail)
         } else {
-            fallbackAdvice(context, attempt, outcome, detail)
+            fallbackAdvice(context, attempt, outcome, detail, poorFix)
         }
     }
 
@@ -544,11 +548,12 @@ class DwellCheckReceiver : BroadcastReceiver() {
         context: Context,
         attempt: DwellAttempt,
         reason: DwellOutcome,
-        detail: ArrivalObserver.Detail = ArrivalObserver.Detail(),
+        detail: ArrivalObserver.Detail,
+        seen: FixObservation?,
     ) {
         val current = DwellAlarms.validateAttempt(context, attempt.geofenceId, attempt.token) ?: return
         val meta = GeofenceMetadataStore(context).read(attempt.geofenceId) ?: return
-        val refusal = fallbackRefusal(context, meta, current, SystemClock.elapsedRealtimeNanos())
+        val refusal = fallbackRefusal(context, meta, current, SystemClock.elapsedRealtimeNanos(), seen)
         if (refusal != null) {
             if (WalkinLog.isActive) WalkinLog.w("fallback refused ${attempt.geofenceId} reason=$refusal")
             // Refused for movement, it may still stop here.
@@ -618,8 +623,9 @@ class DwellCheckReceiver : BroadcastReceiver() {
             StoreResolver.cappedTruncated(offered, meta.lat, meta.lng))
     }
 
-    /** Why uncertain fence advice is refused for [attempt], in precedence order; null allows it. */
-    private fun fallbackRefusal(context: Context, meta: MerchantMeta, attempt: DwellAttempt, nowNanos: Long): FallbackRefusal? {
+    /** Why uncertain fence advice is refused for [attempt], in precedence order; null allows it. [seen]: the check's own poor fix. */
+    private fun fallbackRefusal(context: Context, meta: MerchantMeta, attempt: DwellAttempt, nowNanos: Long,
+        seen: FixObservation?): FallbackRefusal? {
         val granted = android.content.pm.PackageManager.PERMISSION_GRANTED
         // Policy 12: at an ordinary store, slow support sampled after the last movement the
         // phone saw (any fresh fix faster than 2 m/s, or this attempt's own) outranks driving
@@ -636,6 +642,7 @@ class DwellCheckReceiver : BroadcastReceiver() {
             attempt.motionRecheck && !afterMotion -> FallbackRefusal.MotionRecheck
             RecentMotionStore.boundary(context, attempt) > 0L && !afterMotion -> FallbackRefusal.RecentMotion
             else -> supportRefusal(context, meta, attempt, nowNanos)
+                ?: FallbackRefusal.MovedAway.takeIf { ArrivalEvidence.movedAway(context, attempt.supportingObservation!!, seen) }
         }
     }
 
@@ -678,6 +685,9 @@ class DwellCheckReceiver : BroadcastReceiver() {
             obs == null -> "no_fix"
             obs.elapsedRealtimeNanos <= (attempt.supportingObservation?.elapsedRealtimeNanos ?: 0L) -> "not_newer"
             ArrivalEvidence.support(context, meta, obs, now) == null -> "unsupported"
+            // Left the store without reaching another one: the older fix stands, for [fallbackRefusal] to compare.
+            attempt.supportingObservation?.let { ArrivalEvidence.movedAway(context, it, obs) } == true &&
+                !ArrivalEvidence.atAStore(context, obs) -> "moved_away"
             else -> null
         }
         if (skip != null || obs == null) {

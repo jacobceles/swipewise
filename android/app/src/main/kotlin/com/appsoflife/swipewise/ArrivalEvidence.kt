@@ -43,6 +43,26 @@ internal object ArrivalEvidence {
             (it.speedMps == null || it.speedMps <= ArrivalPolicy.MOVING_SPEED_MPS) &&
             compatible(context, meta, it, ArrivalPolicy.MAX_APPROXIMATE_SUPPORT_ACCURACY_M) }
 
+    /**
+     * Whether [seen], a check's fix too poor to decide on, still shows the phone leaving the store that
+     * [support] was at: farther from it by more than either fix can be off. Unknown is not leaving:
+     * indoors fixes jump, and the alert is for the person inside.
+     */
+    fun movedAway(context: Context, support: FixObservation, seen: FixObservation?): Boolean {
+        if (seen == null || ArrivalPolicy.isInvalidFix(seen) || ArrivalPolicy.isInvalidFix(support) ||
+            seen.elapsedRealtimeNanos <= support.elapsedRealtimeNanos) return false
+        val (store, before) = stores(context).mapNotNull { s -> edgeM(support, listOf(s))?.let { s to it } }.minByOrNull { it.second }
+            ?: return false
+        return edgeM(seen, listOf(store))!! - before > maxOf(support.accuracyM, seen.accuracyM)
+    }
+
+    /** Whether [fix] can be at some store: no farther from its edge than the fix can be off. */
+    fun atAStore(context: Context, fix: FixObservation): Boolean = edgeM(fix, stores(context))?.let { it <= fix.accuracyM } == true
+
+    private fun stores(context: Context) = GeofenceMetadataStore(context).readAll().flatMap { it.options }
+    private fun edgeM(fix: FixObservation, stores: List<MerchantOption>): Double? =
+        StoreResolver.nearestM(StoreResolver.candidates(stores, fix.lat, fix.lng, Double.MAX_VALUE))
+
     /** Retained stale data cannot verify an arrival, but newer credible contradiction must not be hidden by entry support. */
     fun retainedContradiction(meta: MerchantMeta, attempt: DwellAttempt, fix: FixObservation?, now: Long): DwellOutcome? {
         val support = attempt.supportingObservation ?: return null

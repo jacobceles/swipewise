@@ -508,7 +508,10 @@ old when an ENTER delivered it, or when a check's own acquisition saw it (even o
 before ENTER, so a late ENTER can still be supported), accuracy ≤ 75 m, at most 2 m/s,
 compatible with the fence, and at most 120 s old when the advice is posted. A check's fix
 replaces support only when it is newer, and a newer precise fix outside the fence or moving
-still rejects first. A sparse first check that only lacks support (also when driving or
+still rejects first. A check's fix too poor to decide on still refuses the advice when it is farther from the
+support's nearest store than the support was, by more than either fix can be off (`ArrivalEvidence.movedAway`):
+the phone is leaving. Such a fix replaces the support only when it can be at another store, which is an arrival there. No
+fix, or one that jumps less, is not leaving. A sparse first check that only lacks support or shows leaving (also when driving or
 motion is the stated refusal) rechecks once; a recheck that cannot refresh the support ends
 the attempt without an alert, unless it was refused for movement and the phone is still on its way.
 Then, and at every look after it, the attempt looks on (point 4). Support newer than every movement clears the attempt's motion

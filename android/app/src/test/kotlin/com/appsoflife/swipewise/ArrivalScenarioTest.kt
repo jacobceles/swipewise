@@ -541,6 +541,73 @@ class ArrivalScenarioTest {
         assertNull(DwellAlarms.getAttempt(context, sparse))
     }
 
+    // --- A fix too poor to decide on that still shows the phone leaving ---
+
+    /** At the door with a good fix, then only [seen] at the check and [later] at the recheck. */
+    private fun leaving(seen: Location?, later: Location? = seen?.let { fix(it.accuracy, northM = (it.latitude - lat) * 111_195.0) }): List<MerchantMeta> {
+        fire(enter(fix(accuracy = 12f)), seen, null)
+        if (DwellAlarms.getAttempt(context, sparse) != null) fire(recheckOf(), later, null)
+        return notifications.postedMetas
+    }
+
+    @Test fun `no advice for someone two poor fixes show walking away`() = assertTrue(leaving(fix(accuracy = 60f, northM = 90.0)).isEmpty())
+    @Test fun `a poor fix no farther than it can be off is not leaving`() = assertTrue(leaving(fix(accuracy = 60f, northM = 55.0)).single().approximate)
+    @Test fun `a poor fix at the store is not leaving`() = assertTrue(leaving(fix(accuracy = 80f)).single().approximate)
+    @Test fun `no fix at all is not leaving`() = assertTrue(leaving(null).single().approximate)
+
+    /** One jump of an indoor fix, then no sky: someone walking away outdoors would have had one. */
+    @Test fun `one poor fix far off costs a recheck, not the alert`() =
+        assertTrue(leaving(fix(accuracy = 60f, northM = 90.0), later = null).single().approximate)
+
+    @Test fun `back at the store on the recheck, it alerts`() =
+        assertFalse(leaving(fix(accuracy = 60f, northM = 90.0), later = fix(accuracy = 10f)).single().approximate)
+
+    /** A second shop of the same store area. */
+    private fun shopAt(northM: Double) = store.read(sparse)!!.let { meta ->
+        store.write(meta.copy(options = meta.options + meta.options.single().copy(merchantId = "scn_next", lat = lat + northM / 111_195.0)))
+    }
+
+    /** Parked at one shop of a plaza, walked to another: an arrival there, not a departure. */
+    @Test fun `walking on to another shop is not leaving`() {
+        shopAt(90.0)
+        assertTrue(leaving(fix(accuracy = 60f, northM = 90.0)).single().options.any { it.merchantId == "scn_next" })
+    }
+
+    /** Too rough to say it is at the other one, and surely no longer at the first. */
+    @Test fun `a fix too rough for advice never renews the first shop's`() {
+        shopAt(90.0)
+        assertTrue(leaving(fix(accuracy = 80f, northM = 99.0)).isEmpty())
+    }
+
+    /** From just before the late ENTER. */
+    @Test fun `a fix from before the ENTER that shows leaving earns the recheck`() {
+        val attempt = enter(fix(accuracy = 12f, ageMs = 20_000))
+        waitFor(attempt)
+        fire(attempt, fix(accuracy = 60f, ageMs = 15_000, northM = 90.0), null, keepTimes = true)
+        assertTrue(notifications.postedMetas.isEmpty())
+        fire(recheckOf(), fix(accuracy = 10f))
+        assertFalse(notifications.postedMetas.single().approximate)
+    }
+
+    @Test fun `moving away is measured at one store, from valid fixes in order`() {
+        fun seen(northM: Double, accuracy: Float = 60f, ageMs: Long = 0) = fix(accuracy, ageMs, northM).observation()
+        val support = seen(0.0, 12f, 5_000)
+        assertTrue(ArrivalEvidence.movedAway(context, support, seen(75.0)))
+        assertFalse(ArrivalEvidence.movedAway(context, support, seen(55.0)))
+        assertFalse("older than the support", ArrivalEvidence.movedAway(context, support, seen(75.0, ageMs = 6_000)))
+        assertFalse("nothing seen", ArrivalEvidence.movedAway(context, support, null))
+        assertFalse("no usable position", ArrivalEvidence.movedAway(context, support, seen(75.0).copy(lat = Double.NaN)))
+        assertFalse("walking toward it", ArrivalEvidence.movedAway(context, seen(90.0, 12f, 5_000), seen(0.0)))
+        assertTrue("the support's own blur counts", !ArrivalEvidence.movedAway(context, seen(0.0, 80f, 5_000), seen(75.0, 20f)))
+        // Another store right there does not hide that it left the first one.
+        assertFalse(ArrivalEvidence.atAStore(context, seen(75.0)))
+        shopAt(75.0)
+        assertTrue(ArrivalEvidence.movedAway(context, support, seen(75.0)))
+        assertTrue(ArrivalEvidence.atAStore(context, seen(75.0)))
+        store.clear()
+        assertFalse("no store known", ArrivalEvidence.movedAway(context, support, seen(75.0)))
+    }
+
     @Test fun `sparse coarse recheck accepts a 25 s old post-ENTER fix`() {
         val attempt = enter(null)
         fire(attempt, fix(accuracy = 80f), null)
