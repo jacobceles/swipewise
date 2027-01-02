@@ -22,7 +22,9 @@ import org.robolectric.shadows.ShadowLooper
  */
 internal class Trip(private val context: Context, private val stores: List<Store>, private val activity: Activity = Activity.ON_TIME,
     /** How long after it came in reach Android reports an area: at once in a car, often a minute on foot. */
-    private val enterLateS: Int = 0) {
+    private val enterLateS: Int = 0,
+    /** Fixes off by what their accuracy says, the same way for the same seed; null for none. */
+    private val noise: Long? = null) {
 
     data class Store(val id: String, val atM: Double, val dense: Boolean = false)
 
@@ -51,6 +53,8 @@ internal class Trip(private val context: Context, private val stores: List<Store
     fun from(m: Double) = apply { startM = m }
     /** At the end of the trip so far. */
     fun then(what: () -> Unit) = apply { moments += (legs.lastOrNull()?.endS ?: 0) to what }
+    /** At second [s]. */
+    fun at(s: Int, what: () -> Unit) = apply { moments += s to what }
     fun drive(seconds: Int, toM: Double, sky: Sky = Sky.OPEN) = leg(seconds, toM, By.CAR, sky)
     fun walk(seconds: Int, toM: Double, sky: Sky = Sky.OPEN) = leg(seconds, toM, By.FOOT, sky)
     fun rest(seconds: Int, sky: Sky = Sky.OPEN) = leg(seconds, legs.lastOrNull()?.toM ?: startM, By.REST, sky)
@@ -73,13 +77,21 @@ internal class Trip(private val context: Context, private val stores: List<Store
     private fun legAt(s: Double) = legs.firstOrNull { s < it.endS } ?: legs.last()
     private fun positionM(s: Double) = legAt(s).let { it.fromM + (it.toM - it.fromM) * ((s - it.startS) / (it.endS - it.startS)).coerceIn(0.0, 1.0) }
 
+    /** For judging a story: how far [store] was at [s], and whether the car was moving. */
+    fun metresFrom(store: String, s: Int) = Math.abs(stores.first { it.id == store }.atM - positionM(s.toDouble()))
+    fun driving(s: Int) = legAt(s.toDouble()).by == By.CAR
+
     private fun measured(s: Double, accuracy: Float) = Location("synthetic").apply {
-        latitude = north(positionM(s))
+        latitude = north(positionM(s) + offM(s, accuracy))
         longitude = LNG
         this.accuracy = accuracy
         speed = legAt(s).speed.toFloat()
         elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
     }
+
+    /** Its accuracy holds two fixes of three; where they are off to changes every 20 s or so. */
+    private fun offM(s: Double, accuracy: Float) =
+        if (noise == null) 0.0 else java.util.Random(noise * 31 + (s / 20).toLong()).apply { nextInt() }.nextGaussian() * accuracy / 1.5
 
     private fun fix(): Location? = nowS().let { s ->
         val sky = legAt(s).sky
