@@ -711,7 +711,9 @@ are deliberately not told apart. `buzz` is written as `pending` with the quiet p
 the first ending replaces it. Since policy 18 an ordinary store's alert also carries what showed the
 arrival (`arrivalProof`: `no_wheels`, `on_foot` or `stayed`), whether steps could be read
 (`stepsReadable`), whether activity recognition missed the drive before it (`activitySilent`), and, when it
-buzzed, whether the car had rolled in (`rolledIn`); each is left out when not known. Reports are built every 6 h or on **Send now**, so one could fall
+buzzed, whether the car had rolled in (`rolledIn`); each is left out when not known. Since policy 19 a return to a
+crowded place says which one it is (`returnRound`, 1 or 2), and capabilities say what Battery Saver does to the location
+(`locationPowerSave`). Reports are built every 6 h or on **Send now**, so one could fall
 between the two: an attempt still `pending` is held back until its alert's 30 min are over, and goes
 with the next run. Activity events
 count by their own time, and an old one delivered again does nothing. The recogniser's clock can run ahead of the phone's (2.4 s on a

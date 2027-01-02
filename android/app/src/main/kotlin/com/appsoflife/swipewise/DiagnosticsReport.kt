@@ -285,6 +285,9 @@ internal object DiagnosticsReport {
         }
     }
 
+    /** What Battery Saver does to the location right now (policy 19, PowerManager's LOCATION_MODE_*); UNCHANGED with it off. */
+    enum class LocationPowerSave { UNCHANGED, GPS_OFF, ALL_OFF, FOREGROUND_ONLY, THROTTLED }
+
     data class Capabilities(
         val notifications: Availability,
         val notificationChannel: Availability,
@@ -294,6 +297,8 @@ internal object DiagnosticsReport {
         val batterySaver: Availability,
         val backgroundRestricted: Availability,
         val ignoresBatteryOptimizations: Availability,
+        /** Null before Android 9, or when it could not be read. */
+        val locationPowerSave: LocationPowerSave? = null,
     ) {
         fun json() = JSONObject()
             .put("notifications", notifications.wire())
@@ -304,6 +309,7 @@ internal object DiagnosticsReport {
             .put("batterySaver", batterySaver.wire())
             .put("backgroundRestricted", backgroundRestricted.wire())
             .put("ignoresBatteryOptimizations", ignoresBatteryOptimizations.wire())
+            .apply { locationPowerSave?.let { put("locationPowerSave", it.wire()) } }
     }
 
     data class Health(
@@ -434,6 +440,8 @@ internal object DiagnosticsReport {
         val activitySilent: Boolean? = null,
         /** With a [buzz] that buzzed: the phone had moved at a parking lot's speeds before the alert. */
         val rolledIn: Boolean? = null,
+        /** Which coming back to a crowded place these checks were (policy 19); null for the arrival's own. */
+        val returnRound: Int? = null,
     ) {
         init {
             require(uuid.matches(attemptId))
@@ -443,6 +451,7 @@ internal object DiagnosticsReport {
             require(buzz == null || notification == Notification.SUBMITTED)
             require(arrivalProof == null && stepsReadable == null && activitySilent == null || notification == Notification.SUBMITTED)
             require(rolledIn == null || buzz == Buzz.BUZZED || buzz == Buzz.BUZZED_LATE)
+            require(returnRound == null || returnRound in 1..2 && context == Context.DENSE)
             require(unalertedStay == null || notification != Notification.SUBMITTED)
             require(startedOffsetSeconds in 0..MAX_OFFSET_SECONDS && startedOffsetSeconds % 60 == 0)
             require(effectiveDwellSeconds in 1..3600 && events.size <= 20)
@@ -461,6 +470,7 @@ internal object DiagnosticsReport {
             .apply { stepsReadable?.let { put("stepsReadable", it) } }
             .apply { activitySilent?.let { put("activitySilent", it) } }
             .apply { rolledIn?.let { put("rolledIn", it) } }
+            .apply { returnRound?.let { put("returnRound", it) } }
             .put("effectiveDwellSeconds", effectiveDwellSeconds).put("verificationMode", verificationMode.wire())
             .put("entryQuality", entryQuality.wire()).put("capabilities", capabilities.json())
             .put("outcome", outcome.wire()).put("notification", notification.wire())
@@ -549,6 +559,7 @@ internal object DiagnosticsReport {
         enumValue(json.getString("locationPermission")), enumValue(json.getString("activityPermission")),
         enumValue(json.getString("exactAlarm")), enumValue(json.getString("batterySaver")),
         enumValue(json.getString("backgroundRestricted")), enumValue(json.getString("ignoresBatteryOptimizations")),
+        if (json.has("locationPowerSave")) enumValue(json.getString("locationPowerSave")) else null,
     )
 
     /** Only for rows produced by our typed observer; reconstructs the closed model before freezing. */
@@ -604,6 +615,7 @@ internal object DiagnosticsReport {
             if (json.has("stepsReadable")) json.getBoolean("stepsReadable") else null,
             if (json.has("activitySilent")) json.getBoolean("activitySilent") else null,
             if (json.has("rolledIn")) json.getBoolean("rolledIn") else null,
+            if (json.has("returnRound")) json.getInt("returnRound") else null,
         )
     }
 

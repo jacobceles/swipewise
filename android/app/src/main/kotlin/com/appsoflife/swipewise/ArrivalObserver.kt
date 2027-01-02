@@ -326,6 +326,7 @@ internal object ArrivalObserver {
             capabilities = capabilities(context),
             deadlineElapsedMillis = (attempt.deadlineElapsedNanos + NANOS_PER_MS - 1) / NANOS_PER_MS + DEADLINE_GRACE_MS,
             contextSource = meta?.contextSource,
+            returnRound = attempt.returnRound.takeIf { it > 0 },
             fenceRadius = meta?.radiusM?.let { DiagnosticsReport.FenceRadius.of(it) },
             fenceKey = fenceKey(attempt.geofenceId),
         )

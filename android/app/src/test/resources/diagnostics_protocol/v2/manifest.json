@@ -2,14 +2,15 @@
   "schemaVersion": 2,
   "v1FreezeId": "9790c7fc1fea70d85546c907b15dabf2d6721bfa3e172eb06a07016e892cddc5",
   "files": {
-    "README.md": "2bafe09adf84ce4eddff183e876f13b11d15af62b86832af3b87e7fdf4527bce",
-    "invalid-cases.json": "b4a676766a5fd7cf035851ddc3b940a28d2a091fb7fb4e0826f8c978b5b9087c",
-    "schema.json": "29a063ee5783798ac8db98d73daabd6a20b282821901c6d8c733778ed7e762e1",
+    "README.md": "c2ea1c8e9decdfd0db91155724e8ca8cee33dab88c6a9e75ccae16ccf9986208",
+    "invalid-cases.json": "631371f34cefb6033572a279ac1b6a5d1ea8c118951a3ba72775acfe51dc0580",
+    "schema.json": "b8ee076cccea58cbaf61796a9c585e82b391da9a37a35925cdfc2916df3accad",
     "valid-feedback-only.json": "7a2d5d27aad523e6a529e7003c568712a95f243b6feedda5e830659118871ab7",
     "valid-health-check.json": "ee10b2da3d0acd0e33dde3f40752983bb419851da6198192eaef47971e23bcf8",
     "valid-report-details.json": "1f756524b9721dcc84f798ec6904fca193fe315425612519ef9810c4d53efa9d",
     "valid-report-policy16.json": "3972d59696f83bb906c531c3cff4d32e4d331b19aeb05480616e83edde1add72",
     "valid-report-policy18.json": "63e48e6dd3648408e55b9410487faa36ed11a2625e5c54b14b03cb00e7186700",
+    "valid-report-policy19.json": "b22af678b65b7e48ee8ed9396fbe7c6c35a71b35835f033f245e987f1737fba5",
     "valid-report-policy4.json": "ded716b02aabb0a82fb7b1a1fb43325e6a50e448a41769f0beca2d63b502fb07",
     "valid-report.json": "c5ce90580c2d91d1ff0210623c2efaf8bb1f3b86a584d766817892cefe896aa3"
   },
@@ -20,6 +21,7 @@
     "valid-report-details.json": "5b5e3cd38d757cdb8003ae0d0d0484fff1d4f9911c354eca481c22afce826b58",
     "valid-report-policy4.json": "cc3df5dfeeb64144981f50a385616c2428c035b716ab80348693cd0d2113c2f2",
     "valid-report-policy16.json": "d6cf860d615d2c2554cfe155f44f9a8c526ee360dcad1149d3efc5a92dfe0d93",
-    "valid-report-policy18.json": "9964602225f22e19cb26872354dd185d41e468e9e604e746105ba778b27f11de"
+    "valid-report-policy18.json": "9964602225f22e19cb26872354dd185d41e468e9e604e746105ba778b27f11de",
+    "valid-report-policy19.json": "4446ba517d34635caccab4586f3e14968d9649c6654eaead15f14a198bc573d1"
   }
 }

@@ -59,8 +59,13 @@ internal object DiagnosticsEnvironment {
      * a big store's second recheck is one of these. No new fields.
      * 18: a car speed ends the wait after a failed store search. Alerts at ordinary stores say what
      * showed the arrival (arrivalProof, stepsReadable, activitySilent, rolledIn).
+     * 19: a dense arrival left without an answer is checked again 2 and 5 min after its ENTER
+     * (returnRound); a store no search judged is dense beside a dense search; a list also holds every
+     * store within 1.6 times the fix's accuracy; uncertain advice is refused to a phone seen moving
+     * away; activity times of a clock that runs ahead are shifted. Capabilities say what Battery
+     * Saver does to the location (locationPowerSave).
      */
-    private const val ARRIVAL_POLICY_VERSION = 18
+    private const val ARRIVAL_POLICY_VERSION = 19
 
     private fun availability(block: () -> Boolean): DiagnosticsReport.Availability = try {
         if (block()) DiagnosticsReport.Availability.ENABLED else DiagnosticsReport.Availability.DISABLED
@@ -122,9 +127,16 @@ internal object DiagnosticsEnvironment {
         val ignored = availability {
             (app.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(app.packageName)
         }
+        // A mode a later Android adds is left out, like one that can't be read.
+        val locationPowerSave = if (api < 28) null else try {
+            DiagnosticsReport.LocationPowerSave.entries.getOrNull(
+                (app.getSystemService(Context.POWER_SERVICE) as PowerManager).locationPowerSaveMode)
+        } catch (_: Exception) {
+            null
+        }
         return DiagnosticsController.ReportHeader(
             build.toInt(), ARRIVAL_POLICY_VERSION, manufacturer, api,
-            DiagnosticsReport.Capabilities(notifications, channel, location, activity, exact, battery, restricted, ignored),
+            DiagnosticsReport.Capabilities(notifications, channel, location, activity, exact, battery, restricted, ignored, locationPowerSave),
         )
     }
 

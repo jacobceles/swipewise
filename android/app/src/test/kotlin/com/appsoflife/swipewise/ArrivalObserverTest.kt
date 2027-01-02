@@ -266,6 +266,18 @@ class ArrivalObserverTest {
         assertEquals(listOf("m0_10", "m0_10"), decisions.map { it.getString("displacementBucket") })
     }
 
+    @Test fun `a return to a crowded place says which one it is`() {
+        store.write(meta.copy(dense = true))
+        for (round in 0..2) {
+            val attempt = DwellAlarms.arm(context, "obs", 10, returnRound = round)!!
+            ArrivalObserver.cancelled(context, attempt, Outcome.CANCELLED_INVALIDATED)
+            DwellAlarms.clearAll(context)
+        }
+        val recorded = attempts()
+        assertFalse(recorded.getJSONObject(0).has("returnRound"))
+        assertEquals(listOf(1, 2), (1..2).map { recorded.getJSONObject(it).getInt("returnRound") })
+    }
+
     @Test fun `the attempt names where its fence context came from`() {
         store.write(meta.copy(contextSource = ContextSource.SEARCH))
         val searched = DwellAlarms.arm(context, "obs", 60, triggeringLocation = fix())!!

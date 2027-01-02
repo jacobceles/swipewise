@@ -456,6 +456,7 @@ internal class DiagnosticsController internal constructor(
         val capabilities: DiagnosticsReport.Capabilities,
         val deadlineElapsedMillis: Long? = null,
         val contextSource: ContextSource? = null,
+        val returnRound: Int? = null,
         val fenceRadius: DiagnosticsReport.FenceRadius? = null,
         /// One-way hash of the store area's id; matches its exit to this attempt, never sent.
         val fenceKey: String? = null,
@@ -582,6 +583,7 @@ internal class DiagnosticsController internal constructor(
                 .put("entryQuality", start.entryQuality.name.lowercase(java.util.Locale.ROOT))
                 .put("capabilities", start.capabilities.json())
                 .apply { start.contextSource?.let { put("contextSource", it.name.lowercase(java.util.Locale.ROOT)) } }
+                .apply { start.returnRound?.let { put("returnRound", it) } }
                 .apply { start.fenceRadius?.let { put("fenceRadiusBucket", it.name.lowercase(java.util.Locale.ROOT)) } }
                 .toString()
             if (!contentHasRoom(db, summary.toByteArray(Charsets.UTF_8).size + 128)) {

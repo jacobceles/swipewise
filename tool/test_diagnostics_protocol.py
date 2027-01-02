@@ -373,6 +373,7 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         validate_body((PROTOCOL_V2 / "valid-report-policy4.json").read_bytes(), "reportRequest", SCHEMA_V2)
         validate_body((PROTOCOL_V2 / "valid-report-policy16.json").read_bytes(), "reportRequest", SCHEMA_V2)
         validate_body((PROTOCOL_V2 / "valid-report-policy18.json").read_bytes(), "reportRequest", SCHEMA_V2)
+        validate_body((PROTOCOL_V2 / "valid-report-policy19.json").read_bytes(), "reportRequest", SCHEMA_V2)
         for name in ("valid-report.json", "valid-feedback-only.json"):
             with self.subTest(name=name):
                 validate_body((PROTOCOL_V2 / name).read_bytes(), "reportRequest", SCHEMA_V2)
@@ -464,6 +465,8 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
         del mutant["attempt"]["properties"]["buzz"]  # arrival policy 16
         for field in ATTEMPT_DETAILS_18:
             del mutant["attempt"]["properties"][field]
+        del mutant["attempt"]["properties"]["returnRound"]  # arrival policy 19
+        del mutant["capabilities"]["properties"]["locationPowerSave"]
         for bucket in ("m0_10", "m10_25"):
             mutant["event"]["properties"]["fixAccuracyBucket"]["enum"].remove(bucket)
         mutant["reportRequest"]["properties"]["schemaVersion"] = {"const": 1}
@@ -583,6 +586,29 @@ class DiagnosticsProtocolV2Test(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.body({**value, "content": {**value["content"], "attempts": [{**attempt, field: bad}]}})
             del attempt[field]
+            self.body(value)
+
+    def test_arrival_policy_19_returns_and_battery_saver(self):
+        value = load("valid-report-policy19.json", PROTOCOL_V2)
+        content, attempt = value["content"], value["content"]["attempts"][0]
+        for known in (1, 2):
+            attempt["returnRound"] = known
+            self.body(value)
+        for bad in (0, 3, 1.5, "1", None, True):
+            attempt["returnRound"] = bad
+            with self.assertRaises(ValueError):
+                self.body(value)
+        del attempt["returnRound"]  # The arrival's own checks, or an older build.
+        self.body(value)
+        for holder in (content["capabilities"], attempt["capabilities"]):
+            for mode in ("unchanged", "gps_off", "all_off", "foreground_only", "throttled"):
+                holder["locationPowerSave"] = mode
+                self.body(value)
+            for bad in ("unknown", 3, None):
+                holder["locationPowerSave"] = bad
+                with self.assertRaises(ValueError):
+                    self.body(value)
+            del holder["locationPowerSave"]  # Before Android 9, or an older build.
             self.body(value)
 
     def test_arrival_policy_14_visit_break(self):

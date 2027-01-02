@@ -132,6 +132,8 @@ everything in `swipewise.db` stays on the phone unless the user signs in and swi
 - **Arrival policy 18 (after 1.0.62) adds four**: what showed the arrival (one of three fixed words), and
   yes or no for steps being readable, activity recognition missing a drive, and the car having rolled in.
   Same row; no answer changes. Steps and activity are deliberately one word, `on_foot`.
+- **Arrival policy 19 (after 1.0.63) adds two**: whether a check was the first or second return to a crowded place, and
+  what Battery Saver does to the location (one of five fixed words). Same row; no answer changes.
 
 ### Security
 
@@ -188,8 +190,8 @@ non-health use gets explained.
 > user. The permission is optional; declining it only makes arrival notifications less accurate.
 
 Accurate against `Arrival.kt`, `Steps.kt`, `Looks.kt`, `ActivityState.kt`,
-`ActivityTransitionReceiver.kt`, `ArrivalPolicy.kt` and `DwellCheckReceiver.kt` (arrival policy 18,
-after 1.0.62): the proofs of arrival, the quiet alert, the dense rules, and SharedPreferences-only
+`ActivityTransitionReceiver.kt`, `ArrivalPolicy.kt` and `DwellCheckReceiver.kt` (arrival policy 19,
+after 1.0.63): the proofs of arrival, the quiet alert, the dense rules, and SharedPreferences-only
 storage. The in-app disclosure (`activityCollect`, `activityPoints`) and the privacy policy say the
 same about steps. **If that logic changes, change this.** The
 1.0.50 wording replaces a claim that the reading is never transmitted, which was wrong: reports carry

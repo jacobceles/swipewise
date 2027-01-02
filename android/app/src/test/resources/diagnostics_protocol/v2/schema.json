@@ -72,6 +72,9 @@
         },
         "ignoresBatteryOptimizations": {
           "$ref": "#/$defs/availability"
+        },
+        "locationPowerSave": {
+          "enum": ["unchanged", "gps_off", "all_off", "foreground_only", "throttled"]
         }
       }
     },
@@ -666,6 +669,11 @@
         },
         "rolledIn": {
           "type": "boolean"
+        },
+        "returnRound": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
         },
         "effectiveDwellSeconds": {
           "type": "integer",

@@ -503,6 +503,27 @@ place. "Walking" is already in `activityState`. So the same privacy holds and
 Since policy 18 a failed store search is also tried again after the next drive,
 instead of only after its full wait (5, 15, then 60 min).
 
+## Arrival policy 19 details and privacy
+
+Reports with `arrivalPolicyVersion` 19 (after 1.0.63) come from a build that comes back to a crowded
+place: when a dense arrival's checks end without showing a stop or its absence, the same checks run
+again 2 and 5 min after the ENTER, or once activity recognition says still. Two optional fields:
+
+| Field | Where | Values | Meaning |
+|---|---|---|---|
+| `returnRound` | attempt, `context` `dense` | `1`, `2` | these checks were that first or second return; left out for the arrival's own |
+| `locationPowerSave` | every `capabilities` | `unchanged`, `gps_off`, `all_off`, `foreground_only`, `throttled` | what Battery Saver does to the location at that moment, as Android names it; `unchanged` with it off |
+
+A return is an attempt of its own, and nothing ties it to the one it follows. It says that the phone had not surely
+left after 2 or 5 min, which `unalertedStayBucket` says already. `locationPowerSave` is left out before Android 9 and when it can't be read; it is
+set by the phone's maker, and explains a check without a fix. So the same privacy holds and
+`disclosureVersion` stays 2.
+
+Also since policy 19: a saved store that no search judged counts as `dense` beside a dense search; a list
+(`candidateCount`) also holds every store within 1.6 times the fix's accuracy; an `approximate` alert is
+refused when the check's own poor fix shows the phone moving away (`rejected_no_fix`, `rejected_stale` or
+`rejected_coarse`).
+
 ## Daily health check and privacy
 
 Once a day, on a fixed schedule, the app sends a health check: whether the

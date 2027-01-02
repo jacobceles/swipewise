@@ -219,7 +219,22 @@ class DiagnosticsFeedbackTest {
         val header = DiagnosticsEnvironment.capture(context)
         assertEquals(39, header.appBuild)
         assertEquals(DiagnosticsReport.LocationPermission.FOREGROUND_COARSE, header.capabilities.locationPermission)
-        assertEquals(18, header.arrivalPolicyVersion)
+        assertEquals(19, header.arrivalPolicyVersion)
+        assertEquals(DiagnosticsReport.LocationPowerSave.UNCHANGED, header.capabilities.locationPowerSave)
+    }
+
+    @Test fun `native header says what Battery Saver does to the location`() {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        @Suppress("DEPRECATION")
+        info.versionCode = 39
+        org.robolectric.Shadows.shadowOf(context.packageManager).installPackage(info)
+        val power = org.robolectric.Shadows.shadowOf(context.getSystemService(android.os.PowerManager::class.java))
+        fun seen(mode: Int) = power.setLocationPowerSaveMode(mode).let { DiagnosticsEnvironment.capture(context).capabilities.locationPowerSave }
+        power.setIsPowerSaveMode(true)
+        val modes = DiagnosticsReport.LocationPowerSave.entries
+        assertEquals(modes, listOf(android.os.PowerManager.LOCATION_MODE_NO_CHANGE, android.os.PowerManager.LOCATION_MODE_GPS_DISABLED_WHEN_SCREEN_OFF,
+            android.os.PowerManager.LOCATION_MODE_ALL_DISABLED_WHEN_SCREEN_OFF, android.os.PowerManager.LOCATION_MODE_FOREGROUND_ONLY,
+            android.os.PowerManager.LOCATION_MODE_THROTTLE_REQUESTS_WHEN_SCREEN_OFF).map(::seen))
     }
 
     @Test fun `off racing a one shot claim prevents any post revoke start`() {

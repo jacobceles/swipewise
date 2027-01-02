@@ -316,6 +316,21 @@ class DiagnosticsReportTest {
         assertThrows(IllegalArgumentException::class.java) { unposted.copy(activitySilent = false) }
     }
 
+    @Test fun `a return and Battery Saver's location mode serialize and read back`() {
+        val fixture = fixture("valid-report-policy19.json").getJSONObject("content").getJSONArray("attempts").getJSONObject(0)
+        val id = fixture.getString("attemptId")
+        val attempt = DiagnosticsReport.attemptFromStored(fixture, id, 2400)
+        assertEquals(1, attempt.returnRound)
+        assertEquals(DiagnosticsReport.LocationPowerSave.UNCHANGED, attempt.capabilities.locationPowerSave)
+        assertEquals(canonical(fixture), canonical(attempt.json()))
+        for (bad in listOf(0, 3)) assertThrows(IllegalArgumentException::class.java) { attempt.copy(returnRound = bad) }
+        assertThrows(IllegalArgumentException::class.java) { attempt.copy(context = DiagnosticsReport.Context.BASELINE) }
+        // As stored by 1.0.63.
+        val older = attempt.copy(returnRound = null, capabilities = attempt.capabilities.copy(locationPowerSave = null))
+        assertFalse(older.json().has("returnRound") || older.json().getJSONObject("capabilities").has("locationPowerSave"))
+        assertEquals(older, DiagnosticsReport.attemptFromStored(older.json(), id, 2400))
+    }
+
     @Test fun `every buzz ending serializes and reads back, an unknown one or an unposted alert's does not`() {
         val fixture = fixture("valid-report-policy16.json").getJSONObject("content").getJSONArray("attempts").getJSONObject(0)
         val id = fixture.getString("attemptId")

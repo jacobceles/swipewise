@@ -80,5 +80,9 @@
   {"name": "step count forbidden", "base": "valid-report-policy18.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "stepsReadable"], "value": 12},
   {"name": "activity silent as text", "base": "valid-report-policy18.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "activitySilent"], "value": "in_vehicle"},
   {"name": "rolled in as text", "base": "valid-report-policy18.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "rolledIn"], "value": "yes"},
-  {"name": "raw step field forbidden", "base": "valid-report-policy18.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "steps"], "value": 12}
+  {"name": "raw step field forbidden", "base": "valid-report-policy18.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "steps"], "value": 12},
+  {"name": "third return", "base": "valid-report-policy19.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "returnRound"], "value": 3},
+  {"name": "return as text", "base": "valid-report-policy19.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "returnRound"], "value": "first"},
+  {"name": "return time forbidden", "base": "valid-report-policy19.json", "definition": "reportRequest", "path": ["content", "attempts", 0, "returnDelaySeconds"], "value": 120},
+  {"name": "unknown location power save", "base": "valid-report-policy19.json", "definition": "reportRequest", "path": ["content", "capabilities", "locationPowerSave"], "value": "off"}
 ]
