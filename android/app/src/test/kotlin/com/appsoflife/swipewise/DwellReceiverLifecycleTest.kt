@@ -324,7 +324,7 @@ class DwellReceiverLifecycleTest {
         )
         BootIdentity.testBootCount = BootIdentity.UNKNOWN_BOOT_COUNT
         assertNull(ActivityState.getObservation(context))
-        assertEquals(0L, ActivityState.lastEventElapsedRealtimeNanos(context))
+        assertEquals(0L, ActivityState.lastEvent(context).atNanos)
     }
 
     @Test
@@ -1015,7 +1015,7 @@ class DwellReceiverLifecycleTest {
             ActivityTransitionEvent(DetectedActivity.WALKING, ActivityTransition.ACTIVITY_TRANSITION_ENTER, 500_000_000_000L),
         )
         receiver.handleTransitions(context, preBootEvents, 500_000_000_000L)
-        assertEquals(500_000_000_000L, ActivityState.lastEventElapsedRealtimeNanos(context))
+        assertEquals(500_000_000_000L, ActivityState.lastEvent(context).atNanos)
 
         BootIdentity.testBootCount = 2
         ActivityState.clear(context)
@@ -1028,7 +1028,7 @@ class DwellReceiverLifecycleTest {
         val obs = ActivityState.getObservation(context, 10_000_000_000L)
         assertNotNull(obs)
         assertEquals(DetectedActivity.STILL, obs!!.type)
-        assertEquals(10_000_000_000L, ActivityState.lastEventElapsedRealtimeNanos(context))
+        assertEquals(10_000_000_000L, ActivityState.lastEvent(context).atNanos)
     }
 
     @Test

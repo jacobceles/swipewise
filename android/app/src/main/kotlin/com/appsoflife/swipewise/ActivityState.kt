@@ -41,7 +41,12 @@ object ActivityState {
     private const val KEY_TYPE = "type"
     private const val KEY_TRANSITION = "transition"
     private const val KEY_EVENT_ELAPSED_NANOS = "event_elapsed_nanos"
+    private const val KEY_RECOGNIZER_NANOS = "recognizer_nanos"
     private const val KEY_AT = "at"
+
+    /// The newest event: [atNanos] on the phone's clock, [recognizerNanos] as the recogniser stamped
+    /// it, which is how the same event is known again.
+    data class LastEvent(val atNanos: Long, val recognizerNanos: Long)
 
     fun set(
         context: Context,
@@ -49,6 +54,7 @@ object ActivityState {
         transitionType: Int,
         eventElapsedRealtimeNanos: Long,
         atWallMillis: Long,
+        recognizerNanos: Long = eventElapsedRealtimeNanos,
     ) {
         val bootCount = BootIdentity.getBootCount(context)
         if (bootCount == BootIdentity.UNKNOWN_BOOT_COUNT) {
@@ -62,17 +68,19 @@ object ActivityState {
             .putInt(KEY_TYPE, activityType)
             .putInt(KEY_TRANSITION, transitionType)
             .putLong(KEY_EVENT_ELAPSED_NANOS, eventElapsedRealtimeNanos)
+            .putLong(KEY_RECOGNIZER_NANOS, recognizerNanos)
             .putLong(KEY_AT, atWallMillis)
             .apply()
     }
 
-    fun lastEventElapsedRealtimeNanos(context: Context): Long {
+    fun lastEvent(context: Context): LastEvent {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val bootCount = prefs.getInt(KEY_BOOT_COUNT, BootIdentity.UNKNOWN_BOOT_COUNT)
         val currentBoot = BootIdentity.getBootCount(context)
         if (currentBoot == BootIdentity.UNKNOWN_BOOT_COUNT || bootCount != currentBoot ||
-            prefs.getLong("account_epoch", Long.MIN_VALUE) != GeofencePlugin.currentAccountEpoch(context)) return 0L
-        return prefs.getLong(KEY_EVENT_ELAPSED_NANOS, 0L)
+            prefs.getLong("account_epoch", Long.MIN_VALUE) != GeofencePlugin.currentAccountEpoch(context)) return LastEvent(0L, 0L)
+        // 1.0.63 and older kept one time: it only took events whose clocks agreed.
+        return prefs.getLong(KEY_EVENT_ELAPSED_NANOS, 0L).let { LastEvent(it, prefs.getLong(KEY_RECOGNIZER_NANOS, it)) }
     }
 
     fun clear(context: Context) {

@@ -71,6 +71,10 @@ class SuburbTripTest {
 
     @Test fun `without activity recognition`() = lines(Activity.NONE) { it.story.toList() }
 
-    @Test fun `with activity recognition`() = lines(Activity.ON_TIME) {
-        it.withActivity + if (it.searches > 0) listOf("searches=${it.searches}") else emptyList() }
+    private fun withActivity(case: Case) =
+        case.withActivity + if (case.searches > 0) listOf("searches=${case.searches}") else emptyList()
+
+    @Test fun `with activity recognition`() = lines(Activity.ON_TIME, ::withActivity)
+
+    @Test fun `with a recogniser whose clock runs ahead it is the same`() = lines(Activity.AHEAD, ::withActivity)
 }

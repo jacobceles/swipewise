@@ -63,7 +63,6 @@ object ArrivalPolicy {
     /// Minimum dwell on dense fences, applied only by native registration (policy 15; 60 s
     /// before, which phones often delivered a minute late or never).
     const val DENSE_MIN_DWELL_SECONDS = 10
-    const val FUTURE_SLACK_NANOS = 1_000L * 1_000_000L // 1 second
     const val SLACK_M = 50.0f
     const val MOVING_SPEED_MPS = 2.0f // Restore the working baseline's brisk-walk cutoff.
     /// A recheck at an ordinary store accepts a slow shuffle, a cart or a drive-through

@@ -692,7 +692,9 @@ arrival (`arrivalProof`: `no_wheels`, `on_foot` or `stayed`), whether steps coul
 buzzed, whether the car had rolled in (`rolledIn`); each is left out when not known. Reports are built every 6 h or on **Send now**, so one could fall
 between the two: an attempt still `pending` is held back until its alert's 30 min are over, and goes
 with the next run. Activity events
-use event monotonic time and ignore old/future-invalid batches; a saved old STILL is not
+count by their own time, and an old one delivered again does nothing. The recogniser's clock can run ahead of the phone's (2.4 s on a
+Pixel 11 Pro, January 2027): a delivery up to 5 s ahead is moved back to its receipt as a whole, so its
+order and gaps stay; anything further ahead is dropped and logged. A saved old STILL is not
 an all-clear. Silence alone does not prove a transition subscription failed.
 
 Release builds write no text log files. Debug builds also append the `SW.walkin` lines to

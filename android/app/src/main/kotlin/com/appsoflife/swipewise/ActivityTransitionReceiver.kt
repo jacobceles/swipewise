@@ -25,14 +25,15 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
         WalkinState.migrate(context)
         if (rawEvents.isEmpty()) return
 
-        // Filter future-invalid events BEFORE updating lastEvent
-        val validTimeEvents = rawEvents.filter { it.elapsedRealTimeNanos in 1..nowElapsedNanos }
-        if (validTimeEvents.isEmpty()) return
-
-        val ordered = validTimeEvents.sortedBy { it.elapsedRealTimeNanos }
-        val lastNanos = ActivityState.lastEventElapsedRealtimeNanos(context)
-        val freshEvents = ordered.filter { it.elapsedRealTimeNanos > lastNanos }
+        val (usable, impossible) = rawEvents.partition { it.elapsedRealTimeNanos in 1..nowElapsedNanos + MAX_AHEAD_NANOS }
+        if (impossible.isNotEmpty()) WalkinLog.w("activity dropped=${impossible.size} " +
+            "ahead_ms=${impossible.maxOf { it.elapsedRealTimeNanos - nowElapsedNanos } / 1_000_000L}")
+        val last = ActivityState.lastEvent(context)
+        val freshEvents = usable.filter { it.elapsedRealTimeNanos > last.recognizerNanos }.sortedBy { it.elapsedRealTimeNanos }
         if (freshEvents.isEmpty()) return
+        // The whole delivery by as much as its newest event is ahead: gaps and order stay.
+        val aheadNanos = maxOf(0L, freshEvents.last().elapsedRealTimeNanos - nowElapsedNanos)
+        var atNanos = last.atNanos
 
         val initialObs = ActivityState.getObservation(context, nowElapsedNanos)
         var currentActivity = initialObs?.type ?: DetectedActivity.UNKNOWN
@@ -44,6 +45,8 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
 
         for (event in freshEvents) {
             val prevActivity = currentActivity
+            // Never before the one that came first: two deliveries may be shifted by different amounts.
+            atNanos = maxOf(event.elapsedRealTimeNanos - aheadNanos, minOf(atNanos + 1, nowElapsedNanos))
 
             val leftVehicle = event.activityType == DetectedActivity.IN_VEHICLE &&
                 event.transitionType == ActivityTransition.ACTIVITY_TRANSITION_EXIT
@@ -82,13 +85,14 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
                 context,
                 currentActivity,
                 event.transitionType,
-                event.elapsedRealTimeNanos,
+                atNanos,
                 System.currentTimeMillis(),
+                recognizerNanos = event.elapsedRealTimeNanos,
             )
 
-            Arrival.sawActivity(context, event.activityType, event.transitionType, event.elapsedRealTimeNanos)
+            Arrival.sawActivity(context, event.activityType, event.transitionType, atNanos)
             WalkinLog.w("activity type=${event.activityType} transition=${event.transitionType} " +
-                    "nanos=${event.elapsedRealTimeNanos} pending_reregister=${PendingReregister.isPending(context)}",
+                    "nanos=$atNanos ahead_ms=${aheadNanos / 1_000_000L} pending_reregister=${PendingReregister.isPending(context)}",
             )
         }
         if (sawVehicleExit) DiagnosticsController.count(context, DiagnosticsController.RegistrationCount.VEHICLE_EXIT)
@@ -124,5 +128,8 @@ class ActivityTransitionReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION = "com.appsoflife.swipewise.ACTIVITY"
+        /// The recogniser has its own clock, and it can run ahead of the phone's: 2.4 s on a Pixel
+        /// 11 Pro (January 2027), where every event that came at once was "from the future" and lost.
+        private const val MAX_AHEAD_NANOS = 5_000_000_000L
     }
 }
