@@ -221,6 +221,10 @@ app no longer requests the battery-optimization exemption directly); its state i
 optimization list are the fallbacks. The page with "Unrestricted" itself is private to Android.
 Location permission is requested through Geolocator rather than competing plugins.
 
+Battery Saver keeps the location from closed apps on some phones, a Pixel among them: then checks get no fix and no store
+is noticed, unrestricted battery or not. The Store alerts card on Profile says alerts are paused while that lasts, and opens
+Battery Saver's page (`batterySaverStopsLocation`, Android 9 and later). It sends no notification.
+
 Google Play requires a prominent disclosure immediately before every location request, so
 [`nearby_permission_gate.dart`](../lib/nearby/nearby_permission_gate.dart) is the only file that
 asks Android for a permission, and it shows the disclosure first, every time: before "While

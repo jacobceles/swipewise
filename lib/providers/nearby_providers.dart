@@ -112,6 +112,13 @@ final alertChecksProvider = FutureProvider<Map<AlertCheck, bool>>((ref) async {
   };
 });
 
+/// Whether Battery Saver stops store alerts on this phone right now. Not an
+/// [AlertCheck]: nobody grants it, it comes and goes with the battery.
+/// Re-fetched with them.
+final batterySaverStopsAlertsProvider = FutureProvider<bool>(
+  (ref) => GeofenceChannel.batterySaverStopsLocation(),
+);
+
 /// Stores and the place they were found for, with distances from there. No
 /// place when there was nothing to look for (no cards, stores off).
 typedef StoreList<T> = ({PhonePosition? place, List<T> stores});

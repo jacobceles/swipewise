@@ -297,6 +297,33 @@ class StorageBoundaryTest {
         assertEquals(listOf(Settings.ACTION_APPLICATION_DETAILS_SETTINGS), started.map { it.action })
     }
 
+    @Test fun `Battery Saver stops alerts only where it takes the location from closed apps`() {
+        val power = shadowOf(context.getSystemService(PowerManager::class.java))
+        fun stops(on: Boolean, mode: Int): Any? {
+            power.setIsPowerSaveMode(on)
+            power.setLocationPowerSaveMode(mode)
+            return call("batterySaverStopsLocation", null).value
+        }
+        for (mode in listOf(PowerManager.LOCATION_MODE_FOREGROUND_ONLY, PowerManager.LOCATION_MODE_ALL_DISABLED_WHEN_SCREEN_OFF)) {
+            assertEquals(true, stops(true, mode))
+            assertEquals("off", false, stops(false, mode))
+        }
+        for (mode in listOf(PowerManager.LOCATION_MODE_NO_CHANGE, PowerManager.LOCATION_MODE_GPS_DISABLED_WHEN_SCREEN_OFF,
+            PowerManager.LOCATION_MODE_THROTTLE_REQUESTS_WHEN_SCREEN_OFF)) assertEquals("mode $mode", false, stops(true, mode))
+    }
+
+    @Test @Config(sdk = [26]) fun `Android before 9 cannot say what Battery Saver stops`() {
+        shadowOf(context.getSystemService(PowerManager::class.java)).setIsPowerSaveMode(true)
+        assertEquals(false, call("batterySaverStopsLocation", null).value)
+    }
+
+    @Test fun `the Battery Saver page opens once`() {
+        val app = shadowOf(context as Application)
+        assertEquals(1, call("openBatterySaverSettings", null).calls)
+        assertEquals(Settings.ACTION_BATTERY_SAVER_SETTINGS, app.nextStartedActivity.action)
+        assertNull(app.nextStartedActivity)
+    }
+
     /// Only [available] exists on this phone.
     private fun assertBatteryFallback(available: Intent) {
         val app = shadowOf(context as Application)

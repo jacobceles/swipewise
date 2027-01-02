@@ -219,6 +219,20 @@ class GeofenceChannel {
   static Future<void> openBatterySettings() =>
       _channel.invokeMethod('openBatterySettings');
 
+  /// Whether Battery Saver is on and keeps the location from apps that are not
+  /// on screen, so no store is noticed (see `batterySaverStopsLocation`).
+  static Future<bool> batterySaverStopsLocation() async {
+    try {
+      return await _channel.invokeMethod<bool>('batterySaverStopsLocation') ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  static Future<void> openBatterySaverSettings() =>
+      _channel.invokeMethod('openBatterySaverSettings');
+
   /// ISO country of the mobile network the phone is on (or of a cell nearby),
   /// also while its data is off. Null when Android has none: airplane mode, no
   /// signal, no radio.

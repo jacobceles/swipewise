@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../nearby/geofence_channel.dart';
 import '../../nearby/nearby_permission_gate.dart';
 import '../../providers/nearby_providers.dart';
 import '../../providers/settings_provider.dart';
@@ -15,7 +16,8 @@ import 'profile_ui.dart';
 /// Quiet when everything works — one row that says so. Only a missing setting
 /// opens it up, one row each with its own fix, plus a line naming the ones
 /// that are fine. Notifications or location missing means no alert can arrive
-/// ("paused"); battery or alarms only make them late.
+/// ("paused"); battery or alarms only make them late. Battery Saver, on phones
+/// where it stops the location, has a row of its own while it is on.
 class StoreAlertsCard extends ConsumerStatefulWidget {
   const StoreAlertsCard({super.key});
 
@@ -46,6 +48,7 @@ class _StoreAlertsCardState extends ConsumerState<StoreAlertsCard>
 
   void _refresh() {
     ref.invalidate(alertChecksProvider);
+    ref.invalidate(batterySaverStopsAlertsProvider);
     ref.invalidate(locationPermissionProvider);
     ref.invalidate(locationReducedAccuracyProvider);
     ref.invalidate(reliabilityGrantsProvider);
@@ -63,6 +66,8 @@ class _StoreAlertsCardState extends ConsumerState<StoreAlertsCard>
     final checks = ref.watch(alertChecksProvider).value;
     final reducedAccuracy =
         ref.watch(locationReducedAccuracyProvider).value ?? false;
+    final saver =
+        enabled && (ref.watch(batterySaverStopsAlertsProvider).value ?? false);
     final missing = !enabled || checks == null
         ? const <AlertCheck>[]
         : [
@@ -71,9 +76,11 @@ class _StoreAlertsCardState extends ConsumerState<StoreAlertsCard>
           ];
     final fine = [
       for (final c in AlertCheck.values)
-        if (!missing.contains(c)) c,
+        // Not next to a row that says the battery is the problem.
+        if (!missing.contains(c) && !(saver && c == AlertCheck.battery)) c,
     ];
     final paused =
+        saver ||
         missing.contains(AlertCheck.notifications) ||
         missing.contains(AlertCheck.location);
     final lateChecks = [
@@ -81,7 +88,9 @@ class _StoreAlertsCardState extends ConsumerState<StoreAlertsCard>
         if (c == AlertCheck.battery || c == AlertCheck.alarms) c,
     ];
     final late = !paused && lateChecks.isNotEmpty;
-    final headerMissingCount = paused ? missing.length : lateChecks.length;
+    final headerMissingCount = paused
+        ? missing.length + (saver ? 1 : 0)
+        : lateChecks.length;
 
     final (title, subtitle, icon, tint, tintBg) = !enabled
         ? (
@@ -120,12 +129,23 @@ class _StoreAlertsCardState extends ConsumerState<StoreAlertsCard>
                 ref.read(nearbyEnabledProvider.notifier).setEnabled(v),
           ),
         ),
-        if (missing.isNotEmpty)
+        if (missing.isNotEmpty || saver)
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (saver)
+                SettingsRow(
+                  title: 'Battery Saver is on',
+                  subtitle:
+                      'While it is on, this phone gives closed apps no '
+                      'location',
+                  trailing: ActionPill(
+                    label: 'Fix',
+                    onTap: GeofenceChannel.openBatterySaverSettings,
+                  ),
+                ),
               for (final c in missing) ...[
-                if (c != missing.first)
+                if (saver || c != missing.first)
                   Divider(
                     height: 1,
                     indent: kTextColumn,

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,12 +26,15 @@ Future<void> _pumpCard(
   WidgetTester tester, {
   required bool nearbyOn,
   required Map<AlertCheck, bool> checks,
+  bool Function()? saver,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         nearbyEnabledProvider.overrideWith(() => _FixedNearby(nearbyOn)),
         alertChecksProvider.overrideWith((ref) async => checks),
+        if (saver != null)
+          batterySaverStopsAlertsProvider.overrideWith((_) async => saver()),
       ],
       child: MaterialApp(
         theme: darkTheme(),
@@ -130,6 +134,74 @@ void main() {
       expect(find.text('Alerts may be late'), findsOneWidget);
       expect(find.text('1 phone setting needs a quick fix'), findsOneWidget);
       expect(find.text('Fix'), findsOneWidget);
+    });
+
+    testWidgets('Battery Saver stops alerts: its row, until it is off', (
+      tester,
+    ) async {
+      final opened = <String>[];
+      const channel = MethodChannel('com.appsoflife/geofence');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        opened.add(call.method);
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      var on = true;
+      await _pumpCard(tester, nearbyOn: true, checks: _allOk, saver: () => on);
+      expect(find.text('Store alerts are paused'), findsOneWidget);
+      expect(find.text('1 phone setting needs a quick fix'), findsOneWidget);
+      expect(find.text('Battery Saver is on'), findsOneWidget);
+      expect(
+        find.text(
+          'Notifications, location, physical activity and alarms are fine',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Fix'));
+      expect(opened, contains('openBatterySaverSettings'));
+
+      on = false;
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pumpAndSettle();
+      expect(find.text("All set — we'll nudge you in stores"), findsOneWidget);
+      expect(find.text('Battery Saver is on'), findsNothing);
+    });
+
+    testWidgets('Battery Saver next to a missing setting: both rows', (
+      tester,
+    ) async {
+      await _pumpCard(
+        tester,
+        nearbyOn: true,
+        checks: {..._allOk, AlertCheck.battery: false},
+        saver: () => true,
+      );
+      expect(find.text('2 phone settings need a quick fix'), findsOneWidget);
+      expect(find.text('Fix'), findsNWidgets(2));
+    });
+
+    testWidgets('Battery Saver says nothing while alerts are off', (
+      tester,
+    ) async {
+      await _pumpCard(
+        tester,
+        nearbyOn: false,
+        checks: _allOk,
+        saver: () => true,
+      );
+      expect(find.text('Battery Saver is on'), findsNothing);
     });
 
     testWidgets('off: no checks shown — they only matter when alerts are on', (

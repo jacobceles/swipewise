@@ -142,6 +142,11 @@ class GeofencePlugin : FlutterPlugin, MethodCallHandler {
                 openBatterySettings(context)
                 result.success(null)
             }
+            "batterySaverStopsLocation" -> result.success(batterySaverStopsLocation(context))
+            "openBatterySaverSettings" -> {
+                openFirst(context, Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS), Intent(Settings.ACTION_SETTINGS))
+                result.success(null)
+            }
             // Needs no permission. Empty in airplane mode or without a radio.
             "networkCountry" -> result.success(
                 context.getSystemService(TelephonyManager::class.java)?.networkCountryIso)
@@ -705,11 +710,24 @@ private object NoReply : MethodChannel.Result {
 /// it or refuse it. One Settings page per tap; from the application context, so a new task.
 internal fun openBatterySettings(context: Context) {
     val app = Uri.parse("package:${context.packageName}")
-    for (intent in listOf(
-        Intent("android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL", app),
+    openFirst(context, Intent("android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL", app),
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app),
-        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-    )) {
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+}
+
+/// Whether Battery Saver is on and, on this phone, keeps the location from an app that is not on
+/// screen: then no store is noticed, whatever the app's own battery setting. Each maker chooses: with
+/// it on, 12 of 14 checks on a Pixel got no fix, and most on a OnePlus did (January 2027). Android says so since 9.
+internal fun batterySaverStopsLocation(context: Context): Boolean {
+    if (android.os.Build.VERSION.SDK_INT < 28) return false
+    val power = context.getSystemService(PowerManager::class.java)
+    return power.isPowerSaveMode && power.locationPowerSaveMode in
+        setOf(PowerManager.LOCATION_MODE_FOREGROUND_ONLY, PowerManager.LOCATION_MODE_ALL_DISABLED_WHEN_SCREEN_OFF)
+}
+
+/// The first of [intents] this phone has a page for.
+private fun openFirst(context: Context, vararg intents: Intent) {
+    for (intent in intents) {
         try {
             context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
