@@ -438,8 +438,10 @@ and `DwellCheckReceiver.kt` implement bounded ENTER→verification episodes:
    muted shop cannot be replaced by an unmuted neighbour. The nearest non-plaza footprint
    must be within 60 m, and no option past 60 m is listed; the fix's accuracy adds no reach
    (owner, 2026-12-24: of five alerts for stores past 60 m, none was known right). Only support
-   rougher than 50 m, too rough to measure 60 m, still adds it. Options within the fix's accuracy (clamped to 12–25 m)
-   of the nearest are ambiguous,
+   rougher than 50 m, too rough to measure 60 m, still adds it. Listed are the options within the fix's accuracy (clamped to 12–25 m)
+   of the nearest, and for a fix of at most 50 m every one within 1.6 times its accuracy of the fix itself: the
+   circle the phone is in 95 times out of 100 (`StoreResolver.offeredWithinM`; on a city trip the restaurant was 15 m from a 13 m fix
+   and not listed). The closest stays first. The list is
    capped at eight (the notification names a few and counts the rest; the sheet lists them all,
    then "Not listed? See all nearby stores", which opens Advisor's Stores list). Independent businesses keep their identities even when card advice
    matches. Only a counter with the same brand, card, rate and currency can fold into a

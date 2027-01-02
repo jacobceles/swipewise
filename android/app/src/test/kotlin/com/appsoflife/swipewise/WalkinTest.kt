@@ -41,15 +41,29 @@ class WalkinTest {
         assertEquals(listOf("kyoto"), picked.map { it.merchantId })
     }
 
+    /** A city trip, in distances: the restaurant each alert was for, and what the list held. */
+    @Test fun `a list holds every store the phone is likely at`() {
+        fun listed(accuracyM: Double, vararg edges: Double) =
+            StoreResolver.resolveAtStore(edges.map { c("at$it", it) }, accuracyM)!!.map { it.merchantId.removePrefix("at").toDouble() }
+        assertEquals(listOf(1.0, 4.0, 12.0, 15.0, 18.0), listed(13.0, 1.0, 4.0, 12.0, 15.0, 18.0, 23.0))
+        assertEquals(listOf(8.0, 19.0, 49.0, 60.0), listed(49.0, 8.0, 19.0, 49.0, 60.0, 61.0))
+        assertEquals("never less than about as close as the nearest", listOf(20.0, 32.0), listed(5.0, 20.0, 32.0, 33.0))
+        assertEquals("one store alone stays one", listOf(3.0), listed(10.0, 3.0, 17.0))
+        assertEquals("a fix that can't order stores lists no more", listOf(0.0, 25.0), listed(51.0, 0.0, 25.0, 41.0))
+        assertEquals("the closest eight", 8, listed(40.0, *(1..12).map { it * 4.0 }.toDoubleArray()).size)
+    }
+
     @Test
-    fun `the ambiguity window follows the fix accuracy, clamped to 12-25 m`() {
+    fun `how far past the nearest store follows the fix accuracy`() {
         val stores = listOf(c("a", 4.0), c("b", 22.0), c("c", 30.0))
         fun ids(accuracyM: Double) = StoreResolver.resolveAtStore(stores, accuracyM)!!.map { it.merchantId }
         assertEquals(listOf("a"), ids(10.0))
-        assertEquals(listOf("a", "b"), ids(25.0))
         assertEquals(listOf("a", "b"), ids(18.0))
-        // Clamped: a 50 m fix allows at most 25 m, a 5 m fix still 12 m.
-        assertEquals(listOf("a", "b"), ids(50.0))
+        // Inside the circle the phone is likely in: 1.6 times 25 m.
+        assertEquals(listOf("a", "b", "c"), ids(25.0))
+        assertEquals(listOf("a", "b", "c"), ids(50.0))
+        // Clamped: a 51 m fix allows at most 25 m past the nearest, a 5 m fix still 12 m.
+        assertEquals(listOf("a", "b"), ids(51.0))
         val close = listOf(c("a", 0.0), c("d", 11.0))
         assertEquals(listOf("a", "d"), StoreResolver.resolveAtStore(close, 5.0)!!.map { it.merchantId })
     }

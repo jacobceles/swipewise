@@ -703,10 +703,11 @@ class DwellCheckReceiver : BroadcastReceiver() {
             val metas = GeofenceMetadataStore(context).readAll()
             val fence = metas.firstOrNull { it.geofenceId == attempt.geofenceId }
             val kind = if (meta.approximate) "approximate" else "resolved"
-            val window = fix.accuracyM.toDouble().coerceIn(StoreResolver.MIN_AMBIGUITY_M, StoreResolver.MAX_AMBIGUITY_M).toInt()
+            val nearest = StoreResolver.nearestM(StoreResolver.candidates(metas.flatMap { it.options }, fix.lat, fix.lng, Double.MAX_VALUE))
+            val within = nearest?.let { StoreResolver.offeredWithinM(it, fix.accuracyM.toDouble()).toInt() }
             val head = "alert token=${attempt.token} fence=${attempt.geofenceId} owner=${meta.geofenceId} kind=$kind " +
                 "acc=${fix.accuracyM.toInt()} " +
-                "window=$window radius=${fence?.radiusM?.toInt()} dense=${fence?.dense} usual=${meta.usualFirst} " +
+                "within=$within radius=${fence?.radiusM?.toInt()} dense=${fence?.dense} usual=${meta.usualFirst} " +
                 "truncated=${detail.truncated} stop=${detail.stopProof?.name} break=${detail.visitBreak?.name}"
             val offered = meta.options.map { it.merchantId }.toSet()
             val rows = metas.flatMap { it.options }.distinctBy { it.merchantId }

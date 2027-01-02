@@ -113,6 +113,11 @@ object StoreResolver {
     const val MIN_AMBIGUITY_M = 12.0
     const val MAX_AMBIGUITY_M = 25.0
 
+    /// A fix's accuracy is the circle the phone is in two times out of three; this much wider holds
+    /// it nineteen times out of twenty. On a city trip the restaurant someone sat in was
+    /// 15 m from a 13 m fix, and another 49 m from a 49 m one, both past the list's end.
+    private const val LIKELY_CIRCLE = 1.6
+
     /// At most this many stores in a "you may be at one of these" list. Four cut the
     /// store the user was in from a strip plaza's six storefronts within a 17 m fix
     /// (2026-12-19); the notification text names a few and counts the rest.
@@ -182,16 +187,23 @@ object StoreResolver {
     fun resolveTruncated(all: List<Candidate>, accuracyM: Double): Boolean =
         resolvedUncapped(all, accuracyM).size > MAX_OPTIONS
 
+    /// How far a store may be and still be offered next to the closest one, [nearestM] away: about
+    /// as close, or inside the circle the phone is likely in. A fix that can't order stores at all
+    /// (past [MAX_ACCURACY_M]) gets no wider list: it would be everything around.
+    fun offeredWithinM(nearestM: Double, accuracyM: Double): Double {
+        val aboutAsClose = nearestM + accuracyM.coerceIn(MIN_AMBIGUITY_M, MAX_AMBIGUITY_M)
+        return if (accuracyM <= MAX_ACCURACY_M) maxOf(aboutAsClose, LIKELY_CIRCLE * accuracyM) else aboutAsClose
+    }
+
     private fun resolvedUncapped(all: List<Candidate>, accuracyM: Double): List<MerchantOption> {
         val eligible = all.filter { it.option.walkinEligible }
         if (eligible.isEmpty()) return emptyList()
         val candidates = eligible.filterNot { it.option.plaza }.ifEmpty { eligible }
         val sorted = candidates.sortedBy { it.distanceM }
-        val nearest = sorted.first().distanceM
-        val window = accuracyM.coerceIn(MIN_AMBIGUITY_M, MAX_AMBIGUITY_M)
+        val withinM = offeredWithinM(sorted.first().distanceM, accuracyM)
         return foldSameAdvice(
             sorted
-                .takeWhile { it.distanceM <= nearest + window }
+                .takeWhile { it.distanceM <= withinM }
                 .map { it.option },
         )
     }
