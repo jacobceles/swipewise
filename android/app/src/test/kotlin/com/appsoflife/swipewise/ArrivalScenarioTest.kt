@@ -608,6 +608,16 @@ class ArrivalScenarioTest {
         assertFalse("no store known", ArrivalEvidence.movedAway(context, support, seen(75.0)))
     }
 
+    /** A plaza's own pin, mid-lot and 80 m wide, holds both the shop and the far end of the lot. */
+    @Test fun `walking away from a shop shows, whatever the pin of its plaza says`() {
+        store.write(store.read(sparse)!!.let { meta -> meta.copy(options = meta.options + meta.options.single().copy(
+            merchantId = "scn_plaza", plaza = true, footprintM = 80.0, lat = lat + 40.0 / 111_195.0)) })
+        fun seen(northM: Double, accuracy: Float, ageMs: Long = 0) = fix(accuracy, ageMs, northM).observation()
+        assertTrue(ArrivalEvidence.movedAway(context, seen(0.0, 12f, 5_000), seen(90.0, 60f)))
+        // Past the shop and out of the pin's circle, but no farther from the shop.
+        assertFalse(ArrivalEvidence.movedAway(context, seen(50.0, 12f, 5_000), seen(-60.0, 13f)))
+    }
+
     @Test fun `sparse coarse recheck accepts a 25 s old post-ENTER fix`() {
         val attempt = enter(null)
         fire(attempt, fix(accuracy = 80f), null)

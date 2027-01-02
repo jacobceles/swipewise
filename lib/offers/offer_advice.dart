@@ -220,9 +220,10 @@ double? _bestFrom(BankOffer o, double cardCents, double bestCents) {
     return null;
   }
   final even = most / ahead;
-  if (even > _bigPurchase || even < (o.minSpend ?? 0)) return null;
+  final least = o.minSpend ?? 0;
+  if (even > _bigPurchase || even < least) return null;
   final round = (even / 5).round() * 5.0;
-  return round == 0 ? null : round;
+  return round == 0 || round < least ? null : round;
 }
 
 /// One offer on a store's page.

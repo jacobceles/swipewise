@@ -499,7 +499,8 @@ runs the same checks again 2 and 5 min after its ENTER, or as soon as activity r
 an ordinary dense attempt: same proof, same visit rules, one alert at most. Only STILL counts from the real ENTER,
 every fix must be newer than the return. Of several areas only the newest is come back to, and entering another
 one starts the wait again, so someone walking on gets none. The phone must have arrived (**Has the
-phone arrived?**): a car at a red light is no customer. It ends with a proven stop, a sure EXIT, wheels, a replaced
+phone arrived?**): a car at a red light is no customer. The second return is set before the first one runs, so a check lost with its alarm or process
+costs only itself. It ends with a proven stop, a sure EXIT, a return that finds no store there, wheels, a replaced
 area, sign-out, a reboot, or after the second return. Cost: at most eight more alarms per stay (Battery Saver allows 72 an hour).
 
 **Uncertain** ("location uncertain") advice is used only without a usable fix (none, timed

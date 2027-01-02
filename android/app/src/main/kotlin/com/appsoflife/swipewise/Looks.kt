@@ -120,7 +120,7 @@ internal object Looks {
         if (search != null && now - search.startMs >= MAX_DRIVE_MS) stopSearch(context)
         val searching = search != null && now - search.startMs < MAX_DRIVE_MS
         val ticking = tickAt(context)?.let { now >= it - SLACK_MS } == true && stillQuiet(context)
-        val returning = owed(context)?.takeIf { it.atMs != null && now >= it.atMs - SLACK_MS }
+        val returning = owed(context)?.takeIf { now >= it.atMs - SLACK_MS }
         // The next ones already, in case the process dies during this one.
         save(context) {
             if (searching) putLong(KEY_AT, now + intervalMs(context))
@@ -286,11 +286,11 @@ internal object Looks {
 
     // --- A dense area to come back to ---
 
-    /// [areas] left without an answer, [rounds] returns so far, the next at [atMs]: null while one runs.
-    private data class Owed(val areas: List<Area>, val rounds: Int, val atMs: Long?) {
+    /// [areas] left without an answer, [rounds] returns so far, the next at [atMs].
+    private data class Owed(val areas: List<Area>, val rounds: Int, val atMs: Long) {
         val newest: Area get() = areas.maxBy { it.enteredNanos }
 
-        fun json() = JSONObject().put("rounds", rounds).putOpt("at", atMs).put("areas", JSONArray(areas.map {
+        fun json() = JSONObject().put("rounds", rounds).put("at", atMs).put("areas", JSONArray(areas.map {
             JSONObject().put("id", it.fenceId).put("generation", it.generation).put("entered", it.enteredNanos)
         }))
     }
@@ -300,27 +300,23 @@ internal object Looks {
     private fun owed(context: Context): Owed? = prefs(context)?.getString(KEY_RETURN, null)?.let { JSONObject(it) }?.let { o ->
         val areas = o.getJSONArray("areas")
         Owed((0 until areas.length()).map(areas::getJSONObject).map { Area(it.getString("id"), it.getLong("generation"), it.getLong("entered")) },
-            o.getInt("rounds"), if (o.has("at")) o.getLong("at") else null)
+            o.getInt("rounds"), o.getLong("at"))
     }
 
     private fun owe(context: Context, owed: Owed?) {
-        save(context) { if (owed == null || owed.areas.isEmpty()) remove(KEY_RETURN) else putString(KEY_RETURN, owed.json().toString()) }
+        save(context) { if (owed == null) remove(KEY_RETURN) else putString(KEY_RETURN, owed.json().toString()) }
         arm(context)
     }
 
     /// The checks of a dense arrival ended without showing a stop or its absence. An area entered
-    /// after the others is a new place, with its own returns.
+    /// after the others is a new place, with its own returns. A return owes nothing itself: the
+    /// next one was set before it ran.
     fun unproven(context: Context, attempt: DwellAttempt) {
-        if (Arrival.onWheels(context)) return
+        if (attempt.returnRound > 0 || Arrival.onWheels(context)) return
         val before = owed(context)
         val area = Area(attempt.geofenceId, attempt.metadataGeneration, attempt.entryNanos)
-        val areas = before?.areas.orEmpty().filter { it.fenceId != area.fenceId } + area
-        when {
-            before == null || area.enteredNanos > before.newest.enteredNanos -> returnLater(context, areas, 0)
-            // The return that was running, or an area whose checks ended during it.
-            before.atMs == null -> returnLater(context, areas, before.rounds)
-            else -> owe(context, before.copy(areas = areas))
-        }
+        val later = before == null || area.enteredNanos > before.newest.enteredNanos
+        returnLater(context, before?.areas.orEmpty().filter { it.fenceId != area.fenceId } + area, if (later) 0 else before!!.rounds)
     }
 
     private fun returnLater(context: Context, areas: List<Area>, rounds: Int) {
@@ -331,7 +327,8 @@ internal object Looks {
 
     /// Runs the arrival's own checks again, for the newest area still there: one proof, one visit,
     /// one alert, whichever area's check finds the store. Someone still in the car, perhaps at a
-    /// red light, is left for the next return.
+    /// red light, is left for the next return. That one is set first: a check can be lost with its
+    /// alarm or its process, and nothing would end it.
     private fun comeBack(context: Context) {
         val owed = owed(context) ?: return
         val store = GeofenceMetadataStore(context)
@@ -339,30 +336,30 @@ internal object Looks {
         val areas = owed.areas.filter { store.generation(it.fenceId) == it.generation && now - it.enteredNanos <= MAX_RETURN_NANOS }
         val arrival = Arrival.judge(context, "return")
         if (areas.isEmpty() || arrival.state == Arrival.State.ON_WHEELS) return owe(context, null)
-        if (!arrival.arrived) return returnLater(context, areas, owed.rounds + 1)
-        val next = Owed(areas, owed.rounds + 1, null)
-        owe(context, next)
-        WalkinLog.w("dwell return ${next.newest.fenceId}: round=${next.rounds} entered_s=${(now - next.newest.enteredNanos) / 1_000_000_000L}")
-        DwellAlarms.arm(context, next.newest.fenceId, ArrivalPolicy.DENSE_MIN_DWELL_SECONDS, enteredNanos = next.newest.enteredNanos,
-            returnRound = next.rounds)
+        val area = areas.maxBy { it.enteredNanos }
+        if (DwellAlarms.isArmed(context, area.fenceId)) return // Its checks are running: in a minute, if still owed then.
+        val round = owed.rounds + 1
+        returnLater(context, areas, round)
+        if (!arrival.arrived) return
+        WalkinLog.w("dwell return ${area.fenceId}: round=$round entered_s=${(now - area.enteredNanos) / 1_000_000_000L}")
+        DwellAlarms.arm(context, area.fenceId, ArrivalPolicy.DENSE_MIN_DWELL_SECONDS, enteredNanos = area.enteredNanos, returnRound = round)
     }
 
     /// Activity recognition says still since [atNanos].
     fun still(context: Context, atNanos: Long) {
         val owed = owed(context) ?: return
-        if (owed.atMs != null && atNanos > owed.newest.enteredNanos && Arrival.judge(context, "still").arrived) comeBack(context)
+        if (atNanos > owed.newest.enteredNanos && Arrival.judge(context, "still").arrived) comeBack(context)
     }
 
     /// A check showed the phone stopped at a store.
     fun stopped(context: Context) { if (owed(context) != null) owe(context, null) }
 
-    /// A reliable EXIT of [fenceId], measured at [atNanos].
+    /// [fenceId] needs no return: a reliable EXIT, or a return that had its answer there, at [atNanos].
     fun leftArea(context: Context, fenceId: String, atNanos: Long) {
         val owed = owed(context) ?: return
         val areas = owed.areas.filterNot { it.fenceId == fenceId && it.enteredNanos < atNanos }
         if (areas.size == owed.areas.size) return
-        // Left during its own return: the others are still owed theirs.
-        if (owed.atMs == null) returnLater(context, areas, owed.rounds) else owe(context, owed.copy(areas = areas))
+        returnLater(context, areas, owed.rounds)
     }
 
     // --- This boot's and account's state, and its one alarm. Main looper only. ---

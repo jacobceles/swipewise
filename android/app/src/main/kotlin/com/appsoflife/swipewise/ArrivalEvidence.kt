@@ -51,9 +51,11 @@ internal object ArrivalEvidence {
     fun movedAway(context: Context, support: FixObservation, seen: FixObservation?): Boolean {
         if (seen == null || ArrivalPolicy.isInvalidFix(seen) || ArrivalPolicy.isInvalidFix(support) ||
             seen.elapsedRealtimeNanos <= support.elapsedRealtimeNanos) return false
-        val (store, before) = stores(context).mapNotNull { s -> edgeM(support, listOf(s))?.let { s to it } }.minByOrNull { it.second }
-            ?: return false
-        return edgeM(seen, listOf(store))!! - before > maxOf(support.accuracyM, seen.accuracyM)
+        val all = StoreResolver.candidates(stores(context), support.lat, support.lng, Double.MAX_VALUE)
+        // Not the plaza's own pin where a store is in reach, as in [StoreResolver.resolve].
+        val at = all.filter { !it.option.plaza && StoreResolver.atStore(it.distanceM, support.accuracyM.toDouble()) }.ifEmpty { all }
+            .minByOrNull { it.distanceM } ?: return false
+        return edgeM(seen, listOf(at.option))!! - at.distanceM > maxOf(support.accuracyM, seen.accuracyM)
     }
 
     /** Whether [fix] can be at some store: no farther from its edge than the fix can be off. */

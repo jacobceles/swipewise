@@ -292,6 +292,11 @@ void main() {
     test('is not said where it would be wrong or says nothing', () {
       expect(from(sampleOffer('A', maxBack: null)), isNull, reason: 'no end');
       expect(from(back(3, min: 80)), isNull, reason: 'under the minimum');
+      expect(
+        from(back(3.08, min: 76)),
+        isNull,
+        reason: 'about \$75 is under the minimum too',
+      );
       expect(from(back(21)), isNull, reason: 'over \$500');
       expect(from(back(0.05)), isNull, reason: 'at once');
       expect(from(back(3), card: 5), isNull, reason: 'the same rate');

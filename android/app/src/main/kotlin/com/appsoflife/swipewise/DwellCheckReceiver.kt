@@ -888,8 +888,9 @@ class DwellCheckReceiver : BroadcastReceiver() {
     ) {
         ArrivalObserver.decided(context, attempt, outcome, detail)
         ArrivalDiagnostics.outcome(context, outcome)
-        if (outcome in UNPROVEN && isDenseArrival(meta, attempt) && !DwellAlarms.isArmed(context, attempt.geofenceId))
-            Looks.unproven(context, attempt)
+        if (outcome !in UNPROVEN) {
+            if (attempt.returnRound > 0) Looks.leftArea(context, attempt.geofenceId, SystemClock.elapsedRealtimeNanos())
+        } else if (isDenseArrival(meta, attempt) && !DwellAlarms.isArmed(context, attempt.geofenceId)) Looks.unproven(context, attempt)
         WalkinLog.w("dwell ${meta.geofenceId}: ${outcome.wire} " +
                 meta.options.joinToString("|") { it.name } +
                 (fix?.let { " dist=${it.distanceM.toInt()}m acc=${it.accuracyM.toInt()}m" } ?: ""),

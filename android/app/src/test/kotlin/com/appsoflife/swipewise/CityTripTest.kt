@@ -110,12 +110,25 @@ class CityTripTest {
     @Test fun `of two areas left unproven, one return at a time`() {
         fun both(after: () -> Unit) = near("A" to 0.0, "B" to 30.0) { from(-200.0).walk(180, -2.0).then(after).rest(1_800) }(Activity.NONE)
             .let { it.run() to it.alarms }
-        for (left in listOf(null, "A", "B"))
-            assertEquals("left $left", listOf("274s BUZZ A") to 10, both { left?.let { exit(150.0, 10f, it) } })
+        for (left in listOf(null, "A")) assertEquals("left $left", listOf("274s BUZZ A") to 10, both { left?.let { exit(150.0, 10f, it) } })
+        assertEquals("only A, by its own ENTER", listOf("246s BUZZ A") to 10, both { exit(150.0, 10f, "B") })
     }
 
     @Test fun `left during its own return, the other area still gets one`() = assertEquals(listOf("426s BUZZ A"),
         near("A" to 0.0, "B" to 30.0) { from(-200.0).walk(180, -2.0).rest(65).then { exit(150.0, 10f, "B") }.rest(1_800) }(Activity.NONE).run())
+
+    /** Its alarm lost or far too late, as on some phones: nothing of it runs or ends. */
+    @Test fun `a return whose check never runs leaves the next one`() = assertEquals(listOf("426s BUZZ A"),
+        near("A" to 0.0) { from(-200.0).walk(180, -2.0).rest(32).then { DwellAlarms.cancel(context, "A") }.rest(1_800) }(Activity.NONE).run())
+
+    /** STILL while the return it would start is running already. */
+    @Test fun `a still during a return does not use up the next one`() {
+        val trip = near("A" to 0.0) {
+            from(-200.0).walk(180, -2.0).rest(5, Sky.LAST).rest(35, Sky.LAST).rest(20, Sky.LAST)
+                .then { Looks.still(context, SystemClock.elapsedRealtimeNanos()) }.rest(60, Sky.LAST).rest(1_800)
+        }(Activity.NONE)
+        assertEquals(listOf("426s BUZZ A"), trip.run())
+    }
 
     @Test fun `an alert at the next area leaves nothing to come back for`() {
         val trip = near("A" to 0.0, "B" to 150.0) { from(-100.0).walk(80, 52.0).rest(1_800) }(Activity.NONE)
