@@ -42,7 +42,55 @@ void main() {
   test('dense extension is local, not extra discovery coverage', () {
     expect(resolve([evidence()], distanceM: 100), isTrue);
     expect(resolve([evidence()], distanceM: 149.99), isTrue);
-    expect(resolve([evidence()], distanceM: 150.01), isNull);
+  });
+
+  group('a store no search judged', () {
+    test('beside a crowded area is crowded, up to 300 m', () {
+      expect(resolve([evidence()], distanceM: 150.01), isTrue);
+      expect(resolve([evidence()], distanceM: 299), isTrue);
+      expect(resolve([evidence()], distanceM: 301), isNull);
+    });
+
+    test('stays unknown when a sparse search covered it', () {
+      for (final ageMinutes in [0, 60]) {
+        expect(
+          resolve([
+            evidence(age: const Duration(minutes: 5)),
+            // 400 m from the store on its other side.
+            evidence(
+              lat: 600 / 6371000 * 180 / 3.141592653589793,
+              coverage: 401,
+              age: Duration(minutes: ageMinutes),
+            ),
+          ], distanceM: 200),
+          isNull,
+        );
+      }
+    });
+
+    test('takes the nearest search, a sparse one too', () {
+      final sparse = evidence(
+        lat: 380 / 6371000 * 180 / 3.141592653589793,
+        coverage: 160,
+      );
+      expect(resolve([evidence(), sparse], distanceM: 200), isNull);
+      expect(resolve([evidence(), sparse], distanceM: 180), isTrue);
+    });
+
+    test('of two searches at one place, the newer one', () {
+      final old = evidence(age: const Duration(days: 2));
+      final quiet = evidence(coverage: 160);
+      expect(resolve([old, quiet], distanceM: 200), isNull);
+      expect(resolve([quiet, old], distanceM: 200), isNull);
+    });
+  });
+
+  test('a judged store keeps its answer, whatever is dense nearby', () {
+    final denseNearby = evidence(lat: 200 / 6371000 * 180 / 3.141592653589793);
+    final sparseHere = evidence(coverage: 300, age: const Duration(days: 1));
+    expect(resolve([denseNearby, sparseHere]), isFalse);
+    // Two searches of the same moment that disagree stay unknown.
+    expect(resolve([denseNearby, evidence(), evidence(coverage: 300)]), isNull);
   });
 
   test('a short reply is never dense, however close its stores', () {

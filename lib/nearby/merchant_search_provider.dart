@@ -101,6 +101,11 @@ bool isDenseEvidence(double? capReachM) =>
 /// The local coverage proxy does not claim discovery coverage outside its circle.
 /// Dense evidence ([isDenseEvidence]) may conservatively tag a known merchant
 /// within 150 m, even when another reply covered less (or nothing).
+///
+/// A store that no search judged this way takes the answer of the nearest one,
+/// if that is dense and within [_nearDenseM], unless a sparse search covered
+/// it. A search is made where the phone was, so in a city most known stores
+/// lie between them. Never the other way: nothing makes such a store sparse.
 Map<String, bool?> resolveArrivalContext({
   required List<NearbyMerchant> merchants,
   required List<ArrivalContextEvidence> evidence,
@@ -152,9 +157,34 @@ Map<String, bool?> resolveArrivalContext({
         dense = null;
       }
     }
-    result[m.id] = dense;
+    result[m.id] = dense ?? _nearDense(m, valid);
   }
   return result;
+}
+
+/// Of the searches 150-500 m from a dense one, 38 of 44 were dense too; past
+/// that, none of 4 (a city trip, January 2027).
+const _nearDenseM = 300.0;
+
+bool? _nearDense(NearbyMerchant m, List<ArrivalContextEvidence> valid) {
+  ArrivalContextEvidence? nearest;
+  var nearestM = double.infinity;
+  for (final e in valid) {
+    final distance = distanceMeters(e.centerLat, e.centerLng, m.lat, m.lng);
+    if (!distance.isFinite) continue;
+    final dense = isDenseEvidence(e.capReachM);
+    if (!dense && distance <= e.coveredM) return null;
+    if (distance < nearestM ||
+        distance == nearestM && e.fetchedAt.isAfter(nearest!.fetchedAt)) {
+      nearest = e;
+      nearestM = distance;
+    }
+  }
+  return nearest != null &&
+          nearestM <= _nearDenseM &&
+          isDenseEvidence(nearest.capReachM)
+      ? true
+      : null;
 }
 
 bool? clusterArrivalContext(Iterable<bool?> contexts) {

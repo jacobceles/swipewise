@@ -24,7 +24,9 @@ service, including refinement centres, are rounded to four decimals (roughly 11 
   reach of any reply), partial failure and the **cap reach**: the shortest reach of a reply
   that hit the 20-place cap, or none. A cap reach under 150 m is the only evidence of a dense
   area, whichever reply set the coverage; when the cap reach is the coverage, the search is
-  cap-limited. A partial result can provide useful fences but must remain retryable.
+  cap-limited. A store takes the newest search that covered it, or a dense one within 150 m. One that no
+  search judged (in a city, most of the saved ones, because a search is made where the phone was) counts as
+  dense when the nearest search within 300 m is dense and no sparse one covered it; it is never made sparse this way. A partial result can provide useful fences but must remain retryable.
 - [`tile_cache.dart`](../lib/nearby/tile_cache.dart) stores bounded snapshots in
   `merchant_search_cache` (DB v22; cap reach since v26): seven-day TTL, 200 cells and at
   most 18 footprints per approximately 1 km cell (a block walked with a search at every
