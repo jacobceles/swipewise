@@ -141,6 +141,15 @@ void main() {
     String line(BankOffer o, {bool all = false}) =>
         storeLine(onCards(o, all ? const [] : [flex]), {'f': flex});
     expect(line(sampleOffer('A')), '10% back on Freedom Flex');
+    final slate = sampleCard('s', 'Slate');
+    expect(
+      storeLine(
+        onCards(sampleOffer('A'), [flex, slate]),
+        {'f': flex, 's': slate},
+        cardOrder: ['s', 'f'],
+      ),
+      '10% back on Slate',
+    );
     expect(
       line(sampleOffer('A', isPercent: false, minSpend: 50)),
       '\$10 back if you spend \$50',

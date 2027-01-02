@@ -265,7 +265,8 @@ class EngineRanker {
 
     final byCategory = <RewardCategory, BestCardEntry>{};
     for (final cat in candidateCategories) {
-      final best = _pickBest((c) => _resolve(c, cat, null));
+      final order = _orderOf((c) => _resolve(c, cat, null));
+      final best = order.firstOrNull;
       if (best == null) continue;
       byCategory[cat] = BestCardEntry(
         id: best.card.cardId,
@@ -275,6 +276,7 @@ class EngineRanker {
         brand: null,
         currency: _currencyOf(best.applied.pointSystemId),
         cost: best.cost,
+        cardOrder: _ids(order),
       );
     }
 
@@ -295,7 +297,8 @@ class EngineRanker {
       RewardCategory.carRentals,
     ]) {
       if (byCategory.containsKey(cat)) continue;
-      final best = _pickBest((c) => _resolve(c, cat, null));
+      final order = _orderOf((c) => _resolve(c, cat, null));
+      final best = order.firstOrNull;
       if (best == null || best.applied.kind == RewardRuleKind.baseline) {
         continue;
       }
@@ -307,13 +310,15 @@ class EngineRanker {
         brand: null,
         currency: _currencyOf(best.applied.pointSystemId),
         cost: best.cost,
+        cardOrder: _ids(order),
       );
     }
 
     final byBrand = <String, BestCardEntry>{};
     for (final entry in brandToCategory.entries) {
       final brand = entry.key;
-      final best = _pickBest((c) => _resolve(c, entry.value, brand));
+      final order = _orderOf((c) => _resolve(c, entry.value, brand));
+      final best = order.firstOrNull;
       // Only surface a brand bonus when the winning rule is actually a brand
       // (or rotating-brand) hit — not a baseline fallback.
       if (best == null ||
@@ -329,6 +334,7 @@ class EngineRanker {
         brand: brand,
         currency: _currencyOf(best.applied.pointSystemId),
         cost: best.cost,
+        cardOrder: _ids(order),
       );
     }
 
@@ -371,10 +377,11 @@ class EngineRanker {
       }
       handledBrands.add(b.brandId);
       final cat = storeCategory(b.category, b.brandId);
-      final best = _pickBest(
+      final order = _orderOf(
         (c) => _resolve(c, cat, b.brandId),
         where: (c) => _notAcceptedReason(c, b.brandId) == null,
       );
+      final best = order.firstOrNull;
       if (best == null) {
         noCard(b.brandId);
         continue;
@@ -389,14 +396,16 @@ class EngineRanker {
         brand: _isBrandEarn(best.card, best.applied) ? b.brandId : null,
         currency: _currencyOf(best.applied.pointSystemId),
         cost: best.cost,
+        cardOrder: _ids(order),
       );
     }
     for (final entry in excludedBrands.entries) {
       if (handledBrands.contains(entry.key)) continue;
-      final best = _pickBest(
+      final order = _orderOf(
         (c) => _resolve(c, entry.value, entry.key),
         where: (c) => _notAcceptedReason(c, entry.key) == null,
       );
+      final best = order.firstOrNull;
       if (best == null) {
         noCard(entry.key);
         continue;
@@ -409,6 +418,7 @@ class EngineRanker {
         brand: _isBrandEarn(best.card, best.applied) ? entry.key : null,
         currency: _currencyOf(best.applied.pointSystemId),
         cost: best.cost,
+        cardOrder: _ids(order),
       );
     }
 
@@ -548,7 +558,8 @@ class EngineRanker {
         ),
       );
     }
-    final best = _bestOf(scored);
+    final order = _ordered(scored);
+    final best = order.firstOrNull;
     if (best == null) return null;
     return CardPick(
       id: best.card.cardId,
@@ -556,6 +567,7 @@ class EngineRanker {
       rate: best.rate,
       currency: _currencyOf(best.applied.pointSystemId),
       cost: best.cost,
+      cardOrder: _ids(order),
     );
   }
 
@@ -595,10 +607,10 @@ class EngineRanker {
     // The picks name this one instead of a losing card, so it needs a row: its
     // own `other` reward's, or a new one.
     final accepted = scored.where((s) => !refused.containsKey(s.card.cardId));
-    final free = _bestOf(
+    final free = _ordered(
       accepted.toList(),
       where: (c) => _notAcceptedReason(c, storeBrand) == null,
-    );
+    ).firstOrNull;
     final freeId = (free?.noForeignFee ?? false) ? free!.card.cardId : null;
     if (freeId != null && !scored.any((s) => s.card.cardId == freeId)) {
       scored.add(free!);
@@ -707,30 +719,42 @@ class EngineRanker {
   _Scored? _pickBest(
     AppliedRate Function(LinkedCard) resolveFor, {
     bool Function(LinkedCard)? where,
-  }) => _bestOf([
+  }) => _orderOf(resolveFor, where: where).firstOrNull;
+
+  /// Every card that earns something here, the one to name first.
+  List<_Scored> _orderOf(
+    AppliedRate Function(LinkedCard) resolveFor, {
+    bool Function(LinkedCard)? where,
+  }) => _ordered([
     for (final c in linkedCards)
       if (where == null || where(c))
         if (resolveFor(c) case final a when a.hasRule) _Scored(c, a),
   ], where: where);
 
-  /// The one to name of [scored]: the best of those with a known value, else of
-  /// the rest. When it costs more than it earns, a card that charges no foreign
-  /// fee here is cheaper even with nothing to earn, so that one instead.
-  _Scored? _bestOf(List<_Scored> scored, {bool Function(LinkedCard)? where}) {
-    final valued = scored.where((s) => s.isValued);
-    final best = _first(valued.isEmpty ? scored : valued);
-    if (best?.cost == null) return best;
-    return _first([
-          for (final c in linkedCards)
-            if ((where == null || where(c)) && _chargesNoForeignFee(c))
-              _Scored(c, AppliedRate.none, noForeignFee: true),
-        ]) ??
-        best;
+  /// [scored] best first: those with a known value, then the rest. When the
+  /// best costs more than it earns, a card that charges no foreign
+  /// fee here is cheaper even with nothing to earn, so that one before it.
+  List<_Scored> _ordered(
+    List<_Scored> scored, {
+    bool Function(LinkedCard)? where,
+  }) {
+    final order = [
+      ...scored.where((s) => s.isValued).toList()..sort(_compare),
+      ...scored.where((s) => !s.isValued).toList()..sort(_compare),
+    ];
+    if (order.firstOrNull?.cost == null) return order;
+    return [
+      ...[
+        for (final c in linkedCards)
+          if ((where == null || where(c)) && _chargesNoForeignFee(c))
+            _Scored(c, AppliedRate.none, noForeignFee: true),
+      ]..sort(_compare),
+      ...order,
+    ];
   }
 
-  _Scored? _first(Iterable<_Scored> scored) => scored.isEmpty
-      ? null
-      : scored.reduce((a, b) => _compare(b, a) < 0 ? b : a);
+  static List<String> _ids(List<_Scored> order) =>
+      {for (final s in order) s.card.cardId}.toList();
 
   /// Known to charge nothing here. Not a card without a network: that is a
   /// store card, which other stores don't take.

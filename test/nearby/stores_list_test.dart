@@ -23,8 +23,13 @@ import 'package:swipewise/providers/settings_provider.dart';
 import 'package:swipewise/screens/advisor_screen.dart';
 import 'package:swipewise/screens/widgets/nearby_stores_view.dart';
 import 'package:swipewise/theme/app_theme.dart';
+import 'package:swipewise/offers/offer_advice.dart';
+import 'package:swipewise/offers/offer_models.dart';
+import 'package:swipewise/offers/offer_providers.dart';
+import 'package:swipewise/screens/offers/offer_widgets.dart';
 
 import '../real_font.dart';
+import '../offers/offer_samples.dart';
 import '../support/offer_fakes.dart';
 
 /// Measured on a Pixel (2026-12-22): the saved list was on the phone, but every
@@ -56,10 +61,18 @@ void main() {
     bool gateDone = true,
     bool reliable = true,
     bool hasCards = true,
+    List<OfferWithCards>? offers,
+    List<CardSummary> wallet = const [],
   }) async {
     final container = ProviderContainer(
       overrides: [
-        ...noOffers,
+        if (offers == null)
+          ...noOffers
+        else
+          offerIndexProvider.overrideWithValue(OfferIndex(offers)),
+        offerWalletProvider.overrideWithValue({
+          for (final c in wallet) c.cardId: c,
+        }),
         sessionProvider.overrideWithValue(
           Session.from(AuthState(isLoggedIn: true, userId: 'u')),
         ),
@@ -244,6 +257,27 @@ void main() {
     await open(tester);
     expect(find.text('Costco takes Mastercard only'), findsOneWidget);
     expect(find.textContaining('Best:'), findsNothing);
+  });
+
+  testWidgets('an offer on several cards names the best one at the store', (
+    tester,
+  ) async {
+    phoneSized(tester);
+    applyBrandsJson(File('assets/vocab/brands.json').readAsStringSync());
+    final cards = [sampleCard('a', 'Card A'), sampleCard('b', 'Card B')];
+    repo.catchAll = const CardPick(
+      id: 'c',
+      name: 'Card',
+      rate: 2,
+      cardOrder: ['c', 'b', 'a'],
+    );
+    android.last = _at(5, age: recently);
+    await open(
+      tester,
+      offers: [onCards(sampleOffer('Walmart'), cards)],
+      wallet: cards,
+    );
+    expect(find.text('10% back on Card B'), findsOneWidget);
   });
 
   testWidgets('a store bonus of unknown value keeps its store', (tester) async {

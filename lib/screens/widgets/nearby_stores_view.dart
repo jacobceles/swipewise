@@ -493,7 +493,7 @@ class _StoreRow extends ConsumerWidget {
                       ),
                       if (offer != null) ...[
                         const SizedBox(height: 3),
-                        OfferLine(offer),
+                        OfferLine(offer, cardOrder: merchant.cardOrder),
                       ],
                       if (merchant.isTemporarilyClosed) ...[
                         const SizedBox(height: 2),

@@ -463,26 +463,31 @@ Future<List<NearbyMerchantWithReward>> _withBestCards(
     final double? bestRate;
     final String? bestCurrency;
     final double? bestCost;
+    final List<String> cardOrder;
     if (brandHit != null) {
       bestName = brandHit.name;
       bestRate = brandHit.rate;
       bestCurrency = brandHit.currency;
       bestCost = brandHit.cost;
+      cardOrder = brandHit.cardOrder;
     } else if (categoryBest != null && noCardReason == null) {
       bestName = categoryBest.name;
       bestRate = categoryBest.rate;
       bestCurrency = categoryBest.currency;
       bestCost = categoryBest.cost;
+      cardOrder = categoryBest.cardOrder;
     } else if (catchAll != null && noCardReason == null) {
       bestName = catchAll.name;
       bestRate = catchAll.rate;
       bestCurrency = catchAll.currency;
       bestCost = catchAll.cost;
+      cardOrder = catchAll.cardOrder;
     } else {
       bestName = null;
       bestRate = null;
       bestCurrency = null;
       bestCost = null;
+      cardOrder = const [];
     }
     return NearbyMerchantWithReward(
       merchant: m,
@@ -490,6 +495,7 @@ Future<List<NearbyMerchantWithReward>> _withBestCards(
       bestRate: bestRate,
       bestCurrency: bestCurrency,
       bestCost: bestCost,
+      cardOrder: cardOrder,
       noCardReason: noCardReason,
       resolvedLabel: label,
       resolvedCategory: category,

@@ -399,9 +399,19 @@ String payWithText(StoreOffer o) {
   return '${names.sublist(0, names.length - 1).join(', ')} or ${names.last}';
 }
 
+/// "Works once", for a place of its own.
+String? usesLine(BankOffer o) {
+  final uses = o.usesText;
+  return uses == null ? null : uses[0].toUpperCase() + uses.substring(1);
+}
+
 /// The one line under a store: "10% back on Freedom Flex", "$10 back if you
-/// spend $50".
-String storeLine(OfferWithCards o, Map<String, CardSummary> wallet) {
+/// spend $50". [cardOrder] as for `offerAlertText`.
+String storeLine(
+  OfferWithCards o,
+  Map<String, CardSummary> wallet, {
+  List<String> cardOrder = const [],
+}) {
   final offer = o.offer;
   final reward = offer.isPercent
       ? offer.rewardText.split(',').first
@@ -412,7 +422,7 @@ String storeLine(OfferWithCards o, Map<String, CardSummary> wallet) {
   if (offer.minSpend != null) {
     return '$reward if you spend ${offerMoney(offer.minSpend!)}';
   }
-  final cards = o.cardsToUse(wallet);
+  final cards = o.cardsToUse(wallet, order: cardOrder);
   return cards.isEmpty || o.eligibleUnclear
       ? '$reward, ${offer.bank.label}'
       : '$reward on ${cards.first.name}';

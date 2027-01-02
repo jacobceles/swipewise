@@ -337,6 +337,9 @@ class BestCardEntry {
   /// for its missing foreign fee ([unratedLine]).
   final double? cost;
 
+  /// The ids of the cards that earn something here, best first.
+  final List<String> cardOrder;
+
   const BestCardEntry({
     required this.id,
     required this.name,
@@ -345,6 +348,7 @@ class BestCardEntry {
     this.brand,
     this.currency = 'USD',
     this.cost,
+    this.cardOrder = const [],
   });
 }
 

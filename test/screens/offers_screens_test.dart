@@ -488,6 +488,56 @@ void main() {
     expect(top('Offer here'), lessThan(top('Freedom Flex')));
   });
 
+  testWidgets("a store's page says how often an offer works, from where "
+      'another card earns more, and what is for every such store', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showRewardRankingSheet(
+            context,
+            category: RewardCategory.coffee,
+            merchantName: 'Starbucks',
+          ),
+          child: const Text('open'),
+        ),
+      ),
+      list: [
+        onCards(sampleOffer('Starbucks', maxUses: 1), [flex]),
+        onCards(
+          sampleOffer(
+            'Dining',
+            bank: OfferBank.usBank,
+            category: 'Shopping',
+            maxUses: 2,
+          ),
+          const [],
+        ),
+      ],
+      text: 1,
+      ranking: RewardRankingResult(
+        general: [ranked(sapphire, 5), ranked(flex, 1)],
+        brandBonuses: const [],
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Works once'), findsOneWidget);
+    expect(
+      find.text('Above about \$125, Sapphire Preferred earns more'),
+      findsOneWidget,
+    );
+    await tester.scrollUntilVisible(
+      find.text('Dining offer'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('Up to 2 times'), findsOneWidget);
+    expect(find.text('Should count here. Check the terms.'), findsOneWidget);
+  });
+
   testWidgets('details without saved terms say where to get them', (
     tester,
   ) async {

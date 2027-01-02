@@ -56,6 +56,20 @@ wallet. A card that is on no login gets "isn't included yet", which opens the si
 - An offer is named at a store only when that is certain: the whole name is one brand's, or the names are equal and the
   bank's category fits. Its terms must say it works in person, and the store must take the card.
 
+## What is said about an offer
+
+- **How often it works** (`usesText`: "works once", "up to 3 times"), in the alert, on the store's page and in the lists, when the
+  bank says so. The app doesn't say how much of it is left: only the bank knows.
+- **Which card to pay with:** of several that have the offer, the one that earns most at that store. `BestCardLookup` and
+  `CardPick` carry the order of the cards (`cardOrder`) for it. The ranking itself never counts an offer: it works once or a
+  few times, the best card every time.
+- **"Above about $75, X earns more"** on the store's page (`OfferComparison.bestFrom`): where the other card's lead has eaten up
+  the most the offer gives back. Left out when the offer has no maximum, a rate isn't known, the point is under the offer's minimum
+  or over $500, or the other card always earns more.
+- **Offers for a whole kind of store:** U.S. Bank has three, named exactly "Dining", "Grocery" and "Home Improvement". The store's page shows
+  them with "Should count here. Check the terms.", since the card network decides what a store counts as. They are never in an
+  alert or a store list (`OfferIndex.forKind`, apart from `at`).
+
 ## Fixing it without an app update
 
 `/offers-config.json` on our API can correct names in a bank's page, make groups smaller, stop adding, or pause a bank

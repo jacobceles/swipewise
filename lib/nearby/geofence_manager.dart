@@ -770,30 +770,35 @@ class GeofenceManager {
         final double? bestRate;
         final String? bestCurrency;
         final double? bestCost;
+        final List<String> cardOrder;
         if (brandHit != null) {
           bestId = brandHit.id;
           bestName = brandHit.name;
           bestRate = brandHit.rate;
           bestCurrency = brandHit.currency;
           bestCost = brandHit.cost;
+          cardOrder = brandHit.cardOrder;
         } else if (categoryBest != null && noCardReason == null) {
           bestId = categoryBest.id;
           bestName = categoryBest.name;
           bestRate = categoryBest.rate;
           bestCurrency = categoryBest.currency;
           bestCost = categoryBest.cost;
+          cardOrder = categoryBest.cardOrder;
         } else if (catchAll != null && noCardReason == null) {
           bestId = catchAll.id;
           bestName = catchAll.name;
           bestRate = catchAll.rate;
           bestCurrency = catchAll.currency;
           bestCost = catchAll.cost;
+          cardOrder = catchAll.cardOrder;
         } else {
           bestId = null;
           bestName = null;
           bestRate = null;
           bestCurrency = null;
           bestCost = null;
+          cardOrder = const [];
         }
         final offer = offers?.inStoreAt(
           wallet: wallet,
@@ -833,7 +838,12 @@ class GeofenceManager {
           'no_card_reason': ?noCardReason,
           // Native leaves it out once it has ended or its key isn't current.
           if (offer != null) ...{
-            'offer': offerAlertText(offer, wallet, bestCardId: bestId),
+            'offer': offerAlertText(
+              offer,
+              wallet,
+              bestCardId: bestId,
+              cardOrder: cardOrder,
+            ),
             'offer_key': offers!.alertKeyOf(offer),
           },
           'offer_ends_at': ?offer?.offer.endsAt?.millisecondsSinceEpoch,

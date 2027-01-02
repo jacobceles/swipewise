@@ -1,6 +1,7 @@
 import '../api/brand_resolver.dart';
 import '../api/reward_category_mapper.dart';
 import '../models/reward_category.dart';
+import 'offer_models.dart';
 
 /// Compares store names the strict way, for `OfferIndex`.
 class OfferMatcher {
@@ -29,6 +30,20 @@ class OfferMatcher {
     final wanted = key(store);
     return brandNames(id).any((n) => key(n) == wanted) ? id : null;
   }
+
+  /// The places an offer for a whole kind of store is for. Exactly these names,
+  /// the ones U.S. Bank uses (January 2027); any other is a store's.
+  static const _wholeKinds = {
+    // "A restaurant or fast food restaurant", which most cafes are.
+    'dining': {RewardCategory.dining, RewardCategory.coffee},
+    'grocery': {RewardCategory.grocery},
+    'home improvement': {RewardCategory.homeImprovement},
+  };
+
+  /// Whether [o] is for every [place] of a kind, as the card network files it.
+  static bool isForKind(BankOffer o, RewardCategory place) =>
+      o.bank == OfferBank.usBank &&
+      (_wholeKinds[key(o.store)]?.contains(place) ?? false);
 
   /// Whether an offer the bank files under [offerCategory] can be for a [place]
   /// of that kind. Needed when only the name says it is the same store.

@@ -230,6 +230,167 @@ void main() {
     );
   });
 
+  test('an alert says how often an offer works, when the bank does', () {
+    String says(int? uses, {bool percent = true}) => offerAlertText(
+      onCards(sampleOffer('A', maxUses: uses, isPercent: percent), [flex]),
+      wallet,
+      bestCardId: 'flex',
+    );
+    expect(says(null), '10% back, up to \$5, on the same card');
+    expect(says(1), '10% back, up to \$5, works once, on the same card');
+    expect(says(3), '10% back, up to \$5, up to 3 times, on the same card');
+    expect(says(1, percent: false), '\$10 back, works once, on the same card');
+  });
+
+  test('of several cards with the offer, the best one there is named', () {
+    final o = onCards(sampleOffer('A'), [flex, sapphire]);
+    String says(List<String> order) =>
+        offerAlertText(o, wallet, bestCardId: 'alt', cardOrder: order);
+    expect(
+      says(['alt', 'sap', 'flex']),
+      '10% back, up to \$5, on Sapphire Preferred ••5678 or 1 more card',
+    );
+    // Not known: as the bank lists them. One that isn't ranked comes last.
+    expect(says(const []), contains('on Freedom Flex'));
+    expect(says(['alt']), contains('on Freedom Flex'));
+    expect(says(['sap']), contains('on Sapphire Preferred'));
+    expect(adviseOffers([o], ranking, wallet).single.cards.map((c) => c.name), [
+      'Sapphire Preferred',
+      'Freedom Flex',
+    ]);
+  });
+
+  group('the purchase from which another card earns more', () {
+    double? from(
+      BankOffer o, {
+      double card = 1,
+      double best = 5,
+      RewardKind kind = RewardKind.cash,
+    }) => adviseOffers(
+      [
+        onCards(o, [flex]),
+      ],
+      [ranked(sapphire, best, kind: kind), ranked(flex, card)],
+      wallet,
+    ).single.comparison?.bestFrom;
+    BankOffer back(double dollars, {double? min}) =>
+        sampleOffer('A', isPercent: false, value: dollars, minSpend: min);
+
+    test('is where the lead of the other card eats up the most back', () {
+      // \$4 most, 4 cents a dollar behind.
+      expect(from(sampleOffer('A', maxBack: 4)), 100);
+      expect(from(back(3)), 75);
+      expect(from(back(2.9)), 75, reason: 'to the nearest \$5');
+      expect(from(back(3, min: 75)), 75);
+      // What the page says holds on both sides of it.
+      final o = sampleOffer('A', maxBack: 4);
+      double withOffer(double on) => o.backOn(on)! + on * 0.01;
+      expect(withOffer(95), greaterThan(95 * 0.05));
+      expect(withOffer(105), lessThan(105 * 0.05));
+    });
+
+    test('is not said where it would be wrong or says nothing', () {
+      expect(from(sampleOffer('A', maxBack: null)), isNull, reason: 'no end');
+      expect(from(back(3, min: 80)), isNull, reason: 'under the minimum');
+      expect(from(back(21)), isNull, reason: 'over \$500');
+      expect(from(back(0.05)), isNull, reason: 'at once');
+      expect(from(back(3), card: 5), isNull, reason: 'the same rate');
+      expect(
+        from(sampleOffer('A', value: 3, maxBack: 4)),
+        isNull,
+        reason: 'the other card earns more at any amount',
+      );
+      expect(from(back(3), kind: RewardKind.other), isNull);
+      final same = adviseOffers(
+        [
+          onCards(back(3), [sapphire]),
+        ],
+        ranking,
+        wallet,
+      ).single.comparison!;
+      expect(same.bestFrom, isNull, reason: 'the offer is on the best card');
+    });
+  });
+
+  group('an offer for a whole kind of store', () {
+    BankOffer kind(String name, {OfferChannel channel = OfferChannel.both}) =>
+        sampleOffer(
+          name,
+          bank: OfferBank.usBank,
+          category: 'Shopping',
+          channel: channel,
+        );
+    List<String> shown(List<BankOffer> offers, RewardCategory at) => [
+      for (final o in OfferIndex([
+        for (final o in offers) onCards(o, [altitude]),
+      ]).forKind(at))
+        o.offer.store,
+    ];
+
+    test('is found for its own kinds only', () {
+      final all = [
+        kind('Dining'),
+        kind('Grocery'),
+        kind('Home Improvement'),
+        kind('Travel'),
+      ];
+      expect(shown(all, RewardCategory.dining), ['Dining']);
+      expect(shown(all, RewardCategory.coffee), ['Dining']);
+      expect(shown(all, RewardCategory.grocery), ['Grocery']);
+      expect(shown(all, RewardCategory.homeImprovement), ['Home Improvement']);
+      for (final other in RewardCategory.values.toSet().difference({
+        RewardCategory.dining,
+        RewardCategory.coffee,
+        RewardCategory.grocery,
+        RewardCategory.homeImprovement,
+      })) {
+        expect(shown(all, other), isEmpty, reason: other.name);
+      }
+    });
+
+    test('is not a store whose name has the word, nor one for online', () {
+      expect(
+        shown([
+          kind('Dining Room Supply'),
+          kind('Grocery Outlet'),
+          kind('Dining', channel: OfferChannel.online),
+          sampleOffer('Dining'), // A Chase offer is always one store's.
+        ], RewardCategory.dining),
+        isEmpty,
+      );
+      expect(
+        OfferIndex([
+          onCards(kind('Dining'), [altitude], state: OfferState.used),
+        ]).forKind(RewardCategory.dining),
+        isEmpty,
+      );
+    });
+
+    test('is never named in a store list or an alert', () {
+      final index = OfferIndex([onCards(kind('Dining'), const [])]);
+      expect(
+        index.inStoreAt(
+          wallet: wallet,
+          storeName: 'Harvest Bowl',
+          category: RewardCategory.dining,
+        ),
+        isNull,
+      );
+      expect(
+        index.at(storeName: 'Harvest Bowl', category: RewardCategory.dining),
+        isEmpty,
+      );
+    });
+
+    test("is marked as such, after the store's own", () {
+      final dining = onCards(kind('Dining'), [altitude]);
+      final own = onCards(sampleOffer('Harvest Bowl'), [flex]);
+      final advice = adviseOffers([own], ranking, wallet, forKind: [dining]);
+      expect(advice.map((a) => a.forKind), [false, true]);
+      expect(advice.last.comparison!.cardName, 'Altitude Go');
+    });
+  });
+
   test('an offer that is used or not added is not named', () {
     for (final state in [
       OfferState.used,

@@ -97,9 +97,12 @@ class OfferIcon extends StatelessWidget {
 
 /// The one line about an offer under a store: "10% back on Freedom Flex".
 class OfferLine extends ConsumerWidget {
-  const OfferLine(this.offer, {super.key});
+  const OfferLine(this.offer, {super.key, this.cardOrder = const []});
 
   final OfferWithCards offer;
+
+  /// The best cards at the store, best first.
+  final List<String> cardOrder;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => Row(
@@ -108,7 +111,11 @@ class OfferLine extends ConsumerWidget {
       const SizedBox(width: 5),
       Expanded(
         child: Text(
-          storeLine(offer, ref.watch(offerWalletProvider)),
+          storeLine(
+            offer,
+            ref.watch(offerWalletProvider),
+            cardOrder: cardOrder,
+          ),
           style: AppText.bodySm(color: AppColors.offer)
               .copyWith(fontSize: 12, fontWeight: FontWeight.w600),
         ),
@@ -131,13 +138,12 @@ class OfferRow extends ConsumerWidget {
     final now = DateTime.now();
     final ends = endsText(o, now);
     final min = o.minSpend;
-    final under = onCard
-        ? (o.maxUses == 1
-              ? 'Works once'
-              : min == null
-              ? 'No minimum'
-              : null)
-        : cardsText(offer, ref.watch(offerWalletProvider));
+    final uses = usesLine(o);
+    final under = [
+      if (!onCard) cardsText(offer, ref.watch(offerWalletProvider)),
+      ?uses,
+      if (onCard && uses == null && min == null) 'No minimum',
+    ].join(' · ');
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
@@ -204,7 +210,7 @@ class OfferRow extends ConsumerWidget {
                             channelText(o),
                             warn: o.channel == OfferChannel.unknown,
                           ),
-                          if (under != null)
+                          if (under.isNotEmpty)
                             Text(under, style: AppText.bodySm()),
                         ],
                       ),

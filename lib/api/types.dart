@@ -138,9 +138,13 @@ class CardPick {
     required this.rate,
     this.currency = 'USD',
     this.cost,
+    this.cardOrder = const [],
   });
   final String id;
   final String name;
+
+  /// The ids of the cards that earn something, best first.
+  final List<String> cardOrder;
 
   /// Null when the value is unknown, or the card is named for its missing fee.
   final double? rate;

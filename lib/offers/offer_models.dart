@@ -154,6 +154,13 @@ class BankOffer {
     return '$percent% back$cap';
   }
 
+  /// "works once", "up to 3 times"; null when the bank doesn't say.
+  String? get usesText => switch (maxUses) {
+    null => null,
+    1 => 'works once',
+    final n => 'up to $n times',
+  };
+
   /// Dollars back on one purchase of [amount], or null below the minimum.
   double? backOn(double amount) {
     if (minSpend != null && amount < minSpend!) return null;
@@ -327,7 +334,9 @@ class OfferWithCards {
   Iterable<({OfferStatus status, OfferBankCard? card})> get usable =>
       cards.where((c) => c.status.isUsable);
 
-  /// Changes with anything an arrival alert says about it.
+  /// Changes with anything an arrival alert says about it, but for how often it
+  /// works. A new form of this key would hide every offer from alerts after an
+  /// update, until the app is opened.
   String get alertKey => [
     offer.bank.id,
     offer.id,

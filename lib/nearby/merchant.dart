@@ -58,6 +58,9 @@ class NearbyMerchantWithReward {
   /// only for its missing foreign fee (`unratedLine`).
   final double? bestCost;
 
+  /// The ids of the cards that earn something there, best first.
+  final List<String> cardOrder;
+
   /// Why no card is named there ([BestCardLookup.noCardByBrand]).
   final String? noCardReason;
 
@@ -79,6 +82,7 @@ class NearbyMerchantWithReward {
     this.bestCardImage,
     this.bestCurrency,
     this.bestCost,
+    this.cardOrder = const [],
     this.noCardReason,
     this.resolvedLabel,
     this.resolvedCategory,

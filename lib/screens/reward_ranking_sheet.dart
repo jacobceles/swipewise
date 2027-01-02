@@ -228,15 +228,20 @@ class _RewardRankingSheetState extends ConsumerState<_RewardRankingSheet> {
   List<StoreOffer> _offersHere(RewardRankingResult result) {
     if (widget.locationUncertain) return const [];
     if (widget.merchantName == null && widget.brandId == null) return const [];
-    final offers = ref
-        .watch(offerIndexProvider)
-        .at(
-          storeName: widget.merchantName,
-          brandId: widget.brandId,
-          category: widget.category,
-        );
-    if (offers.isEmpty) return const [];
-    return adviseOffers(offers, result.general, ref.watch(offerWalletProvider));
+    final index = ref.watch(offerIndexProvider);
+    final offers = index.at(
+      storeName: widget.merchantName,
+      brandId: widget.brandId,
+      category: widget.category,
+    );
+    final forKind = index.forKind(widget.category);
+    if (offers.isEmpty && forKind.isEmpty) return const [];
+    return adviseOffers(
+      offers,
+      result.general,
+      ref.watch(offerWalletProvider),
+      forKind: forKind,
+    );
   }
 
   ({bool brandPrimary, _Entry? best}) _bestOf(

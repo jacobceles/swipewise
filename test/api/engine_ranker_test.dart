@@ -193,6 +193,18 @@ void main() {
     });
   });
 
+  test('every pick says the order of the cards behind it', () {
+    final r = ranker(catalog, links);
+    final lookup = r.bestCardByCategory();
+    expect(lookup.byCategory[RewardCategory.dining]?.cardOrder, ['c1', 'c2']);
+    expect(lookup.byBrand['chipotle']?.cardOrder, ['c2', 'c1']);
+    expect(r.bestCatchAllCard()?.cardOrder, ['c2', 'c1']);
+    for (final e in [...lookup.byCategory.values, ...lookup.byBrand.values]) {
+      expect(e.cardOrder.first, e.id);
+      expect(e.cardOrder.toSet(), hasLength(e.cardOrder.length));
+    }
+  });
+
   test('byBrand surfaces the brand-bonus card', () {
     final lookup = ranker(catalog, links).bestCardByCategory();
     expect(lookup.byBrand['chipotle']?.id, 'c2');

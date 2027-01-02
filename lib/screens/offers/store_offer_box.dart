@@ -50,7 +50,7 @@ class StoreOfferBox extends StatelessWidget {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'Offer here',
+                        advice.forKind ? '${offer.store} offer' : 'Offer here',
                         style: AppText.bodySm(color: AppColors.offer)
                             .copyWith(fontWeight: FontWeight.w600),
                       ),
@@ -74,6 +74,16 @@ class StoreOfferBox extends StatelessWidget {
                   '${where ?? ''}Only if you pay with ${payWithText(advice)}',
                   style: AppText.bodySm(color: AppColors.offerMuted),
                 ),
+                if (usesLine(offer) case final uses?)
+                  Text(
+                    uses,
+                    style: AppText.bodySm(color: AppColors.offerMuted),
+                  ),
+                if (advice.forKind)
+                  Text(
+                    'Should count here. Check the terms.',
+                    style: AppText.bodySm(color: AppColors.offerMuted),
+                  ),
                 if (comparison != null) ...[
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 8),
@@ -88,6 +98,14 @@ class StoreOfferBox extends StatelessWidget {
                   _Line('${comparison.cardName} + offer', comparison.withOffer),
                   if (comparison.best case final best?)
                     _Line(comparison.bestName!, best),
+                  if (comparison.bestFrom case final from?) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Above about ${offerMoney(from)}, '
+                      '${comparison.bestName} earns more',
+                      style: AppText.bodySm(color: AppColors.offerMuted),
+                    ),
+                  ],
                 ],
               ],
             ),

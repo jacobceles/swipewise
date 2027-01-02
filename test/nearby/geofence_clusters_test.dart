@@ -11,6 +11,9 @@ import 'package:swipewise/models/reward_category.dart';
 import 'package:swipewise/nearby/geofence_manager.dart';
 import 'package:swipewise/nearby/merchant.dart';
 import 'package:swipewise/nearby/tile_cache.dart';
+import 'package:swipewise/offers/offer_advice.dart';
+
+import '../offers/offer_samples.dart';
 
 double _metres(double lat1, double lng1, double lat2, double lng2) {
   const r = 6371000.0;
@@ -284,6 +287,63 @@ void main() {
 
     expect(costs(0.5), {'Walmart': 1.5, 'Some Diner': 0.5, 'Some Shop': 2.5});
     expect(costs(null), isEmpty);
+  });
+
+  test('the alert names the best card there that has the offer', () {
+    applyCategoriesJson(
+      File('assets/vocab/categories.json').readAsStringSync(),
+    );
+    applyBrandsJson(File('assets/vocab/brands.json').readAsStringSync());
+    final cards = [
+      for (final id in ['a', 'b', 'c']) sampleCard(id, 'Card $id'),
+    ];
+    final offer = onCards(sampleOffer('Some Diner'), cards.sublist(0, 2));
+    String? says(String name, String type, {bool category = false}) {
+      BestCardEntry pick(List<String> order) => BestCardEntry(
+        id: 'c',
+        name: 'Card c',
+        rate: 3,
+        category: RewardCategory.dining,
+        cardOrder: order,
+      );
+      final zone = buildPayloadForTest(
+        merchants: [
+          NearbyMerchant(
+            id: name,
+            name: name,
+            placeType: type,
+            lat: 40,
+            lng: -100,
+            distanceMi: 0.05,
+          ),
+        ],
+        lookup: BestCardLookup(
+          byCategory: {
+            if (category) RewardCategory.dining: pick(['c', 'b', 'a']),
+          },
+          byBrand: const {},
+        ),
+        catchAll: const CardPick(
+          id: 'c',
+          name: 'Card c',
+          rate: 1,
+          cardOrder: ['c', 'a', 'b'],
+        ),
+        offers: OfferIndex([offer]),
+        wallet: {for (final c in cards) c.cardId: c},
+      ).single;
+      return ((zone['options'] as List).single as Map)['offer'] as String?;
+    }
+
+    expect(
+      says('Some Diner', 'restaurant', category: true),
+      '10% back, up to \$5, on Card b or 1 more card',
+    );
+    expect(
+      says('Some Diner', 'restaurant'),
+      '10% back, up to \$5, on Card a or 1 more card',
+      reason: 'the everyday order where no category is known',
+    );
   });
 
   test('the alert is told why a store takes none of the cards', () {
